@@ -3,12 +3,11 @@ Copyright (c) 2024-present Anshumali Sharma and Anamika Mukherjee
 
 Created by Anshumali Sharma and Anamika Mukherjee.
 
-Licensed under the Apache License, Version 2.0, with the "Commons Clause"
-License Condition v1.0 and the GlowLang Additional Terms. See LICENSE.
-GlowLang itself may not be sold or patented; programs written in GlowLang
-belong to their authors and may be sold.
+Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-"GlowLang" and the GlowLang logos are the names and marks of the creators.
+Under Section 6 of the Apache License, Version 2.0, "GlowLang" and the
+GlowLang logos are the names and marks of the creators and may not be used as
+the name of modified or unrelated products.
 
 This product links to third-party libraries under their own licenses,
 including OpenSSL (Apache License 2.0) and SQLite (public domain).

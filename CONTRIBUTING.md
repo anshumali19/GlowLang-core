@@ -17,8 +17,7 @@ coding agents alike: the strict rules, how a change is made and tested, and how 
 
 ## How to contribute
 
-1. **Fork** the repository on GitHub and clone your fork. Forking to contribute is explicitly
-   allowed by the [LICENSE](LICENSE).
+1. **Fork** the repository on GitHub and clone your fork.
 2. Create a branch: `git checkout -b fix/short-description`.
 3. Build:
    * Windows: `.\build.bat -NoSign` (see `scripts\build-windows.ps1` for requirements)
@@ -53,13 +52,13 @@ This adds a line such as `Signed-off-by: Your Name <you@example.com>` to the com
 
 ## License of contributions
 
-GlowLang is licensed under the Apache License 2.0 with the Commons Clause and the GlowLang
-Additional Terms ([LICENSE](LICENSE)). By contributing you agree that:
+GlowLang is licensed under the Apache License, Version 2.0 ([LICENSE](LICENSE)). By contributing
+you agree that:
 
-* your contribution is licensed under those same terms (Apache License 2.0, Section 5);
+* your contribution is licensed under the Apache License, Version 2.0 (Section 5);
 * you keep the copyright in your contribution;
-* the contribution becomes part of GlowLang, which remains the work of Anshumali Sharma and
-  Anamika Mukherjee, and which nobody — including contributors — may sell or patent.
+* the name "GlowLang" and its logos remain the marks of Anshumali Sharma and Anamika Mukherjee
+  (Section 6; see [NOTICE](NOTICE)).
 
 ---
 

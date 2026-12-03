@@ -1,88 +1,3 @@
-GlowLang License
-Copyright (c) 2024-present Anshumali Sharma and Anamika Mukherjee
-
-GlowLang is licensed under the Apache License, Version 2.0 (below), with two
-additions that take precedence over it:
-
-  1. the "Commons Clause" License Condition v1.0, and
-  2. the GlowLang Additional Terms (no patents on GlowLang; name and logo).
-
-In plain words (the legal text below is what counts):
-
-  * You MAY use GlowLang for free, for any purpose, including commercial work.
-  * You MAY write programs, libraries, apps and services in GlowLang and sell
-    them, keep them closed, or license them however you like. Programs you
-    write in GlowLang are yours.
-  * You MAY read, study, modify and fork the GlowLang source, and contribute
-    back through pull requests.
-  * You MAY NOT sell GlowLang itself: the compiler, runtime, standard library
-    or tools, original or modified, or a product or service whose value
-    comes mainly from them.
-  * You MAY NOT patent GlowLang, or any invention found in it or derived
-    from it.
-  * GlowLang remains the work of Anshumali Sharma and Anamika Mukherjee. The
-    name "GlowLang" and its logos are not licensed for use as the name of
-    other products.
-
--------------------------------------------------------------------------------
-
-"Commons Clause" License Condition v1.0
-
-The Software is provided to you by the Licensor under the License, as defined
-below, subject to the following condition.
-
-Without limiting other conditions in the License, the grant of rights under
-the License will not include, and the License does not grant to you, the right
-to Sell the Software.
-
-For purposes of the foregoing, "Sell" means practicing any or all of the
-rights granted to you under the License to provide to third parties, for a fee
-or other consideration (including without limitation fees for hosting or
-consulting/support services related to the Software), a product or service
-whose value derives, entirely or substantially, from the functionality of the
-Software. Any license notice or attribution required by the License must also
-include this Commons Clause License Condition notice.
-
-Software: GlowLang (the compiler, runtime, virtual machine, JIT, standard
-library, package manager, tools and documentation in this repository)
-License: Apache License, Version 2.0
-Licensor: Anshumali Sharma and Anamika Mukherjee
-
-Clarification: programs, libraries and services written in the GlowLang
-language by you are not "the Software" and are not restricted by this
-condition, even when they are run by the GlowLang runtime or distributed
-together with an unmodified copy of it.
-
--------------------------------------------------------------------------------
-
-GlowLang Additional Terms
-
-A. No patents. You may not file, prosecute or assert any patent application
-   or patent that claims the Software, any part of it, any work derived from
-   it, or any method, design or invention disclosed in it. Any license
-   granted to you under the Apache License, Version 2.0 terminates
-   automatically if you do so. Nothing in these terms grants you any patent
-   right of the Licensor beyond Section 3 of the Apache License.
-
-B. Ownership. The Licensor retains all right, title and interest in the
-   Software, other than the rights expressly granted in this license. The
-   Software is and remains the work of Anshumali Sharma and Anamika
-   Mukherjee.
-
-C. Name and logos. As stated in Section 6 of the Apache License, this license
-   does not grant permission to use the name "GlowLang", its logos or other
-   marks, except to describe the origin of the Software and for references
-   such as "written in GlowLang" or "a fork of GlowLang". A modified version
-   distributed to others must not be presented as the official GlowLang.
-
-D. Contributions. Contributions are accepted under Section 5 of the Apache
-   License and are subject to the same conditions. Contributors keep the
-   copyright in their contributions and state that they have the right to
-   submit them by signing off their commits (Developer Certificate of Origin,
-   see CONTRIBUTING.md).
-
--------------------------------------------------------------------------------
-
                                  Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -259,3 +174,28 @@ D. Contributions. Contributions are accepted under Section 5 of the Apache
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright 2024-present Anshumali Sharma and Anamika Mukherjee
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
