@@ -141,3 +141,27 @@ endif()
 add_executable(glow_profiler tools/profiler/glow_profiler.c)
 add_executable(glow_inspector tools/inspector/glow_inspector.c)
 add_executable(glow_debugger tools/debugger/glow_debugger.c)
+
+# Static library for C/C++ embedding (src/glowlang_embed.h) and its test
+add_library(glowlang_embed STATIC ${GLOW_SOURCES})
+target_compile_definitions(glowlang_embed PRIVATE GLOW_EMBED)
+target_include_directories(glowlang_embed PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(glowlang_embed PUBLIC
+    Threads::Threads
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    SQLite::SQLite3
+    ${CMAKE_DL_LIBS}
+)
+if(CUDAToolkit_FOUND)
+    target_link_libraries(glowlang_embed PUBLIC CUDA::cudart CUDA::cublas)
+endif()
+if(NOT MSVC)
+    target_link_libraries(glowlang_embed PUBLIC m)
+    set_target_properties(glowlang_embed PROPERTIES OUTPUT_NAME glowlang)
+else()
+    target_link_libraries(glowlang_embed PUBLIC ws2_32 crypt32 dbghelp)
+endif()
+
+add_executable(embed_test tests/embed/embed_test.c)
+target_link_libraries(embed_test PRIVATE glowlang_embed)
