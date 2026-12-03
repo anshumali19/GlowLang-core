@@ -19,7 +19,7 @@ jobs:
           APT="sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15"
           install_deps() {
             $APT update &&
-            $APT install -y flex bison libfl-dev libsqlite3-dev libssl-dev libx11-dev gcc
+            $APT install -y flex bison libfl-dev libsqlite3-dev libssl-dev gcc
           }
           if ! install_deps; then
             echo "::warning::Default Ubuntu mirrors failed; retrying from mirrors.edge.kernel.org"
@@ -55,7 +55,7 @@ jobs:
               -o bin/glowlang_asan \
               -O1 -g -lm -pthread -lssl -lcrypto \
               -fsanitize=address -fno-omit-frame-pointer \
-              -lfl -lsqlite3 -lX11 -ldl
+              -lfl -lsqlite3 -ldl
 
       - name: Run tests under ASan
         # The GC scans native stacks conservatively, so locals must stay on the real
@@ -84,7 +84,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get -o Acquire::Retries=2 install -y flex bison libfl-dev libsqlite3-dev libssl-dev libx11-dev gcc
+          sudo apt-get -o Acquire::Retries=2 install -y flex bison libfl-dev libsqlite3-dev libssl-dev gcc
 
       - name: Build GlowLang
         run: make clean && make
@@ -121,7 +121,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get -o Acquire::Retries=2 install -y flex bison libfl-dev libsqlite3-dev libssl-dev libx11-dev gcc
+          sudo apt-get -o Acquire::Retries=2 install -y flex bison libfl-dev libsqlite3-dev libssl-dev gcc
 
       - name: Build GlowLang
         run: make clean && make

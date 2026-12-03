@@ -6826,31 +6826,95 @@ static Value native_tensor_to(int argc, Value *args) {
 }
 
 #ifdef __linux__
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
+#include <dlfcn.h>
 
-static Display *gui_display = NULL;
-static Window gui_window;
-static GC gui_gc;
+/* Load libX11 on demand so CLI programs, servers and containers run without
+   libX11 installed unless gui.open() is called. */
+typedef void X11Display;
+typedef unsigned long X11Window;
+typedef void *X11GC;
+typedef union { int type; long pad[24]; } X11Event;
+
+#define X11_KEY_PRESS_MASK    (1L << 0)
+#define X11_BUTTON_PRESS_MASK (1L << 2)
+#define X11_EXPOSURE_MASK     (1L << 15)
+#define X11_KEY_PRESS         2
+#define X11_BUTTON_PRESS      4
+
+static struct {
+    int tried;
+    int ready;
+    X11Display *(*OpenDisplay)(const char *);
+    int (*DefaultScreen)(X11Display *);
+    X11Window (*RootWindow)(X11Display *, int);
+    unsigned long (*BlackPixel)(X11Display *, int);
+    unsigned long (*WhitePixel)(X11Display *, int);
+    X11Window (*CreateSimpleWindow)(X11Display *, X11Window, int, int,
+                                    unsigned int, unsigned int, unsigned int,
+                                    unsigned long, unsigned long);
+    int (*SelectInput)(X11Display *, X11Window, long);
+    int (*MapWindow)(X11Display *, X11Window);
+    X11GC (*CreateGC)(X11Display *, X11Window, unsigned long, void *);
+    int (*ClearWindow)(X11Display *, X11Window);
+    int (*FillRectangle)(X11Display *, X11Window, X11GC, int, int,
+                         unsigned int, unsigned int);
+    int (*Flush)(X11Display *);
+    int (*Pending)(X11Display *);
+    int (*NextEvent)(X11Display *, X11Event *);
+} x11;
+
+static int gui_load_x11(void) {
+    if (x11.tried) return x11.ready;
+    x11.tried = 1;
+    void *lib = dlopen("libX11.so.6", RTLD_LAZY);
+    if (!lib) lib = dlopen("libX11.so", RTLD_LAZY);
+    if (!lib) return 0;
+#define LOAD_X11(name) do { \
+    *(void **)&x11.name = dlsym(lib, "X" #name); \
+    if (!x11.name) { dlclose(lib); return 0; } \
+} while (0)
+    LOAD_X11(OpenDisplay);
+    LOAD_X11(DefaultScreen);
+    LOAD_X11(RootWindow);
+    LOAD_X11(BlackPixel);
+    LOAD_X11(WhitePixel);
+    LOAD_X11(CreateSimpleWindow);
+    LOAD_X11(SelectInput);
+    LOAD_X11(MapWindow);
+    LOAD_X11(CreateGC);
+    LOAD_X11(ClearWindow);
+    LOAD_X11(FillRectangle);
+    LOAD_X11(Flush);
+    LOAD_X11(Pending);
+    LOAD_X11(NextEvent);
+#undef LOAD_X11
+    x11.ready = 1;
+    return 1;
+}
+
+static X11Display *gui_display = NULL;
+static X11Window gui_window;
+static X11GC gui_gc;
 static int gui_screen;
 
 static Value native_gui_open(int argc, Value *args) {
     (void)argc; (void)args;
-    gui_display = XOpenDisplay(NULL);
+    if (!gui_load_x11()) return value_bool(0);
+    gui_display = x11.OpenDisplay(NULL);
     if (!gui_display) return value_bool(0);
-    gui_screen = DefaultScreen(gui_display);
-    gui_window = XCreateSimpleWindow(gui_display, RootWindow(gui_display, gui_screen), 10, 10, 800, 600, 1,
-                                   BlackPixel(gui_display, gui_screen), WhitePixel(gui_display, gui_screen));
-    XSelectInput(gui_display, gui_window, ExposureMask | KeyPressMask | ButtonPressMask);
-    XMapWindow(gui_display, gui_window);
-    gui_gc = XCreateGC(gui_display, gui_window, 0, NULL);
+    gui_screen = x11.DefaultScreen(gui_display);
+    gui_window = x11.CreateSimpleWindow(gui_display, x11.RootWindow(gui_display, gui_screen), 10, 10, 800, 600, 1,
+                                        x11.BlackPixel(gui_display, gui_screen), x11.WhitePixel(gui_display, gui_screen));
+    x11.SelectInput(gui_display, gui_window, X11_EXPOSURE_MASK | X11_KEY_PRESS_MASK | X11_BUTTON_PRESS_MASK);
+    x11.MapWindow(gui_display, gui_window);
+    gui_gc = x11.CreateGC(gui_display, gui_window, 0, NULL);
     return value_bool(1);
 }
 
 static Value native_gui_clear(int argc, Value *args) {
     (void)argc; (void)args;
     if (!gui_display) return value_none();
-    XClearWindow(gui_display, gui_window);
+    x11.ClearWindow(gui_display, gui_window);
     return value_none();
 }
 
@@ -6858,18 +6922,18 @@ static Value native_gui_rect(int argc, Value *args) {
     if (argc < 4 || !gui_display) return value_none();
     int x = (int)val_to_double(args[0]), y = (int)val_to_double(args[1]);
     int w = (int)val_to_double(args[2]), h = (int)val_to_double(args[3]);
-    XFillRectangle(gui_display, gui_window, gui_gc, x, y, w, h);
-    XFlush(gui_display);
+    x11.FillRectangle(gui_display, gui_window, gui_gc, x, y, (unsigned int)w, (unsigned int)h);
+    x11.Flush(gui_display);
     return value_none();
 }
 
 static Value native_gui_poll(int argc, Value *args) {
     (void)argc; (void)args;
     if (!gui_display) return value_none();
-    if (XPending(gui_display)) {
-        XEvent ev; XNextEvent(gui_display, &ev);
-        if (ev.type == KeyPress) return value_string_copy("key");
-        if (ev.type == ButtonPress) return value_string_copy("click");
+    if (x11.Pending(gui_display)) {
+        X11Event ev; x11.NextEvent(gui_display, &ev);
+        if (ev.type == X11_KEY_PRESS) return value_string_copy("key");
+        if (ev.type == X11_BUTTON_PRESS) return value_string_copy("click");
     }
     return value_none();
 }

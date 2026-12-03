@@ -1,0 +1,14 @@
+# Without DISPLAY (or without libX11 installed), gui.open() returns false and
+# the drawing calls return none without crashing. Run from the repository
+# folder so Windows CI finds lib/ next to bin\Release\glowlang.exe.
+when os.getenv("GUI_HEADLESS_CHILD") == "1":
+    show "open:", gui.open()
+    show "clear:", gui.clear()
+    show "rect:", gui.draw_rect(0, 0, 10, 10)
+    show "poll:", gui.poll()
+otherwise:
+    let r = process.run([process.executable, "run", "tests/test_gui_headless.glow"],
+        {"env": {"GUI_HEADLESS_CHILD": "1", "DISPLAY": none}})
+    show "code:", r["code"]
+    show r["stdout"].trim()
+end

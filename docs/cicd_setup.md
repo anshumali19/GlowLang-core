@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get install -y flex bison libfl-dev libsqlite3-dev libssl-dev libx11-dev
+        run: sudo apt-get install -y flex bison libfl-dev libsqlite3-dev libssl-dev
       - name: Build
         run: make clean && make
       - name: Test
@@ -30,7 +30,7 @@ jobs:
           gcc src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c \
               src/opt.c src/compiler.c src/vm.c src/gc.c src/stdlib.c \
               -o bin/glowlang_asan -O1 -g -fsanitize=address \
-              -lm -pthread -lssl -lcrypto -mavx2 -msse4.2 -lfl -lsqlite3 -lX11
+              -lm -pthread -lssl -lcrypto -mavx2 -msse4.2 -lfl -lsqlite3 -ldl
       - name: Test under ASan
         run: ASAN_OPTIONS=detect_leaks=0 GLOWLANG_BIN=./bin/glowlang_asan ./run_all_tests.sh
       - name: Fuzz
