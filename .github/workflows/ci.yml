@@ -65,6 +65,9 @@ jobs:
       - name: Run parser fuzzer
         run: make fuzz-parser
 
+      - name: Run untrusted-input fuzzer
+        run: make fuzz-inputs
+
       - name: Run C embedding test
         run: make test-embed
 
