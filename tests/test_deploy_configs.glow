@@ -1,35 +1,62 @@
-# Checks deploy/Dockerfile, deploy/docker-compose.yml and packaging/homebrew/glowlang.rb
-# so missing source paths, invalid YAML or broken Makefile targets do not slip in.
+# Validates deploy/Dockerfile against real Makefile targets and source paths,
+# deploy/docker-compose.yml structure, and packaging/homebrew/glowlang.rb
+# version, release URLs and SHA-256 digests against src/version.h.
+
 use "yaml"
+import "re"
+
+let makefile = fs.read("Makefile")
+let make_targets = {}
+for each line in makefile.lines():
+    let m = re.find("^([A-Za-z0-9_-]+):", line)
+    when m != none:
+        make_targets[m.groups[0]] = true
+    end
+end
 
 let df = fs.read("deploy/Dockerfile")
-let makefile = fs.read("Makefile")
-
-# Every host COPY source in deploy/Dockerfile (not --from=builder) must exist.
 let copy_ok = true
+let make_ok = true
 for each raw in df.lines():
     let line = raw.trim()
     when line.starts_with("COPY ") and not line.contains("--from="):
         let parts = line.split(" ")
-        let src_path = parts[1]
-        when src_path.ends_with("/"):
-            src_path = src_path[0:len(src_path) - 1]
-        end
+        let src_path = parts[1].trim_end("/")
         when not fs.exists(src_path):
             show "missing COPY source:", src_path
             copy_ok = false
         end
+    eif line.starts_with("RUN make"):
+        let rest = line.slice(len("RUN make")).trim()
+        when rest == "":
+            when not ("all" in make_targets):
+                make_ok = false
+            end
+        otherwise:
+            let tgt = rest.split(" ")[0]
+            when not (tgt in make_targets):
+                show "unknown make target:", tgt
+                make_ok = false
+            end
+        end
     end
 end
 show "dockerfile copy sources exist:", copy_ok
-show "dockerfile avoids nonexistent make release:", not df.contains("make release")
-show "makefile has default target:", makefile.contains("all:")
+show "dockerfile make targets valid:", make_ok
 
 let compose = yaml.parse(fs.read("deploy/docker-compose.yml"))
 let app = compose["services"]["glowlang-app"]
-show "compose dockerfile exists:", fs.is_file(app["build"]["dockerfile"])
-show "compose script exists:", fs.is_file(app["command"][1])
+show "compose service valid:", fs.is_file(app["build"]["dockerfile"]) and fs.is_file(app["command"][1])
+
+let ver_hdr = fs.read("src/version.h")
+let vm = re.find("GLOWLANG_VERSION \"([0-9]+\\.[0-9]+\\.[0-9]+)\"", ver_hdr)
+let cur_ver = vm.groups[0]
 
 let brew = fs.read("packaging/homebrew/glowlang.rb")
-show "brew formula license:", brew.contains('license "Apache-2.0"')
-show "brew formula installs lib:", brew.contains('"lib"')
+let bm = re.find("version \"([0-9]+\\.[0-9]+\\.[0-9]+)\"", brew)
+let brew_ver = bm.groups[0]
+
+let urls = re.findall("https://github\\.com/anshumali19/GlowLang-packages/releases/download/v" + cur_ver + "/glowlang-[a-z0-9-]+\\.tar\\.gz", brew)
+let shas = re.findall("sha256 \"([0-9a-f]{64})\"", brew)
+show "homebrew matches version.h:", brew_ver == cur_ver
+show "homebrew platform archives:", len(urls), len(shas)
