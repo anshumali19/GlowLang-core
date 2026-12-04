@@ -10,5 +10,7 @@ otherwise:
     let r = process.run([process.executable, "run", "tests/test_gui_headless.glow"],
         {"env": {"GUI_HEADLESS_CHILD": "1", "DISPLAY": none}})
     show "code:", r["code"]
-    show r["stdout"].trim()
+    for each line in r["stdout"].lines():
+        show line
+    end
 end
