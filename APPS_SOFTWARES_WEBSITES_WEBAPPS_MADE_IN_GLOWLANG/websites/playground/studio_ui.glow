@@ -1,5 +1,5 @@
 # Pure GlowLang UI renderer for the GlowLang Playground Studio.
-# Uses triple-quoted raw strings with single-quoted HTML/JS attributes so the
+# Uses triple-quoted raw strings with single-quoted HTML/SVG/JS attributes so the
 # entire Studio frontend ships from one .glow module with zero static files.
 
 func _safe_script_json(obj):
@@ -12,386 +12,1464 @@ func render_studio_html(boot_data):
 <head>
 <meta charset='UTF-8'>
 <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-<title>GlowLang Playground Studio</title>
+<title>GlowLang Playground — Interactive Studio &amp; VM Inspector</title>
+<link rel='icon' type='image/svg+xml' href='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cdefs%3E%3ClinearGradient id=%27g%27 x1=%270%27 y1=%270%27 x2=%271%27 y2=%271%27%3E%3Cstop offset=%270%25%27 stop-color=%27%23fb923c%27/%3E%3Cstop offset=%27100%25%27 stop-color=%27%23ea580c%27/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27url(%23g)%27/%3E%3Cpath d=%27M17.5 6.5C13 10 10.5 13.8 10.5 17.8c0 3.9 2.9 6.7 6.5 6.7s6.5-2.8 6.5-6.5c0-2.6-1.4-5-3.4-6.7-.2 2.1-1.3 3.4-2.8 3.9.9-2.5.9-5.5.2-8.7z%27 fill=%27%23fff%27/%3E%3C/svg%3E'>
+<link rel='preconnect' href='https://fonts.googleapis.com'>
+<link rel='preconnect' href='https://fonts.gstatic.com' crossorigin>
+<link href='https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;1,400&amp;display=swap' rel='stylesheet'>
 <style>
 :root {
-  --bg-0: #090b10;
-  --bg-1: #0f131c;
-  --bg-2: #161b26;
-  --bg-3: #1e2534;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 122, 69, 0.42);
-  --text-0: #f3f6fc;
-  --text-1: #b4bfd3;
-  --text-2: #6e7b94;
-  --accent: #ff6b35;
-  --accent-2: #ffb347;
-  --accent-soft: rgba(255, 107, 53, 0.14);
-  --ok: #2dd4bf;
-  --ok-soft: rgba(45, 212, 191, 0.14);
-  --err: #fb7185;
-  --err-soft: rgba(251, 113, 133, 0.15);
-  --warn: #fbbf24;
-  --kw: #ff8b5e;
-  --str: #7ee787;
+  --bg-canvas: #090b10;
+  --bg-surface: #0e1117;
+  --bg-elevated: #151922;
+  --bg-hover: #1c2230;
+  --bg-active: rgba(249, 115, 22, 0.11);
+  --line-active: rgba(255, 255, 255, 0.032);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.12);
+  --border-accent: rgba(249, 115, 22, 0.45);
+  --fg-primary: #f1f5f9;
+  --fg-secondary: #94a3b8;
+  --fg-muted: #5b667a;
+  --accent: #f97316;
+  --accent-bright: #fb923c;
+  --accent-deep: #ea580c;
+  --accent-tint: rgba(249, 115, 22, 0.14);
+  --ok: #10b981;
+  --ok-tint: rgba(16, 185, 129, 0.13);
+  --err: #f43f5e;
+  --err-tint: rgba(244, 63, 94, 0.14);
+  --warn: #f59e0b;
+  --kw: #ff7b72;
+  --str: #a5d6ff;
+  --interp: #ffa657;
   --num: #79c0ff;
-  --cmt: #64748b;
+  --cmt: #596579;
   --fn: #d2a8ff;
-  --op: #f8fafc;
-  --shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
-  --mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace;
-  --sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-}
-[data-theme='light'] {
-  --bg-0: #f4f6fb;
-  --bg-1: #ffffff;
-  --bg-2: #eef2f9;
-  --bg-3: #e2e8f3;
-  --border: rgba(15, 23, 42, 0.10);
-  --border-strong: rgba(234, 88, 12, 0.40);
-  --text-0: #0f172a;
-  --text-1: #334155;
-  --text-2: #64748b;
-  --accent: #ea580c;
-  --accent-2: #f97316;
-  --accent-soft: rgba(234, 88, 12, 0.10);
-  --ok: #0d9488;
-  --ok-soft: rgba(13, 148, 136, 0.12);
-  --err: #e11d48;
-  --err-soft: rgba(225, 29, 72, 0.10);
-  --warn: #d97706;
-  --kw: #c2410c;
-  --str: #15803d;
-  --num: #0369a1;
-  --cmt: #94a3b8;
-  --fn: #7e22ce;
-  --op: #0f172a;
-  --shadow: 0 16px 36px rgba(15, 23, 42, 0.12);
-}
-* { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var(--text-0); font-family: var(--sans); }
-body { display: flex; flex-direction: column; position: relative; }
-body::before {
-  content: '';
-  position: fixed;
-  top: -140px; left: 18%; width: 520px; height: 220px;
-  background: radial-gradient(circle, rgba(255,107,53,0.16) 0%, rgba(255,179,71,0.04) 55%, transparent 75%);
-  pointer-events: none;
-  z-index: 0;
+  --builtin: #f2cc60;
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --editor-size: 13.5px;
+  --editor-lh: 22px;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace;
 }
 
+[data-theme='light'] {
+  --bg-canvas: #ffffff;
+  --bg-surface: #f6f8fa;
+  --bg-elevated: #eef1f6;
+  --bg-hover: #e5e9f0;
+  --bg-active: rgba(234, 88, 12, 0.09);
+  --line-active: rgba(15, 23, 42, 0.035);
+  --border-subtle: rgba(15, 23, 42, 0.085);
+  --border-default: rgba(15, 23, 42, 0.14);
+  --border-accent: rgba(234, 88, 12, 0.42);
+  --fg-primary: #0f172a;
+  --fg-secondary: #475569;
+  --fg-muted: #64748b;
+  --accent: #ea580c;
+  --accent-bright: #f97316;
+  --accent-deep: #c2410c;
+  --accent-tint: rgba(234, 88, 12, 0.10);
+  --ok: #059669;
+  --ok-tint: rgba(5, 150, 105, 0.11);
+  --err: #e11d48;
+  --err-tint: rgba(225, 29, 72, 0.10);
+  --warn: #d97706;
+  --kw: #cf222e;
+  --str: #0a3069;
+  --interp: #9a6700;
+  --num: #0550ae;
+  --cmt: #6e7781;
+  --fn: #8250df;
+  --builtin: #953800;
+  --shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.18); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.34); border: 2px solid transparent; background-clip: content-box; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.hidden { display: none !important; }
+
+.app-shell {
+  display: grid;
+  grid-template-rows: 48px minmax(0, 1fr) 26px;
+  height: 100dvh;
+  width: 100vw;
+  overflow: hidden;
+}
+
+/* ─── Top Navigation Bar (Strict single-row, zero wrap) ─── */
 .topbar {
-  height: 54px;
-  padding: 0 16px;
-  background: var(--bg-1);
-  border-bottom: 1px solid var(--border);
+  height: 48px;
+  padding: 0 12px;
+  background: radial-gradient(540px 90px at 11% -25%, rgba(249, 115, 22, 0.12), transparent 70%), var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  z-index: 2;
+  flex-wrap: nowrap;
+  min-width: 0;
+  user-select: none;
+  z-index: 10;
 }
-.brand { display: flex; align-items: center; gap: 10px; }
-.flame-mark {
-  width: 28px; height: 28px; border-radius: 8px;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  display: grid; place-items: center;
-  color: #fff; font-weight: 800; font-size: 14px;
-  box-shadow: 0 4px 16px rgba(255, 107, 53, 0.35);
+
+.brand-cluster {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
-.brand-title { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+  border-color: var(--border-subtle);
+}
+.icon-btn.active {
+  color: var(--accent);
+  background: var(--accent-tint);
+}
+
+.brand-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: linear-gradient(145deg, var(--accent-bright) 0%, var(--accent-deep) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 2px 10px rgba(249, 115, 22, 0.32);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.brand-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  letter-spacing: -0.015em;
+}
+.brand-strong { font-weight: 700; color: var(--fg-primary); }
+.brand-sep { color: var(--fg-muted); font-weight: 400; }
+.brand-sub { font-weight: 500; color: var(--fg-secondary); }
+
 .ver-pill {
-  font-family: var(--mono); font-size: 11px; padding: 2px 8px;
-  border-radius: 999px; background: var(--accent-soft); color: var(--accent);
-  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  border: 1px solid var(--border-accent);
+  letter-spacing: -0.01em;
 }
 
-.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.btn {
-  height: 32px; padding: 0 12px; border-radius: 7px;
-  border: 1px solid var(--border); background: var(--bg-2); color: var(--text-0);
-  font-size: 12.5px; font-weight: 500; cursor: pointer;
-  display: inline-flex; align-items: center; gap: 6px;
-  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+.cmd-trigger {
+  flex: 0 1 340px;
+  min-width: 150px;
+  height: 31px;
+  padding: 0 9px 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
-.btn:hover { background: var(--bg-3); border-color: var(--border-strong); }
-.btn:active { transform: translateY(1px); }
-.btn:disabled { opacity: 0.55; cursor: wait; }
-.btn-run {
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #fff; border: none; font-weight: 600;
-  box-shadow: 0 4px 14px rgba(255, 107, 53, 0.30);
+.cmd-trigger:hover {
+  border-color: var(--border-default);
+  color: var(--fg-secondary);
+  background: var(--bg-elevated);
 }
-.btn-run:hover { filter: brightness(1.06); background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.cmd-trigger-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+.cmd-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .kbd {
-  font-family: var(--mono); font-size: 10px; opacity: 0.78;
-  padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,0.22);
-}
-[data-theme='light'] .kbd { background: rgba(15,23,42,0.08); }
-.select-ex {
-  height: 32px; padding: 0 10px; border-radius: 7px;
-  border: 1px solid var(--border); background: var(--bg-2); color: var(--text-0);
-  font-size: 12.5px; outline: none; cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
-.workspace {
-  flex: 1; display: flex; min-height: 0; position: relative; z-index: 1;
+.action-cluster {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
+
+.tool-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+.tool-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+  border-color: var(--border-default);
+}
+.tool-btn:active { transform: translateY(1px); }
+.tool-btn:disabled { opacity: 0.5; cursor: wait; }
+
+.top-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border-subtle);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
+.btn-run {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, var(--accent-bright) 0%, var(--accent-deep) 100%);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 2px 10px rgba(249, 115, 22, 0.28);
+  transition: filter 0.14s ease, transform 0.1s ease, box-shadow 0.14s ease;
+}
+.btn-run:hover {
+  filter: brightness(1.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 4px 16px rgba(249, 115, 22, 0.4);
+}
+.btn-run:active { transform: translateY(1px); }
+.btn-run:disabled { opacity: 0.65; cursor: wait; }
+.btn-run .kbd {
+  background: rgba(0, 0, 0, 0.24);
+  color: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 0.75s linear infinite; }
+
+/* ─── Main 3-Pane Studio Workspace ─── */
+.studio-body {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* ─── Left Examples & Snippets Explorer Rail ─── */
+.explorer-rail {
+  width: 244px;
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  user-select: none;
+}
+.app-shell.rail-collapsed .explorer-rail { display: none; }
+
+.rail-head {
+  height: 36px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.count-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  border: 1px solid var(--border-subtle);
+  letter-spacing: 0;
+}
+
+.rail-search-wrap {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.rail-search {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  outline: none;
+}
+.rail-search:focus { border-color: var(--accent); }
+.rail-search::placeholder { color: var(--fg-muted); }
+
+.rail-tree {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 6px 12px;
+}
+
+.cat-group { margin-bottom: 6px; }
+.cat-header {
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.cat-header:hover { color: var(--fg-secondary); background: var(--bg-elevated); }
+.cat-chev { transition: transform 0.15s ease; }
+.cat-group.collapsed .cat-chev { transform: rotate(-90deg); }
+.cat-group.collapsed .cat-items { display: none; }
+
+.ex-item {
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px 6px 12px;
+  margin-top: 1px;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0 6px 6px 0;
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.ex-item:hover {
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+}
+.ex-item.active {
+  background: var(--bg-active);
+  color: var(--fg-primary);
+  border-left-color: var(--accent);
+}
+.ex-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.ex-item-ico { color: var(--accent); flex-shrink: 0; opacity: 0.85; }
+.ex-item-sub {
+  font-size: 11px;
+  color: var(--fg-muted);
+  padding-left: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ─── Center Code Editor Pane ─── */
 .pane-editor {
-  width: 52%; min-width: 260px; display: flex; flex-direction: column;
-  background: var(--bg-1); border-right: 1px solid var(--border);
+  flex: 1 1 0%;
+  min-width: 280px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+  min-height: 0;
 }
-.pane-head {
-  height: 38px; padding: 0 14px; border-bottom: 1px solid var(--border);
-  display: flex; align-items: center; justify-content: space-between;
-  background: var(--bg-1); font-size: 12px; color: var(--text-1);
+
+.subbar {
+  height: 36px;
+  padding: 0 10px 0 0;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+  user-select: none;
 }
+
+.editor-tab-cluster {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+  gap: 10px;
+}
+
 .file-tab {
-  display: inline-flex; align-items: center; gap: 7px;
-  font-family: var(--mono); font-size: 12px; color: var(--text-0);
+  height: 100%;
+  padding: 0 14px;
+  background: var(--bg-canvas);
+  border-right: 1px solid var(--border-subtle);
+  border-top: 2px solid var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-primary);
+  flex-shrink: 0;
 }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); transition: background 0.2s ease; }
-.dot.busy { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
-.dot.bad { background: var(--err); box-shadow: 0 0 10px var(--err); }
+
+.dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.dirty-dot.show { opacity: 1; }
+
+.doc-breadcrumb {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.mini-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.mini-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+  border-color: var(--border-subtle);
+}
 
 .editor-shell {
-  flex: 1; display: flex; min-height: 0; position: relative; overflow: hidden;
-  background: var(--bg-0);
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-canvas);
 }
+
 .gutter-lines {
-  width: 48px; padding: 14px 8px 14px 0; text-align: right;
-  font-family: var(--mono); font-size: 13.5px; line-height: 1.6;
-  color: var(--text-2); background: var(--bg-1);
-  border-right: 1px solid var(--border); user-select: none; overflow: hidden;
+  width: 52px;
+  padding: 14px 0;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--editor-size);
+  line-height: var(--editor-lh);
+  font-variant-ligatures: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  background: var(--bg-canvas);
+  border-right: 1px solid var(--border-subtle);
+  user-select: none;
+  overflow: hidden;
+  flex-shrink: 0;
 }
-.gutter-line { padding-right: 4px; }
+.gutter-line {
+  height: var(--editor-lh);
+  padding-right: 12px;
+  position: relative;
+}
+.gutter-line.active-ln {
+  color: var(--fg-primary);
+  font-weight: 600;
+  background: var(--line-active);
+}
 .gutter-line.err-ln {
-  color: var(--err); font-weight: 700;
-  background: var(--err-soft); border-right: 2px solid var(--err);
+  color: var(--err);
+  font-weight: 700;
+  background: var(--err-tint);
 }
-.code-stage { flex: 1; position: relative; min-width: 0; overflow: hidden; }
+.gutter-line.err-ln::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--err);
+}
+.gutter-line.hot-ln {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+
+.code-stage {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .code-highlight, .code-input {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  padding: 14px 16px; margin: 0; border: 0; outline: none;
-  font-family: var(--mono); font-size: 13.5px; line-height: 1.6;
-  tab-size: 4; white-space: pre; overflow: auto;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 14px 18px;
+  margin: 0;
+  border: 0;
+  outline: none;
+  font-family: var(--font-mono);
+  font-size: var(--editor-size);
+  line-height: var(--editor-lh);
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  tab-size: 4;
+  white-space: pre;
+  overflow: auto;
 }
 .code-highlight {
-  pointer-events: none; color: var(--text-0); z-index: 1;
+  pointer-events: none;
+  color: var(--fg-primary);
+  z-index: 1;
 }
 .code-input {
-  background: transparent; color: transparent; caret-color: var(--accent);
-  resize: none; z-index: 2;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--accent-bright);
+  resize: none;
+  z-index: 2;
 }
-.code-input::selection { background: rgba(255, 107, 53, 0.26); color: transparent; }
-.hl-kw { color: var(--kw); font-weight: 600; }
+.code-input::selection {
+  background: rgba(249, 115, 22, 0.26);
+  color: transparent;
+}
+
+.code-row {
+  display: block;
+  min-height: var(--editor-lh);
+}
+.code-row.row-active {
+  background: var(--line-active);
+  margin: 0 -18px;
+  padding: 0 18px;
+}
+.code-row.row-err {
+  background: var(--err-tint);
+  margin: 0 -18px;
+  padding: 0 18px;
+  text-decoration: wavy underline var(--err);
+  text-underline-offset: 4px;
+}
+
+.hl-kw { color: var(--kw); font-weight: 500; }
 .hl-str { color: var(--str); }
+.hl-interp { color: var(--interp); }
 .hl-num { color: var(--num); }
 .hl-cmt { color: var(--cmt); font-style: italic; }
 .hl-fn { color: var(--fn); }
-.hl-errline { display: inline-block; width: 100%; background: var(--err-soft); }
+.hl-bi { color: var(--builtin); }
 
-.diag-strip {
-  min-height: 28px; padding: 5px 14px; border-top: 1px solid var(--border);
-  background: var(--bg-1); display: flex; align-items: center; justify-content: space-between;
-  font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+.inline-diag-banner {
+  position: absolute;
+  left: 64px;
+  right: 16px;
+  bottom: 12px;
+  z-index: 5;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid rgba(244, 63, 94, 0.42);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--err);
+  cursor: pointer;
 }
-.diag-msg.err { color: var(--err); }
-.diag-msg.ok { color: var(--ok); }
 
+/* ─── Resizable Splitter ─── */
 .splitter {
-  width: 6px; cursor: col-resize; background: var(--bg-1);
-  border-right: 1px solid var(--border); transition: background 0.15s ease;
+  width: 7px;
+  margin: 0 -3px;
+  z-index: 6;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  flex-shrink: 0;
 }
-.splitter:hover, .splitter.dragging { background: var(--accent); }
+.splitter::before {
+  content: '';
+  width: 1px;
+  height: 100%;
+  background: var(--border-subtle);
+  transition: background 0.15s ease, width 0.15s ease;
+}
+.splitter:hover::before, .splitter.dragging::before {
+  width: 2px;
+  background: var(--accent);
+}
 
-.pane-studio {
-  flex: 1; min-width: 260px; display: flex; flex-direction: column;
-  background: var(--bg-0);
+/* ─── Right Output & VM Inspector Pane ─── */
+.pane-inspector {
+  width: 44%;
+  min-width: 300px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+  min-height: 0;
 }
-.tabs { display: flex; align-items: center; gap: 4px; }
+
+.inspector-head {
+  height: 36px;
+  padding: 0 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  gap: 2px;
+  overflow-x: auto;
+}
+.tabs::-webkit-scrollbar { height: 0; }
+
 .tab-btn {
-  height: 30px; padding: 0 11px; border-radius: 6px; border: 1px solid transparent;
-  background: transparent; color: var(--text-2); font-size: 12px; font-weight: 600;
-  cursor: pointer; transition: all 0.15s ease;
+  height: 100%;
+  padding: 0 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
-.tab-btn:hover { color: var(--text-0); background: var(--bg-2); }
+.tab-btn:hover { color: var(--fg-primary); }
 .tab-btn.active {
-  color: var(--accent); background: var(--accent-soft);
-  border-color: var(--border-strong);
+  color: var(--fg-primary);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
 }
-.metric-badges { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; }
-.badge {
-  padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border);
-  background: var(--bg-2); color: var(--text-1);
-}
-.badge.ok { color: var(--ok); background: var(--ok-soft); border-color: rgba(45,212,191,0.3); }
-.badge.err { color: var(--err); background: var(--err-soft); border-color: rgba(251,113,133,0.3); }
 
-.panel-body { flex: 1; overflow: auto; padding: 16px; font-family: var(--mono); font-size: 13px; line-height: 1.6; }
-.hidden { display: none !important; }
-.out-pre { white-space: pre-wrap; word-break: break-word; color: var(--text-0); }
-.out-err { color: var(--err); white-space: pre-wrap; margin-top: 6px; }
-.out-muted { color: var(--text-2); font-size: 12px; }
+.metric-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.badge {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+.badge.ok {
+  color: var(--ok);
+  background: var(--ok-tint);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+.badge.err {
+  color: var(--err);
+  background: var(--err-tint);
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.console-bar {
+  height: 30px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+
+.console-scroll {
+  flex: 1;
+  overflow: auto;
+  padding: 14px 16px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.out-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--fg-primary);
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--ok);
+}
+.console-hints {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hint-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--fg-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.hint-chip:hover {
+  border-color: var(--border-accent);
+  color: var(--accent-bright);
+  background: var(--bg-active);
+}
+.out-placeholder {
+  color: var(--fg-muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+}
+.out-err-card {
+  margin-top: 10px;
+  padding: 11px 13px;
+  border-radius: 8px;
+  background: var(--err-tint);
+  border: 1px solid rgba(244, 63, 94, 0.32);
+  color: var(--err);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+}
+
+/* ─── Bytecode Disassembler Cards ─── */
+.pad-pane { padding: 14px 16px; }
+.pane-ActionStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
+  color: var(--fg-secondary);
+}
 
 .bc-block {
-  margin-bottom: 14px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--bg-1); overflow: hidden;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  overflow: hidden;
 }
 .bc-title {
-  padding: 7px 12px; background: var(--bg-2); border-bottom: 1px solid var(--border);
-  font-weight: 700; color: var(--accent); font-size: 12px;
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-primary);
 }
-.bc-lines { padding: 10px 12px; font-size: 12px; white-space: pre; overflow-x: auto; }
+.bc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.bc-table tr:hover { background: var(--line-active); }
+.bc-table td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.bc-table tr:last-child td { border-bottom: 0; }
+.bc-idx { color: var(--fg-muted); width: 48px; }
+.bc-op { font-weight: 600; color: var(--accent-bright); width: 140px; }
+.bc-op.op-flow { color: var(--kw); }
+.bc-op.op-call { color: var(--fn); }
+.bc-op.op-ret { color: var(--ok); }
+.bc-operands { color: var(--fg-secondary); }
+.reg-chip {
+  display: inline-block;
+  padding: 0 5px;
+  margin-right: 4px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+}
+
+/* ─── Profiler Cards & Flame Bars ─── */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.stat-tile {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.stat-lbl { font-size: 11px; color: var(--fg-muted); margin-bottom: 3px; }
+.stat-val { font-family: var(--font-mono); font-size: 15px; font-weight: 600; color: var(--fg-primary); }
 
 .prof-card {
-  margin-bottom: 14px; padding: 12px; border: 1px solid var(--border);
-  border-radius: 8px; background: var(--bg-1);
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
 }
-.prof-row { margin: 7px 0; }
-.prof-label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
-.prof-track { height: 7px; border-radius: 999px; background: var(--bg-3); overflow: hidden; }
+.prof-card-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-secondary);
+  margin-bottom: 10px;
+}
+.prof-row { margin-bottom: 10px; }
+.prof-row:last-child { margin-bottom: 0; }
+.prof-label {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.prof-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
 .prof-fill {
-  height: 100%; border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent-bright) 100%);
 }
+.hotspot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+.hotspot-row:hover { background: var(--bg-elevated); }
 
+/* ─── Snippets & Quick Reference ─── */
+.share-card {
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 14px;
+}
 .share-box {
-  display: flex; gap: 8px; margin-bottom: 14px;
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }
 .share-input {
-  flex: 1; height: 34px; padding: 0 11px; border-radius: 7px;
-  border: 1px solid var(--border); background: var(--bg-1); color: var(--text-0);
-  font-family: var(--sans); font-size: 13px; outline: none;
+  flex: 1;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  outline: none;
 }
 .share-input:focus { border-color: var(--accent); }
-.snip-item {
-  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--bg-1); margin-bottom: 8px; display: flex;
-  align-items: center; justify-content: space-between; gap: 10px;
-}
-.snip-meta { font-family: var(--sans); }
-.snip-title { font-weight: 600; font-size: 13px; color: var(--text-0); }
-.snip-sub { font-size: 11px; color: var(--text-2); font-family: var(--mono); }
 
+.snip-item {
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.snip-title { font-weight: 600; font-size: 12.5px; color: var(--fg-primary); }
+.snip-sub { font-size: 11px; color: var(--fg-muted); font-family: var(--font-mono); margin-top: 2px; }
+
+.ref-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+.ref-card {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.ref-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.ref-title { font-weight: 600; font-size: 12.5px; color: var(--fg-primary); }
+.ref-code {
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  color: var(--fg-secondary);
+}
+
+.empty-state {
+  padding: 28px 18px;
+  text-align: center;
+  border: 1px dashed var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--fg-secondary);
+}
+.empty-state h4 {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg-primary);
+  margin-bottom: 6px;
+}
+.empty-state p {
+  font-size: 12px;
+  color: var(--fg-muted);
+  max-width: 320px;
+  margin: 0 auto 14px;
+  line-height: 1.5;
+}
+
+/* ─── Bottom IDE Status Bar ─── */
+.statusbar {
+  height: 26px;
+  padding: 0 12px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  user-select: none;
+  z-index: 10;
+}
+.status-side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+.dot.busy { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.dot.bad { background: var(--err); box-shadow: 0 0 8px var(--err); }
+.diag-msg.ok { color: var(--fg-secondary); }
+.diag-msg.err { color: var(--err); font-weight: 500; }
+
+/* ─── Command Palette Modal & Toast ─── */
 .modal-backdrop {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.58);
-  backdrop-filter: blur(4px); display: grid; place-items: start center;
-  padding-top: 10vh; z-index: 20;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 11vh;
+  z-index: 50;
 }
 .palette {
-  width: min(560px, 92vw); background: var(--bg-1); border: 1px solid var(--border-strong);
-  border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
+  width: min(560px, 92vw);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.palette-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
 }
 .palette-input {
-  width: 100%; height: 44px; padding: 0 16px; border: 0;
-  border-bottom: 1px solid var(--border); background: var(--bg-2);
-  color: var(--text-0); font-size: 14px; outline: none;
+  flex: 1;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  outline: none;
 }
-.palette-list { max-height: 340px; overflow-y: auto; padding: 6px; }
+.palette-list {
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 6px;
+}
 .palette-item {
-  padding: 9px 12px; border-radius: 7px; cursor: pointer;
-  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
-.palette-item:hover, .palette-item.sel { background: var(--accent-soft); }
-.palette-name { font-size: 13px; font-weight: 600; }
-.palette-cat { font-size: 11px; color: var(--text-2); font-family: var(--mono); }
+.palette-item:hover, .palette-item.sel {
+  background: var(--bg-active);
+}
+.palette-name { font-size: 12.5px; font-weight: 500; color: var(--fg-primary); }
+.palette-sub { font-size: 11.5px; color: var(--fg-muted); margin-left: 6px; }
+.palette-cat {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
 
+.toast {
+  position: fixed;
+  right: 16px;
+  bottom: 38px;
+  z-index: 60;
+  padding: 8px 13px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-lg);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-primary);
+  transform: translateY(10px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+
+@media (max-width: 1160px) {
+  .tool-btn .btn-lbl { display: none; }
+  .tool-btn { padding: 0 8px; }
+  .explorer-rail { width: 212px; }
+}
 @media (max-width: 860px) {
-  .workspace { flex-direction: column; }
-  .pane-editor { width: 100% !important; height: 50%; border-right: 0; border-bottom: 1px solid var(--border); }
-  .splitter { display: none; }
+  .explorer-rail { display: none; }
+  .studio-body { flex-direction: column; }
+  .pane-editor { min-height: 46%; border-bottom: 1px solid var(--border-subtle); }
+  .pane-inspector { width: 100% !important; height: 50%; }
+  .splitter, .brand-sub, .brand-sep, .doc-breadcrumb { display: none; }
 }
 </style>
 </head>
 <body>
-<header class='topbar'>
-  <div class='brand'>
-    <div class='flame-mark'>G</div>
-    <span class='brand-title'>GlowLang Playground</span>
-    <span class='ver-pill' id='ver-pill'>v1.15.0</span>
-  </div>
-  <div class='toolbar'>
-    <select class='select-ex' id='ex-select' aria-label='Load example'>
-      <option value=''>Examples…</option>
-    </select>
-    <button class='btn' id='palette-btn' title='Command &amp; Example Palette (Ctrl+K)'>Search <span class='kbd'>Ctrl+K</span></button>
-    <button class='btn' id='fmt-btn' title='Format with lib/formatter.glow (Shift+Alt+F)'>Format <span class='kbd'>Alt+Shift+F</span></button>
-    <button class='btn' id='bc-btn' title='Inspect VM Register Bytecode'>Bytecode</button>
-    <button class='btn' id='prof-btn' title='Run Line &amp; Function Profiler'>Profile</button>
-    <button class='btn btn-run' id='run-btn' title='Execute Code (Ctrl+Enter)'>&#9654; Run <span class='kbd'>Ctrl+Enter</span></button>
-    <button class='btn' id='theme-btn' title='Switch Dark / Light Theme'>Theme</button>
-  </div>
-</header>
+<span class='sr-only'>GlowLang Playground</span>
+<div class='app-shell' id='app-shell'>
+  <header class='topbar'>
+    <div class='brand-cluster'>
+      <button class='icon-btn active' id='rail-toggle' title='Toggle Explorer Sidebar (Ctrl+B)' aria-label='Toggle Explorer'>
+        <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='3' width='18' height='18' rx='2'/><path d='M9 3v18'/></svg>
+      </button>
+      <div class='brand-mark' aria-hidden='true'>
+        <svg width='15' height='15' viewBox='0 0 24 24' fill='currentColor' style='color:#fff'><path d='M13.5 2.5C9.4 6 6.5 9.9 6.5 14.2c0 4.1 3.1 7.3 7 7.3s7-3.1 7-7c0-2.9-1.6-5.5-3.8-7.3-.2 2.3-1.4 3.7-3 4.2 1-2.7 1-5.8-.2-8.9z'/></svg>
+      </div>
+      <div class='brand-wordmark'>
+        <span class='brand-strong'>GlowLang</span>
+        <span class='brand-sep'>/</span>
+        <span class='brand-sub'>Playground</span>
+      </div>
+      <span class='ver-pill' id='ver-pill'>v1.15.0</span>
+    </div>
 
-<main class='workspace' id='workspace'>
-  <section class='pane-editor' id='pane-editor'>
-    <div class='pane-head'>
-      <div class='file-tab'>
+    <button class='cmd-trigger' id='palette-btn' title='Search examples and studio commands (Ctrl+K)'>
+      <span class='cmd-trigger-left'>
+        <svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='11' cy='11' r='8'/><path d='m21 21-4.3-4.3'/></svg>
+        <span class='cmd-trigger-text'>Jump to example or command…</span>
+      </span>
+      <span class='kbd'>Ctrl K</span>
+    </button>
+
+    <div class='action-cluster'>
+      <button class='tool-btn' id='fmt-btn' title='Format code with lib/formatter.glow (Alt+Shift+F)'>
+        <svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M21 6H3'/><path d='M15 12H3'/><path d='M17 18H3'/></svg>
+        <span class='btn-lbl'>Format</span>
+      </button>
+      <button class='tool-btn' id='bc-btn' title='Disassemble VM register bytecode'>
+        <svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='4' width='16' height='16' rx='2'/><rect x='9' y='9' width='6' height='6'/><path d='M9 1v3'/><path d='M15 1v3'/><path d='M9 20v3'/><path d='M15 20v3'/><path d='M20 9h3'/><path d='M20 14h3'/><path d='M1 9h3'/><path d='M1 14h3'/></svg>
+        <span class='btn-lbl'>Bytecode</span>
+      </button>
+      <button class='tool-btn' id='prof-btn' title='Run function &amp; line hotspot profiler'>
+        <svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M3 3v18h18'/><path d='m19 9-5 5-4-4-3 3'/></svg>
+        <span class='btn-lbl'>Profile</span>
+      </button>
+      <button class='tool-btn' id='share-top-btn' title='Save SQLite permalink'>
+        <svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/><path d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/></svg>
+        <span class='btn-lbl'>Share</span>
+      </button>
+      <button class='icon-btn' id='theme-btn' title='Switch Dark / Light Theme' aria-label='Switch Theme'>
+        <svg id='theme-ico-sun' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='4'/><path d='M12 2v2'/><path d='M12 20v2'/><path d='m4.93 4.93 1.41 1.41'/><path d='m17.66 17.66 1.41 1.41'/><path d='M2 12h2'/><path d='M20 12h2'/><path d='m6.34 17.66-1.41 1.41'/><path d='m19.07 4.93-1.41 1.41'/></svg>
+        <svg id='theme-ico-moon' class='hidden' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z'/></svg>
+      </button>
+      <span class='top-divider'></span>
+      <button class='btn-run' id='run-btn' title='Execute on GlowLang VM (Ctrl+Enter)'>
+        <svg id='run-ico-play' width='12' height='12' viewBox='0 0 24 24' fill='currentColor'><polygon points='6 3 20 12 6 21 6 3'/></svg>
+        <svg id='run-ico-spin' class='hidden spin' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.5' stroke-linecap='round'><path d='M21 12a9 9 0 1 1-6.22-8.56'/></svg>
+        <span>Run</span>
+        <span class='kbd'>Ctrl ↵</span>
+      </button>
+    </div>
+  </header>
+
+  <main class='studio-body' id='workspace'>
+    <aside class='explorer-rail' id='explorer-rail'>
+      <div class='rail-head'>
+        <span>Examples</span>
+        <span class='count-pill' id='ex-count-pill'>14</span>
+      </div>
+      <div class='rail-search-wrap'>
+        <input class='rail-search' id='ex-filter' type='search' placeholder='Filter examples…' autocomplete='off'>
+      </div>
+      <div class='rail-tree' id='ex-tree'></div>
+    </aside>
+
+    <section class='pane-editor' id='pane-editor'>
+      <div class='subbar'>
+        <div class='editor-tab-cluster'>
+          <div class='file-tab'>
+            <svg width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' style='color:var(--accent)'><path d='M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z'/><polyline points='14 2 14 8 20 8'/></svg>
+            <span id='doc-title'>hello.glow</span>
+            <span class='dirty-dot' id='dirty-dot' title='Modified'></span>
+          </div>
+          <span class='doc-breadcrumb' id='doc-summary'>Basics · Overview: loops, functions and big ints</span>
+        </div>
+        <div class='mini-actions'>
+          <button class='mini-btn' id='font-dec' title='Decrease editor font size'>A-</button>
+          <button class='mini-btn' id='font-inc' title='Increase editor font size'>A+</button>
+          <button class='mini-btn' id='copy-code-btn' title='Copy source code'>Copy</button>
+          <button class='mini-btn' id='reset-code-btn' title='Reset to unmodified example'>Reset</button>
+        </div>
+      </div>
+
+      <div class='editor-shell'>
+        <div class='gutter-lines' id='gutter-lines'>1</div>
+        <div class='code-stage'>
+          <pre class='code-highlight' id='code-highlight' aria-hidden='true'></pre>
+          <textarea class='code-input' id='code-input' spellcheck='false' autocapitalize='off' autocomplete='off'></textarea>
+        </div>
+        <div class='inline-diag-banner hidden' id='inline-diag-banner' title='Click to jump to error line'>
+          <span id='inline-diag-text'></span>
+          <span style='opacity:0.75'>Jump ↵</span>
+        </div>
+      </div>
+    </section>
+
+    <div class='splitter' id='splitter' title='Drag to resize panes (double-click to reset)'></div>
+
+    <section class='pane-inspector' id='pane-inspector'>
+      <div class='inspector-head'>
+        <div class='tabs'>
+          <button class='tab-btn active' data-tab='console'>Console</button>
+          <button class='tab-btn' data-tab='bytecode'>Bytecode</button>
+          <button class='tab-btn' data-tab='profiler'>Profiler</button>
+          <button class='tab-btn' data-tab='snippets'>Snippets</button>
+          <button class='tab-btn' data-tab='ref'>Guide</button>
+        </div>
+        <div class='metric-badges'>
+          <span class='badge' id='time-badge'>— ms</span>
+          <span class='badge' id='exit-badge'>READY</span>
+        </div>
+      </div>
+
+      <div class='panel-body' id='tab-console'>
+        <div class='console-bar'>
+          <span>Output · Register VM + Native JIT</span>
+          <div class='mini-actions'>
+            <button class='mini-btn' id='copy-out-btn' title='Copy stdout'>Copy</button>
+            <button class='mini-btn' id='clear-out-btn' title='Clear console'>Clear</button>
+          </div>
+        </div>
+        <div class='console-scroll'>
+          <div class='out-pre' id='console-stdout'></div>
+          <div class='out-err-card hidden' id='console-stderr'></div>
+          <div class='console-hints' id='console-hints'>
+            <button class='hint-chip' id='hint-bc'>Inspect VM Bytecode →</button>
+            <button class='hint-chip' id='hint-prof'>Profile Function &amp; Line Hotspots →</button>
+            <button class='hint-chip' id='hint-share'>Save Permalink →</button>
+          </div>
+        </div>
+      </div>
+
+      <div class='panel-body hidden' id='tab-bytecode'>
+        <div class='pad-pane'>
+          <div class='pane-ActionStrip'>
+            <span>Register VM Bytecode (`--dump-bc`)</span>
+            <button class='mini-btn' id='refresh-bc-btn' style='border-color:var(--border-subtle);background:var(--bg-elevated);color:var(--fg-primary)'>Disassemble Buffer</button>
+          </div>
+          <div id='bytecode-view'>
+            <div class='empty-state'>
+              <h4>Inspect Compiled Register Bytecode</h4>
+              <p>Compile the active editor buffer and inspect every register instruction emitted for functions and top-level Main.</p>
+              <button class='tool-btn' id='empty-bc-btn'>Disassemble Now</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class='panel-body hidden' id='tab-profiler'>
+        <div class='pad-pane'>
+          <div class='pane-ActionStrip'>
+            <span>Deterministic Line &amp; Function Profiler</span>
+            <button class='mini-btn' id='refresh-prof-btn' style='border-color:var(--border-subtle);background:var(--bg-elevated);color:var(--fg-primary)'>Run Profiler</button>
+          </div>
+          <div id='profiler-view'>
+            <div class='empty-state'>
+              <h4>Measure Function Time &amp; Line Hotspots</h4>
+              <p>Execute your code with instruction-level line counters and per-function self/total wall-clock timers.</p>
+              <button class='tool-btn' id='empty-prof-btn'>Profile Current Code</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class='panel-body hidden' id='tab-snippets'>
+        <div class='pad-pane'>
+          <div class='share-card'>
+            <div style='font-weight:600;font-size:12.5px;color:var(--fg-primary)'>Save Shareable SQLite Permalink</div>
+            <div style='font-size:11.5px;color:var(--fg-muted);margin-top:2px'>Creates a local `/s/:slug` permalink stored in SQLite.</div>
+            <div class='share-box'>
+              <input class='share-input' id='snip-title' placeholder='Snippet title (e.g. Concurrent Worker Pool)' maxlength='80'>
+              <button class='btn-run' id='save-snip-btn'>Save Link</button>
+            </div>
+            <div id='share-result' style='margin-top:9px;font-size:12px;color:var(--fg-secondary)'></div>
+          </div>
+          <div id='snippets-list'></div>
+        </div>
+      </div>
+
+      <div class='panel-body hidden' id='tab-ref'>
+        <div class='pad-pane'>
+          <div class='ref-grid' id='ref-grid'></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class='statusbar'>
+    <div class='status-side'>
+      <span class='status-pill' id='diag-jump' title='Live syntax status'>
         <span class='dot' id='status-dot'></span>
-        <span id='doc-title'>playground.glow</span>
-      </div>
-      <span class='out-muted' id='status-label'>GlowLang VM ready</span>
+        <span class='diag-msg ok' id='diag-msg'>Syntax OK</span>
+      </span>
+      <span style='opacity:0.35'>|</span>
+      <span id='status-label'>GlowLang 1.15.0 · JIT VM Ready</span>
     </div>
-    <div class='editor-shell'>
-      <div class='gutter-lines' id='gutter-lines'>1</div>
-      <div class='code-stage'>
-        <pre class='code-highlight' id='code-highlight' aria-hidden='true'></pre>
-        <textarea class='code-input' id='code-input' spellcheck='false' autocapitalize='off' autocomplete='off'></textarea>
-      </div>
-    </div>
-    <div class='diag-strip'>
-      <span class='diag-msg ok' id='diag-msg'>Syntax OK</span>
+    <div class='status-side'>
+      <span>UTF-8</span>
+      <span>Spaces: 4</span>
       <span id='cursor-pos'>Ln 1, Col 1</span>
     </div>
-  </section>
-
-  <div class='splitter' id='splitter' title='Drag to resize (double-click to reset)'></div>
-
-  <section class='pane-studio'>
-    <div class='pane-head'>
-      <div class='tabs'>
-        <button class='tab-btn active' data-tab='console'>Console</button>
-        <button class='tab-btn' data-tab='bytecode'>Bytecode</button>
-        <button class='tab-btn' data-tab='profiler'>Profiler</button>
-        <button class='tab-btn' data-tab='snippets'>Snippets</button>
-      </div>
-      <div class='metric-badges'>
-        <span class='badge' id='time-badge'>— ms</span>
-        <span class='badge' id='exit-badge'>IDLE</span>
-      </div>
-    </div>
-
-    <div class='panel-body' id='tab-console'>
-      <div class='out-pre' id='console-stdout'>Press Ctrl+Enter or click Run to execute on the GlowLang JIT VM.</div>
-      <div class='out-err' id='console-stderr'></div>
-    </div>
-
-    <div class='panel-body hidden' id='tab-bytecode'>
-      <div id='bytecode-view' class='out-muted'>Click Bytecode to disassemble functions and &lt;main&gt; into VM register instructions.</div>
-    </div>
-
-    <div class='panel-body hidden' id='tab-profiler'>
-      <div id='profiler-view' class='out-muted'>Click Profile to measure per-function self/total times and busiest source lines.</div>
-    </div>
-
-    <div class='panel-body hidden' id='tab-snippets'>
-      <div class='share-box'>
-        <input class='share-input' id='snip-title' placeholder='Snippet title (e.g. Async Worker Pool)' maxlength='80'>
-        <button class='btn btn-run' id='save-snip-btn'>Save Permalink</button>
-      </div>
-      <div id='share-result' class='out-muted' style='margin-bottom:12px;'></div>
-      <div id='snippets-list'></div>
-    </div>
-  </section>
-</main>
+  </footer>
+</div>
 
 <div class='modal-backdrop hidden' id='palette-modal'>
   <div class='palette'>
-    <input class='palette-input' id='palette-input' placeholder='Filter examples or commands (Run, Format, Bytecode, Profile, Theme)…'>
+    <div class='palette-search-row'>
+      <svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' style='color:var(--fg-muted)'><circle cx='11' cy='11' r='8'/><path d='m21 21-4.3-4.3'/></svg>
+      <input class='palette-input' id='palette-input' placeholder='Type an example name or command (Run, Format, Bytecode, Profile, Theme)…'>
+      <span class='kbd'>Esc</span>
+    </div>
     <div class='palette-list' id='palette-list'></div>
   </div>
 </div>
+
+<div class='toast' id='toast'></div>
+
 <script id='glow-boot' type='application/json'>"""
 
     let tail = """</script>
@@ -403,13 +1481,21 @@ body::before {
   const exById = {};
   catalog.forEach(item => { exById[item.id] = item; });
 
+  const shell = document.getElementById('app-shell');
+  const railToggle = document.getElementById('rail-toggle');
+  const exTree = document.getElementById('ex-tree');
+  const exFilter = document.getElementById('ex-filter');
+  const exCountPill = document.getElementById('ex-count-pill');
   const editor = document.getElementById('code-input');
   const highlight = document.getElementById('code-highlight');
   const gutter = document.getElementById('gutter-lines');
-  const exSelect = document.getElementById('ex-select');
+  const docTitle = document.getElementById('doc-title');
+  const docSummary = document.getElementById('doc-summary');
+  const dirtyDot = document.getElementById('dirty-dot');
+  const inlineDiagBanner = document.getElementById('inline-diag-banner');
+  const inlineDiagText = document.getElementById('inline-diag-text');
   const statusDot = document.getElementById('status-dot');
   const statusLabel = document.getElementById('status-label');
-  const docTitle = document.getElementById('doc-title');
   const diagMsg = document.getElementById('diag-msg');
   const cursorPos = document.getElementById('cursor-pos');
   const timeBadge = document.getElementById('time-badge');
@@ -419,35 +1505,114 @@ body::before {
   const bcView = document.getElementById('bytecode-view');
   const profView = document.getElementById('profiler-view');
   const runBtn = document.getElementById('run-btn');
+  const runIcoPlay = document.getElementById('run-ico-play');
+  const runIcoSpin = document.getElementById('run-ico-spin');
   const fmtBtn = document.getElementById('fmt-btn');
   const bcBtn = document.getElementById('bc-btn');
   const profBtn = document.getElementById('prof-btn');
+  const shareTopBtn = document.getElementById('share-top-btn');
   const themeBtn = document.getElementById('theme-btn');
   const paletteBtn = document.getElementById('palette-btn');
   const paletteModal = document.getElementById('palette-modal');
   const paletteInput = document.getElementById('palette-input');
   const paletteList = document.getElementById('palette-list');
+  const toastEl = document.getElementById('toast');
+
+  let activeId = boot.active_id || (catalog[0] ? catalog[0].id : '');
+  let cleanBaseline = boot.initial_code || '';
+  let activeLine = 1;
+  let errorLines = new Set();
+  let firstErrorLine = 0;
+  let hotLines = new Set();
+  let checkTimer = null;
+  let toastTimer = null;
+  let fontPx = 13.5;
 
   if (boot.version) document.getElementById('ver-pill').textContent = 'v' + boot.version;
   if (boot.title) docTitle.textContent = boot.title;
+  exCountPill.textContent = String(catalog.length);
 
-  const groups = {};
-  catalog.forEach(item => {
-    if (!groups[item.category]) groups[item.category] = [];
-    groups[item.category].push(item);
-  });
-  Object.keys(groups).forEach(cat => {
-    const og = document.createElement('optgroup');
-    og.label = cat;
-    groups[cat].forEach(item => {
-      const opt = document.createElement('option');
-      opt.value = item.id;
-      opt.textContent = item.title + ' — ' + item.summary;
-      og.appendChild(opt);
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  }
+
+  function escHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  /* ─── Left Explorer Tree ─── */
+  function renderExplorer(filterText) {
+    const q = (filterText || '').trim().toLowerCase();
+    const grouped = {};
+    let visibleCount = 0;
+    catalog.forEach(item => {
+      if (q && !item.title.toLowerCase().includes(q) && !item.summary.toLowerCase().includes(q) && !item.category.toLowerCase().includes(q)) {
+        return;
+      }
+      visibleCount++;
+      if (!grouped[item.category]) grouped[item.category] = [];
+      grouped[item.category].push(item);
     });
-    exSelect.appendChild(og);
+    exCountPill.textContent = String(visibleCount);
+    exTree.innerHTML = '';
+
+    Object.keys(grouped).forEach(cat => {
+      const grp = document.createElement('div');
+      grp.className = 'cat-group';
+      const hdr = document.createElement('button');
+      hdr.className = 'cat-header';
+      hdr.innerHTML = `<svg class='cat-chev' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.2'><polyline points='6 9 12 15 18 9'/></svg><span>${escHtml(cat)}</span>`;
+      hdr.addEventListener('click', () => grp.classList.toggle('collapsed'));
+      grp.appendChild(hdr);
+
+      const list = document.createElement('div');
+      list.className = 'cat-items';
+      grouped[cat].forEach(item => {
+        const btn = document.createElement('button');
+        btn.className = 'ex-item' + (item.id === activeId ? ' active' : '');
+        btn.dataset.id = item.id;
+        btn.innerHTML = `<div class='ex-item-top'><svg class='ex-item-ico' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><polyline points='16 18 22 12 16 6'/><polyline points='8 6 2 12 8 18'/></svg><span>${escHtml(item.title)}</span></div><div class='ex-item-sub'>${escHtml(item.summary)}</div>`;
+        btn.addEventListener('click', () => selectExample(item.id, true));
+        list.appendChild(btn);
+      });
+      grp.appendChild(list);
+      exTree.appendChild(grp);
+    });
+  }
+
+  function selectExample(id, autoExecute) {
+    const item = exById[id];
+    if (!item) return;
+    activeId = id;
+    cleanBaseline = item.code;
+    editor.value = item.code;
+    docTitle.textContent = id + '.glow';
+    docSummary.textContent = item.category + ' · ' + item.summary;
+    dirtyDot.classList.remove('show');
+    errorLines = new Set();
+    firstErrorLine = 0;
+    hotLines = new Set();
+    inlineDiagBanner.classList.add('hidden');
+    activeLine = 1;
+    editor.selectionStart = editor.selectionEnd = 0;
+    renderExplorer(exFilter.value);
+    renderEditorOverlay();
+    updateCursor();
+    scheduleSyntaxCheck();
+    if (autoExecute) runCode();
+  }
+
+  exFilter.addEventListener('input', () => renderExplorer(exFilter.value));
+
+  railToggle.addEventListener('click', () => {
+    shell.classList.toggle('rail-collapsed');
+    railToggle.classList.toggle('active', !shell.classList.contains('rail-collapsed'));
   });
 
+  /* ─── Syntax Highlighter & Synced Overlay ─── */
   const KEYWORDS = new Set([
     'let','func','action','can','blueprint','class','extends','trait','enum',
     'when','eif','otherwise','if','else','whenever','while','until','repeat','times',
@@ -457,14 +1622,29 @@ body::before {
   ]);
   const BUILTINS = new Set([
     'len','type','str','int','float','bool','range','sorted','sum','min','max',
-    'enumerate','zip','map','filter','reduce','sqlite','http','json','fs','os','process','threads','math','crypto'
+    'enumerate','zip','map','filter','reduce','sqlite','http','json','fs','os','process','threads','math','crypto','append'
   ]);
 
-  let errorLines = new Set();
-  let checkTimer = null;
-
-  function escHtml(s) {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  function colorStringToken(raw) {
+    if (!raw.startsWith('f')) return `<span class='hl-str'>${escHtml(raw)}</span>`;
+    let out = '';
+    let idx = 0;
+    while (idx < raw.length) {
+      const b = raw.indexOf('{', idx);
+      if (b === -1) {
+        out += `<span class='hl-str'>${escHtml(raw.slice(idx))}</span>`;
+        break;
+      }
+      if (b > idx) out += `<span class='hl-str'>${escHtml(raw.slice(idx, b))}</span>`;
+      const e = raw.indexOf('}', b + 1);
+      if (e === -1) {
+        out += `<span class='hl-str'>${escHtml(raw.slice(b))}</span>`;
+        break;
+      }
+      out += `<span class='hl-interp'>${escHtml(raw.slice(b, e + 1))}</span>`;
+      idx = e + 1;
+    }
+    return out;
   }
 
   function colorLine(line) {
@@ -486,7 +1666,7 @@ body::before {
           if (line[i] === q) { i++; break; }
           i++;
         }
-        out += `<span class='hl-str'>${escHtml(line.slice(start, i))}</span>`;
+        out += colorStringToken(line.slice(start, i));
         continue;
       }
       if (/[0-9]/.test(ch)) {
@@ -502,7 +1682,9 @@ body::before {
         const word = line.slice(start, i);
         if (word[0] === '@' || KEYWORDS.has(word)) {
           out += `<span class='hl-kw'>${escHtml(word)}</span>`;
-        } else if (BUILTINS.has(word) || line[i] === '(') {
+        } else if (BUILTINS.has(word)) {
+          out += `<span class='hl-bi'>${escHtml(word)}</span>`;
+        } else if (line[i] === '(') {
           out += `<span class='hl-fn'>${escHtml(word)}</span>`;
         } else {
           out += escHtml(word);
@@ -522,12 +1704,23 @@ body::before {
     for (let idx = 0; idx < rawLines.length; idx++) {
       const ln = idx + 1;
       const isErr = errorLines.has(ln);
-      gHtml += `<div class='gutter-line${isErr ? ' err-ln' : ''}'>${ln}</div>`;
+      const isAct = ln === activeLine;
+      const isHot = hotLines.has(ln);
+      let gCls = 'gutter-line';
+      if (isErr) gCls += ' err-ln';
+      else if (isAct) gCls += ' active-ln';
+      if (isHot) gCls += ' hot-ln';
+      gHtml += `<div class='${gCls}'>${ln}</div>`;
+
       const colored = colorLine(rawLines[idx]);
-      cHtml += isErr ? `<span class='hl-errline'>${colored || ' '}</span>\n` : (colored + '\n');
+      let rCls = 'code-row';
+      if (isErr) rCls += ' row-err';
+      else if (isAct) rCls += ' row-active';
+      cHtml += `<span class='${rCls}'>${colored || ' '}</span>`;
     }
     gutter.innerHTML = gHtml;
     highlight.innerHTML = cHtml;
+    dirtyDot.classList.toggle('show', editor.value !== cleanBaseline);
     syncScroll();
   }
 
@@ -540,14 +1733,41 @@ body::before {
   function updateCursor() {
     const upto = editor.value.slice(0, editor.selectionStart);
     const parts = upto.split('\n');
-    cursorPos.textContent = `Ln ${parts.length}, Col ${parts[parts.length - 1].length + 1}`;
+    const nextLn = parts.length;
+    const col = parts[parts.length - 1].length + 1;
+    cursorPos.textContent = `Ln ${nextLn}, Col ${col}`;
+    if (nextLn !== activeLine) {
+      activeLine = nextLn;
+      renderEditorOverlay();
+    }
   }
 
+  function jumpToLine(ln) {
+    const lines = editor.value.split('\n');
+    const target = Math.max(1, Math.min(lines.length, ln));
+    let offset = 0;
+    for (let i = 0; i < target - 1; i++) offset += lines[i].length + 1;
+    editor.focus();
+    editor.selectionStart = editor.selectionEnd = offset;
+    const targetScroll = Math.max(0, (target - 4) * 22);
+    editor.scrollTop = targetScroll;
+    updateCursor();
+    renderEditorOverlay();
+  }
+
+  inlineDiagBanner.addEventListener('click', () => {
+    if (firstErrorLine > 0) jumpToLine(firstErrorLine);
+  });
+  document.getElementById('diag-jump').addEventListener('click', () => {
+    if (firstErrorLine > 0) jumpToLine(firstErrorLine);
+  });
+
+  /* ─── Tabs & Busy State ─── */
   function switchTab(name) {
     document.querySelectorAll('.tab-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.tab === name);
     });
-    ['console', 'bytecode', 'profiler', 'snippets'].forEach(t => {
+    ['console', 'bytecode', 'profiler', 'snippets', 'ref'].forEach(t => {
       document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
     });
     if (name === 'snippets') loadSnippets();
@@ -562,16 +1782,21 @@ body::before {
     fmtBtn.disabled = busy;
     bcBtn.disabled = busy;
     profBtn.disabled = busy;
-    statusDot.className = 'dot' + (busy ? ' busy' : '');
+    runIcoPlay.classList.toggle('hidden', busy);
+    runIcoSpin.classList.toggle('hidden', !busy);
+    statusDot.className = 'dot' + (busy ? ' busy' : (firstErrorLine > 0 ? ' bad' : ''));
     statusLabel.textContent = label;
   }
 
-  async function scheduleSyntaxCheck() {
+  /* ─── Live Syntax Check (/api/check) ─── */
+  function scheduleSyntaxCheck() {
     clearTimeout(checkTimer);
     checkTimer = setTimeout(async () => {
       const code = editor.value;
       if (!code.trim()) {
         errorLines = new Set();
+        firstErrorLine = 0;
+        inlineDiagBanner.classList.add('hidden');
         diagMsg.className = 'diag-msg ok';
         diagMsg.textContent = 'Empty buffer';
         renderEditorOverlay();
@@ -586,28 +1811,35 @@ body::before {
         const data = await resp.json();
         errorLines = new Set((data.diagnostics || []).map(d => d.line));
         if (data.ok) {
+          firstErrorLine = 0;
+          inlineDiagBanner.classList.add('hidden');
           diagMsg.className = 'diag-msg ok';
           diagMsg.textContent = 'Syntax OK';
           statusDot.className = 'dot';
         } else {
           const first = (data.diagnostics && data.diagnostics[0]) || { line: 1, message: 'Syntax error' };
+          firstErrorLine = first.line;
           diagMsg.className = 'diag-msg err';
           diagMsg.textContent = `Line ${first.line}: ${first.message}`;
+          inlineDiagText.textContent = `SyntaxError on line ${first.line}: ${first.message}`;
+          inlineDiagBanner.classList.remove('hidden');
           statusDot.className = 'dot bad';
         }
         renderEditorOverlay();
-      } catch (_) { /* ignore transient check error */ }
+      } catch (_) {}
     }, 260);
   }
 
-  async function runCode() {
+  /* ─── Execute (/api/run) ─── */
+  async function runCode(opts) {
+    const options = opts || {};
     const code = editor.value;
     if (!code.trim()) return;
     switchTab('console');
-    setBusy(true, 'Executing on GlowLang VM…');
-    stdoutEl.textContent = '';
-    stderrEl.textContent = '';
-    try { localStorage.setItem('glow_studio_code', code); } catch (_) {}
+    setBusy(true, 'Executing on GlowLang JIT VM…');
+    if (!options.keepStorage) {
+      try { localStorage.setItem('glow_studio_code', code); } catch (_) {}
+    }
     try {
       const resp = await fetch('/api/run', {
         method: 'POST',
@@ -615,31 +1847,49 @@ body::before {
         body: JSON.stringify({ code })
       });
       const data = await resp.json();
-      stdoutEl.textContent = data.stdout || (data.ok ? '(no stdout output)' : '');
-      stderrEl.textContent = data.stderr || (data.error || '');
-      timeBadge.textContent = (data.elapsed_ms !== undefined ? data.elapsed_ms : '—') + ' ms';
+      if (data.stdout) {
+        stdoutEl.classList.remove('hidden');
+        stdoutEl.className = 'out-pre';
+        stdoutEl.textContent = data.stdout.replace(/\r\n/g, '\n').trimEnd();
+      } else if (data.ok) {
+        stdoutEl.classList.remove('hidden');
+        stdoutEl.className = 'out-placeholder';
+        stdoutEl.textContent = 'Program finished with no stdout output.';
+      } else {
+        stdoutEl.classList.add('hidden');
+        stdoutEl.textContent = '';
+      }
+      const errText = (data.stderr || data.error || '').trim();
       if (data.timed_out) {
+        stderrEl.classList.remove('hidden');
+        stderrEl.textContent = (errText ? errText + '\n' : '') + 'Execution stopped after reaching the server time limit.';
         exitBadge.className = 'badge err';
         exitBadge.textContent = 'TIMEOUT';
-        stderrEl.textContent += '\nExecution stopped after reaching the server time limit.';
-      } else if (data.ok) {
+      } else if (errText) {
+        stderrEl.classList.remove('hidden');
+        stderrEl.textContent = errText;
+        exitBadge.className = data.ok ? 'badge ok' : 'badge err';
+        exitBadge.textContent = data.ok ? 'EXIT 0' : 'EXIT ' + (data.code !== undefined ? data.code : 1);
+      } else {
+        stderrEl.classList.add('hidden');
+        stderrEl.textContent = '';
         exitBadge.className = 'badge ok';
         exitBadge.textContent = 'EXIT 0';
-      } else {
-        exitBadge.className = 'badge err';
-        exitBadge.textContent = 'EXIT ' + (data.code !== undefined ? data.code : 1);
       }
-      setBusy(false, 'GlowLang VM ready');
+      timeBadge.textContent = (data.elapsed_ms !== undefined ? data.elapsed_ms : '—') + ' ms';
+      setBusy(false, 'GlowLang 1.15.0 · JIT VM Ready');
     } catch (err) {
-      stderrEl.textContent = 'Request error: ' + err.message;
+      stderrEl.classList.remove('hidden');
+      stderrEl.textContent = 'Request failed: ' + err.message;
       setBusy(false, 'Connection error');
     }
   }
 
+  /* ─── Format (/api/fmt) ─── */
   async function formatCode() {
     const code = editor.value;
     if (!code.trim()) return;
-    setBusy(true, 'Formatting in-process…');
+    setBusy(true, 'Formatting via lib/formatter.glow…');
     try {
       const resp = await fetch('/api/fmt', {
         method: 'POST',
@@ -650,17 +1900,29 @@ body::before {
       if (data.ok && typeof data.code === 'string') {
         editor.value = data.code;
         renderEditorOverlay();
-        diagMsg.className = 'diag-msg ok';
-        diagMsg.textContent = 'Formatted (4-space canonical style)';
+        showToast('Formatted to canonical 4-space style');
       } else if (data.stderr) {
-        diagMsg.className = 'diag-msg err';
-        diagMsg.textContent = data.stderr;
+        showToast('Cannot format: ' + data.stderr);
       }
     } catch (err) {
-      diagMsg.className = 'diag-msg err';
-      diagMsg.textContent = err.message;
+      showToast('Format failed: ' + err.message);
     }
-    setBusy(false, 'GlowLang VM ready');
+    setBusy(false, 'GlowLang 1.15.0 · JIT VM Ready');
+  }
+
+  /* ─── Bytecode Disassembler (/api/bytecode) ─── */
+  function renderBytecodeLine(line) {
+    const m = line.match(/^(\d{4}):\s+(\S+)\s+(.*)$/);
+    if (!m) return `<tr><td colspan='3'>${escHtml(line)}</td></tr>`;
+    const idx = m[1];
+    const op = m[2];
+    const rest = m[3].trim();
+    let opCls = 'bc-op';
+    if (op.includes('JUMP') || op.includes('LOOP')) opCls += ' op-flow';
+    else if (op.includes('CALL')) opCls += ' op-call';
+    else if (op === 'RETURN') opCls += ' op-ret';
+    const chips = rest.split(/\s+/).filter(Boolean).map(tok => `<span class='reg-chip'>${escHtml(tok)}</span>`).join('');
+    return `<tr><td class='bc-idx'>${escHtml(idx)}</td><td class='${opCls}'>${escHtml(op)}</td><td class='bc-operands'>${chips}</td></tr>`;
   }
 
   async function inspectBytecode() {
@@ -668,7 +1930,6 @@ body::before {
     if (!code.trim()) return;
     switchTab('bytecode');
     setBusy(true, 'Disassembling register bytecode…');
-    bcView.innerHTML = '';
     try {
       const resp = await fetch('/api/bytecode', {
         method: 'POST',
@@ -677,29 +1938,30 @@ body::before {
       });
       const data = await resp.json();
       if (!data.ok && (!data.blocks || data.blocks.length === 0)) {
-        bcView.innerHTML = `<div class='out-err'>${escHtml(data.stderr || data.error || 'Compilation failed')}</div>`;
+        bcView.innerHTML = `<div class='out-err-card'>${escHtml(data.stderr || data.error || 'Compilation failed')}</div>`;
       } else {
         let html = '';
         (data.blocks || []).forEach(b => {
-          html += `<div class='bc-block'><div class='bc-title'>${escHtml(b.name)}</div><div class='bc-lines'>${escHtml(b.body)}</div></div>`;
+          const rows = (b.body || '').split('\n').filter(Boolean);
+          html += `<div class='bc-block'><div class='bc-title'><span>${escHtml(b.name)}</span><span class='count-pill'>${rows.length} ops</span></div><table class='bc-table'><tbody>${rows.map(renderBytecodeLine).join('')}</tbody></table></div>`;
         });
-        bcView.innerHTML = html || `<div class='out-pre'>${escHtml(data.raw || '')}</div>`;
+        bcView.innerHTML = html || `<pre class='out-pre'>${escHtml(data.raw || '')}</pre>`;
       }
       timeBadge.textContent = (data.elapsed_ms || 0) + ' ms';
       exitBadge.className = data.ok ? 'badge ok' : 'badge err';
       exitBadge.textContent = data.ok ? 'BYTECODE' : 'ERROR';
     } catch (err) {
-      bcView.innerHTML = `<div class='out-err'>${escHtml(err.message)}</div>`;
+      bcView.innerHTML = `<div class='out-err-card'>${escHtml(err.message)}</div>`;
     }
-    setBusy(false, 'GlowLang VM ready');
+    setBusy(false, 'GlowLang 1.15.0 · JIT VM Ready');
   }
 
+  /* ─── Profiler (/api/profile) ─── */
   async function profileCode() {
     const code = editor.value;
     if (!code.trim()) return;
     switchTab('profiler');
-    setBusy(true, 'Profiling execution…');
-    profView.innerHTML = '';
+    setBusy(true, 'Profiling instructions & functions…');
     try {
       const resp = await fetch('/api/profile', {
         method: 'POST',
@@ -707,27 +1969,59 @@ body::before {
         body: JSON.stringify({ code })
       });
       const data = await resp.json();
-      let html = '';
-      if (data.functions && data.functions.length > 0) {
-        const maxSelf = Math.max(...data.functions.map(f => f.self_ms), 0.001);
-        html += `<div class='prof-card'><div style='font-weight:700;margin-bottom:8px;color:var(--accent)'>Time by Function</div>`;
-        data.functions.forEach(fn => {
-          const pct = Math.min(100, Math.max(3, (fn.self_ms / maxSelf) * 100));
-          html += `<div class='prof-row'><div class='prof-label'><span>${escHtml(fn.name)} (${fn.calls} calls)</span><span>self ${fn.self_ms.toFixed(2)} ms / total ${fn.total_ms.toFixed(2)} ms</span></div><div class='prof-track'><div class='prof-fill' style='width:${pct}%'></div></div></div>`;
+      const fns = data.functions || [];
+      const spots = data.hotspots || [];
+      hotLines = new Set(spots.slice(0, 5).map(s => s.line));
+      renderEditorOverlay();
+
+      const totalCalls = fns.reduce((acc, f) => acc + f.calls, 0);
+      const totalOps = spots.reduce((acc, s) => acc + s.executions, 0);
+      const topSpot = spots[0] ? `Line ${spots[0].line}` : '—';
+      let html = fns.length > 0
+        ? `<div class='stat-grid'>
+            <div class='stat-tile'><div class='stat-lbl'>Functions</div><div class='stat-val'>${fns.length}</div></div>
+            <div class='stat-tile'><div class='stat-lbl'>Total Calls</div><div class='stat-val'>${totalCalls}</div></div>
+            <div class='stat-tile'><div class='stat-lbl'>Hottest Line</div><div class='stat-val'>${topSpot}</div></div>
+          </div>`
+        : `<div class='stat-grid'>
+            <div class='stat-tile'><div class='stat-lbl'>Hot Lines</div><div class='stat-val'>${spots.length}</div></div>
+            <div class='stat-tile'><div class='stat-lbl'>Line Executions</div><div class='stat-val'>${totalOps}</div></div>
+            <div class='stat-tile'><div class='stat-lbl'>Hottest Line</div><div class='stat-val'>${topSpot}</div></div>
+          </div>`;
+
+      if (fns.length > 0) {
+        const maxSelf = Math.max(...fns.map(f => f.self_ms), 0.001);
+        html += `<div class='prof-card'><div class='prof-card-title'>Time by Function</div>`;
+        fns.forEach(fn => {
+          const pct = Math.min(100, Math.max(4, (fn.self_ms / maxSelf) * 100));
+          html += `<div class='prof-row'><div class='prof-label'><span>${escHtml(fn.name)} <span style='color:var(--fg-muted)'>(${fn.calls}x)</span></span><span>self ${fn.self_ms.toFixed(2)} ms · total ${fn.total_ms.toFixed(2)} ms</span></div><div class='prof-track'><div class='prof-fill' style='width:${pct}%'></div></div></div>`;
         });
         html += `</div>`;
       }
-      html += `<div class='bc-block'><div class='bc-title'>Profiler Report</div><div class='bc-lines'>${escHtml(data.report || data.stderr || '')}</div></div>`;
+
+      if (spots.length > 0) {
+        html += `<div class='prof-card'><div class='prof-card-title'>Line Execution Hotspots (Click to Jump)</div>`;
+        spots.forEach(sp => {
+          html += `<div class='hotspot-row' data-ln='${sp.line}'><span>playground.glow:${sp.line}</span><span class='count-pill'>${sp.executions} ops</span></div>`;
+        });
+        html += `</div>`;
+      }
+
+      html += `<details class='bc-block'><summary class='bc-title' style='cursor:pointer'>Raw Profiler Report</summary><pre style='padding:12px;font-size:11.5px;white-space:pre-wrap;color:var(--fg-secondary);font-family:var(--font-mono)'>${escHtml(data.report || data.stderr || '')}</pre></details>`;
       profView.innerHTML = html;
+      profView.querySelectorAll('.hotspot-row').forEach(el => {
+        el.addEventListener('click', () => jumpToLine(Number(el.dataset.ln)));
+      });
       timeBadge.textContent = (data.elapsed_ms || 0) + ' ms';
       exitBadge.className = data.ok ? 'badge ok' : 'badge err';
       exitBadge.textContent = data.ok ? 'PROFILED' : 'ERROR';
     } catch (err) {
-      profView.innerHTML = `<div class='out-err'>${escHtml(err.message)}</div>`;
+      profView.innerHTML = `<div class='out-err-card'>${escHtml(err.message)}</div>`;
     }
-    setBusy(false, 'GlowLang VM ready');
+    setBusy(false, 'GlowLang 1.15.0 · JIT VM Ready');
   }
 
+  /* ─── SQLite Permalinks (/api/share & /api/snippets) ─── */
   async function loadSnippets() {
     const listEl = document.getElementById('snippets-list');
     try {
@@ -735,26 +2029,37 @@ body::before {
       const data = await resp.json();
       const items = data.snippets || [];
       if (items.length === 0) {
-        listEl.innerHTML = `<div class='out-muted'>No saved snippets yet. Save your current buffer above to create a local SQLite permalink.</div>`;
+        listEl.innerHTML = `<div class='empty-state'><h4>No Saved Permalinks Yet</h4><p>Save any buffer above to store a shareable local permalink in SQLite.</p></div>`;
         return;
       }
       listEl.innerHTML = '';
       items.forEach(it => {
         const row = document.createElement('div');
         row.className = 'snip-item';
-        row.innerHTML = `<div class='snip-meta'><div class='snip-title'>${escHtml(it.title)}</div><div class='snip-sub'>/s/${escHtml(it.slug)}</div></div>`;
-        const btn = document.createElement('button');
-        btn.className = 'btn';
-        btn.textContent = 'Open';
-        btn.addEventListener('click', () => { window.location.href = '/s/' + it.slug; });
-        row.appendChild(btn);
+        row.innerHTML = `<div><div class='snip-title'>${escHtml(it.title)}</div><div class='snip-sub'>/s/${escHtml(it.slug)}</div></div>`;
+        const actions = document.createElement('div');
+        actions.className = 'mini-actions';
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'tool-btn';
+        copyBtn.textContent = 'Copy URL';
+        copyBtn.addEventListener('click', () => {
+          navigator.clipboard.writeText(window.location.origin + '/s/' + it.slug);
+          showToast('Permalink copied to clipboard');
+        });
+        const openBtn = document.createElement('button');
+        openBtn.className = 'tool-btn';
+        openBtn.textContent = 'Open';
+        openBtn.addEventListener('click', () => { window.location.href = '/s/' + it.slug; });
+        actions.appendChild(copyBtn);
+        actions.appendChild(openBtn);
+        row.appendChild(actions);
         listEl.appendChild(row);
       });
     } catch (_) {}
   }
 
   document.getElementById('save-snip-btn').addEventListener('click', async () => {
-    const title = document.getElementById('snip-title').value.trim() || 'Untitled Snippet';
+    const title = document.getElementById('snip-title').value.trim() || docTitle.textContent.replace(/\.glow$/, '') || 'Untitled Snippet';
     const code = editor.value;
     const resEl = document.getElementById('share-result');
     if (!code.trim()) return;
@@ -766,13 +2071,45 @@ body::before {
     const data = await resp.json();
     if (data.ok) {
       const link = window.location.origin + data.url;
-      resEl.innerHTML = `Saved permalink: <a href='${escHtml(data.url)}' style='color:var(--accent)'>${escHtml(link)}</a>`;
+      resEl.innerHTML = `Permalink ready: <a href='${escHtml(data.url)}' style='color:var(--accent);font-family:var(--font-mono)'>${escHtml(link)}</a>`;
+      try { await navigator.clipboard.writeText(link); showToast('Saved & copied permalink!'); }
+      catch (_) { showToast('Saved permalink ' + data.url); }
       loadSnippets();
     } else {
       resEl.textContent = data.error || 'Could not save snippet';
     }
   });
 
+  shareTopBtn.addEventListener('click', () => {
+    switchTab('snippets');
+    document.getElementById('snip-title').focus();
+  });
+
+  /* ─── Quick Syntax Reference Cards ─── */
+  const REF_CARDS = [
+    { title: 'Natural Branching', code: 'when score >= 90:\n    show \x22A\x22\neif score >= 75:\n    show \x22B\x22\notherwise:\n    show \x22C\x22\nend' },
+    { title: 'Loops & Ranges', code: 'every i from 1 to 5:\n    show f\x22step {i}\x22\nend\n\nrepeat 3 times:\n    show \x22ping\x22\nend' },
+    { title: 'Blueprints (Classes)', code: 'blueprint Counter:\n    action init(start = 0):\n        self.n = start\n    end\n    action inc():\n        self.n += 1\n        return self.n\n    end\nend\nshow Counter(10).inc()' },
+    { title: 'Pattern Matching', code: 'match [200, \x22ok\x22]:\n    case [200, body]:\n        show f\x22Success: {body}\x22\n    otherwise:\n        show \x22Failed\x22\nend' },
+    { title: 'None-Safety (?. and ??)', code: 'let cfg = {\x22db\x22: none}\nlet host = cfg?.db?.host ?? \x22localhost\x22\nshow host' }
+  ];
+  const refGrid = document.getElementById('ref-grid');
+  REF_CARDS.forEach(card => {
+    const el = document.createElement('div');
+    el.className = 'ref-card';
+    el.innerHTML = `<div class='ref-head'><span class='ref-title'>${escHtml(card.title)}</span><button class='mini-btn' style='border-color:var(--border-subtle)'>Try in Editor</button></div><pre class='ref-code'>${colorLine(card.code).replace(/\n/g, '<br>')}</pre>`;
+    el.querySelector('button').addEventListener('click', () => {
+      editor.value = card.code;
+      docTitle.textContent = 'scratch.glow';
+      docSummary.textContent = 'Syntax Reference · ' + card.title;
+      renderEditorOverlay();
+      scheduleSyntaxCheck();
+      runCode();
+    });
+    refGrid.appendChild(el);
+  });
+
+  /* ─── Editor Keyboard & Toolbar Controls ─── */
   editor.addEventListener('input', () => {
     renderEditorOverlay();
     updateCursor();
@@ -818,26 +2155,66 @@ body::before {
     }
   });
 
-  exSelect.addEventListener('change', () => {
-    const id = exSelect.value;
-    if (id && exById[id]) {
-      editor.value = exById[id].code;
-      docTitle.textContent = id + '.glow';
-      errorLines = new Set();
-      renderEditorOverlay();
-      scheduleSyntaxCheck();
-      exSelect.value = '';
-    }
+  document.getElementById('font-dec').addEventListener('click', () => {
+    fontPx = Math.max(11.5, fontPx - 1);
+    document.documentElement.style.setProperty('--editor-size', fontPx + 'px');
+  });
+  document.getElementById('font-inc').addEventListener('click', () => {
+    fontPx = Math.min(18, fontPx + 1);
+    document.documentElement.style.setProperty('--editor-size', fontPx + 'px');
+  });
+  document.getElementById('copy-code-btn').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(editor.value); showToast('Source copied to clipboard'); } catch (_) {}
+  });
+  document.getElementById('reset-code-btn').addEventListener('click', () => {
+    editor.value = cleanBaseline;
+    errorLines = new Set();
+    firstErrorLine = 0;
+    inlineDiagBanner.classList.add('hidden');
+    renderEditorOverlay();
+    scheduleSyntaxCheck();
+    showToast('Reset to original example');
+  });
+  document.getElementById('copy-out-btn').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(stdoutEl.textContent); showToast('Output copied'); } catch (_) {}
+  });
+  document.getElementById('clear-out-btn').addEventListener('click', () => {
+    stdoutEl.className = 'out-placeholder';
+    stdoutEl.textContent = 'Console cleared. Press Ctrl+Enter to run.';
+    stderrEl.classList.add('hidden');
+    stderrEl.textContent = '';
   });
 
-  runBtn.addEventListener('click', runCode);
+  runBtn.addEventListener('click', () => runCode());
   fmtBtn.addEventListener('click', formatCode);
   bcBtn.addEventListener('click', inspectBytecode);
   profBtn.addEventListener('click', profileCode);
+  document.getElementById('refresh-bc-btn').addEventListener('click', inspectBytecode);
+  document.getElementById('empty-bc-btn').addEventListener('click', inspectBytecode);
+  document.getElementById('refresh-prof-btn').addEventListener('click', profileCode);
+  document.getElementById('empty-prof-btn').addEventListener('click', profileCode);
+  document.getElementById('hint-bc').addEventListener('click', inspectBytecode);
+  document.getElementById('hint-prof').addEventListener('click', profileCode);
+  document.getElementById('hint-share').addEventListener('click', () => shareTopBtn.click());
+
+  function setTheme(mode) {
+    const isLight = mode === 'light';
+    document.documentElement.setAttribute('data-theme', isLight ? 'light' : '');
+    document.getElementById('theme-ico-sun').classList.toggle('hidden', isLight);
+    document.getElementById('theme-ico-moon').classList.toggle('hidden', !isLight);
+    try { localStorage.setItem('glow_studio_theme', isLight ? 'light' : 'dark'); } catch (_) {}
+  }
   themeBtn.addEventListener('click', () => {
     const cur = document.documentElement.getAttribute('data-theme');
-    document.documentElement.setAttribute('data-theme', cur === 'light' ? '' : 'light');
+    setTheme(cur === 'light' ? 'dark' : 'light');
   });
+  try {
+    if (localStorage.getItem('glow_studio_theme') === 'light') setTheme('light');
+  } catch (_) {}
+
+  /* ─── Command Palette (Ctrl+K with Arrow Navigation) ─── */
+  let paletteMatches = [];
+  let paletteIdx = 0;
 
   function openPalette() {
     paletteModal.classList.remove('hidden');
@@ -850,31 +2227,34 @@ body::before {
   function renderPalette(q) {
     const needle = q.trim().toLowerCase();
     const actions = [
-      { name: 'Run Current Program (Ctrl+Enter)', cat: 'Command', run: runCode },
-      { name: 'Format Code with lib/formatter.glow', cat: 'Command', run: formatCode },
-      { name: 'Inspect VM Register Bytecode', cat: 'Command', run: inspectBytecode },
-      { name: 'Profile Functions & Lines', cat: 'Command', run: profileCode },
-      { name: 'Toggle Dark / Light Theme', cat: 'Command', run: () => themeBtn.click() }
+      { name: 'Run Current Program', sub: 'Ctrl+Enter', cat: 'Command', run: () => runCode() },
+      { name: 'Format Source Code', sub: 'Alt+Shift+F', cat: 'Command', run: formatCode },
+      { name: 'Disassemble VM Register Bytecode', sub: '--dump-bc', cat: 'Inspector', run: inspectBytecode },
+      { name: 'Profile Functions & Hot Lines', sub: 'glowlang profile', cat: 'Inspector', run: profileCode },
+      { name: 'Save Shareable SQLite Permalink', sub: '/s/:slug', cat: 'Share', run: () => shareTopBtn.click() },
+      { name: 'Toggle Dark / Light Theme', sub: '', cat: 'View', run: () => themeBtn.click() },
+      { name: 'Toggle Explorer Sidebar', sub: 'Ctrl+B', cat: 'View', run: () => railToggle.click() }
     ];
     catalog.forEach(item => {
       actions.push({
-        name: item.title + ' — ' + item.summary,
+        name: item.title,
+        sub: item.summary,
         cat: item.category,
-        run: () => {
-          editor.value = item.code;
-          docTitle.textContent = item.id + '.glow';
-          errorLines = new Set();
-          renderEditorOverlay();
-          scheduleSyntaxCheck();
-        }
+        run: () => selectExample(item.id, true)
       });
     });
-    const matches = actions.filter(a => !needle || a.name.toLowerCase().includes(needle) || a.cat.toLowerCase().includes(needle));
+    paletteMatches = actions.filter(a => !needle || a.name.toLowerCase().includes(needle) || a.sub.toLowerCase().includes(needle) || a.cat.toLowerCase().includes(needle));
+    paletteIdx = 0;
+    paintPaletteSelection();
+  }
+
+  function paintPaletteSelection() {
     paletteList.innerHTML = '';
-    matches.forEach(m => {
+    paletteMatches.forEach((m, i) => {
       const el = document.createElement('div');
-      el.className = 'palette-item';
-      el.innerHTML = `<span class='palette-name'>${escHtml(m.name)}</span><span class='palette-cat'>${escHtml(m.cat)}</span>`;
+      el.className = 'palette-item' + (i === paletteIdx ? ' sel' : '');
+      el.innerHTML = `<div><span class='palette-name'>${escHtml(m.name)}</span><span class='palette-sub'>${escHtml(m.sub)}</span></div><span class='palette-cat'>${escHtml(m.cat)}</span>`;
+      el.addEventListener('mouseenter', () => { paletteIdx = i; paintPaletteSelection(); });
       el.addEventListener('click', () => { closePalette(); m.run(); });
       paletteList.appendChild(el);
     });
@@ -883,40 +2263,85 @@ body::before {
   paletteBtn.addEventListener('click', openPalette);
   paletteModal.addEventListener('click', e => { if (e.target === paletteModal) closePalette(); });
   paletteInput.addEventListener('input', () => renderPalette(paletteInput.value));
+  paletteInput.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' && paletteMatches.length) {
+      e.preventDefault();
+      paletteIdx = (paletteIdx + 1) % paletteMatches.length;
+      paintPaletteSelection();
+    } else if (e.key === 'ArrowUp' && paletteMatches.length) {
+      e.preventDefault();
+      paletteIdx = (paletteIdx - 1 + paletteMatches.length) % paletteMatches.length;
+      paintPaletteSelection();
+    } else if (e.key === 'Enter' && paletteMatches[paletteIdx]) {
+      e.preventDefault();
+      const chosen = paletteMatches[paletteIdx];
+      closePalette();
+      chosen.run();
+    }
+  });
 
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runCode(); }
     else if (e.shiftKey && e.altKey && (e.key === 'F' || e.key === 'f')) { e.preventDefault(); formatCode(); }
     else if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) { e.preventDefault(); railToggle.click(); }
     else if (e.key === 'Escape') { closePalette(); }
   });
 
+  /* ─── Resizable Inspector Pane ─── */
   const splitter = document.getElementById('splitter');
-  const paneEditor = document.getElementById('pane-editor');
+  const paneInspector = document.getElementById('pane-inspector');
   const workspace = document.getElementById('workspace');
   let dragging = false;
-  splitter.addEventListener('mousedown', () => { dragging = true; splitter.classList.add('dragging'); document.body.style.userSelect = 'none'; });
-  splitter.addEventListener('dblclick', () => { paneEditor.style.width = '52%'; });
+  splitter.addEventListener('mousedown', () => {
+    dragging = true;
+    splitter.classList.add('dragging');
+    document.body.style.userSelect = 'none';
+  });
+  splitter.addEventListener('dblclick', () => { paneInspector.style.width = '44%'; });
   document.addEventListener('mousemove', e => {
     if (!dragging) return;
     const r = workspace.getBoundingClientRect();
-    const pct = Math.min(76, Math.max(24, ((e.clientX - r.left) / r.width) * 100));
-    paneEditor.style.width = pct + '%';
+    const rightWidth = ((r.right - e.clientX) / r.width) * 100;
+    const clamped = Math.min(64, Math.max(28, rightWidth));
+    paneInspector.style.width = clamped + '%';
   });
   document.addEventListener('mouseup', () => {
-    if (dragging) { dragging = false; splitter.classList.remove('dragging'); document.body.style.userSelect = ''; }
+    if (dragging) {
+      dragging = false;
+      splitter.classList.remove('dragging');
+      document.body.style.userSelect = '';
+    }
   });
 
-  let startCode = boot.initial_code || '';
-  if (!boot.is_shared) {
-    try {
-      const saved = localStorage.getItem('glow_studio_code');
-      if (saved && saved.trim()) startCode = saved;
-    } catch (_) {}
+  /* ─── Initial Boot & Deep-Link Params ─── */
+  const urlParams = new URLSearchParams(window.location.search);
+  const qEx = urlParams.get('example');
+  if (qEx && exById[qEx]) {
+    activeId = qEx;
+    cleanBaseline = exById[qEx].code;
+    docTitle.textContent = qEx + '.glow';
   }
-  editor.value = startCode;
+  if (urlParams.get('theme') === 'light') setTheme('light');
+  else if (urlParams.get('theme') === 'dark') setTheme('dark');
+
+  renderExplorer('');
+  editor.value = cleanBaseline;
+  editor.setSelectionRange(0, 0);
+  activeLine = 1;
+  if (activeId && exById[activeId]) {
+    docSummary.textContent = exById[activeId].category + ' · ' + exById[activeId].summary;
+  } else if (boot.is_shared) {
+    docSummary.textContent = 'Shared SQLite Permalink';
+  }
   renderEditorOverlay();
   updateCursor();
+
+  const qView = urlParams.get('view');
+  if (qView === 'bytecode') inspectBytecode();
+  else if (qView === 'profiler') profileCode();
+  else if (qView === 'palette') { runCode({ keepStorage: true }); openPalette(); }
+  else runCode({ keepStorage: true });
 })();
 </script>
 </body>

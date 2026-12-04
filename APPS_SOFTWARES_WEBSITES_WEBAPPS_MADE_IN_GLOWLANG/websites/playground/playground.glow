@@ -162,6 +162,30 @@ func parse_profile_functions(text):
     return fns
 end
 
+func parse_profile_hotspots(text):
+    let spots = []
+    let in_spots = false
+    for each line in text.replace("\r\n", "\n").lines():
+        when line.contains("--- Performance Hot-Spots ---"):
+            in_spots = true
+            skip
+        end
+        when in_spots:
+            when line.starts_with("----"):
+                stop
+            end
+            let m = re.find("^\\s*(\\d+)\\s*\\|\\s*.+:(\\d+)\\s*$", line)
+            when m != none:
+                spots.push({
+                    "executions": int(m.groups[0]),
+                    "line": int(m.groups[1])
+                })
+            end
+        end
+    end
+    return spots
+end
+
 let catalog = playground_catalog()
 let examples_map = playground_examples_map()
 let default_code = catalog[0]["code"]
@@ -171,12 +195,13 @@ let server = Server(port)
 server.get("/", lambda(req, res):
     let boot = {
         "version": "1.15.0",
-        "title": "playground.glow",
+        "title": "hello.glow",
+        "active_id": catalog[0]["id"],
         "is_shared": false,
         "initial_code": default_code,
         "examples": catalog
     }
-    res.html(render_studio_html(boot))
+    res.header("Cache-Control", "no-store").html(render_studio_html(boot))
 end)
 
 server.get("/s/:id", lambda(req, res):
@@ -197,11 +222,12 @@ server.get("/s/:id", lambda(req, res):
     let boot = {
         "version": "1.15.0",
         "title": row["title"] + " (" + row["slug"] + ".glow)",
+        "active_id": "",
         "is_shared": true,
         "initial_code": row["code"],
         "examples": catalog
     }
-    res.html(render_studio_html(boot))
+    res.header("Cache-Control", "no-store").html(render_studio_html(boot))
 end)
 
 server.get("/api/health", lambda(req, res):
@@ -229,7 +255,7 @@ server.post("/api/run", lambda(req, res):
             "code": r["code"],
             "timed_out": r["timed_out"],
             "stdout": r["stdout"],
-            "stderr": strip_ansi(r["stderr"]),
+            "stderr": strip_ansi(r["stderr"]).replace(tmp, "playground.glow"),
             "elapsed_ms": elapsed_ms
         })
     finally:
@@ -327,12 +353,13 @@ server.post("/api/profile", lambda(req, res):
         let r = process.run([process.executable, "profile", tmp],
             {"timeout": run_timeout, "env": {"DISPLAY": none}})
         let elapsed_ms = int((os.time() - t0) * 1000)
-        let combined = strip_ansi(r["stdout"] + "\n" + r["stderr"]).trim()
+        let combined = strip_ansi(r["stdout"] + "\n" + r["stderr"]).replace(tmp, "playground.glow").trim()
         res.send_json({
             "ok": r["ok"],
             "functions": parse_profile_functions(combined),
+            "hotspots": parse_profile_hotspots(combined),
             "report": combined,
-            "stderr": strip_ansi(r["stderr"]),
+            "stderr": strip_ansi(r["stderr"]).replace(tmp, "playground.glow"),
             "elapsed_ms": elapsed_ms
         })
     finally:
