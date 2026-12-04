@@ -1,0 +1,32 @@
+# Checks that editors/glowlang-vscode has valid JSON manifests, every asset it
+# points to exists on disk, and extension.js registers every declared command.
+let base = "editors/glowlang-vscode"
+let pkg = json.parse(fs.read(base + "/package.json"))
+
+show "name:", pkg["name"]
+show "license:", pkg["license"]
+show "icon exists:", fs.is_file(base + "/" + pkg["icon"])
+show "main exists:", fs.is_file(base + "/" + pkg["main"])
+
+let lang = pkg["contributes"]["languages"][0]
+show "lang config valid:", type(json.parse(fs.read(base + "/" + lang["configuration"]))) == "dict"
+show "light icon exists:", fs.is_file(base + "/" + lang["icon"]["light"])
+
+let gram = pkg["contributes"]["grammars"][0]
+let tm = json.parse(fs.read(base + "/" + gram["path"]))
+show "grammar scope:", tm["scopeName"]
+
+let snip = pkg["contributes"]["snippets"][0]
+show "snippets valid:", type(json.parse(fs.read(base + "/" + snip["path"]))) == "dict"
+
+let ext_js = fs.read(base + "/extension.js")
+let all_registered = true
+for each c in pkg["contributes"]["commands"]:
+    let id = c["command"]
+    when not ext_js.contains("'" + id + "'"):
+        show "missing command:", id
+        all_registered = false
+    end
+end
+show "all commands registered:", all_registered
+show "stale duplicate gone:", not fs.exists("editors/vscode/package.json")

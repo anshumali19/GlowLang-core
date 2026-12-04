@@ -26,11 +26,13 @@ Rich TextMate grammar with support for:
 - `mlpipeline` — ML pipeline setup
 - And more...
 
-### Run & Debug
-- **Ctrl+Shift+R** — Run current .glow file
-- **Ctrl+Shift+D** — Debug current .glow file
-- **GlowLang: Profile Current File** runs `glowlang profile`, which prints how often each line ran
-- Right-click context menu for run and profile
+### Run, Debug, Test & Format
+- **Ctrl+Shift+R** — Run current `.glow` file (`glowlang run`)
+- **Ctrl+Shift+D** — Debug current `.glow` file (`glowlang debug`)
+- **GlowLang: Profile Current File** runs `glowlang profile`, which prints the busiest lines and time per function
+- **GlowLang: Run Tests** runs `glowlang test` in the workspace
+- **Format Document** (`Shift+Alt+F` or format-on-save) runs `glowlang fmt`
+- Right-click context menu for run, profile and tests
 - Title bar play/debug buttons
 
 ### LSP Integration

@@ -80,7 +80,7 @@ dist/
 # Build tools
 node_modules/
 package-lock.json
-!editors/vscode/package-lock.json
+!editors/glowlang-vscode/package-lock.json
 
 # Local Agent Customizations
 .agents/

@@ -1,16 +1,19 @@
 const vscode = require('vscode');
 const { LanguageClient, TransportKind } = require('vscode-languageclient/node');
 const path = require('path');
-const { exec } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const { execFile } = require('child_process');
 
 let client;
 let outputChannel;
 let statusBarItem;
+let extensionContext;
 
 function activate(context) {
+    extensionContext = context;
     outputChannel = vscode.window.createOutputChannel('GlowLang');
-    
-    // Status bar
+
     statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
     statusBarItem.text = '$(flame) GlowLang';
     statusBarItem.tooltip = 'GlowLang is active';
@@ -18,35 +21,70 @@ function activate(context) {
     statusBarItem.show();
     context.subscriptions.push(statusBarItem);
 
-    // LSP Client
     const config = vscode.workspace.getConfiguration('glowlang');
     if (config.get('enableLsp', true)) {
-        startLspClient(context, config);
+        startLspClient(context);
     }
 
-    // Register Commands
     context.subscriptions.push(
-        vscode.commands.registerCommand('glowlang.run', () => runCurrentFile(false)),
+        vscode.commands.registerCommand('glowlang.run', () => runCurrentSubcommand('run', 'GlowLang Run')),
         vscode.commands.registerCommand('glowlang.runWithArgs', () => runWithArguments()),
-        vscode.commands.registerCommand('glowlang.debug', () => runCurrentFile(true)),
-        vscode.commands.registerCommand('glowlang.profile', () => profileCurrentFile()),
-        vscode.commands.registerCommand('glowlang.packageInit', () => runGduCommand('init')),
-        vscode.commands.registerCommand('glowlang.packageInstall', () => runGduCommand('install')),
-        vscode.commands.registerCommand('glowlang.restartLsp', () => restartLsp(context))
+        vscode.commands.registerCommand('glowlang.debug', () => runCurrentSubcommand('debug', 'GlowLang Debug')),
+        vscode.commands.registerCommand('glowlang.profile', () => runCurrentSubcommand('profile', 'GlowLang Profiler')),
+        vscode.commands.registerCommand('glowlang.test', () => runTests()),
+        vscode.commands.registerCommand('glowlang.format', () => vscode.commands.executeCommand('editor.action.formatDocument')),
+        vscode.commands.registerCommand('glowlang.packageInit', () => runGduCommand(['init'])),
+        vscode.commands.registerCommand('glowlang.packageInstall', () => runGduCommand(['install'])),
+        vscode.commands.registerCommand('glowlang.restartLsp', () => restartLsp(context)),
+        vscode.languages.registerDocumentFormattingEditProvider('glow', {
+            provideDocumentFormattingEdits(document) {
+                return formatGlowDocument(document);
+            }
+        })
     );
 
     outputChannel.appendLine('[GlowLang] Extension activated');
 }
 
-function startLspClient(context, config) {
-    let serverPath = config.get('path');
-    if (!serverPath || serverPath === 'glowlang') {
-        serverPath = path.join(context.extensionPath, '../../bin/glowlang');
+function firstExisting(candidates) {
+    for (const c of candidates) {
+        if (c && fs.existsSync(c)) return c;
+    }
+    return null;
+}
+
+function getGlowPath(context) {
+    const config = vscode.workspace.getConfiguration('glowlang');
+    const configured = (config.get('path') || '').trim();
+    if (configured && configured !== 'glowlang') {
+        return configured;
     }
 
+    const names = process.platform === 'win32' ? ['glowlang.exe', 'glowlang'] : ['glowlang'];
+    const candidates = [];
+    const ws = vscode.workspace.workspaceFolders;
+    if (ws && ws.length > 0) {
+        const root = ws[0].uri.fsPath;
+        for (const n of names) {
+            candidates.push(path.join(root, 'bin', n));
+            candidates.push(path.join(root, 'bin', 'Release', n));
+        }
+    }
+    const ctx = context || extensionContext;
+    if (ctx && ctx.extensionPath) {
+        for (const n of names) {
+            candidates.push(path.join(ctx.extensionPath, '..', '..', 'bin', n));
+            candidates.push(path.join(ctx.extensionPath, '..', '..', 'bin', 'Release', n));
+        }
+    }
+    return firstExisting(candidates) || 'glowlang';
+}
+
+function startLspClient(context) {
+    const serverPath = getGlowPath(context);
     const serverOptions = {
         run:   { command: serverPath, args: ['--lsp'], transport: TransportKind.stdio },
-        debug: { command: serverPath, args: ['--lsp', '--debug'], transport: TransportKind.stdio }
+        debug: { command: serverPath, args: ['--lsp'], transport: TransportKind.stdio }
     };
 
     const clientOptions = {
@@ -66,47 +104,32 @@ function startLspClient(context, config) {
     );
 
     client.start().then(() => {
-        outputChannel.appendLine('[GlowLang] LSP server connected');
-        statusBarItem.text = '$(flame) GlowLang LSP ✓';
+        outputChannel.appendLine(`[GlowLang] LSP server connected (${serverPath})`);
+        statusBarItem.text = '$(flame) GlowLang LSP';
     }).catch(err => {
-        outputChannel.appendLine(`[GlowLang] LSP failed to start: ${err.message}`);
+        outputChannel.appendLine(`[GlowLang] LSP failed to start (${serverPath}): ${err.message}`);
         statusBarItem.text = '$(flame) GlowLang (no LSP)';
     });
 }
 
-function getGlowPath() {
-    const config = vscode.workspace.getConfiguration('glowlang');
-    let p = config.get('path', 'glowlang');
-    if (p === 'glowlang') {
-        // Try workspace-relative binary
-        const ws = vscode.workspace.workspaceFolders;
-        if (ws && ws.length > 0) {
-            const localBin = path.join(ws[0].uri.fsPath, 'bin', 'glowlang');
-            const fs = require('fs');
-            if (fs.existsSync(localBin)) return localBin;
-        }
-    }
-    return p;
+function runShellTask(label, exe, args, cwd) {
+    const scope = (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0]) || vscode.TaskScope.Global;
+    const execOpts = cwd ? { cwd } : undefined;
+    const execution = new vscode.ShellExecution(exe, args, execOpts);
+    const task = new vscode.Task({ type: 'glowlang', file: args[1] || '' }, scope, label, 'GlowLang', execution);
+    task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, focus: true };
+    return vscode.tasks.executeTask(task);
 }
 
-function runCurrentFile(debug) {
+function runCurrentSubcommand(subcommand, label) {
     const editor = vscode.window.activeTextEditor;
     if (!editor || editor.document.languageId !== 'glow') {
-        vscode.window.showWarningMessage('No active .glow file to run');
+        vscode.window.showWarningMessage('No active .glow file');
         return;
     }
-
     editor.document.save().then(() => {
         const filePath = editor.document.fileName;
-        const glowPath = getGlowPath();
-        const args = debug ? `--debug "${filePath}"` : `"${filePath}"`;
-        
-        const terminal = vscode.window.createTerminal({
-            name: debug ? 'GlowLang Debug' : 'GlowLang Run',
-            iconPath: new vscode.ThemeIcon('flame')
-        });
-        terminal.sendText(`${glowPath} ${args}`);
-        terminal.show();
+        runShellTask(label, getGlowPath(), [subcommand, filePath], path.dirname(filePath));
     });
 }
 
@@ -116,73 +139,86 @@ function runWithArguments() {
         vscode.window.showWarningMessage('No active .glow file');
         return;
     }
-
     vscode.window.showInputBox({
         prompt: 'Enter arguments for the GlowLang script',
         placeHolder: '--flag1 value1 --flag2 value2'
-    }).then(args => {
-        if (args === undefined) return;
+    }).then(raw => {
+        if (raw === undefined) return;
+        const extra = raw.trim() ? raw.trim().split(/\s+/) : [];
         editor.document.save().then(() => {
             const filePath = editor.document.fileName;
-            const glowPath = getGlowPath();
-            const terminal = vscode.window.createTerminal({ name: 'GlowLang Run' });
-            terminal.sendText(`${glowPath} "${filePath}" ${args}`);
-            terminal.show();
+            runShellTask('GlowLang Run', getGlowPath(), ['run', filePath, ...extra], path.dirname(filePath));
         });
     });
 }
 
-function profileCurrentFile() {
+function runTests() {
+    const ws = vscode.workspace.workspaceFolders;
     const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document.languageId !== 'glow') {
-        vscode.window.showWarningMessage('No active .glow file to profile');
-        return;
-    }
+    const cwd = (ws && ws.length > 0) ? ws[0].uri.fsPath
+              : (editor ? path.dirname(editor.document.fileName) : undefined);
+    runShellTask('GlowLang Test', getGlowPath(), ['test'], cwd);
+}
 
-    editor.document.save().then(() => {
-        const filePath = editor.document.fileName;
-        const glowPath = getGlowPath();
-        
-        const terminal = vscode.window.createTerminal({ name: 'GlowLang Profiler' });
-        // Runs the program, then prints how often each line ran.
-        terminal.sendText(`${glowPath} profile "${filePath}"`);
-        terminal.show();
+function formatGlowDocument(document) {
+    return new Promise((resolve) => {
+        const tmpFile = path.join(os.tmpdir(), `glow_fmt_${process.pid}_${Date.now()}.glow`);
+        const original = document.getText();
+        try {
+            fs.writeFileSync(tmpFile, original, 'utf8');
+        } catch (err) {
+            outputChannel.appendLine(`[GlowLang] Format temp write failed: ${err.message}`);
+            resolve([]);
+            return;
+        }
+        execFile(getGlowPath(), ['fmt', tmpFile], { timeout: 10000 }, (err) => {
+            let formatted = null;
+            try {
+                if (!err && fs.existsSync(tmpFile)) {
+                    formatted = fs.readFileSync(tmpFile, 'utf8');
+                }
+                if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+            } catch (_) { /* ignore cleanup error */ }
+
+            if (!formatted || formatted === original) {
+                resolve([]);
+                return;
+            }
+            const fullRange = new vscode.Range(
+                document.positionAt(0),
+                document.positionAt(original.length)
+            );
+            resolve([vscode.TextEdit.replace(fullRange, formatted)]);
+        });
     });
 }
 
-// gdu, the package manager, sits next to glowlang (or on PATH).
 function getGduPath() {
     const glowPath = getGlowPath();
     const dir = path.dirname(glowPath);
     if (dir && dir !== '.') {
-        const fs = require('fs');
-        for (const name of ['gdu', 'gdu.exe']) {
-            const candidate = path.join(dir, name);
-            if (fs.existsSync(candidate)) return candidate;
-        }
+        const names = process.platform === 'win32' ? ['gdu.exe', 'gdu'] : ['gdu'];
+        const found = firstExisting(names.map(n => path.join(dir, n)));
+        if (found) return found;
     }
     return 'gdu';
 }
 
-function runGduCommand(command) {
+function runGduCommand(args) {
     const ws = vscode.workspace.workspaceFolders;
     if (!ws || ws.length === 0) {
         vscode.window.showErrorMessage('No workspace folder open');
         return;
     }
-    const terminal = vscode.window.createTerminal({ name: 'GlowLang Package Manager', cwd: ws[0].uri.fsPath });
-    terminal.sendText(`"${getGduPath()}" ${command}`);
-    terminal.show();
+    runShellTask('GlowLang Package Manager', getGduPath(), args, ws[0].uri.fsPath);
 }
-
 
 async function restartLsp(context) {
     if (client) {
         await client.stop();
         outputChannel.appendLine('[GlowLang] LSP server stopped');
     }
-    const config = vscode.workspace.getConfiguration('glowlang');
-    startLspClient(context, config);
+    startLspClient(context || extensionContext);
 }
 
 function deactivate() {

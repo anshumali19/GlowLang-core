@@ -1,0 +1,10 @@
+name: glowlang-vscode
+license: Apache-2.0
+icon exists: true
+main exists: true
+lang config valid: true
+light icon exists: true
+grammar scope: source.glow
+snippets valid: true
+all commands registered: true
+stale duplicate gone: true
