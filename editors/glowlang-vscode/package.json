@@ -1,14 +1,14 @@
 {
     "name": "glowlang-vscode",
     "displayName": "GlowLang",
-    "description": "Full-featured VS Code support for GlowLang — syntax highlighting, snippets, LSP integration, run/debug, and package management.",
+    "description": "VS Code support for GlowLang: syntax highlighting, snippets, LSP diagnostics and completion, formatting, testing, run/debug, and gdu commands.",
     "version": "2.0.0",
     "publisher": "glowlang",
-    "license": "SEE LICENSE IN ../../LICENSE",
+    "license": "Apache-2.0",
     "icon": "images/glow-icon.png",
     "repository": {
         "type": "git",
-        "url": "https://github.com/glowlang/glowlang"
+        "url": "https://github.com/anshumali19/GlowLang-core"
     },
     "engines": {
         "vscode": "^1.75.0"
@@ -16,14 +16,14 @@
     "categories": [
         "Programming Languages",
         "Snippets",
-        "Linters",
-        "Debuggers"
+        "Formatters",
+        "Linters"
     ],
     "keywords": [
         "glowlang",
         "glow",
         "jit",
-        "systems programming",
+        "scripting",
         "natural language syntax"
     ],
     "main": "./extension.js",
@@ -108,6 +108,15 @@
                 "icon": "$(graph)"
             },
             {
+                "command": "glowlang.test",
+                "title": "GlowLang: Run Tests",
+                "icon": "$(beaker)"
+            },
+            {
+                "command": "glowlang.format",
+                "title": "GlowLang: Format Current File"
+            },
+            {
                 "command": "glowlang.packageInit",
                 "title": "GlowLang: Initialize Package"
             },
@@ -141,6 +150,11 @@
                 },
                 {
                     "command": "glowlang.profile",
+                    "when": "resourceLangId == glow",
+                    "group": "1_run"
+                },
+                {
+                    "command": "glowlang.test",
                     "when": "resourceLangId == glow",
                     "group": "1_run"
                 }
