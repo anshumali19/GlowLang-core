@@ -34,6 +34,14 @@ try:
     r = glow(["fmt", bad])
     show r[0], r[2]
     show fs.read(bad) == "when true:\nshow 1\nlet = 2\nend\n"
+
+    show "--- stdin mode (-)"
+    let sr = process.run([process.executable, "fmt", "-"], {"input": "when true:\nshow 7\nend\n"})
+    show sr["code"], sr["stdout"].replace("\r\n", "\n") == "when true:\n    show 7\nend\n"
+    let sc = process.run([process.executable, "fmt", "--check", "-"], {"input": "when true:\nshow 7\nend\n"})
+    show sc["code"]
+    let sb = process.run([process.executable, "fmt", "-"], {"input": "when true:\nlet = 2\nend\n"})
+    show sb["code"], sb["stdout"] == ""
 finally:
     fs.remove_all(dir)
 end

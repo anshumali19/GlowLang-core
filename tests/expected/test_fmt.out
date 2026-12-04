@@ -46,3 +46,7 @@ end
 --- a file that does not parse is left alone
 1 glowlang fmt: left bad.glow as it is: it does not pass 'glowlang check' when formatted
 true
+--- stdin mode (-)
+0 true
+1
+1 true

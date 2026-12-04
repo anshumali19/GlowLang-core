@@ -2,8 +2,7 @@ const vscode = require('vscode');
 const { LanguageClient, TransportKind } = require('vscode-languageclient/node');
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
-const { execFile } = require('child_process');
+const { spawn } = require('child_process');
 
 let client;
 let outputChannel;
@@ -162,24 +161,46 @@ function runTests() {
 
 function formatGlowDocument(document) {
     return new Promise((resolve) => {
-        const tmpFile = path.join(os.tmpdir(), `glow_fmt_${process.pid}_${Date.now()}.glow`);
         const original = document.getText();
-        try {
-            fs.writeFileSync(tmpFile, original, 'utf8');
-        } catch (err) {
-            outputChannel.appendLine(`[GlowLang] Format temp write failed: ${err.message}`);
+        if (!original.trim()) {
             resolve([]);
             return;
         }
-        execFile(getGlowPath(), ['fmt', tmpFile], { timeout: 10000 }, (err) => {
-            let formatted = null;
-            try {
-                if (!err && fs.existsSync(tmpFile)) {
-                    formatted = fs.readFileSync(tmpFile, 'utf8');
-                }
-                if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
-            } catch (_) { /* ignore cleanup error */ }
+        const child = spawn(getGlowPath(), ['fmt', '-'], {
+            cwd: path.dirname(document.fileName || '') || undefined
+        });
+        const outChunks = [];
+        const errChunks = [];
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (!settled) {
+                settled = true;
+                try { child.kill(); } catch (_) { /* ignore */ }
+                resolve([]);
+            }
+        }, 10000);
 
+        child.stdout.on('data', chunk => outChunks.push(chunk));
+        child.stderr.on('data', chunk => errChunks.push(chunk));
+        child.on('error', err => {
+            clearTimeout(timer);
+            if (!settled) {
+                settled = true;
+                outputChannel.appendLine(`[GlowLang] Format failed: ${err.message}`);
+                resolve([]);
+            }
+        });
+        child.on('close', code => {
+            clearTimeout(timer);
+            if (settled) return;
+            settled = true;
+            if (code !== 0) {
+                const msg = Buffer.concat(errChunks).toString('utf8').trim();
+                if (msg) outputChannel.appendLine(`[GlowLang] ${msg}`);
+                resolve([]);
+                return;
+            }
+            const formatted = Buffer.concat(outChunks).toString('utf8');
             if (!formatted || formatted === original) {
                 resolve([]);
                 return;
@@ -190,6 +211,8 @@ function formatGlowDocument(document) {
             );
             resolve([vscode.TextEdit.replace(fullRange, formatted)]);
         });
+        child.stdin.on('error', () => { /* child exited early */ });
+        child.stdin.end(original, 'utf8');
     });
 }
 
