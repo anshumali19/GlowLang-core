@@ -18,12 +18,15 @@ BIN_DIR = bin
 GLOWLANG_BIN = $(BIN_DIR)/glowlang
 GDU_BIN = $(BIN_DIR)/gdu
 
-# Hand-written runtime sources (the lexer and parser are generated).
+# Hand-written runtime sources (the lexer and parser are generated; main.c holds main()).
 RUNTIME_SRC = $(SRC_DIR)/lsp.c $(SRC_DIR)/arena.c $(SRC_DIR)/jit.c $(SRC_DIR)/opt.c $(SRC_DIR)/compiler.c \
-              $(SRC_DIR)/vm.c $(SRC_DIR)/gc.c $(SRC_DIR)/stdlib.c $(SRC_DIR)/bigint.c $(SRC_DIR)/regex.c $(SRC_DIR)/corelib.c $(SRC_DIR)/process.c $(SRC_DIR)/ffi.c $(SRC_DIR)/datetime.c $(SRC_DIR)/blake3.c $(SRC_DIR)/websocket.c
+              $(SRC_DIR)/vm.c $(SRC_DIR)/gc.c $(SRC_DIR)/stdlib.c $(SRC_DIR)/bigint.c $(SRC_DIR)/regex.c \
+              $(SRC_DIR)/corelib.c $(SRC_DIR)/process.c $(SRC_DIR)/ffi.c $(SRC_DIR)/datetime.c \
+              $(SRC_DIR)/blake3.c $(SRC_DIR)/websocket.c $(SRC_DIR)/embed.c
 GENERATED_SRC = $(SRC_DIR)/lex.yy.c $(SRC_DIR)/glowlang.tab.c
-ALL_SRC = $(GENERATED_SRC) $(RUNTIME_SRC)
-DEPS = $(SRC_DIR)/glowlang.l $(SRC_DIR)/glowlang.y $(RUNTIME_SRC) $(wildcard $(SRC_DIR)/*.h)
+LIB_SRC = $(GENERATED_SRC) $(RUNTIME_SRC)
+ALL_SRC = $(SRC_DIR)/main.c $(LIB_SRC)
+DEPS = $(SRC_DIR)/glowlang.l $(SRC_DIR)/glowlang.y $(SRC_DIR)/main.c $(RUNTIME_SRC) $(wildcard $(SRC_DIR)/*.h)
 
 # A small C library tests/ffi_abi_test.glow calls through the FFI.
 ifeq ($(shell uname),Darwin)
@@ -88,7 +91,7 @@ test-sanitized: $(DEPS) $(FFI_TESTLIB)
 fuzz-parser: $(DEPS)
 	mkdir -p $(BIN_DIR)
 	$(generate)
-	$(CC) tests/c_harness/fuzz_parser.c $(ALL_SRC) -o $(BIN_DIR)/fuzz_parser $(CFLAGS_ASAN) -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION $(LDFLAGS)
+	$(CC) tests/c_harness/fuzz_parser.c $(LIB_SRC) -o $(BIN_DIR)/fuzz_parser $(CFLAGS_ASAN) -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION $(LDFLAGS)
 	./$(BIN_DIR)/fuzz_parser
 	$(clean-generated)
 
@@ -100,7 +103,7 @@ $(GDU_BIN): $(TOOLS_DIR)/gdu.c
 define build-fuzz
 	mkdir -p $(BIN_DIR)
 	$(generate)
-	$(CC) tests/c_harness/$(1).c $(ALL_SRC) -o $(BIN_DIR)/$(1) $(CFLAGS_ASAN) -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION $(LDFLAGS)
+	$(CC) tests/c_harness/$(1).c $(LIB_SRC) -o $(BIN_DIR)/$(1) $(CFLAGS_ASAN) -DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION $(LDFLAGS)
 	ASAN_OPTIONS=detect_leaks=0 ./$(BIN_DIR)/$(1)
 	$(clean-generated)
 endef
@@ -135,12 +138,12 @@ tools: $(GDU_BIN)
 
 # Static library for C/C++ host applications (src/glowlang_embed.h)
 GLOWLANG_LIB = $(BIN_DIR)/libglowlang.a
-EMBED_COMPILE_FLAGS = -O2 -pthread -DGLOW_EMBED -I$(SRC_DIR)
+EMBED_COMPILE_FLAGS = -O2 -pthread -I$(SRC_DIR)
 
 lib: $(DEPS) $(CUDA_OBJ)
 	mkdir -p $(BIN_DIR) build/embed_obj
 	$(generate)
-	for f in $(ALL_SRC); do \
+	for f in $(LIB_SRC); do \
 		o=build/embed_obj/$$(basename "$$f" .c).o; \
 		$(CC) $(EMBED_COMPILE_FLAGS) -c "$$f" -o "$$o" || exit 1; \
 	done
@@ -151,7 +154,9 @@ lib: $(DEPS) $(CUDA_OBJ)
 
 test-embed: lib tests/embed/embed_test.c
 	$(CC) -O2 -I$(SRC_DIR) tests/embed/embed_test.c $(GLOWLANG_LIB) -o $(BIN_DIR)/embed_test $(CFLAGS) $(LDFLAGS)
-	./$(BIN_DIR)/embed_test
+	./$(BIN_DIR)/embed_test 2>$(BIN_DIR)/embed_test.err; rc=$$?; \
+	if [ -s $(BIN_DIR)/embed_test.err ]; then cat $(BIN_DIR)/embed_test.err >&2; rm -f $(BIN_DIR)/embed_test.err; exit 1; fi; \
+	rm -f $(BIN_DIR)/embed_test.err; exit $$rc
 
 # Full verification pipeline
 verify: all test test-embed

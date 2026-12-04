@@ -502,9 +502,14 @@ static void publish_diagnostics(const char *uri, const char *text) {
     glow_clear_errors();
     line_num = 1;
 
+    int prev_quiet = glow_quiet_errors;
+    glow_quiet_errors = 1;
+    lexer_block_reset();
     YY_BUFFER_STATE buf = yy_scan_string(text);
     yyparse();
     yy_delete_buffer(buf);
+    lexer_block_reset();
+    glow_quiet_errors = prev_quiet;
 
     /* Build the diagnostics array */
     /* Start with parser errors */

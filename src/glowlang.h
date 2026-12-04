@@ -1237,8 +1237,11 @@ typedef struct {
 
 extern GlowError *glow_errors;
 extern int glow_error_count;
+extern THREAD_LOCAL int glow_quiet_errors;
 void glow_clear_errors(void);
 void glow_add_error(int line, const char *msg);
+void lexer_block_reset(void);
+int glow_main(int argc, char **argv);
 
 typedef struct yy_buffer_state *YY_BUFFER_STATE;
 extern YY_BUFFER_STATE yy_scan_string(const char * str);

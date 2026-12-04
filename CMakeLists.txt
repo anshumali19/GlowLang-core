@@ -60,19 +60,15 @@ endif()
 find_package(BISON REQUIRED)
 find_package(FLEX REQUIRED)
 
-# Generate Lexer and Parser (separate output directory for glowlang_embed so
-# parallel MSBuild/Ninja builds never run Bison or Flex on the same file).
+# Generate Lexer and Parser once for the shared runtime library (glowlang_embed);
+# both `glowlang` and `embed_test` link against it.
 BISON_TARGET(GlowParser src/glowlang.y ${CMAKE_CURRENT_BINARY_DIR}/glowlang.tab.c COMPILE_FLAGS "-Wnone -d")
 FLEX_TARGET(GlowLexer src/glowlang.l ${CMAKE_CURRENT_BINARY_DIR}/lex.yy.c)
 ADD_FLEX_BISON_DEPENDENCY(GlowLexer GlowParser)
 
-file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/embed_gen)
-BISON_TARGET(GlowEmbedParser src/glowlang.y ${CMAKE_CURRENT_BINARY_DIR}/embed_gen/glowlang.tab.c COMPILE_FLAGS "-Wnone -d")
-FLEX_TARGET(GlowEmbedLexer src/glowlang.l ${CMAKE_CURRENT_BINARY_DIR}/embed_gen/lex.yy.c)
-ADD_FLEX_BISON_DEPENDENCY(GlowEmbedLexer GlowEmbedParser)
-
-# Hand-written runtime sources shared by glowlang and glowlang_embed
-set(GLOW_RUNTIME_SOURCES
+set(GLOW_SOURCES
+    ${BISON_GlowParser_OUTPUTS}
+    ${FLEX_GlowLexer_OUTPUTS}
     src/lsp.c
     src/arena.c
     src/jit.c
@@ -89,54 +85,42 @@ set(GLOW_RUNTIME_SOURCES
     src/datetime.c
     src/blake3.c
     src/websocket.c
+    src/embed.c
 )
 
 if(CUDAToolkit_FOUND)
     add_compile_definitions(GLOW_USE_CUDA)
-    list(APPEND GLOW_RUNTIME_SOURCES src/cuda/tensor_ops.cu)
+    list(APPEND GLOW_SOURCES src/cuda/tensor_ops.cu)
 endif()
-
-set(GLOW_SOURCES
-    ${BISON_GlowParser_OUTPUTS}
-    ${FLEX_GlowLexer_OUTPUTS}
-    ${GLOW_RUNTIME_SOURCES}
-)
-
-set(GLOW_EMBED_SOURCES
-    ${BISON_GlowEmbedParser_OUTPUTS}
-    ${FLEX_GlowEmbedLexer_OUTPUTS}
-    ${GLOW_RUNTIME_SOURCES}
-)
 
 # Output binaries directly into the bin/ folder like the Makefile does
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
 
-# Target: glowlang
-add_executable(glowlang ${GLOW_SOURCES})
-
-# Include directories
-target_include_directories(glowlang PRIVATE src ${CMAKE_CURRENT_BINARY_DIR})
-
-# Libraries to link
-target_link_libraries(glowlang PRIVATE
+# Runtime static library (used by both the CLI executable and C/C++ embedders)
+add_library(glowlang_embed STATIC ${GLOW_SOURCES})
+target_include_directories(glowlang_embed PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(glowlang_embed PUBLIC
     Threads::Threads
     OpenSSL::SSL
     OpenSSL::Crypto
     SQLite::SQLite3
     ${CMAKE_DL_LIBS}
 )
-
 if(CUDAToolkit_FOUND)
-    target_link_libraries(glowlang PRIVATE CUDA::cudart CUDA::cublas)
+    target_link_libraries(glowlang_embed PUBLIC CUDA::cudart CUDA::cublas)
 endif()
-
 if(NOT MSVC)
-    target_link_libraries(glowlang PRIVATE m)
+    target_link_libraries(glowlang_embed PUBLIC m)
+    set_target_properties(glowlang_embed PROPERTIES OUTPUT_NAME glowlang)
 else()
     # Static OpenSSL on Windows requires crypt32 (and ws2_32 for our sockets);
     # dbghelp symbolizes native backtraces in crash reports.
-    target_link_libraries(glowlang PRIVATE ws2_32 crypt32 dbghelp)
+    target_link_libraries(glowlang_embed PUBLIC ws2_32 crypt32 dbghelp)
 endif()
+
+# Target: glowlang CLI
+add_executable(glowlang src/main.c)
+target_link_libraries(glowlang PRIVATE glowlang_embed)
 
 # A small C library tests/ffi_abi_test.glow calls through the FFI, built next
 # to glowlang (ffi_testlib.dll / libffi_testlib.so / libffi_testlib.dylib).
@@ -158,26 +142,6 @@ add_executable(glow_profiler tools/profiler/glow_profiler.c)
 add_executable(glow_inspector tools/inspector/glow_inspector.c)
 add_executable(glow_debugger tools/debugger/glow_debugger.c)
 
-# Static library for C/C++ embedding (src/glowlang_embed.h) and its test
-add_library(glowlang_embed STATIC ${GLOW_EMBED_SOURCES})
-target_compile_definitions(glowlang_embed PRIVATE GLOW_EMBED)
-target_include_directories(glowlang_embed PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/embed_gen)
-target_link_libraries(glowlang_embed PUBLIC
-    Threads::Threads
-    OpenSSL::SSL
-    OpenSSL::Crypto
-    SQLite::SQLite3
-    ${CMAKE_DL_LIBS}
-)
-if(CUDAToolkit_FOUND)
-    target_link_libraries(glowlang_embed PUBLIC CUDA::cudart CUDA::cublas)
-endif()
-if(NOT MSVC)
-    target_link_libraries(glowlang_embed PUBLIC m)
-    set_target_properties(glowlang_embed PROPERTIES OUTPUT_NAME glowlang)
-else()
-    target_link_libraries(glowlang_embed PUBLIC ws2_32 crypt32 dbghelp)
-endif()
-
+# C embedding API verification executable
 add_executable(embed_test tests/embed/embed_test.c)
 target_link_libraries(embed_test PRIVATE glowlang_embed)

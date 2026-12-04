@@ -359,6 +359,7 @@ static void pending_spawn_remove(ThreadData *td) {
 THREAD_LOCAL Value pending_exception = 0;
 THREAD_LOCAL int has_exception = 0;
 THREAD_LOCAL int runtime_error_thrown = 0;
+THREAD_LOCAL int glow_quiet_errors = 0;
 
 THREAD_LOCAL int profiling_active = 0;
 THREAD_LOCAL int trace_mode = 0;
@@ -1241,7 +1242,7 @@ static void run_spawned(ThreadData *td) {
     }
 
     if (__builtin_expect(has_exception, 0)) {
-        print_error_trace(pending_exception);
+        if (!glow_quiet_errors) print_error_trace(pending_exception);
         runtime_error_thrown = 1;
         has_exception = 0;
     }
@@ -4457,7 +4458,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
 l_FINISH:
     frame_pool_used = frame_base;
     if (has_exception && call_depth == 1) {
-        print_error_trace(pending_exception);
+        if (!glow_quiet_errors) print_error_trace(pending_exception);
         runtime_error_thrown = 1;
         has_exception = 0; // Prevent double report
     }
