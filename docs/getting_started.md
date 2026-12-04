@@ -32,7 +32,7 @@ echo 'export PATH="$HOME/glowlang:$PATH"' >> ~/.bashrc && export PATH="$HOME/glo
 glowlang --version
 ```
 
-The Linux build runs on x64 with glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+) and needs libX11 and SQLite, which most systems have (`sudo apt-get install libx11-6 libsqlite3-0` if not).
+The Linux build runs on x64 with glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+) and needs SQLite, which most systems have (`sudo apt-get install libsqlite3-0` if not).
 
 ## Install on macOS
 

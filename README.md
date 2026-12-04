@@ -50,8 +50,8 @@ echo 'export PATH="$HOME/glowlang:$PATH"' >> ~/.bashrc && export PATH="$HOME/glo
 glowlang --version
 ```
 
-It needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+) plus libX11 and SQLite,
-which most systems already have (`sudo apt-get install libx11-6 libsqlite3-0` if not).
+It needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+) and SQLite, which most
+systems already have (`sudo apt-get install libsqlite3-0` if not).
 
 ### macOS (Apple silicon and Intel)
 
@@ -376,7 +376,7 @@ Needed only to work on GlowLang itself.
 
 ```bash
 # Ubuntu/Debian dependencies (macOS: brew install flex bison openssl@3 sqlite)
-sudo apt-get install gcc make flex bison libsqlite3-dev libssl-dev libx11-dev
+sudo apt-get install gcc make flex bison libsqlite3-dev libssl-dev
 
 make                  # bin/glowlang and bin/gdu
 ./bin/glowlang run examples/hello.glow

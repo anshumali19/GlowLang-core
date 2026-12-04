@@ -56,11 +56,6 @@ if(CMAKE_CUDA_COMPILER)
     find_package(CUDAToolkit)
 endif()
 
-# X11 is specific to Unix (and not macOS)
-if(UNIX AND NOT APPLE)
-    find_package(X11)
-endif()
-
 # Find Flex and Bison
 find_package(BISON REQUIRED)
 find_package(FLEX REQUIRED)
@@ -125,10 +120,6 @@ else()
     # Static OpenSSL on Windows requires crypt32 (and ws2_32 for our sockets);
     # dbghelp symbolizes native backtraces in crash reports.
     target_link_libraries(glowlang PRIVATE ws2_32 crypt32 dbghelp)
-endif()
-
-if(UNIX AND NOT APPLE AND X11_FOUND)
-    target_link_libraries(glowlang PRIVATE X11::X11)
 endif()
 
 # A small C library tests/ffi_abi_test.glow calls through the FFI, built next

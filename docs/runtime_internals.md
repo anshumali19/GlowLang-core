@@ -358,7 +358,7 @@ GlowLang's standard library modules are implemented as native C functions expose
 | `sqlite` | libsqlite3 | SQLite database bindings |
 | `redis` | C sockets | Redis client protocol |
 | `json` | C parser | JSON encode/decode |
-| `gui` | X11/Xlib | Windowing and graphics |
+| `gui` | X11 (loaded via `dlopen`) | Windowing and graphics |
 | `os` | POSIX | Time, sleep, filesystem |
 | `math` | C libm | Mathematical functions |
 | `collision` | C | Game physics utilities |
@@ -382,7 +382,7 @@ The build system compiles GlowLang in the following order:
 1. `flex` generates the lexer from `src/glowlang.l`
 2. `bison` generates the parser from `src/glowlang.y`
 3. `gcc` compiles all C sources with optimization flags
-4. Linking against `libsqlite3`, `libssl`, `libcrypto`, `libpthread`, `libX11`
+4. Linking against `libsqlite3`, `libssl`, `libcrypto`, `libpthread`, `libdl`
 
 ### Build Targets
 ```bash

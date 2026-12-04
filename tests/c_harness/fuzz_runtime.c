@@ -12,7 +12,7 @@
  *   gcc -O1 -g -fsanitize=address tests/c_harness/fuzz_runtime.c \
  *       src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c \
  *       src/opt.c src/compiler.c src/vm.c src/gc.c src/stdlib.c \
- *       -o bin/fuzz_runtime -lfl -lsqlite3 -lX11 -lm -pthread -lssl -lcrypto \
+ *       -o bin/fuzz_runtime -lfl -lsqlite3 -ldl -lm -pthread -lssl -lcrypto \
  *       -mavx2 -msse4.2
  */
 

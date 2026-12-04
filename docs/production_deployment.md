@@ -13,7 +13,7 @@ GlowLang supports multiple deployment strategies for production applications:
 
 ### Build from Source
 ```bash
-# Prerequisites: gcc, flex, bison, libsqlite3-dev, libssl-dev, libfl-dev, libx11-dev
+# Prerequisites: gcc, flex, bison, libsqlite3-dev, libssl-dev, libfl-dev
 make all
 ./bin/glowlang your_app.glow
 ```

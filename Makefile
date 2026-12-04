@@ -40,7 +40,7 @@ $(FFI_TESTLIB): tests/ffi/testlib.c
 	mkdir -p $(BIN_DIR)
 	$(CC) $(FFI_SHARED) -O1 tests/ffi/testlib.c -o $(FFI_TESTLIB)
 
-LDFLAGS = -lsqlite3 -lX11 -ldl
+LDFLAGS = -lsqlite3 -ldl
 CUDA_OBJ =
 
 ifdef NVCC
