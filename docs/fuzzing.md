@@ -2,7 +2,7 @@
 
 ## Differential fuzzer: `tools/fuzz/difffuzz.py`
 
-The C harnesses (`make fuzz-all`, including `make fuzz-parser` and `make fuzz-inputs` for JSON, URL and regular-expression inputs under AddressSanitizer) look for crashes and memory errors. Most of GlowLang's
+The C harnesses (`make fuzz-all`, including `make fuzz-parser` and `make fuzz-inputs` for JSON, URL and regular-expression inputs under AddressSanitizer) look for crashes and memory errors. `fuzz_inputs` accepts `FUZZ_SEED` and `FUZZ_ITERS` environment variables to replay or lengthen runs, and compiles as a libFuzzer target when built with `clang -fsanitize=fuzzer,address -DGLOW_LIBFUZZER`. Most of GlowLang's
 serious bugs, though, gave a wrong answer without crashing: a stale constant
 in the optimizer, leftover values in missing arguments, a tail call that
 corrupted the stack. `difffuzz.py` is built to catch that kind of bug.
