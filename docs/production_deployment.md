@@ -20,15 +20,13 @@ make all
 
 ### Docker Deployment
 ```bash
-cd deploy
-docker build -t glowlang-app -f Dockerfile ..
-docker run -p 8080:8080 glowlang-app examples/web_api.glow
+docker build -t glowlang-app -f deploy/Dockerfile .
+docker run -p 8080:8080 glowlang-app run examples/web_api.glow
 ```
 
-### Docker Compose (App + Worker)
+### Docker Compose (App + Backup)
 ```bash
-cd deploy
-docker-compose up -d
+docker compose -f deploy/docker-compose.yml up -d
 ```
 
 ## Application Structure
@@ -79,10 +77,10 @@ end
 
 ## Environment Variables
 
-Access environment variables with `os.env()`:
-```
-let port = os.env("PORT")
-let db_path = os.env("DB_PATH")
+Access environment variables with `os.getenv()`:
+```glow
+let port = os.getenv("PORT") ?? "8080"
+let db_path = os.getenv("DB_PATH") ?? "app.db"
 ```
 
 ## Health Checks

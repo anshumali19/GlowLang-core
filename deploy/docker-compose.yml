@@ -1,19 +1,17 @@
 # Docker Compose for GlowLang Application + SQLite
-# Usage: docker-compose up --build
-
-version: '3.8'
+# Usage: docker compose -f deploy/docker-compose.yml up --build
 
 services:
   glowlang-app:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+    command: ["run", "examples/web_api.glow"]
     container_name: glowlang-app
     ports:
       - "8080:8080"
     volumes:
       - app-data:/app/data
-      - ./config:/app/config:ro
     environment:
       - GLOW_ENV=production
       - GLOW_PORT=8080
