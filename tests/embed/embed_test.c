@@ -76,9 +76,9 @@ int main(void) {
     CHECK(glow_embed_eval("host_scale(\"bad\", 1)", "<host-err>", &out) != 0, "host raise caught");
     CHECK(glow_embed_last_error() != NULL && strstr(glow_embed_last_error(), "host_scale expects") != NULL, "host error text");
 
-    /* 6. Syntax error, uncaught throw, missing file, and subsequent VM recovery. */
+    /* 6. Syntax error (with file:line location), uncaught throw, missing file, and subsequent VM recovery. */
     CHECK(glow_embed_eval("when true:\n    let x = 1", "<unclosed>", &out) != 0, "syntax error fails");
-    CHECK(glow_embed_last_error() != NULL, "syntax error message set");
+    CHECK(glow_embed_last_error() != NULL && strstr(glow_embed_last_error(), "<unclosed>:") != NULL, "syntax error location set");
 
     CHECK(glow_embed_eval("throw \"custom boom\"", "<throw>", &out) != 0, "uncaught throw fails");
     CHECK(glow_embed_last_error() != NULL && strstr(glow_embed_last_error(), "custom boom") != NULL, "throw message set");

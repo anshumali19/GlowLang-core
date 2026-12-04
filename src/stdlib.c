@@ -6861,6 +6861,7 @@ static struct {
     int (*Flush)(X11Display *);
     int (*Pending)(X11Display *);
     int (*NextEvent)(X11Display *, X11Event *);
+    int (*CloseDisplay)(X11Display *);
 } x11;
 
 static int gui_load_x11(void) {
@@ -6871,7 +6872,7 @@ static int gui_load_x11(void) {
     if (!lib) return 0;
 #define LOAD_X11(name) do { \
     *(void **)&x11.name = dlsym(lib, "X" #name); \
-    if (!x11.name) { dlclose(lib); return 0; } \
+    if (!x11.name) { memset(&x11, 0, sizeof(x11)); x11.tried = 1; dlclose(lib); return 0; } \
 } while (0)
     LOAD_X11(OpenDisplay);
     LOAD_X11(DefaultScreen);
@@ -6887,6 +6888,7 @@ static int gui_load_x11(void) {
     LOAD_X11(Flush);
     LOAD_X11(Pending);
     LOAD_X11(NextEvent);
+    LOAD_X11(CloseDisplay);
 #undef LOAD_X11
     x11.ready = 1;
     return 1;
@@ -6937,11 +6939,18 @@ static Value native_gui_poll(int argc, Value *args) {
     }
     return value_none();
 }
+static void gui_cleanup(void) {
+    if (gui_display && x11.CloseDisplay) {
+        x11.CloseDisplay(gui_display);
+        gui_display = NULL;
+    }
+}
 #else
 static Value native_gui_open(int argc, Value *args) { (void)argc; (void)args; return value_bool(0); }
 static Value native_gui_clear(int argc, Value *args) { (void)argc; (void)args; return value_none(); }
 static Value native_gui_rect(int argc, Value *args) { (void)argc; (void)args; return value_none(); }
 static Value native_gui_poll(int argc, Value *args) { (void)argc; (void)args; return value_none(); }
+static void gui_cleanup(void) {}
 #endif
 
 static Value native_collision_aabb(int argc, Value *args) {
@@ -8032,6 +8041,7 @@ static void func_table_cleanup(void) {
 }
 
 void std_cleanup(void) {
+    gui_cleanup();
     // 1. Clear all global table values so they can be GC'd
     for (int i = 0; i < global_table.count; i++) {
         global_table.values[i] = value_none();

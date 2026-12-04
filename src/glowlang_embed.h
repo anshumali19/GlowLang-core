@@ -1,9 +1,9 @@
 /* C embedding API for the GlowLang runtime.
  *
- * Build the runtime as a static library with -DGLOW_EMBED (`make lib` on
- * Linux/macOS, or the `glowlang_embed` CMake target) and include this header
- * in the host C or C++ program. Only one GlowLang runtime may be active per
- * process; call glow_embed_init() on the host thread before any other call.
+ * Build the runtime as a static library (`make lib` on Linux/macOS, or the
+ * `glowlang_embed` CMake target) and include this header in the host C or C++
+ * program. Only one GlowLang runtime may be active per process; call
+ * glow_embed_init() on the host thread before any other call.
  */
 #ifndef GLOWLANG_EMBED_H
 #define GLOWLANG_EMBED_H
