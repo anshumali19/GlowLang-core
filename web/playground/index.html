@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="GlowLang WASM Playground — Write and run GlowLang code directly in your browser.">
+    <meta name="description" content="GlowLang Playground — Write, format and run GlowLang code in your browser.">
     <title>GlowLang Playground</title>
     <link rel="stylesheet" href="style.css">
 </head>
@@ -11,7 +11,7 @@
     <header id="toolbar">
         <div class="brand">
             <span class="logo">✦</span>
-            <h1>GlowLang <span class="version">v1.0</span></h1>
+            <h1>GlowLang <span class="version">v1.14</span></h1>
         </div>
         <div class="actions">
             <select id="examples-select" aria-label="Example programs">
@@ -30,6 +30,7 @@
                 <option value="spawn">Concurrency (spawn)</option>
             </select>
             <button id="run-btn" title="Run (Ctrl+Enter)">▶ Run</button>
+            <button id="fmt-btn" title="Format code (Shift+Alt+F)">Format</button>
             <button id="clear-btn" title="Clear output">Clear</button>
             <button id="theme-toggle" title="Toggle theme">◑</button>
         </div>
@@ -68,7 +69,7 @@ end
 
     <footer id="status-bar">
         <span id="status">Ready</span>
-        <span class="right">GlowLang Playground — Powered by WebAssembly</span>
+        <span class="right">GlowLang Playground</span>
     </footer>
 
     <script src="app.js"></script>
