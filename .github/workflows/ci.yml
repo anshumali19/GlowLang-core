@@ -167,7 +167,7 @@ jobs:
       - name: Configure CMake
         run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=$(brew --prefix openssl)
       - name: Build GlowLang
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel
       - name: Run test suite
         run: GLOWLANG_BIN=./bin/glowlang ./scripts/run-tests.sh
       - name: Run C embedding test
@@ -203,7 +203,7 @@ jobs:
       - name: Configure CMake
         run: cmake -B build -S . -T ClangCL -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
       - name: Build GlowLang
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel
       - name: Run test suite
         run: .\scripts\run-tests.ps1 -Binary bin\Release\glowlang.exe
       - name: Run C embedding test
