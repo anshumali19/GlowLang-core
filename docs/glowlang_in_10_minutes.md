@@ -97,8 +97,8 @@ show double(21)            # 42
 
 `action` and `can` mean the same as `func`. Hot functions are compiled to
 machine code automatically, with nothing for you to switch on: on the
-[benchmarks in the README](../README.md#-performance) GlowLang finishes 1.4x to
-7.9x sooner than CPython 3.14.
+[benchmarks in the README](../README.md#-performance) GlowLang finishes 1.3x to
+7.6x sooner than CPython 3.14.
 
 ## 6. Classes
 
@@ -215,13 +215,14 @@ show most_common(tokenize("the cat and the hat and the bat"), 2)
 `glowlang new myapi` writes a working web API with its tests
 (`--cli` for a command-line tool). `glowlang test` runs every
 `test_*.glow` file, `glowlang watch app.glow` reruns the program on each
-save, `glowlang fmt` re-indents your files and `glowlang package app.glow`
+save, `glowlang fmt` re-indents your files, `glowlang profile app.glow`
+lists the hottest lines and functions, and `glowlang package app.glow`
 makes one executable to copy anywhere.
 
 `import "name"` loads a standard module: `csv`, `toml`, `yaml`, `ini`,
 `dotenv`, `template`, `markdown`, `schema`, `url`, `log`, `lru`,
 `collections`, `semver`, `diff`, `cron`, `retry`, `textwrap`, `humanize`,
-`re`, `datetime` and more, each in the
+`parallel`, `re`, `datetime` and more, each in the
 [language reference](language_reference.md#18-standard-library).
 
 ```glow
@@ -234,4 +235,5 @@ show markdown.to_html("**Hello** from GlowLang")   # <p><strong>Hello</strong> f
 - [language_reference.md](language_reference.md): the full language
 - [ai_libraries.md](ai_libraries.md): `glownum`, `glowframe`, `glowlearn`, `glowgrad`, `glowtext`
 - [web_guide.md](web_guide.md): web servers and APIs
+- [embedding_guide.md](embedding_guide.md): embedding GlowLang in C and C++
 - [runtime_internals.md](runtime_internals.md): how the VM, JIT and garbage collector work
