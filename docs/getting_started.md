@@ -277,6 +277,7 @@ cd myapi
 glowlang test                 # runs the test_*.glow files
 glowlang watch app.glow       # runs the app again on every save
 glowlang fmt                  # re-indents every .glow file here
+glowlang profile app.glow     # lists hot lines and time per function
 glowlang package app.glow     # one executable to copy anywhere
 ```
 
@@ -296,7 +297,8 @@ log.info("starting", {"port": config["server"]["port"]})
 
 Among them: `csv`, `toml`, `yaml`, `ini` and `dotenv` for files and
 settings; `template`, `markdown`, `schema`, `url` and `retry` for web apps;
-`cron` and `datetime` for times; `textwrap` and `humanize` for text; `log`,
+`cron` and `datetime` for times; `textwrap` and `humanize` for text;
+`parallel` for worker pools across CPU cores; `log`,
 `lru`, `collections`, `semver`, `diff` and `re`. Each is described in
 the [language reference](language_reference.md#18-standard-library).
 
@@ -379,6 +381,8 @@ Dependencies are declared in `Glow.deps` and locked in `Glow.lock` for reproduci
 | [Web Guide](web_guide.md) | Building web servers and APIs |
 | [Runtime Internals](runtime_internals.md) | VM, JIT, and GC architecture |
 | [Optimization Guide](optimization_guide.md) | Performance tips and best practices |
+| [Process Guide](process_guide.md) | Child processes and `parallel.Pool` |
+| [Embedding Guide](embedding_guide.md) | Embedding GlowLang in C and C++ |
 | [Deployment Guide](deployment_guide.md) | Packaging and deploying GlowLang apps |
 
 ---
