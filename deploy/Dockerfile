@@ -1,49 +1,52 @@
 # Multi-stage Docker build for GlowLang applications
-# Stage 1: Build the GlowLang runtime
+# Stage 1: Build the GlowLang runtime and gdu package manager
 FROM ubuntu:22.04 AS builder
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
     gcc \
     make \
+    flex \
+    bison \
+    libfl-dev \
+    libsqlite3-dev \
+    libssl-dev \
     libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
 COPY src/ ./src/
+COPY tools/ ./tools/
+COPY tests/ffi/ ./tests/ffi/
 COPY Makefile ./
 
-RUN make clean && make release
+RUN make
 
 # Stage 2: Runtime image
 FROM ubuntu:22.04 AS runtime
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
     libsqlite3-0 \
+    libssl3 \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
+# Keep bin/ and lib/ under /opt/glowlang so glowlang finds its standard library
+# even when /app is bind-mounted by an application container.
+COPY --from=builder /build/bin/glowlang /opt/glowlang/bin/glowlang
+COPY --from=builder /build/bin/gdu /opt/glowlang/bin/gdu
+COPY lib/ /opt/glowlang/lib/
+ENV PATH="/opt/glowlang/bin:${PATH}"
+
 RUN useradd -m -s /bin/bash glowuser
-
 WORKDIR /app
-
-# Copy built binary
-COPY --from=builder /build/bin/glowlang /usr/local/bin/glowlang
-
-# Copy application files
-COPY lib/ ./lib/
 COPY examples/ ./examples/
-COPY *.glow ./
-
-# Set permissions
 RUN chown -R glowuser:glowuser /app
+
 USER glowuser
 
-# Default command - override with your .glow file
 ENTRYPOINT ["glowlang"]
-CMD ["examples/hello.glow"]
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8080/health || exit 1
+CMD ["run", "examples/hello.glow"]
 
 EXPOSE 8080

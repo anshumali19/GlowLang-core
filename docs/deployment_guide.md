@@ -36,8 +36,8 @@ make CFLAGS="-O3 -march=native -flto -fomit-frame-pointer -DNDEBUG"
 # ARM64 target (e.g., Raspberry Pi, Apple Silicon)
 make CC=aarch64-linux-gnu-gcc
 
-# WASM target
-make -f Makefile.wasm
+# WASM target (experimental)
+make wasm
 ```
 
 ---
@@ -86,11 +86,10 @@ start_server(8080)
 ## 3. Package Management with gdu (Glow Dependency Utility)
 
 ### Declaring Dependencies
-Create a `Glow.deps` file:
+Create a `Glow.deps` file (`gdu init`):
 ```
-"https://github.com/user/web_framework.glow" "lib/web_framework.glow"
-"https://github.com/user/auth_lib.glow" "lib/auth.glow"
-"https://github.com/user/validation.glow" "lib/validation.glow"
+web@^1.0.0
+custom_lib@1.2.0 (https://example.com/custom_lib.glow)
 ```
 
 ### Installing Dependencies
@@ -99,17 +98,18 @@ Create a `Glow.deps` file:
 gdu install
 
 # Add a new dependency
-gdu add https://github.com/user/logger.glow
+gdu add web ^1.0.0
+gdu add --url https://example.com/logger.glow
 
 # List installed packages
 gdu list
 ```
 
 ### Lock File
-`Glow.lock` ensures reproducible builds:
+`Glow.lock` (`gdu resolve`) pins exact versions and SHA-256 checksums:
 ```
-"https://github.com/user/web_framework.glow" "lib/web_framework.glow" sha256:abc123...
-"https://github.com/user/auth_lib.glow" "lib/auth.glow" sha256:def456...
+web@1.2.0 sha256:abc123...
+custom_lib@1.2.0 sha256:def456...
 ```
 
 Always commit `Glow.lock` to version control.
@@ -242,37 +242,13 @@ docker-compose up -d
 
 ---
 
-## 7. WASM Deployment (Browser)
+## 7. WASM Build (Experimental)
 
-### Compiling to WebAssembly
 ```bash
-make -f Makefile.wasm
+make wasm
 ```
 
-This produces `glowlang.wasm` and `glowlang.js` loader.
-
-### HTML Integration
-```html
-<!DOCTYPE html>
-<html>
-<head>
-    <title>GlowLang WASM App</title>
-</head>
-<body>
-    <div id="output"></div>
-    <script src="glowlang.js"></script>
-    <script>
-        GlowLang.init().then(runtime => {
-            runtime.execute(`
-                show "Hello from GlowLang in the browser!"
-                let result = 42 * 2
-                show f"The answer is {result}"
-            `);
-        });
-    </script>
-</body>
-</html>
-```
+Produces `bin/glowlang.wasm` and `bin/glowlang.js` via Emscripten (not tested in CI).
 
 ---
 

@@ -1,0 +1,35 @@
+# Checks deploy/Dockerfile, deploy/docker-compose.yml and packaging/homebrew/glowlang.rb
+# so missing source paths, invalid YAML or broken Makefile targets do not slip in.
+use "yaml"
+
+let df = fs.read("deploy/Dockerfile")
+let makefile = fs.read("Makefile")
+
+# Every host COPY source in deploy/Dockerfile (not --from=builder) must exist.
+let copy_ok = true
+for each raw in df.lines():
+    let line = raw.trim()
+    when line.starts_with("COPY ") and not line.contains("--from="):
+        let parts = line.split(" ")
+        let src_path = parts[1]
+        when src_path.ends_with("/"):
+            src_path = src_path[0:len(src_path) - 1]
+        end
+        when not fs.exists(src_path):
+            show "missing COPY source:", src_path
+            copy_ok = false
+        end
+    end
+end
+show "dockerfile copy sources exist:", copy_ok
+show "dockerfile avoids nonexistent make release:", not df.contains("make release")
+show "makefile has default target:", makefile.contains("all:")
+
+let compose = yaml.parse(fs.read("deploy/docker-compose.yml"))
+let app = compose["services"]["glowlang-app"]
+show "compose dockerfile exists:", fs.is_file(app["build"]["dockerfile"])
+show "compose script exists:", fs.is_file(app["command"][1])
+
+let brew = fs.read("packaging/homebrew/glowlang.rb")
+show "brew formula license:", brew.contains('license "Apache-2.0"')
+show "brew formula installs lib:", brew.contains('"lib"')
