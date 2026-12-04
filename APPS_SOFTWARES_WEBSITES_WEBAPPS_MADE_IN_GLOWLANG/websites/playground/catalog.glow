@@ -7,8 +7,8 @@ func playground_catalog():
             "id": "hello",
             "title": "Hello GlowLang",
             "category": "Basics",
-            "summary": "Variables, loops and f-strings",
-            "code": "show \"Hello from GlowLang 1.15!\"\n\nlet langs = [\"GlowLang\", \"C\", \"SQLite\"]\nevery i, item in enumerate(langs):\n    show f\"  {i + 1}. {item}\"\nend"
+            "summary": "Overview: loops, functions and big ints",
+            "code": "# GlowLang 1.15 — readable syntax, register VM + native JIT.\n\nlet layers = [\"Register VM\", \"x86-64 & ARM64 JIT\", \"SQLite & Web\"]\nshow \"GlowLang 1.15.0 Runtime:\"\nevery i, layer in layers:\n    show f\"  {i + 1}. {layer}\"\nend\n\nfunc fib(n):\n    let a = 0\n    let b = 1\n    repeat n times:\n        let next = a + b\n        a = b\n        b = next\n    end\n    return a\nend\n\nshow f\"\\nfib(50)  = {fib(50)}\"\nshow f\"2 ** 100 = {2 ** 100}\""
         },
         {
             "id": "natural",

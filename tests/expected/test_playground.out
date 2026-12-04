@@ -1,7 +1,7 @@
 example count: 14
 all examples pass: true
 server ready: true
-studio html: 200 true true true true
+studio html: 200 true true true true true
 catalog api: true 14
 run ok: true 42
 run error caught: true true
@@ -9,6 +9,6 @@ timeout enforced: true true
 fmt indented: true true
 syntax check: true 0 true 1 1
 bytecode: true true true true
-profile: true true
+profile: true true true
 share: true 1 Cube Demo 200 true true 404
 non-local host blocked: 403

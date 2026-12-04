@@ -56,7 +56,7 @@ try:
     show "server ready:", ready
 
     let home = http.request("GET", base + "/", {})
-    show "studio html:", home["status"], home["body"].contains("GlowLang Playground"), home["body"].contains("id='glow-boot'"), home["body"].contains("id='tab-bytecode'"), home["body"].contains("id='tab-profiler'")
+    show "studio html:", home["status"], home["body"].contains("GlowLang Playground"), home["body"].contains("id='glow-boot'"), home["body"].contains("id='explorer-rail'"), home["body"].contains("id='tab-bytecode'"), home["body"].contains("id='tab-profiler'")
 
     let ex_resp = http.request("GET", base + "/api/examples", {})
     let ex_data = json.parse(ex_resp["body"])
@@ -112,7 +112,7 @@ try:
         "body": json.stringify({"code": "func add_up(n):\n    let s = 0\n    for i from 1 to n:\n        s = s + i\n    end\n    return s\nend\nshow add_up(25)"})
     })["body"])
     let prof_names = [f["name"] for each f in prof_data["functions"]]
-    show "profile:", prof_data["ok"], "add_up" in prof_names
+    show "profile:", prof_data["ok"], "add_up" in prof_names, len(prof_data["hotspots"]) > 0
 
     let share_data = json.parse(http.request("POST", base + "/api/share", {
         "headers": {"Content-Type": "application/json"},
