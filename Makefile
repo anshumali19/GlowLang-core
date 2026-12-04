@@ -130,12 +130,32 @@ tools: $(GDU_BIN)
 	$(CC) tools/debugger/glow_debugger.c -o $(BIN_DIR)/glow_debugger -O2
 	@echo "All tools built successfully."
 
+# Static library for C/C++ host applications (src/glowlang_embed.h)
+GLOWLANG_LIB = $(BIN_DIR)/libglowlang.a
+EMBED_COMPILE_FLAGS = -O2 -pthread -DGLOW_EMBED -I$(SRC_DIR)
+
+lib: $(DEPS) $(CUDA_OBJ)
+	mkdir -p $(BIN_DIR) build/embed_obj
+	$(generate)
+	for f in $(ALL_SRC); do \
+		o=build/embed_obj/$$(basename "$$f" .c).o; \
+		$(CC) $(EMBED_COMPILE_FLAGS) -c "$$f" -o "$$o" || exit 1; \
+	done
+	rm -f $(GLOWLANG_LIB)
+	ar rcs $(GLOWLANG_LIB) build/embed_obj/*.o $(CUDA_OBJ)
+	rm -rf build/embed_obj
+	$(clean-generated)
+
+test-embed: lib tests/embed/embed_test.c
+	$(CC) -O2 -I$(SRC_DIR) tests/embed/embed_test.c $(GLOWLANG_LIB) -o $(BIN_DIR)/embed_test $(CFLAGS) $(LDFLAGS)
+	./$(BIN_DIR)/embed_test
+
 # Full verification pipeline
-verify: all test
+verify: all test test-embed
 	@echo "All tests passed."
 
 clean:
-	rm -f $(GLOWLANG_BIN) $(GDU_BIN) bin/glowlang.js bin/glowlang.wasm
+	rm -f $(GLOWLANG_BIN) $(GDU_BIN) $(GLOWLANG_LIB) $(BIN_DIR)/embed_test bin/glowlang.js bin/glowlang.wasm
 	rm -f bin/fuzz_* bin/glow_profiler bin/glow_inspector bin/glow_debugger
 	rm -f bin/glowlang_asan bin/glowlang_tsan
 
@@ -145,4 +165,4 @@ wasm: $(DEPS)
 	emcc $(ALL_SRC) -o $(BIN_DIR)/glowlang.js -O3 -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 -s EXPORTED_RUNTIME_METHODS='["cwrap"]' -lm
 	$(clean-generated)
 
-.PHONY: all test test-sanitized fuzz-parser fuzz-bytecode fuzz-runtime fuzz-gc fuzz-string fuzz-module fuzz-all tools verify clean wasm
+.PHONY: all lib test test-embed test-sanitized fuzz-parser fuzz-bytecode fuzz-runtime fuzz-gc fuzz-string fuzz-module fuzz-all tools verify clean wasm

@@ -317,7 +317,7 @@ memory from 138 MB to 76 MB compared with 1.7.0
 - Web: [web guide](docs/web_guide.md), [GlowWeb tutorial](docs/glowweb_tutorial.md), [WebSockets](docs/websocket.md)
 - Data: [PostgreSQL](docs/postgres.md), [tensors](docs/tensor_guide.md), [data and ML modules](docs/ai_libraries.md)
 - Logins and services: [JWT and OAuth](docs/jwt_oauth.md), [Razorpay, WhatsApp, SMS, Google Sheets](docs/services.md)
-- Programs and scripts: [concurrency](docs/concurrency_guide.md), [async](docs/async_guide.md), [processes](docs/process_guide.md), [shell scripting](docs/shell_scripting.md), [FFI](docs/ffi_guide.md)
+- Programs and scripts: [concurrency](docs/concurrency_guide.md), [async](docs/async_guide.md), [processes](docs/process_guide.md), [shell scripting](docs/shell_scripting.md), [FFI](docs/ffi_guide.md), [embedding in C/C++](docs/embedding_guide.md)
 - Packages: [writing a package](docs/package_authoring.md), [the ecosystem](docs/ecosystem_guide.md)
 - Standard modules (CSV, TOML, YAML, `.env`, templates, Markdown, JSON Schema, URLs, logging, caches, diffs, ...): [the reference](docs/language_reference.md#18-standard-library), and their speed against Python in [benchmarks/libs](benchmarks/libs/README.md)
 

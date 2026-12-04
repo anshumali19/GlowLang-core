@@ -65,6 +65,9 @@ jobs:
       - name: Run parser fuzzer
         run: make fuzz-parser
 
+      - name: Run C embedding test
+        run: make test-embed
+
       - name: Cleanup
         run: rm -f src/lex.yy.c src/glowlang.tab.c src/glowlang.tab.h
 
@@ -164,6 +167,8 @@ jobs:
         run: cmake --build build --config Release
       - name: Run test suite
         run: GLOWLANG_BIN=./bin/glowlang ./scripts/run-tests.sh
+      - name: Run C embedding test
+        run: ./bin/embed_test
       # Apple silicon: proves the ARM64 backend ran, not just the interpreter.
       - name: Check the JIT compiles code (ARM64)
         run: |
@@ -198,3 +203,5 @@ jobs:
         run: cmake --build build --config Release
       - name: Run test suite
         run: .\scripts\run-tests.ps1 -Binary bin\Release\glowlang.exe
+      - name: Run C embedding test
+        run: .\bin\Release\embed_test.exe
