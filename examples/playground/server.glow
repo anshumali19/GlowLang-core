@@ -1,0 +1,141 @@
+# Local browser playground server for web/playground/.
+#
+#   glowlang run examples/playground/server.glow [--port 8090] [--timeout 5]
+#
+# Serves the playground UI and runs or formats submitted .glow snippets in a
+# time-limited child process. Execution endpoints accept requests only for
+# localhost / 127.0.0.1 to prevent DNS-rebinding requests from external sites.
+
+use "web"
+
+let port = 8090
+let run_timeout = 5.0
+let seq_id = 0
+
+let i = 0
+while i < len(os.args):
+    let arg = os.args[i]
+    when arg == "--port" and i + 1 < len(os.args):
+        port = int(os.args[i + 1])
+        i = i + 2
+    eif arg == "--timeout" and i + 1 < len(os.args):
+        run_timeout = float(os.args[i + 1])
+        i = i + 2
+    otherwise:
+        i = i + 1
+    end
+end
+
+func is_loopback_host(req):
+    let host = ""
+    for each k in req.headers.keys():
+        when k.lower() == "host":
+            host = req.headers[k].trim().lower()
+        end
+    end
+    when host == "localhost" or host == "127.0.0.1":
+        return true
+    end
+    when host.starts_with("localhost:") or host.starts_with("127.0.0.1:"):
+        return true
+    end
+    return false
+end
+
+func parse_code_payload(req, res):
+    when not is_loopback_host(req):
+        res.status(403).send_json({"ok": false, "error": "playground accepts localhost requests only"})
+        return none
+    end
+    when len(req.body) == 0:
+        res.status(400).send_json({"ok": false, "error": "request body is empty"})
+        return none
+    end
+    when len(req.body) > 65536:
+        res.status(413).send_json({"ok": false, "error": "code exceeds 64 KB limit"})
+        return none
+    end
+    let payload = none
+    try:
+        payload = json.parse(req.body)
+    catch e:
+        res.status(400).send_json({"ok": false, "error": "invalid JSON body"})
+        return none
+    end
+    when type(payload) != "dict" or not ("code" in payload) or type(payload["code"]) != "string":
+        res.status(400).send_json({"ok": false, "error": "expected {\"code\": \"...\"}"})
+        return none
+    end
+    return payload["code"]
+end
+
+func next_temp_file():
+    seq_id = seq_id + 1
+    return fs.join(os.temp_dir(), f"glow_playground_{os.pid()}_{seq_id}_{int(os.time() * 1000000)}.glow")
+end
+
+let server = Server(port)
+server.set_static("web/playground")
+
+server.get("/", lambda(req, res):
+    res.html(fs.read("web/playground/index.html"))
+end)
+
+server.get("/api/health", lambda(req, res):
+    res.send_json({"ok": true, "live": true})
+end)
+
+server.post("/api/run", lambda(req, res):
+    let code = parse_code_payload(req, res)
+    when code is none:
+        return none
+    end
+    let tmp = next_temp_file()
+    try:
+        fs.write(tmp, code)
+        let t0 = os.time()
+        let r = process.run([process.executable, "run", tmp],
+            {"timeout": run_timeout, "env": {"DISPLAY": none}})
+        let elapsed_ms = int((os.time() - t0) * 1000)
+        res.send_json({
+            "ok": r["ok"],
+            "code": r["code"],
+            "timed_out": r["timed_out"],
+            "stdout": r["stdout"],
+            "stderr": r["stderr"],
+            "elapsed_ms": elapsed_ms
+        })
+    finally:
+        when fs.exists(tmp):
+            fs.remove(tmp)
+        end
+    end
+end)
+
+server.post("/api/fmt", lambda(req, res):
+    let code = parse_code_payload(req, res)
+    when code is none:
+        return none
+    end
+    let tmp = next_temp_file()
+    try:
+        fs.write(tmp, code)
+        let r = process.run([process.executable, "fmt", tmp], {"timeout": 5.0})
+        let formatted = code
+        when r["ok"] and fs.is_file(tmp):
+            formatted = fs.read(tmp)
+        end
+        res.send_json({
+            "ok": r["ok"],
+            "code": formatted,
+            "stderr": r["stderr"]
+        })
+    finally:
+        when fs.exists(tmp):
+            fs.remove(tmp)
+        end
+    end
+end)
+
+show f"GlowLang Playground on http://127.0.0.1:{port}"
+server.start_server()

@@ -1,0 +1,99 @@
+# 1. Every example built into web/playground/app.js must run cleanly.
+# 2. examples/playground/server.glow serves the UI, runs code, formats code,
+#    stops runaway loops on timeout, and blocks non-localhost Host headers.
+
+let app_js = fs.read("web/playground/app.js")
+let s_mark = "/* EXAMPLES_JSON_START */"
+let e_mark = "/* EXAMPLES_JSON_END */"
+let s_idx = app_js.find(s_mark)
+let e_idx = app_js.find(e_mark)
+let examples = json.parse(app_js.slice(s_idx + len(s_mark), e_idx))
+
+let tmp_dir = fs.join(os.temp_dir(), "glow_pg_test_" + str(os.pid()))
+fs.mkdirs(tmp_dir)
+
+let srv = none
+try:
+    let names = sorted(examples.keys())
+    show "example count:", len(names)
+    let all_ok = true
+    for each name in names:
+        let f = fs.join(tmp_dir, name + ".glow")
+        fs.write(f, examples[name])
+        let r = process.run([process.executable, "run", f], {"timeout": 10.0})
+        when not r["ok"]:
+            show "example failed:", name, r["stderr"]
+            all_ok = false
+        end
+    end
+    show "all examples pass:", all_ok
+
+    # Start the playground server on an unused port with a 1.5s snippet timeout
+    # (generous enough for child startup under ASan, short enough for loops).
+    let port = 29895
+    let base = "http://127.0.0.1:" + str(port)
+    srv = process.start([process.executable, "run", "examples/playground/server.glow", "--port", str(port), "--timeout", "1.5"],
+        {"stdout": "null", "stderr": "null"})
+
+    let ready = false
+    let tries = 0
+    while not ready and tries < 100:
+        try:
+            let h = http.request("GET", base + "/api/health", {"timeout": 1})
+            when h["status"] == 200:
+                ready = true
+            end
+        catch e:
+        end
+        when not ready:
+            os.sleep(100)
+            tries = tries + 1
+        end
+    end
+    show "server ready:", ready
+
+    let home = http.request("GET", base + "/", {})
+    show "index html:", home["status"], home["body"].contains("GlowLang Playground")
+
+    let run_ok = http.request("POST", base + "/api/run", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"code": "show 6 * 7"})
+    })
+    let run_data = json.parse(run_ok["body"])
+    show "run ok:", run_data["ok"], run_data["stdout"].trim()
+
+    let run_err = http.request("POST", base + "/api/run", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"code": "throw \"bad input\""})
+    })
+    let err_data = json.parse(run_err["body"])
+    show "run error caught:", not err_data["ok"], err_data["stderr"].contains("bad input")
+
+    let run_slow = http.request("POST", base + "/api/run", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"code": "while true:\nend"})
+    })
+    let slow_data = json.parse(run_slow["body"])
+    show "timeout enforced:", slow_data["timed_out"], not slow_data["ok"]
+
+    let fmt_resp = http.request("POST", base + "/api/fmt", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"code": "when true:\nshow 1\nend\n"})
+    })
+    let fmt_data = json.parse(fmt_resp["body"])
+    show "fmt indented:", fmt_data["ok"], fmt_data["code"].contains("    show 1")
+
+    let blocked = http.request("POST", base + "/api/run", {
+        "headers": {"Content-Type": "application/json", "Host": "evil.example.com"},
+        "body": json.stringify({"code": "show 1"})
+    })
+    show "non-local host blocked:", blocked["status"]
+finally:
+    when srv is not none:
+        process.kill(srv)
+        process.close(srv)
+    end
+    when fs.exists(tmp_dir):
+        fs.remove_all(tmp_dir)
+    end
+end
