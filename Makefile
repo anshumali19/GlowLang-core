@@ -120,7 +120,10 @@ fuzz-string:
 fuzz-module:
 	$(call build-fuzz,fuzz_module)
 
-fuzz-all: fuzz-parser fuzz-bytecode fuzz-runtime fuzz-gc fuzz-string fuzz-module
+fuzz-inputs:
+	$(call build-fuzz,fuzz_inputs)
+
+fuzz-all: fuzz-parser fuzz-bytecode fuzz-runtime fuzz-gc fuzz-string fuzz-module fuzz-inputs
 	@echo "All fuzzers completed successfully."
 
 # Standalone tools
@@ -165,4 +168,4 @@ wasm: $(DEPS)
 	emcc $(ALL_SRC) -o $(BIN_DIR)/glowlang.js -O3 -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 -s EXPORTED_RUNTIME_METHODS='["cwrap"]' -lm
 	$(clean-generated)
 
-.PHONY: all lib test test-embed test-sanitized fuzz-parser fuzz-bytecode fuzz-runtime fuzz-gc fuzz-string fuzz-module fuzz-all tools verify clean wasm
+.PHONY: all lib test test-embed test-sanitized fuzz-parser fuzz-bytecode fuzz-runtime fuzz-gc fuzz-string fuzz-module fuzz-inputs fuzz-all tools verify clean wasm

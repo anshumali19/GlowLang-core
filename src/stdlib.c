@@ -7990,6 +7990,13 @@ void std_init(void) {
     dict_set(http, "url_encode", native_func_new("url_encode", http_url_encode));
     var_set("http", value_dict(http));
     Dict *ssl = dict_new(4); dict_set(ssl, "listen", native_func_new("listen", ssl_listen)); dict_set(ssl, "accept", native_func_new("accept", ssl_accept)); var_set("ssl", value_dict(ssl));
+#else
+    /* Pure string codecs stay available to fuzz harnesses without exposing
+       network or file-system syscalls. */
+    Dict *http = dict_new(2);
+    dict_set(http, "url_decode", native_func_new("url_decode", http_url_decode));
+    dict_set(http, "url_encode", native_func_new("url_encode", http_url_encode));
+    var_set("http", value_dict(http));
 #endif
     Dict *json = dict_new(4);
     dict_set(json, "stringify", native_func_new("stringify", native_json_stringify));
