@@ -1,0 +1,179 @@
+# formatter.glow — re-indent GlowLang source code to canonical 4-space style.
+#
+#   import "formatter"
+#   formatter.format(text)           re-indented text (4 spaces per block,
+#                                    trimmed line ends, <=2 blank lines)
+#   formatter.parses(text)           true when `text` passes `glowlang check`
+#   formatter.format_checked(text)   {"ok": bool, "code": str, "error": str}
+
+import "re"
+
+let _FMT_CONT = {"eif": true, "otherwise": true, "else": true, "catch": true, "finally": true}
+let _fmt_seq = 0
+
+blueprint _FmtLineScan:
+    action init(text, quote):
+        self.code = ""
+        self.delta = 0
+        self.quote = quote
+        let i = 0
+        let n = len(text)
+        let code_end = n
+        while i < n:
+            let c = text[i]
+            when self.quote == "\"\"\"":
+                when text[i:i + 3] == "\"\"\"":
+                    self.quote = ""
+                    i = i + 2
+                end
+            eif self.quote != "":
+                when c == "\\":
+                    i = i + 1
+                eif c == self.quote:
+                    self.quote = ""
+                end
+            eif text[i:i + 3] == "\"\"\"":
+                self.quote = "\"\"\""
+                i = i + 2
+            eif c == "\"" or c == "'":
+                self.quote = c
+            eif c == "#":
+                code_end = i
+                stop
+            eif c == "(" or c == "[" or c == "{":
+                self.delta = self.delta + 1
+            eif c == ")" or c == "]" or c == "}":
+                self.delta = self.delta - 1
+            end
+            i = i + 1
+        end
+        self.code = text[:code_end].trim()
+    end
+end
+
+func _fmt_first_word(code):
+    let m = re.find("^[A-Za-z_][A-Za-z0-9_]*", code)
+    when m == none:
+        return ""
+    end
+    return m.text
+end
+
+func _fmt_indent_of(line):
+    let n = 0
+    for each c in line:
+        when c == " ":
+            n = n + 1
+        eif c == "\t":
+            n = n + 4
+        otherwise:
+            stop
+        end
+    end
+    return n
+end
+
+func formatter_format(text):
+    let out = []
+    let blocks = []
+    let depth = 0
+    let quote = ""
+    let blank = 0
+    let stmt_orig = 0
+    let stmt_new = 0
+    for each raw in text.replace("\r\n", "\n").split("\n"):
+        when quote != "":
+            out.push(raw)
+            let rest = _FmtLineScan(raw, quote)
+            depth = depth + rest.delta
+            quote = rest.quote
+            skip
+        end
+        let line = raw.trim_end()
+        let body = line.trim_start()
+        when body == "":
+            blank = blank + 1
+            when blank <= 2:
+                out.push("")
+            end
+            skip
+        end
+        blank = 0
+        let scan = _FmtLineScan(body, "")
+        let word = _fmt_first_word(scan.code)
+        let base = 0
+        when len(blocks) > 0:
+            base = blocks[-1][1]
+        end
+        let level = len(blocks)
+        let new_indent = 0
+        when depth > base:
+            new_indent = stmt_new + _fmt_indent_of(line) - stmt_orig
+            when new_indent < stmt_new:
+                new_indent = stmt_new
+            end
+        otherwise:
+            when word == "end" and len(blocks) > 0:
+                when blocks[-1][0] == "case" and len(blocks) > 1:
+                    blocks.pop()
+                end
+                blocks.pop()
+                level = len(blocks)
+            eif word == "case" and len(blocks) > 0 and blocks[-1][0] == "case":
+                blocks.pop()
+                level = len(blocks)
+            eif _FMT_CONT.has(word) and level > 0:
+                level = level - 1
+            end
+            new_indent = 4 * level
+            stmt_orig = _fmt_indent_of(line)
+            stmt_new = new_indent
+        end
+        out.push(" " * new_indent + body)
+        depth = depth + scan.delta
+        quote = scan.quote
+        when scan.code.ends_with(":") and not _FMT_CONT.has(word) and word != "end":
+            let opens_here = depth == base or depth <= 0
+            let header = scan.code.ends_with("):") and (scan.code.contains("lambda") or scan.code.contains("func"))
+            when opens_here or header:
+                let kind = "block"
+                when word == "case":
+                    kind = "case"
+                end
+                blocks.push([kind, depth])
+            end
+        end
+    end
+    while len(out) > 0 and out[-1] == "":
+        out.pop()
+    end
+    return "\n".join(out) + "\n"
+end
+
+func formatter_parses(text):
+    _fmt_seq = _fmt_seq + 1
+    let tmp = fs.join(os.temp_dir(), f"glowfmt_{os.pid()}_{_fmt_seq}_{int(os.time() * 1000000)}.glow")
+    try:
+        fs.write(tmp, text)
+        let r = process.run([process.executable, "check", tmp], {})
+        return r["code"] == 0
+    finally:
+        when fs.exists(tmp):
+            fs.remove(tmp)
+        end
+    end
+end
+
+func formatter_format_checked(text):
+    let done = formatter_format(text)
+    when not formatter_parses(done):
+        return {"ok": false, "code": text, "error": "does not pass 'glowlang check' when formatted"}
+    end
+    return {"ok": true, "code": done, "error": ""}
+end
+
+let formatter = {
+    "format": formatter_format,
+    "parses": formatter_parses,
+    "format_checked": formatter_format_checked
+}
