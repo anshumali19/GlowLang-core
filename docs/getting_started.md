@@ -93,7 +93,7 @@ This produces the GlowLang binary at `./bin/glowlang`.
 
 Verify your installation:
 ```bash
-./bin/glowlang run examples/hello.glow
+./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/hello.glow
 ```
 
 ---
@@ -309,17 +309,20 @@ the [language reference](language_reference.md#18-standard-library).
 GlowLang ships with a rich set of examples:
 
 ```bash
-# Web server
-./bin/glowlang examples/web_api.glow
+# Interactive Playground Studio
+./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/playground.glow
+
+# Web API server
+./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/webapps/api-and-dashboards/web_api.glow
 
 # AI/Tensor computation
-./bin/glowlang examples/ai_demo.glow
+./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/ai_demo.glow
 
 # Async concurrency
-./bin/glowlang examples/async_system.glow
+./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/async_system.glow
 
 # Database operations
-./bin/glowlang examples/database_crud.glow
+./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/database_crud.glow
 ```
 
 ---

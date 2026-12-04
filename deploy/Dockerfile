@@ -41,12 +41,12 @@ ENV PATH="/opt/glowlang/bin:${PATH}"
 
 RUN useradd -m -s /bin/bash glowuser
 WORKDIR /app
-COPY examples/ ./examples/
+COPY APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/ ./APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/
 RUN chown -R glowuser:glowuser /app
 
 USER glowuser
 
 ENTRYPOINT ["glowlang"]
-CMD ["run", "examples/hello.glow"]
+CMD ["run", "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/hello.glow"]
 
 EXPOSE 8080

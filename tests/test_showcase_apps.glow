@@ -1,0 +1,41 @@
+# Verifies applications consolidated in APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG:
+# syntax checks for web/CLI apps and end-to-end execution of GlowCRM's store
+# suite, the inventory system demo, and the MiniLang compiler & VM.
+
+let root = "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG"
+
+let check_targets = [
+    root + "/websites/playground/playground.glow",
+    root + "/webapps/glowcrm/server.glow",
+    root + "/webapps/inventory-system/server.glow",
+    root + "/webapps/churn-predictor/churn_api.glow",
+    root + "/webapps/api-and-dashboards/web_api.glow",
+    root + "/apps/glowbot/glowbot.glow",
+    root + "/apps/cli-task-manager/cli_app.glow"
+]
+
+let syntax_ok = true
+for each target in check_targets:
+    let r = process.run([process.executable, "check", target], {"timeout": 15.0})
+    when not r["ok"]:
+        show "check failed:", target, r["stderr"]
+        syntax_ok = false
+    end
+end
+show "syntax checks pass:", len(check_targets), syntax_ok
+
+let crm = process.run([process.executable, "run", root + "/webapps/glowcrm/tests/test_store.glow"], {"timeout": 30.0})
+show "glowcrm store:", crm["ok"], crm["stdout"].contains("failed: 0")
+
+let inv = process.run([process.executable, "run", root + "/webapps/inventory-system/demo.glow"], {"timeout": 20.0})
+show "inventory demo:", inv["ok"], inv["stdout"].contains("Added USB-C Cable"), inv["stdout"].contains("A100  USB-C Cable  qty=35")
+
+let mini_vm = process.run([process.executable, "run", root + "/softwares/mini-compiler/compiler.glow"], {"timeout": 20.0})
+show "minilang compiler:", mini_vm["ok"], mini_vm["stdout"].contains("STDOUT:  10"), mini_vm["stdout"].contains("STDOUT:  90")
+
+let mini_an = process.run([
+    process.executable, "run",
+    root + "/softwares/mini-compiler/compilertest.glow",
+    root + "/softwares/mini-compiler/input.txt"
+], {"timeout": 20.0})
+show "compiler analyzer:", mini_an["ok"], mini_an["stdout"].contains("Sum of two numbers   :  30")

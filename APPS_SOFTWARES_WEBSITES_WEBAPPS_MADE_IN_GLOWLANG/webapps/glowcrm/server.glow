@@ -1,0 +1,62 @@
+# GlowCRM server.
+#
+#   glowlang run server.glow                 port 8090, data in crm.db
+#   glowlang run server.glow 9000            another port
+#   glowlang run server.glow 9000 other.db   another database file
+#   glowlang run server.glow 8090 crm.db --seed   add sample data first
+#
+# Then open http://localhost:8090 in a browser.
+
+use "lib/store.glow"
+use "lib/http_server.glow"
+use "lib/api.glow"
+use "lib/seed.glow"
+
+# The folder this script is in, so public/ and the database are found from
+# wherever the server is started.
+func script_dir():
+    let s = os.script.replace("\\", "/")
+    let cut = -1
+    let i = 0
+    while i < len(s):
+        if s[i] == "/":
+            cut = i
+        end
+        i = i + 1
+    end
+    if cut < 0:
+        return "."
+    end
+    return s[:cut]
+end
+
+let here = script_dir()
+crm_public_dir = here + "/public"
+
+let port = 8090
+let db_file = here + "/crm.db"
+let want_seed = false
+let positional = []
+for each a in os.args:
+    let text = str(a)
+    if text == "--seed":
+        want_seed = true
+    else:
+        positional.push(text)
+    end
+end
+if len(positional) >= 1:
+    port = int(positional[0])
+end
+if len(positional) >= 2:
+    db_file = positional[1]
+end
+
+store_open(db_file)
+if want_seed:
+    show "Added sample data: " + str(seed_sample_data()) + " records"
+end
+let counts = stats()
+show "GlowCRM: " + str(counts["companies"]) + " companies, " + str(counts["contacts"]) + " contacts, " + str(counts["deals"]) + " deals in " + db_file
+show "Open http://localhost:" + str(port) + "  (Ctrl+C to stop)"
+serve(port, false)

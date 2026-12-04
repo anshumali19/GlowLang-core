@@ -1,4 +1,4 @@
-# GlowBot (examples/glowbot) run as a user runs it, against a local GlowWeb
+# GlowBot (APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/apps/glowbot) run as a user runs it, against a local GlowWeb
 # server playing Google's token endpoint, the Gmail API and the drafting
 # API. No real account or network is used. The test plays the browser for
 # glowbot login.
@@ -71,7 +71,7 @@ func bot(args, typed, env = none):
     when env != none:
         opts["env"] = env
     end
-    let r = process.run([process.executable, "run", "examples/glowbot/glowbot.glow"] + args + ["--config", cfg], opts)
+    let r = process.run([process.executable, "run", "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/apps/glowbot/glowbot.glow"] + args + ["--config", cfg], opts)
     return [r["code"], r["stdout"].replace("\r\n", "\n").strip(), r["stderr"].replace("\r\n", "\n").strip()]
 end
 
@@ -104,7 +104,7 @@ try:
     show r[0], r[2]
 
     show "--- login"
-    let w = process.start([process.executable, "run", "examples/glowbot/glowbot.glow", "login", "--no-browser", "--config", cfg], {})
+    let w = process.start([process.executable, "run", "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/apps/glowbot/glowbot.glow", "login", "--no-browser", "--config", cfg], {})
     let url = ""
     let n = 0
     while not url.starts_with("http") and n < 10:

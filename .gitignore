@@ -8,6 +8,7 @@ src/glowlang.tab.h
 # Database files
 *.db
 *.sqlite
+APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/webapps/inventory-system/inventory.json
 
 # IDE
 .vscode/

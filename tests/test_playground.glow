@@ -1,26 +1,26 @@
-# 1. Every example built into web/playground/app.js must run cleanly.
-# 2. examples/playground/server.glow serves the UI, runs code, formats code,
-#    stops runaway loops on timeout, and blocks non-localhost Host headers.
+# Tests for the pure-GlowLang Playground Studio:
+# 1. Every example in catalog.glow runs with exit code 0.
+# 2. playground.glow renders the Studio HTML, runs code, enforces timeouts,
+#    formats via lib/formatter.glow, reports syntax diagnostics, disassembles
+#    VM bytecode, profiles function calls, stores SQLite permalinks, and
+#    rejects non-loopback Host headers.
 
-let app_js = fs.read("web/playground/app.js")
-let s_mark = "/* EXAMPLES_JSON_START */"
-let e_mark = "/* EXAMPLES_JSON_END */"
-let s_idx = app_js.find(s_mark)
-let e_idx = app_js.find(e_mark)
-let examples = json.parse(app_js.slice(s_idx + len(s_mark), e_idx))
+use "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/catalog.glow"
 
-let tmp_dir = fs.join(os.temp_dir(), "glow_pg_test_" + str(os.pid()))
+let tmp_dir = fs.join(os.temp_dir(), "glow_pg_studio_test_" + str(os.pid()))
 fs.mkdirs(tmp_dir)
+let db_file = fs.join(tmp_dir, "snippets.db")
 
 let srv = none
 try:
+    let examples = playground_examples_map()
     let names = sorted(examples.keys())
     show "example count:", len(names)
     let all_ok = true
     for each name in names:
         let f = fs.join(tmp_dir, name + ".glow")
         fs.write(f, examples[name])
-        let r = process.run([process.executable, "run", f], {"timeout": 10.0})
+        let r = process.run([process.executable, "run", f], {"timeout": 15.0})
         when not r["ok"]:
             show "example failed:", name, r["stderr"]
             all_ok = false
@@ -28,18 +28,21 @@ try:
     end
     show "all examples pass:", all_ok
 
-    # Start the playground server on an unused port with a 1.5s snippet timeout
-    # (generous enough for child startup under ASan, short enough for loops).
     let port = 29895
     let base = "http://127.0.0.1:" + str(port)
-    srv = process.start([process.executable, "run", "examples/playground/server.glow", "--port", str(port), "--timeout", "1.5"],
-        {"stdout": "null", "stderr": "null"})
+    srv = process.start([
+        process.executable, "run",
+        "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/playground.glow",
+        "--port", str(port),
+        "--timeout", "2.0",
+        "--db", db_file
+    ], {"stdout": "null", "stderr": "null"})
 
     let ready = false
     let tries = 0
-    while not ready and tries < 100:
+    while not ready and tries < 200:
         try:
-            let h = http.request("GET", base + "/api/health", {"timeout": 1})
+            let h = http.request("GET", base + "/api/health", {"timeout": 2})
             when h["status"] == 200:
                 ready = true
             end
@@ -53,7 +56,11 @@ try:
     show "server ready:", ready
 
     let home = http.request("GET", base + "/", {})
-    show "index html:", home["status"], home["body"].contains("GlowLang Playground")
+    show "studio html:", home["status"], home["body"].contains("GlowLang Playground"), home["body"].contains("id='glow-boot'"), home["body"].contains("id='tab-bytecode'"), home["body"].contains("id='tab-profiler'")
+
+    let ex_resp = http.request("GET", base + "/api/examples", {})
+    let ex_data = json.parse(ex_resp["body"])
+    show "catalog api:", ex_data["ok"], len(ex_data["catalog"])
 
     let run_ok = http.request("POST", base + "/api/run", {
         "headers": {"Content-Type": "application/json"},
@@ -77,11 +84,44 @@ try:
     show "timeout enforced:", slow_data["timed_out"], not slow_data["ok"]
 
     let fmt_resp = http.request("POST", base + "/api/fmt", {
-        "headers": {"Content-Type": "application/json"},
+        "headers": {"Content-Type": "application/json", "Host": "[::1]:" + str(port)},
         "body": json.stringify({"code": "when true:\nshow 1\nend\n"})
     })
     let fmt_data = json.parse(fmt_resp["body"])
-    show "fmt indented:", fmt_data["ok"], fmt_data["code"].contains("    show 1")
+    show "fmt indented:", fmt_data["ok"], fmt_data["code"] == "when true:\n    show 1\nend\n"
+
+    let chk_ok = json.parse(http.request("POST", base + "/api/check", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"code": "let x = 10\nshow x"})
+    })["body"])
+    let chk_bad = json.parse(http.request("POST", base + "/api/check", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"code": "when true:\n    show 1"})
+    })["body"])
+    show "syntax check:", chk_ok["ok"], len(chk_ok["diagnostics"]), not chk_bad["ok"], len(chk_bad["diagnostics"]), chk_bad["diagnostics"][0]["line"]
+
+    let bc_data = json.parse(http.request("POST", base + "/api/bytecode", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"code": "func sq(n):\n    return n * n\nend\nshow sq(5)"})
+    })["body"])
+    let bc_names = [b["name"] for each b in bc_data["blocks"]]
+    show "bytecode:", bc_data["ok"], "Function: sq" in bc_names, "Main" in bc_names, bc_data["blocks"][0]["body"].contains("RETURN")
+
+    let prof_data = json.parse(http.request("POST", base + "/api/profile", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"code": "func add_up(n):\n    let s = 0\n    for i from 1 to n:\n        s = s + i\n    end\n    return s\nend\nshow add_up(25)"})
+    })["body"])
+    let prof_names = [f["name"] for each f in prof_data["functions"]]
+    show "profile:", prof_data["ok"], "add_up" in prof_names
+
+    let share_data = json.parse(http.request("POST", base + "/api/share", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"title": "Cube Demo", "code": "show 3 ** 3"})
+    })["body"])
+    let list_data = json.parse(http.request("GET", base + "/api/snippets", {})["body"])
+    let shared_page = http.request("GET", base + share_data["url"], {})
+    let missing_page = http.request("GET", base + "/s/missing123", {})
+    show "share:", share_data["ok"], len(list_data["snippets"]), list_data["snippets"][0]["title"], shared_page["status"], shared_page["body"].contains("Cube Demo"), shared_page["body"].contains("show 3 ** 3"), missing_page["status"]
 
     let blocked = http.request("POST", base + "/api/run", {
         "headers": {"Content-Type": "application/json", "Host": "evil.example.com"},

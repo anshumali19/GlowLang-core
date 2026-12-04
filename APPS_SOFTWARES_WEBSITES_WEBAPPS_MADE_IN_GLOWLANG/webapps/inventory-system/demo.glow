@@ -1,0 +1,138 @@
+# Inventory demo (in-memory, scripted run) -- see inventory.glow for the interactive version
+
+# ---------- Data ----------
+# Each item is a dict: sku, name, qty, price, reorder_at
+let items = []
+let log = []
+
+# ---------- Helpers ----------
+action find_item(sku):
+    every it in items:
+        when it["sku"] is sku:
+            return it
+        end
+    end
+    return none
+end
+
+action record(kind, sku, amount):
+    log.append({"kind": kind, "sku": sku, "amount": amount})
+end
+
+# ---------- Core operations ----------
+action add_item(sku, name, qty, price, reorder_at):
+    let existing = find_item(sku)
+    when existing is not none:
+        show f"! SKU {sku} already exists"
+        return false
+    end
+    items.append({"sku": sku, "name": name, "qty": qty, "price": price, "reorder_at": reorder_at})
+    record("add", sku, qty)
+    show f"+ Added {name} ({sku}) x{qty}"
+    return true
+end
+
+action restock(sku, amount):
+    let it = find_item(sku)
+    when it is none:
+        show f"! Unknown SKU {sku}"
+        return false
+    end
+    it["qty"] = it["qty"] + amount
+    record("restock", sku, amount)
+    show f"+ Restocked {it.name}: now {it.qty}"
+    return true
+end
+
+action sell(sku, amount):
+    let it = find_item(sku)
+    when it is none:
+        show f"! Unknown SKU {sku}"
+        return false
+    end
+    when it["qty"] < amount:
+        show f"! Not enough {it.name}: have {it.qty}, need {amount}"
+        return false
+    end
+    it["qty"] = it["qty"] - amount
+    record("sale", sku, amount)
+    show f"- Sold {amount} x {it.name}: {it.qty} left"
+    return true
+end
+
+action remove_item(sku):
+    let kept = []
+    let found = false
+    every it in items:
+        when it["sku"] is sku:
+            found = true
+        otherwise:
+            kept.append(it)
+        end
+    end
+    items = kept
+    when found:
+        record("remove", sku, 0)
+        show f"- Removed {sku}"
+    otherwise:
+        show f"! Unknown SKU {sku}"
+    end
+    return found
+end
+
+# ---------- Reports ----------
+action total_value():
+    let total = 0
+    every it in items:
+        total = total + it["qty"] * it["price"]
+    end
+    return total
+end
+
+action low_stock():
+    let low = []
+    every it in items:
+        when it["qty"] <= it["reorder_at"]:
+            low.append(it)
+        end
+    end
+    return low
+end
+
+action report():
+    show "---------------- INVENTORY ----------------"
+    every it in items:
+        show f"{it.sku}  {it.name}  qty={it.qty}  price={it.price}"
+    end
+    show f"Total stock value: {total_value()}"
+    let low = low_stock()
+    when len(low) > 0:
+        show "Low stock (at/below reorder level):"
+        every it in low:
+            show f"  * {it.name} ({it.sku}): {it.qty} <= {it.reorder_at}"
+        end
+    end
+    show "-------------------------------------------"
+end
+
+action history():
+    show "---------------- ACTIVITY LOG --------------"
+    every e in log:
+        show f"{e.kind}  {e.sku}  {e.amount}"
+    end
+end
+
+# ---------- Demo ----------
+add_item("A100", "USB-C Cable", 50, 199, 10)
+add_item("B200", "Wireless Mouse", 12, 599, 5)
+add_item("C300", "Laptop Stand", 6, 1299, 5)
+add_item("A100", "Duplicate", 1, 1, 1)
+
+sell("A100", 15)
+sell("C300", 3)
+sell("B200", 50)
+restock("C300", 20)
+remove_item("ZZZ")
+
+report()
+history()

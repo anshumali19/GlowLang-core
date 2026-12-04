@@ -6,7 +6,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    command: ["run", "examples/web_api.glow"]
+    command: ["run", "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/webapps/api-and-dashboards/web_api.glow"]
     container_name: glowlang-app
     ports:
       - "8080:8080"

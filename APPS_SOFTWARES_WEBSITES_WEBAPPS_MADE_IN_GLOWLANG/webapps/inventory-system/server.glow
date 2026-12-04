@@ -1,0 +1,152 @@
+# Inventory Management System - web server (GlowLang + SQLite)
+# Run:  glowlang server.glow     then open http://localhost:8080
+let PORT = 8080
+let db = sqlite.open("inventory.db")
+sqlite.exec(db, "CREATE TABLE IF NOT EXISTS items (sku TEXT PRIMARY KEY, name TEXT NOT NULL, qty INTEGER NOT NULL, price REAL NOT NULL, reorder_at INTEGER NOT NULL)")
+sqlite.exec(db, "CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, sku TEXT, amount INTEGER, at TEXT DEFAULT CURRENT_TIMESTAMP)")
+
+action record(kind, sku, amount):
+    sqlite.exec(db, "INSERT INTO log (kind, sku, amount) VALUES (?, ?, ?)", [kind, sku, amount])
+end
+
+action get_item(sku):
+    let rows = sqlite.query(db, "SELECT * FROM items WHERE sku = ?", [sku])
+    when len(rows) == 0:
+        return none
+    end
+    return rows[0]
+end
+
+# ---------- API handlers: each returns [status, body-dict] ----------
+action api_list():
+    return ["200 OK", sqlite.query(db, "SELECT * FROM items ORDER BY name")]
+end
+
+action api_report():
+    let rows = sqlite.query(db, "SELECT COUNT(*) AS n, COALESCE(SUM(qty * price), 0) AS value, COALESCE(SUM(qty), 0) AS units FROM items")
+    let low = sqlite.query(db, "SELECT * FROM items WHERE qty <= reorder_at ORDER BY name")
+    return ["200 OK", {"items": rows[0].n, "units": rows[0].units, "value": rows[0].value, "low_stock": low}]
+end
+
+action api_log():
+    return ["200 OK", sqlite.query(db, "SELECT * FROM log ORDER BY id DESC LIMIT 50")]
+end
+
+action api_add(d):
+    let sku = str(d.sku ?? "").trim()
+    let name = str(d.name ?? "").trim()
+    when sku == "" or name == "":
+        return ["400 Bad Request", {"error": "SKU and name are required"}]
+    end
+    when get_item(sku) is not none:
+        return ["409 Conflict", {"error": "SKU " + sku + " already exists"}]
+    end
+    let qty = int(d.qty ?? 0)
+    let price = float(d.price ?? 0)
+    let reorder = int(d.reorder_at ?? 0)
+    when qty < 0 or price < 0 or reorder < 0:
+        return ["400 Bad Request", {"error": "Numbers must not be negative"}]
+    end
+    sqlite.exec(db, "INSERT INTO items (sku, name, qty, price, reorder_at) VALUES (?, ?, ?, ?, ?)", [sku, name, qty, price, reorder])
+    record("add", sku, qty)
+    return ["201 Created", get_item(sku)]
+end
+
+action api_change(d, direction):
+    let sku = str(d.sku ?? "").trim()
+    let amount = int(d.amount ?? 0)
+    let it = get_item(sku)
+    when it is none:
+        return ["404 Not Found", {"error": "Unknown SKU " + sku}]
+    end
+    when amount <= 0:
+        return ["400 Bad Request", {"error": "Amount must be positive"}]
+    end
+    when direction == "sale" and it.qty < amount:
+        return ["409 Conflict", {"error": "Not enough " + it.name + ": have " + it.qty + ", need " + amount}]
+    end
+    let delta = amount when direction == "restock" otherwise -amount
+    sqlite.exec(db, "UPDATE items SET qty = qty + ? WHERE sku = ?", [delta, sku])
+    record(direction, sku, amount)
+    return ["200 OK", get_item(sku)]
+end
+
+action api_remove(d):
+    let sku = str(d.sku ?? "").trim()
+    when get_item(sku) is none:
+        return ["404 Not Found", {"error": "Unknown SKU " + sku}]
+    end
+    sqlite.exec(db, "DELETE FROM items WHERE sku = ?", [sku])
+    record("remove", sku, 0)
+    return ["200 OK", {"removed": sku}]
+end
+
+# ---------- HTTP plumbing ----------
+action respond(client, status, ctype, body):
+    let head = "HTTP/1.1 " + status + "\r\nContent-Type: " + ctype + "; charset=utf-8\r\nContent-Length: " + body.byte_len() + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    http.send(client, head + body)
+end
+
+action handle(client):
+    let raw = http.read(client)
+    when raw is none:
+        return none
+    end
+    let first = raw.split("\r\n")[0].split(" ")
+    when len(first) < 2:
+        respond(client, "400 Bad Request", "text/plain", "bad request")
+        return none
+    end
+    let method = first[0]
+    let path = first[1].split("?")[0]
+    let body = ""
+    let cut = raw.find("\r\n\r\n")
+    when cut >= 0:
+        body = raw[cut + 4:]
+    end
+
+    when method == "GET" and (path == "/" or path == "/index.html"):
+        respond(client, "200 OK", "text/html", fs.read("index.html"))
+        return none
+    end
+
+    let result = ["404 Not Found", {"error": "not found"}]
+    try:
+        let data = {}
+        when method == "POST" and body.trim() != "":
+            data = json.parse(body)
+        end
+        when method == "GET" and path == "/api/items":
+            result = api_list()
+        eif method == "GET" and path == "/api/report":
+            result = api_report()
+        eif method == "GET" and path == "/api/log":
+            result = api_log()
+        eif method == "POST" and path == "/api/items":
+            result = api_add(data)
+        eif method == "POST" and path == "/api/sell":
+            result = api_change(data, "sale")
+        eif method == "POST" and path == "/api/restock":
+            result = api_change(data, "restock")
+        eif method == "POST" and path == "/api/remove":
+            result = api_remove(data)
+        end
+    catch e:
+        result = ["500 Internal Server Error", {"error": str(e)}]
+    end
+    respond(client, result[0], "application/json", json.stringify(result[1]))
+end
+
+let server = http.listen(PORT)
+show f"Inventory server running: http://localhost:{PORT}  (Ctrl+C to stop)"
+while true:
+    let client = http.accept(server)
+    when client >= 0:
+        try:
+            handle(client)
+        catch e:
+            show "request error:", e
+        end
+        http.close(client)
+    end
+end

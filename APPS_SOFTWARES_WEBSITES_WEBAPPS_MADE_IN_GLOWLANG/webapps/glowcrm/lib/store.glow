@@ -1,0 +1,673 @@
+# GlowCRM data store: companies, contacts, deals and notes in SQLite.
+#
+# Every value from outside goes into SQL as a bound parameter, never by
+# joining strings, so text such as  O'Brien  or  '; DROP TABLE  is stored
+# as written. Column names in SQL come only from the field lists below.
+#
+# Errors are thrown as text that starts with a kind:
+#   "invalid: ..."    the data breaks a rule           (HTTP 400)
+#   "not found: ..."  no record with that id           (HTTP 404)
+#   "conflict: ..."   it would duplicate a unique name (HTTP 409)
+
+let CONTACT_STATUSES = ["lead", "prospect", "customer", "inactive"]
+let DEAL_STAGES = ["new", "qualified", "proposal", "negotiation", "won", "lost"]
+let OPEN_STAGES = ["new", "qualified", "proposal", "negotiation"]
+
+let COMPANY_FIELDS = ["name", "industry", "website", "phone"]
+let CONTACT_FIELDS = ["first_name", "last_name", "email", "phone", "title", "status", "company_id"]
+let DEAL_FIELDS = ["title", "value", "stage", "close_date", "contact_id", "company_id"]
+let NOTE_FIELDS = ["body", "contact_id", "deal_id", "company_id"]
+
+let crm_db = none
+
+func store_open(path):
+    crm_db = sqlite.open(path)
+    sqlite.exec(crm_db, "PRAGMA foreign_keys = ON")
+    sqlite.exec(crm_db, "CREATE TABLE IF NOT EXISTS companies (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, industry TEXT, website TEXT, phone TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))")
+    sqlite.exec(crm_db, "CREATE TABLE IF NOT EXISTS contacts (id INTEGER PRIMARY KEY AUTOINCREMENT, first_name TEXT NOT NULL, last_name TEXT, email TEXT, phone TEXT, title TEXT, status TEXT NOT NULL DEFAULT 'lead', company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))")
+    sqlite.exec(crm_db, "CREATE TABLE IF NOT EXISTS deals (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, value REAL NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT 'new', close_date TEXT, contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL, company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))")
+    sqlite.exec(crm_db, "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, contact_id INTEGER REFERENCES contacts(id) ON DELETE CASCADE, deal_id INTEGER REFERENCES deals(id) ON DELETE CASCADE, company_id INTEGER REFERENCES companies(id) ON DELETE CASCADE, created_at TEXT NOT NULL DEFAULT (datetime('now')))")
+    sqlite.exec(crm_db, "CREATE INDEX IF NOT EXISTS contacts_company ON contacts(company_id)")
+    sqlite.exec(crm_db, "CREATE INDEX IF NOT EXISTS deals_contact ON deals(contact_id)")
+    sqlite.exec(crm_db, "CREATE INDEX IF NOT EXISTS deals_company ON deals(company_id)")
+    sqlite.exec(crm_db, "CREATE INDEX IF NOT EXISTS notes_contact ON notes(contact_id)")
+    sqlite.exec(crm_db, "CREATE INDEX IF NOT EXISTS notes_deal ON notes(deal_id)")
+    sqlite.exec(crm_db, "CREATE INDEX IF NOT EXISTS notes_company ON notes(company_id)")
+    return crm_db
+end
+
+func store_close():
+    if crm_db != none:
+        sqlite.close(crm_db)
+        crm_db = none
+    end
+end
+
+# ---- small helpers ----
+
+func q(sql, params):
+    return sqlite.query(crm_db, sql, params)
+end
+
+func run(sql, params):
+    return sqlite.exec(crm_db, sql, params)
+end
+
+func one(sql, params):
+    let rows = sqlite.query(crm_db, sql, params)
+    if len(rows) == 0:
+        return none
+    end
+    return rows[0]
+end
+
+func list_has(xs, v):
+    for each x in xs:
+        if x == v:
+            return true
+        end
+    end
+    return false
+end
+
+# True when d has the key, even if its value is none (JSON null).
+# d.has(key) is false for a key whose value is none.
+func has_key(d, key):
+    for each k in d.keys():
+        if k == key:
+            return true
+        end
+    end
+    return false
+end
+
+func is_number(v):
+    let t = type(v)
+    return t == "int" or t == "float"
+end
+
+func clean_text(v):
+    if v == none:
+        return none
+    end
+    if type(v) != "string":
+        throw "invalid: expected text, got " + type(v)
+    end
+    let s = v.strip()
+    if len(s) == 0:
+        return none
+    end
+    return s
+end
+
+# Turns an SQLite constraint failure into one of our error kinds; anything
+# else is passed on as it is.
+func translate_db_error(e, what):
+    let text = str(e)
+    if text.contains("UNIQUE constraint failed"):
+        throw "conflict: a " + what + " with that name already exists"
+    end
+    if text.contains("FOREIGN KEY constraint failed"):
+        throw "invalid: a linked record does not exist"
+    end
+    throw e
+end
+
+func text_field(data, out, key, required, max_len):
+    if not has_key(data, key):
+        return none
+    end
+    let v = clean_text(data[key])
+    if v == none and required:
+        throw "invalid: " + key + " must not be empty"
+    end
+    if v != none and len(v) > max_len:
+        throw "invalid: " + key + " is longer than " + str(max_len) + " characters"
+    end
+    out[key] = v
+end
+
+func choice_field(data, out, key, choices):
+    if not has_key(data, key):
+        return none
+    end
+    let v = data[key]
+    if type(v) != "string" or not list_has(choices, v):
+        throw "invalid: " + key + " must be one of " + ", ".join(choices)
+    end
+    out[key] = v
+end
+
+func id_field(data, out, key, table):
+    if not has_key(data, key):
+        return none
+    end
+    let v = data[key]
+    if v == none:
+        out[key] = none
+        return none
+    end
+    if type(v) != "int" or v <= 0:
+        throw "invalid: " + key + " must be a record id or null"
+    end
+    if one("SELECT id FROM " + table + " WHERE id = ?", [v]) == none:
+        throw "invalid: " + key + " " + str(v) + " does not exist"
+    end
+    out[key] = v
+end
+
+func is_digits(s):
+    for each ch in s.bytes():
+        if ch < 48 or ch > 57:
+            return false
+        end
+    end
+    return len(s) > 0
+end
+
+# YYYY-MM-DD with a plausible month and day.
+func valid_date(s):
+    if len(s) != 10 or s[4] != "-" or s[7] != "-":
+        return false
+    end
+    let y = s[0:4]
+    let m = s[5:7]
+    let d = s[8:10]
+    if not (is_digits(y) and is_digits(m) and is_digits(d)):
+        return false
+    end
+    let mi = int(m)
+    let di = int(d)
+    return mi >= 1 and mi <= 12 and di >= 1 and di <= 31
+end
+
+# ---- validation: each returns the cleaned fields present in `data` ----
+
+func check_dict(data):
+    if type(data) != "dict":
+        throw "invalid: expected a JSON object"
+    end
+end
+
+func validate_company(data, creating):
+    check_dict(data)
+    if creating and not has_key(data, "name"):
+        throw "invalid: name is required"
+    end
+    let out = {}
+    text_field(data, out, "name", true, 200)
+    text_field(data, out, "industry", false, 100)
+    text_field(data, out, "website", false, 300)
+    text_field(data, out, "phone", false, 50)
+    return out
+end
+
+func validate_contact(data, creating):
+    check_dict(data)
+    if creating and not has_key(data, "first_name"):
+        throw "invalid: first_name is required"
+    end
+    let out = {}
+    text_field(data, out, "first_name", true, 100)
+    text_field(data, out, "last_name", false, 100)
+    text_field(data, out, "email", false, 254)
+    text_field(data, out, "phone", false, 50)
+    text_field(data, out, "title", false, 100)
+    choice_field(data, out, "status", CONTACT_STATUSES)
+    id_field(data, out, "company_id", "companies")
+    if out.has("email") and out["email"] != none:
+        let e = out["email"]
+        let at = e.find("@")
+        if at < 1 or not e[at + 1:].contains(".") or e.contains(" "):
+            throw "invalid: email does not look like an address"
+        end
+        out["email"] = e.lower()
+    end
+    return out
+end
+
+func validate_deal(data, creating):
+    check_dict(data)
+    if creating and not has_key(data, "title"):
+        throw "invalid: title is required"
+    end
+    let out = {}
+    text_field(data, out, "title", true, 200)
+    choice_field(data, out, "stage", DEAL_STAGES)
+    id_field(data, out, "contact_id", "contacts")
+    id_field(data, out, "company_id", "companies")
+    if has_key(data, "value"):
+        let v = data["value"]
+        if not is_number(v) or v < 0:
+            throw "invalid: value must be a number of 0 or more"
+        end
+        out["value"] = v
+    end
+    if has_key(data, "close_date"):
+        let d = clean_text(data["close_date"])
+        if d != none and not valid_date(d):
+            throw "invalid: close_date must look like 2026-12-31"
+        end
+        out["close_date"] = d
+    end
+    return out
+end
+
+func validate_note(data):
+    check_dict(data)
+    if not has_key(data, "body"):
+        throw "invalid: body is required"
+    end
+    let out = {}
+    text_field(data, out, "body", true, 20000)
+    id_field(data, out, "contact_id", "contacts")
+    id_field(data, out, "deal_id", "deals")
+    id_field(data, out, "company_id", "companies")
+    let linked = false
+    for each key in ["contact_id", "deal_id", "company_id"]:
+        if out.has(key) and out[key] != none:
+            linked = true
+        end
+    end
+    if not linked:
+        throw "invalid: a note needs a contact_id, deal_id or company_id"
+    end
+    return out
+end
+
+# ---- generic insert / update / delete ----
+
+func insert_row(table, fields, values, what):
+    let cols = []
+    let marks = []
+    let params = []
+    for each f in fields:
+        if has_key(values, f):
+            cols.push(f)
+            marks.push("?")
+            params.push(values[f])
+        end
+    end
+    let sql = "INSERT INTO " + table + " (" + ", ".join(cols) + ") VALUES (" + ", ".join(marks) + ") RETURNING id"
+    try:
+        return q(sql, params)[0]["id"]
+    catch e:
+        translate_db_error(e, what)
+    end
+end
+
+func update_row(table, fields, id, values, what):
+    let sets = []
+    let params = []
+    for each f in fields:
+        if has_key(values, f):
+            sets.push(f + " = ?")
+            params.push(values[f])
+        end
+    end
+    if len(sets) == 0:
+        return none
+    end
+    if table != "notes":
+        sets.push("updated_at = datetime('now')")
+    end
+    params.push(id)
+    try:
+        run("UPDATE " + table + " SET " + ", ".join(sets) + " WHERE id = ?", params)
+    catch e:
+        translate_db_error(e, what)
+    end
+end
+
+func require_row(table, id, what):
+    let row = one("SELECT * FROM " + table + " WHERE id = ?", [id])
+    if row == none:
+        throw "not found: no " + what + " with id " + str(id)
+    end
+    return row
+end
+
+func delete_row(table, id, what):
+    require_row(table, id, what)
+    run("DELETE FROM " + table + " WHERE id = ?", [id])
+    return true
+end
+
+# ---- paging and search ----
+
+func page_limit(opts):
+    let n = 50
+    if opts.has("limit") and opts["limit"] != none:
+        n = opts["limit"]
+    end
+    if n < 1:
+        n = 1
+    end
+    if n > 200:
+        n = 200
+    end
+    return n
+end
+
+func page_offset(opts):
+    if opts.has("offset") and opts["offset"] != none and opts["offset"] > 0:
+        return opts["offset"]
+    end
+    return 0
+end
+
+func opt(opts, key):
+    if opts.has(key):
+        return opts[key]
+    end
+    return none
+end
+
+# "%text%" for LIKE, with the LIKE wildcards in the text itself escaped.
+func like_pattern(text):
+    return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+end
+
+# ---- companies ----
+
+let COMPANY_SELECT = "SELECT c.*, (SELECT COUNT(*) FROM contacts WHERE company_id = c.id) AS contact_count, (SELECT COUNT(*) FROM deals WHERE company_id = c.id) AS deal_count, (SELECT COALESCE(SUM(value), 0) FROM deals WHERE company_id = c.id AND stage NOT IN ('won', 'lost')) AS open_value FROM companies c"
+
+func create_company(data):
+    let v = validate_company(data, true)
+    return get_company(insert_row("companies", COMPANY_FIELDS, v, "company"))
+end
+
+func get_company(id):
+    let row = one(COMPANY_SELECT + " WHERE c.id = ?", [id])
+    if row == none:
+        throw "not found: no company with id " + str(id)
+    end
+    return row
+end
+
+func company_details(id):
+    let c = get_company(id)
+    c["contacts"] = q("SELECT id, first_name, last_name, email, status FROM contacts WHERE company_id = ? ORDER BY last_name, first_name", [id])
+    c["deals"] = q("SELECT id, title, value, stage, close_date FROM deals WHERE company_id = ? ORDER BY id DESC", [id])
+    c["notes"] = list_notes({"company_id": id})
+    return c
+end
+
+func update_company(id, data):
+    require_row("companies", id, "company")
+    update_row("companies", COMPANY_FIELDS, id, validate_company(data, false), "company")
+    return get_company(id)
+end
+
+func delete_company(id):
+    return delete_row("companies", id, "company")
+end
+
+func list_companies(opts):
+    let where = []
+    let params = []
+    let text = opt(opts, "q")
+    if text != none and len(text) > 0:
+        where.push("(c.name LIKE ? ESCAPE '\\' OR c.industry LIKE ? ESCAPE '\\')")
+        params.push(like_pattern(text))
+        params.push(like_pattern(text))
+    end
+    let sql = COMPANY_SELECT
+    if len(where) > 0:
+        sql = sql + " WHERE " + " AND ".join(where)
+    end
+    params.push(page_limit(opts))
+    params.push(page_offset(opts))
+    return q(sql + " ORDER BY c.name COLLATE NOCASE LIMIT ? OFFSET ?", params)
+end
+
+# ---- contacts ----
+
+let CONTACT_SELECT = "SELECT p.*, c.name AS company_name FROM contacts p LEFT JOIN companies c ON c.id = p.company_id"
+
+func create_contact(data):
+    let v = validate_contact(data, true)
+    return get_contact(insert_row("contacts", CONTACT_FIELDS, v, "contact"))
+end
+
+func get_contact(id):
+    let row = one(CONTACT_SELECT + " WHERE p.id = ?", [id])
+    if row == none:
+        throw "not found: no contact with id " + str(id)
+    end
+    return row
+end
+
+func contact_details(id):
+    let p = get_contact(id)
+    p["deals"] = q("SELECT id, title, value, stage, close_date FROM deals WHERE contact_id = ? ORDER BY id DESC", [id])
+    p["notes"] = list_notes({"contact_id": id})
+    return p
+end
+
+func update_contact(id, data):
+    require_row("contacts", id, "contact")
+    update_row("contacts", CONTACT_FIELDS, id, validate_contact(data, false), "contact")
+    return get_contact(id)
+end
+
+func delete_contact(id):
+    return delete_row("contacts", id, "contact")
+end
+
+func list_contacts(opts):
+    let where = []
+    let params = []
+    let text = opt(opts, "q")
+    if text != none and len(text) > 0:
+        where.push("(p.first_name LIKE ? ESCAPE '\\' OR p.last_name LIKE ? ESCAPE '\\' OR (p.first_name || ' ' || COALESCE(p.last_name, '')) LIKE ? ESCAPE '\\' OR p.email LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')")
+        let pat = like_pattern(text)
+        let k = 0
+        while k < 5:
+            params.push(pat)
+            k = k + 1
+        end
+    end
+    let status = opt(opts, "status")
+    if status != none and len(status) > 0:
+        where.push("p.status = ?")
+        params.push(status)
+    end
+    let company = opt(opts, "company_id")
+    if company != none:
+        where.push("p.company_id = ?")
+        params.push(company)
+    end
+    let sql = CONTACT_SELECT
+    if len(where) > 0:
+        sql = sql + " WHERE " + " AND ".join(where)
+    end
+    params.push(page_limit(opts))
+    params.push(page_offset(opts))
+    return q(sql + " ORDER BY COALESCE(p.last_name, p.first_name) COLLATE NOCASE, p.first_name COLLATE NOCASE LIMIT ? OFFSET ?", params)
+end
+
+# ---- deals ----
+
+let DEAL_SELECT = "SELECT d.*, TRIM(p.first_name || ' ' || COALESCE(p.last_name, '')) AS contact_name, c.name AS company_name FROM deals d LEFT JOIN contacts p ON p.id = d.contact_id LEFT JOIN companies c ON c.id = d.company_id"
+
+func create_deal(data):
+    let v = validate_deal(data, true)
+    let id = insert_row("deals", DEAL_FIELDS, v, "deal")
+    return get_deal(id)
+end
+
+func get_deal(id):
+    let row = one(DEAL_SELECT + " WHERE d.id = ?", [id])
+    if row == none:
+        throw "not found: no deal with id " + str(id)
+    end
+    return row
+end
+
+func deal_details(id):
+    let d = get_deal(id)
+    d["notes"] = list_notes({"deal_id": id})
+    return d
+end
+
+# A change of stage is also written to the deal's notes, so the history of
+# the deal can be read there.
+func update_deal(id, data):
+    let before = require_row("deals", id, "deal")
+    let v = validate_deal(data, false)
+    update_row("deals", DEAL_FIELDS, id, v, "deal")
+    if v.has("stage") and v["stage"] != before["stage"]:
+        run("INSERT INTO notes (body, deal_id) VALUES (?, ?)", ["Stage changed from " + before["stage"] + " to " + v["stage"], id])
+    end
+    return get_deal(id)
+end
+
+func delete_deal(id):
+    return delete_row("deals", id, "deal")
+end
+
+func list_deals(opts):
+    let where = []
+    let params = []
+    let text = opt(opts, "q")
+    if text != none and len(text) > 0:
+        where.push("(d.title LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR p.first_name LIKE ? ESCAPE '\\' OR p.last_name LIKE ? ESCAPE '\\')")
+        let pat = like_pattern(text)
+        let k = 0
+        while k < 4:
+            params.push(pat)
+            k = k + 1
+        end
+    end
+    for each key in ["stage", "contact_id", "company_id"]:
+        let v = opt(opts, key)
+        if v != none and v != "":
+            where.push("d." + key + " = ?")
+            params.push(v)
+        end
+    end
+    let sql = DEAL_SELECT
+    if len(where) > 0:
+        sql = sql + " WHERE " + " AND ".join(where)
+    end
+    params.push(page_limit(opts))
+    params.push(page_offset(opts))
+    return q(sql + " ORDER BY d.id DESC LIMIT ? OFFSET ?", params)
+end
+
+# ---- notes ----
+
+func create_note(data):
+    let v = validate_note(data)
+    return get_note(insert_row("notes", NOTE_FIELDS, v, "note"))
+end
+
+func get_note(id):
+    let row = one("SELECT * FROM notes WHERE id = ?", [id])
+    if row == none:
+        throw "not found: no note with id " + str(id)
+    end
+    return row
+end
+
+func update_note(id, data):
+    require_row("notes", id, "note")
+    check_dict(data)
+    let out = {}
+    text_field(data, out, "body", true, 20000)
+    update_row("notes", ["body"], id, out, "note")
+    return get_note(id)
+end
+
+func delete_note(id):
+    return delete_row("notes", id, "note")
+end
+
+func list_notes(opts):
+    let where = []
+    let params = []
+    for each key in ["contact_id", "deal_id", "company_id"]:
+        let v = opt(opts, key)
+        if v != none:
+            where.push(key + " = ?")
+            params.push(v)
+        end
+    end
+    let sql = "SELECT * FROM notes"
+    if len(where) > 0:
+        sql = sql + " WHERE " + " AND ".join(where)
+    end
+    params.push(page_limit(opts))
+    params.push(page_offset(opts))
+    return q(sql + " ORDER BY id DESC LIMIT ? OFFSET ?", params)
+end
+
+# ---- dashboard ----
+
+func stats():
+    let out = {}
+    out["companies"] = one("SELECT COUNT(*) AS n FROM companies", [])["n"]
+    out["contacts"] = one("SELECT COUNT(*) AS n FROM contacts", [])["n"]
+    out["deals"] = one("SELECT COUNT(*) AS n FROM deals", [])["n"]
+    out["notes"] = one("SELECT COUNT(*) AS n FROM notes", [])["n"]
+
+    let by_status = {}
+    for each s in CONTACT_STATUSES:
+        by_status[s] = 0
+    end
+    for each row in q("SELECT status, COUNT(*) AS n FROM contacts GROUP BY status", []):
+        by_status[row["status"]] = row["n"]
+    end
+    out["contacts_by_status"] = by_status
+
+    let pipeline = []
+    let open_value = 0
+    for each stage in DEAL_STAGES:
+        let row = one("SELECT COUNT(*) AS n, COALESCE(SUM(value), 0) AS total FROM deals WHERE stage = ?", [stage])
+        pipeline.push({"stage": stage, "count": row["n"], "value": row["total"]})
+        if list_has(OPEN_STAGES, stage):
+            open_value = open_value + row["total"]
+        end
+    end
+    out["pipeline"] = pipeline
+    out["open_value"] = open_value
+
+    let won = one("SELECT COUNT(*) AS n, COALESCE(SUM(value), 0) AS total FROM deals WHERE stage = 'won'", [])
+    let lost = one("SELECT COUNT(*) AS n FROM deals WHERE stage = 'lost'", [])["n"]
+    out["won_value"] = won["total"]
+    if won["n"] + lost > 0:
+        out["win_rate"] = won["n"] / (won["n"] + lost)
+    else:
+        out["win_rate"] = none
+    end
+    out["closing_soon"] = q(DEAL_SELECT + " WHERE d.stage NOT IN ('won', 'lost') AND d.close_date IS NOT NULL AND d.close_date <= date('now', '+30 days') ORDER BY d.close_date LIMIT 10", [])
+    out["recent_notes"] = q("SELECT * FROM notes ORDER BY id DESC LIMIT 8", [])
+    return out
+end
+
+# ---- export ----
+
+func csv_cell(v):
+    if v == none:
+        return ""
+    end
+    let s = str(v)
+    if s.contains(",") or s.contains("\"") or s.contains("\n") or s.contains("\r"):
+        return "\"" + s.replace("\"", "\"\"") + "\""
+    end
+    return s
+end
+
+func contacts_csv():
+    let cols = ["id", "first_name", "last_name", "email", "phone", "title", "status", "company_name", "created_at"]
+    let lines = [",".join(cols)]
+    for each row in q(CONTACT_SELECT + " ORDER BY p.id", []):
+        let cells = []
+        for each c in cols:
+            cells.push(csv_cell(row[c]))
+        end
+        lines.push(",".join(cells))
+    end
+    return "\r\n".join(lines) + "\r\n"
+end

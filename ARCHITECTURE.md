@@ -169,7 +169,7 @@ GlowLang/
 ├── tests/          # .glow tests, tests/expected/, C fuzz harnesses
 ├── benchmarks/     # benchmark programs, runner, RESULTS.md
 ├── scripts/        # Windows build/sign scripts, test runners
-├── examples/       # example programs
+├── APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/ # Showcase apps, webapps, tools and Playground Studio
 ├── editors/        # editor integrations
 ├── tools/          # gdu, debugger, profiler, inspector
 ├── docs/           # guides and language reference
