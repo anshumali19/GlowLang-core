@@ -9,16 +9,16 @@ and the sign-off.
 
 | Path | What it is |
 |---|---|
-| `src/glowlang.l`, `src/glowlang.y` | lexer and parser (flex, bison); `main()` and the command line (`run`, `package`, `new`, ...) are at the end of `glowlang.y` |
+| `src/glowlang.l`, `src/glowlang.y`, `src/main.c`, `src/embed.c` | lexer and parser (flex, bison), CLI entry point (`glow_main()` is at the end of `glowlang.y`), and C embedding library |
 | `src/compiler.c`, `src/opt.c` | AST to register bytecode, and the bytecode optimizer |
 | `src/vm.c` | the interpreter, modules (`use` / `import`), calls, exceptions |
 | `src/jit.c` | the JIT: two x86-64 back ends and one ARM64 back end. An op the JIT supports must be added to all three |
 | `src/gc.c` | the garbage collector |
 | `src/stdlib.c`, `src/process.c`, ... | built-in modules (`fs`, `http`, `sqlite`, `crypto`, `process`, ...) |
-| `lib/*.glow` | the standard library written in GlowLang (`web`, `jwt`, `cli`, `parallel`, ...). `lib/starter/` holds the `glowlang new` templates |
+| `lib/*.glow` | the standard library written in GlowLang (`web`, `jwt`, `cli`, `formatter`, `parallel`, ...). `lib/starter/` holds the `glowlang new` templates |
 | `tests/` | `test_*.glow` programs, their expected output in `tests/expected/`, helper modules in `tests/modules/` |
 | `docs/` | guides and `docs/language_reference.md`, the reference for every built-in |
-| `examples/` | example programs and tools; `examples/tools/` is tested by `tests/test_tools.glow` |
+| `APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/` | apps, webapps, websites (`websites/playground/`) and CLI tools (`softwares/tools/`, tested by `tests/test_tools.glow`) |
 | `benchmarks/` | `run-benchmarks.sh` makes `RESULTS-linux.md`, the source of every speed claim |
 
 The `.glow` language in one breath: blocks end with `end`; `when` / `eif` /

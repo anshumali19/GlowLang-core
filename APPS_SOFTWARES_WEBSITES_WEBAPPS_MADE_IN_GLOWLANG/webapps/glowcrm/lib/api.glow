@@ -1,0 +1,107 @@
+# GlowCRM JSON API: every route, on top of lib/store.glow and
+# lib/http_server.glow (both must be loaded first).
+#
+#   GET    /api/stats
+#   GET    /api/companies      ?q= &limit= &offset=
+#   POST   /api/companies
+#   GET    /api/companies/:id  (with its contacts, deals and notes)
+#   PUT    /api/companies/:id  (only the fields sent are changed)
+#   DELETE /api/companies/:id
+#   ... the same five for /api/contacts (?q= &status= &company_id=),
+#   /api/deals (?q= &stage= &contact_id= &company_id=)
+#   and /api/notes (?contact_id= &deal_id= &company_id=)
+#   GET    /api/export/contacts.csv
+#   GET    /  and  /index.html (the web page)
+
+let crm_public_dir = "public"
+
+func id_param(req):
+    let raw = req.params["id"]
+    try:
+        let id = int(raw)
+        if id > 0:
+            return id
+        end
+    catch e:
+        let ignored = e
+    end
+    throw "not found: " + raw + " is not a record id"
+end
+
+func int_query(req, key):
+    if not req.query.has(key) or req.query[key] == "":
+        return none
+    end
+    try:
+        return int(req.query[key])
+    catch e:
+        throw "invalid: " + key + " must be a whole number"
+    end
+end
+
+func text_query(req, key):
+    if not req.query.has(key):
+        return none
+    end
+    return req.query[key].strip()
+end
+
+func list_options(req):
+    let o = {}
+    o["q"] = text_query(req, "q")
+    o["status"] = text_query(req, "status")
+    o["stage"] = text_query(req, "stage")
+    o["limit"] = int_query(req, "limit")
+    o["offset"] = int_query(req, "offset")
+    o["contact_id"] = int_query(req, "contact_id")
+    o["deal_id"] = int_query(req, "deal_id")
+    o["company_id"] = int_query(req, "company_id")
+    return o
+end
+
+# ---- the web page ----
+
+func page(req, res):
+    let path = crm_public_dir + "/index.html"
+    if not fs.exists(path):
+        res.error(404, "public/index.html is missing")
+        return none
+    end
+    res.text(200, "text/html; charset=utf-8", fs.read(path))
+end
+route("GET", "/", page)
+route("GET", "/index.html", page)
+
+route("GET", "/api/health", lambda(req, res): res.json(200, {"ok": true}))
+route("GET", "/api/stats", lambda(req, res): res.json(200, stats()))
+
+# ---- companies ----
+route("GET", "/api/companies", lambda(req, res): res.json(200, list_companies(list_options(req))))
+route("POST", "/api/companies", lambda(req, res): res.json(201, create_company(req.json())))
+route("GET", "/api/companies/:id", lambda(req, res): res.json(200, company_details(id_param(req))))
+route("PUT", "/api/companies/:id", lambda(req, res): res.json(200, update_company(id_param(req), req.json())))
+route("DELETE", "/api/companies/:id", lambda(req, res): res.json(200, {"deleted": delete_company(id_param(req))}))
+
+# ---- contacts ----
+route("GET", "/api/contacts", lambda(req, res): res.json(200, list_contacts(list_options(req))))
+route("POST", "/api/contacts", lambda(req, res): res.json(201, create_contact(req.json())))
+route("GET", "/api/contacts/:id", lambda(req, res): res.json(200, contact_details(id_param(req))))
+route("PUT", "/api/contacts/:id", lambda(req, res): res.json(200, update_contact(id_param(req), req.json())))
+route("DELETE", "/api/contacts/:id", lambda(req, res): res.json(200, {"deleted": delete_contact(id_param(req))}))
+
+# ---- deals ----
+route("GET", "/api/deals", lambda(req, res): res.json(200, list_deals(list_options(req))))
+route("POST", "/api/deals", lambda(req, res): res.json(201, create_deal(req.json())))
+route("GET", "/api/deals/:id", lambda(req, res): res.json(200, deal_details(id_param(req))))
+route("PUT", "/api/deals/:id", lambda(req, res): res.json(200, update_deal(id_param(req), req.json())))
+route("DELETE", "/api/deals/:id", lambda(req, res): res.json(200, {"deleted": delete_deal(id_param(req))}))
+
+# ---- notes ----
+route("GET", "/api/notes", lambda(req, res): res.json(200, list_notes(list_options(req))))
+route("POST", "/api/notes", lambda(req, res): res.json(201, create_note(req.json())))
+route("GET", "/api/notes/:id", lambda(req, res): res.json(200, get_note(id_param(req))))
+route("PUT", "/api/notes/:id", lambda(req, res): res.json(200, update_note(id_param(req), req.json())))
+route("DELETE", "/api/notes/:id", lambda(req, res): res.json(200, {"deleted": delete_note(id_param(req))}))
+
+# ---- export ----
+route("GET", "/api/export/contacts.csv", lambda(req, res): res.text(200, "text/csv; charset=utf-8", contacts_csv()))

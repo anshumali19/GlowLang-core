@@ -21,7 +21,7 @@ make all
 ### Docker Deployment
 ```bash
 docker build -t glowlang-app -f deploy/Dockerfile .
-docker run -p 8080:8080 glowlang-app run examples/web_api.glow
+docker run -p 8080:8080 glowlang-app run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/webapps/api-and-dashboards/web_api.glow
 ```
 
 ### Docker Compose (App + Backup)

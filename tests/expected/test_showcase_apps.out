@@ -1,0 +1,5 @@
+syntax checks pass: 7 true
+glowcrm store: true true
+inventory demo: true true true
+minilang compiler: true true true
+compiler analyzer: true true

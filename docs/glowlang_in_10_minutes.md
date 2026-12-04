@@ -3,7 +3,7 @@
 GlowLang reads like plain English, runs on a bytecode VM with a JIT to
 native x86-64 and ARM64 code, and comes with its libraries built in. This page
 takes you through the whole language in about ten minutes. Every example is in
-[`examples/tour.glow`](../examples/tour.glow), so you can run them all at once.
+[`tour.glow`](../APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/tour.glow), so you can run them all at once.
 
 ## Install
 

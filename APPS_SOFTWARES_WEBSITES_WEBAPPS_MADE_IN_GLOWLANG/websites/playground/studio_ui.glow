@@ -1,0 +1,926 @@
+# Pure GlowLang UI renderer for the GlowLang Playground Studio.
+# Uses triple-quoted raw strings with single-quoted HTML/JS attributes so the
+# entire Studio frontend ships from one .glow module with zero static files.
+
+func _safe_script_json(obj):
+    return json.stringify(obj).replace("</", "<\\/")
+end
+
+func render_studio_html(boot_data):
+    let head = """<!DOCTYPE html>
+<html lang='en'>
+<head>
+<meta charset='UTF-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1.0'>
+<title>GlowLang Playground Studio</title>
+<style>
+:root {
+  --bg-0: #090b10;
+  --bg-1: #0f131c;
+  --bg-2: #161b26;
+  --bg-3: #1e2534;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 122, 69, 0.42);
+  --text-0: #f3f6fc;
+  --text-1: #b4bfd3;
+  --text-2: #6e7b94;
+  --accent: #ff6b35;
+  --accent-2: #ffb347;
+  --accent-soft: rgba(255, 107, 53, 0.14);
+  --ok: #2dd4bf;
+  --ok-soft: rgba(45, 212, 191, 0.14);
+  --err: #fb7185;
+  --err-soft: rgba(251, 113, 133, 0.15);
+  --warn: #fbbf24;
+  --kw: #ff8b5e;
+  --str: #7ee787;
+  --num: #79c0ff;
+  --cmt: #64748b;
+  --fn: #d2a8ff;
+  --op: #f8fafc;
+  --shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
+  --mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  --sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+[data-theme='light'] {
+  --bg-0: #f4f6fb;
+  --bg-1: #ffffff;
+  --bg-2: #eef2f9;
+  --bg-3: #e2e8f3;
+  --border: rgba(15, 23, 42, 0.10);
+  --border-strong: rgba(234, 88, 12, 0.40);
+  --text-0: #0f172a;
+  --text-1: #334155;
+  --text-2: #64748b;
+  --accent: #ea580c;
+  --accent-2: #f97316;
+  --accent-soft: rgba(234, 88, 12, 0.10);
+  --ok: #0d9488;
+  --ok-soft: rgba(13, 148, 136, 0.12);
+  --err: #e11d48;
+  --err-soft: rgba(225, 29, 72, 0.10);
+  --warn: #d97706;
+  --kw: #c2410c;
+  --str: #15803d;
+  --num: #0369a1;
+  --cmt: #94a3b8;
+  --fn: #7e22ce;
+  --op: #0f172a;
+  --shadow: 0 16px 36px rgba(15, 23, 42, 0.12);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; background: var(--bg-0); color: var(--text-0); font-family: var(--sans); }
+body { display: flex; flex-direction: column; position: relative; }
+body::before {
+  content: '';
+  position: fixed;
+  top: -140px; left: 18%; width: 520px; height: 220px;
+  background: radial-gradient(circle, rgba(255,107,53,0.16) 0%, rgba(255,179,71,0.04) 55%, transparent 75%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.topbar {
+  height: 54px;
+  padding: 0 16px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  z-index: 2;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.flame-mark {
+  width: 28px; height: 28px; border-radius: 8px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  display: grid; place-items: center;
+  color: #fff; font-weight: 800; font-size: 14px;
+  box-shadow: 0 4px 16px rgba(255, 107, 53, 0.35);
+}
+.brand-title { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+.ver-pill {
+  font-family: var(--mono); font-size: 11px; padding: 2px 8px;
+  border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+  border: 1px solid var(--border-strong);
+}
+
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn {
+  height: 32px; padding: 0 12px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--bg-2); color: var(--text-0);
+  font-size: 12.5px; font-weight: 500; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.btn:hover { background: var(--bg-3); border-color: var(--border-strong); }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: 0.55; cursor: wait; }
+.btn-run {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #fff; border: none; font-weight: 600;
+  box-shadow: 0 4px 14px rgba(255, 107, 53, 0.30);
+}
+.btn-run:hover { filter: brightness(1.06); background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.kbd {
+  font-family: var(--mono); font-size: 10px; opacity: 0.78;
+  padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,0.22);
+}
+[data-theme='light'] .kbd { background: rgba(15,23,42,0.08); }
+.select-ex {
+  height: 32px; padding: 0 10px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--bg-2); color: var(--text-0);
+  font-size: 12.5px; outline: none; cursor: pointer;
+}
+
+.workspace {
+  flex: 1; display: flex; min-height: 0; position: relative; z-index: 1;
+}
+.pane-editor {
+  width: 52%; min-width: 260px; display: flex; flex-direction: column;
+  background: var(--bg-1); border-right: 1px solid var(--border);
+}
+.pane-head {
+  height: 38px; padding: 0 14px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between;
+  background: var(--bg-1); font-size: 12px; color: var(--text-1);
+}
+.file-tab {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-family: var(--mono); font-size: 12px; color: var(--text-0);
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); transition: background 0.2s ease; }
+.dot.busy { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
+.dot.bad { background: var(--err); box-shadow: 0 0 10px var(--err); }
+
+.editor-shell {
+  flex: 1; display: flex; min-height: 0; position: relative; overflow: hidden;
+  background: var(--bg-0);
+}
+.gutter-lines {
+  width: 48px; padding: 14px 8px 14px 0; text-align: right;
+  font-family: var(--mono); font-size: 13.5px; line-height: 1.6;
+  color: var(--text-2); background: var(--bg-1);
+  border-right: 1px solid var(--border); user-select: none; overflow: hidden;
+}
+.gutter-line { padding-right: 4px; }
+.gutter-line.err-ln {
+  color: var(--err); font-weight: 700;
+  background: var(--err-soft); border-right: 2px solid var(--err);
+}
+.code-stage { flex: 1; position: relative; min-width: 0; overflow: hidden; }
+.code-highlight, .code-input {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  padding: 14px 16px; margin: 0; border: 0; outline: none;
+  font-family: var(--mono); font-size: 13.5px; line-height: 1.6;
+  tab-size: 4; white-space: pre; overflow: auto;
+}
+.code-highlight {
+  pointer-events: none; color: var(--text-0); z-index: 1;
+}
+.code-input {
+  background: transparent; color: transparent; caret-color: var(--accent);
+  resize: none; z-index: 2;
+}
+.code-input::selection { background: rgba(255, 107, 53, 0.26); color: transparent; }
+.hl-kw { color: var(--kw); font-weight: 600; }
+.hl-str { color: var(--str); }
+.hl-num { color: var(--num); }
+.hl-cmt { color: var(--cmt); font-style: italic; }
+.hl-fn { color: var(--fn); }
+.hl-errline { display: inline-block; width: 100%; background: var(--err-soft); }
+
+.diag-strip {
+  min-height: 28px; padding: 5px 14px; border-top: 1px solid var(--border);
+  background: var(--bg-1); display: flex; align-items: center; justify-content: space-between;
+  font-family: var(--mono); font-size: 11.5px; color: var(--text-2);
+}
+.diag-msg.err { color: var(--err); }
+.diag-msg.ok { color: var(--ok); }
+
+.splitter {
+  width: 6px; cursor: col-resize; background: var(--bg-1);
+  border-right: 1px solid var(--border); transition: background 0.15s ease;
+}
+.splitter:hover, .splitter.dragging { background: var(--accent); }
+
+.pane-studio {
+  flex: 1; min-width: 260px; display: flex; flex-direction: column;
+  background: var(--bg-0);
+}
+.tabs { display: flex; align-items: center; gap: 4px; }
+.tab-btn {
+  height: 30px; padding: 0 11px; border-radius: 6px; border: 1px solid transparent;
+  background: transparent; color: var(--text-2); font-size: 12px; font-weight: 600;
+  cursor: pointer; transition: all 0.15s ease;
+}
+.tab-btn:hover { color: var(--text-0); background: var(--bg-2); }
+.tab-btn.active {
+  color: var(--accent); background: var(--accent-soft);
+  border-color: var(--border-strong);
+}
+.metric-badges { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; }
+.badge {
+  padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--bg-2); color: var(--text-1);
+}
+.badge.ok { color: var(--ok); background: var(--ok-soft); border-color: rgba(45,212,191,0.3); }
+.badge.err { color: var(--err); background: var(--err-soft); border-color: rgba(251,113,133,0.3); }
+
+.panel-body { flex: 1; overflow: auto; padding: 16px; font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+.hidden { display: none !important; }
+.out-pre { white-space: pre-wrap; word-break: break-word; color: var(--text-0); }
+.out-err { color: var(--err); white-space: pre-wrap; margin-top: 6px; }
+.out-muted { color: var(--text-2); font-size: 12px; }
+
+.bc-block {
+  margin-bottom: 14px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg-1); overflow: hidden;
+}
+.bc-title {
+  padding: 7px 12px; background: var(--bg-2); border-bottom: 1px solid var(--border);
+  font-weight: 700; color: var(--accent); font-size: 12px;
+}
+.bc-lines { padding: 10px 12px; font-size: 12px; white-space: pre; overflow-x: auto; }
+
+.prof-card {
+  margin-bottom: 14px; padding: 12px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--bg-1);
+}
+.prof-row { margin: 7px 0; }
+.prof-label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+.prof-track { height: 7px; border-radius: 999px; background: var(--bg-3); overflow: hidden; }
+.prof-fill {
+  height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+}
+
+.share-box {
+  display: flex; gap: 8px; margin-bottom: 14px;
+}
+.share-input {
+  flex: 1; height: 34px; padding: 0 11px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--bg-1); color: var(--text-0);
+  font-family: var(--sans); font-size: 13px; outline: none;
+}
+.share-input:focus { border-color: var(--accent); }
+.snip-item {
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg-1); margin-bottom: 8px; display: flex;
+  align-items: center; justify-content: space-between; gap: 10px;
+}
+.snip-meta { font-family: var(--sans); }
+.snip-title { font-weight: 600; font-size: 13px; color: var(--text-0); }
+.snip-sub { font-size: 11px; color: var(--text-2); font-family: var(--mono); }
+
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.58);
+  backdrop-filter: blur(4px); display: grid; place-items: start center;
+  padding-top: 10vh; z-index: 20;
+}
+.palette {
+  width: min(560px, 92vw); background: var(--bg-1); border: 1px solid var(--border-strong);
+  border-radius: 12px; box-shadow: var(--shadow); overflow: hidden;
+}
+.palette-input {
+  width: 100%; height: 44px; padding: 0 16px; border: 0;
+  border-bottom: 1px solid var(--border); background: var(--bg-2);
+  color: var(--text-0); font-size: 14px; outline: none;
+}
+.palette-list { max-height: 340px; overflow-y: auto; padding: 6px; }
+.palette-item {
+  padding: 9px 12px; border-radius: 7px; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.palette-item:hover, .palette-item.sel { background: var(--accent-soft); }
+.palette-name { font-size: 13px; font-weight: 600; }
+.palette-cat { font-size: 11px; color: var(--text-2); font-family: var(--mono); }
+
+@media (max-width: 860px) {
+  .workspace { flex-direction: column; }
+  .pane-editor { width: 100% !important; height: 50%; border-right: 0; border-bottom: 1px solid var(--border); }
+  .splitter { display: none; }
+}
+</style>
+</head>
+<body>
+<header class='topbar'>
+  <div class='brand'>
+    <div class='flame-mark'>G</div>
+    <span class='brand-title'>GlowLang Playground</span>
+    <span class='ver-pill' id='ver-pill'>v1.15.0</span>
+  </div>
+  <div class='toolbar'>
+    <select class='select-ex' id='ex-select' aria-label='Load example'>
+      <option value=''>Examples…</option>
+    </select>
+    <button class='btn' id='palette-btn' title='Command &amp; Example Palette (Ctrl+K)'>Search <span class='kbd'>Ctrl+K</span></button>
+    <button class='btn' id='fmt-btn' title='Format with lib/formatter.glow (Shift+Alt+F)'>Format <span class='kbd'>Alt+Shift+F</span></button>
+    <button class='btn' id='bc-btn' title='Inspect VM Register Bytecode'>Bytecode</button>
+    <button class='btn' id='prof-btn' title='Run Line &amp; Function Profiler'>Profile</button>
+    <button class='btn btn-run' id='run-btn' title='Execute Code (Ctrl+Enter)'>&#9654; Run <span class='kbd'>Ctrl+Enter</span></button>
+    <button class='btn' id='theme-btn' title='Switch Dark / Light Theme'>Theme</button>
+  </div>
+</header>
+
+<main class='workspace' id='workspace'>
+  <section class='pane-editor' id='pane-editor'>
+    <div class='pane-head'>
+      <div class='file-tab'>
+        <span class='dot' id='status-dot'></span>
+        <span id='doc-title'>playground.glow</span>
+      </div>
+      <span class='out-muted' id='status-label'>GlowLang VM ready</span>
+    </div>
+    <div class='editor-shell'>
+      <div class='gutter-lines' id='gutter-lines'>1</div>
+      <div class='code-stage'>
+        <pre class='code-highlight' id='code-highlight' aria-hidden='true'></pre>
+        <textarea class='code-input' id='code-input' spellcheck='false' autocapitalize='off' autocomplete='off'></textarea>
+      </div>
+    </div>
+    <div class='diag-strip'>
+      <span class='diag-msg ok' id='diag-msg'>Syntax OK</span>
+      <span id='cursor-pos'>Ln 1, Col 1</span>
+    </div>
+  </section>
+
+  <div class='splitter' id='splitter' title='Drag to resize (double-click to reset)'></div>
+
+  <section class='pane-studio'>
+    <div class='pane-head'>
+      <div class='tabs'>
+        <button class='tab-btn active' data-tab='console'>Console</button>
+        <button class='tab-btn' data-tab='bytecode'>Bytecode</button>
+        <button class='tab-btn' data-tab='profiler'>Profiler</button>
+        <button class='tab-btn' data-tab='snippets'>Snippets</button>
+      </div>
+      <div class='metric-badges'>
+        <span class='badge' id='time-badge'>— ms</span>
+        <span class='badge' id='exit-badge'>IDLE</span>
+      </div>
+    </div>
+
+    <div class='panel-body' id='tab-console'>
+      <div class='out-pre' id='console-stdout'>Press Ctrl+Enter or click Run to execute on the GlowLang JIT VM.</div>
+      <div class='out-err' id='console-stderr'></div>
+    </div>
+
+    <div class='panel-body hidden' id='tab-bytecode'>
+      <div id='bytecode-view' class='out-muted'>Click Bytecode to disassemble functions and &lt;main&gt; into VM register instructions.</div>
+    </div>
+
+    <div class='panel-body hidden' id='tab-profiler'>
+      <div id='profiler-view' class='out-muted'>Click Profile to measure per-function self/total times and busiest source lines.</div>
+    </div>
+
+    <div class='panel-body hidden' id='tab-snippets'>
+      <div class='share-box'>
+        <input class='share-input' id='snip-title' placeholder='Snippet title (e.g. Async Worker Pool)' maxlength='80'>
+        <button class='btn btn-run' id='save-snip-btn'>Save Permalink</button>
+      </div>
+      <div id='share-result' class='out-muted' style='margin-bottom:12px;'></div>
+      <div id='snippets-list'></div>
+    </div>
+  </section>
+</main>
+
+<div class='modal-backdrop hidden' id='palette-modal'>
+  <div class='palette'>
+    <input class='palette-input' id='palette-input' placeholder='Filter examples or commands (Run, Format, Bytecode, Profile, Theme)…'>
+    <div class='palette-list' id='palette-list'></div>
+  </div>
+</div>
+<script id='glow-boot' type='application/json'>"""
+
+    let tail = """</script>
+<script>
+(function () {
+  'use strict';
+  const boot = JSON.parse(document.getElementById('glow-boot').textContent);
+  const catalog = boot.examples || [];
+  const exById = {};
+  catalog.forEach(item => { exById[item.id] = item; });
+
+  const editor = document.getElementById('code-input');
+  const highlight = document.getElementById('code-highlight');
+  const gutter = document.getElementById('gutter-lines');
+  const exSelect = document.getElementById('ex-select');
+  const statusDot = document.getElementById('status-dot');
+  const statusLabel = document.getElementById('status-label');
+  const docTitle = document.getElementById('doc-title');
+  const diagMsg = document.getElementById('diag-msg');
+  const cursorPos = document.getElementById('cursor-pos');
+  const timeBadge = document.getElementById('time-badge');
+  const exitBadge = document.getElementById('exit-badge');
+  const stdoutEl = document.getElementById('console-stdout');
+  const stderrEl = document.getElementById('console-stderr');
+  const bcView = document.getElementById('bytecode-view');
+  const profView = document.getElementById('profiler-view');
+  const runBtn = document.getElementById('run-btn');
+  const fmtBtn = document.getElementById('fmt-btn');
+  const bcBtn = document.getElementById('bc-btn');
+  const profBtn = document.getElementById('prof-btn');
+  const themeBtn = document.getElementById('theme-btn');
+  const paletteBtn = document.getElementById('palette-btn');
+  const paletteModal = document.getElementById('palette-modal');
+  const paletteInput = document.getElementById('palette-input');
+  const paletteList = document.getElementById('palette-list');
+
+  if (boot.version) document.getElementById('ver-pill').textContent = 'v' + boot.version;
+  if (boot.title) docTitle.textContent = boot.title;
+
+  const groups = {};
+  catalog.forEach(item => {
+    if (!groups[item.category]) groups[item.category] = [];
+    groups[item.category].push(item);
+  });
+  Object.keys(groups).forEach(cat => {
+    const og = document.createElement('optgroup');
+    og.label = cat;
+    groups[cat].forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item.id;
+      opt.textContent = item.title + ' — ' + item.summary;
+      og.appendChild(opt);
+    });
+    exSelect.appendChild(og);
+  });
+
+  const KEYWORDS = new Set([
+    'let','func','action','can','blueprint','class','extends','trait','enum',
+    'when','eif','otherwise','if','else','whenever','while','until','repeat','times',
+    'for','each','every','in','from','to','return','yield','stop','skip','end',
+    'try','catch','finally','throw','with','as','match','case','spawn','import','use',
+    'and','or','not','is','is_not','true','false','none','show','write','lambda','self','super'
+  ]);
+  const BUILTINS = new Set([
+    'len','type','str','int','float','bool','range','sorted','sum','min','max',
+    'enumerate','zip','map','filter','reduce','sqlite','http','json','fs','os','process','threads','math','crypto'
+  ]);
+
+  let errorLines = new Set();
+  let checkTimer = null;
+
+  function escHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function colorLine(line) {
+    let out = '';
+    let i = 0;
+    const n = line.length;
+    while (i < n) {
+      const ch = line[i];
+      if (ch === '#') {
+        out += `<span class='hl-cmt'>${escHtml(line.slice(i))}</span>`;
+        break;
+      }
+      if ((ch === 'f' && (line[i + 1] === '\x22' || line[i + 1] === '\x27')) || ch === '\x22' || ch === '\x27') {
+        const start = i;
+        const q = (ch === 'f') ? line[++i] : ch;
+        i++;
+        while (i < n) {
+          if (line[i] === '\\') { i += 2; continue; }
+          if (line[i] === q) { i++; break; }
+          i++;
+        }
+        out += `<span class='hl-str'>${escHtml(line.slice(start, i))}</span>`;
+        continue;
+      }
+      if (/[0-9]/.test(ch)) {
+        const start = i;
+        while (i < n && /[0-9a-fA-FxXbBoO_.]/.test(line[i])) i++;
+        out += `<span class='hl-num'>${escHtml(line.slice(start, i))}</span>`;
+        continue;
+      }
+      if (/[A-Za-z_@]/.test(ch)) {
+        const start = i;
+        i++;
+        while (i < n && /[A-Za-z0-9_]/.test(line[i])) i++;
+        const word = line.slice(start, i);
+        if (word[0] === '@' || KEYWORDS.has(word)) {
+          out += `<span class='hl-kw'>${escHtml(word)}</span>`;
+        } else if (BUILTINS.has(word) || line[i] === '(') {
+          out += `<span class='hl-fn'>${escHtml(word)}</span>`;
+        } else {
+          out += escHtml(word);
+        }
+        continue;
+      }
+      out += escHtml(ch);
+      i++;
+    }
+    return out;
+  }
+
+  function renderEditorOverlay() {
+    const rawLines = editor.value.split('\n');
+    let gHtml = '';
+    let cHtml = '';
+    for (let idx = 0; idx < rawLines.length; idx++) {
+      const ln = idx + 1;
+      const isErr = errorLines.has(ln);
+      gHtml += `<div class='gutter-line${isErr ? ' err-ln' : ''}'>${ln}</div>`;
+      const colored = colorLine(rawLines[idx]);
+      cHtml += isErr ? `<span class='hl-errline'>${colored || ' '}</span>\n` : (colored + '\n');
+    }
+    gutter.innerHTML = gHtml;
+    highlight.innerHTML = cHtml;
+    syncScroll();
+  }
+
+  function syncScroll() {
+    highlight.scrollTop = editor.scrollTop;
+    highlight.scrollLeft = editor.scrollLeft;
+    gutter.scrollTop = editor.scrollTop;
+  }
+
+  function updateCursor() {
+    const upto = editor.value.slice(0, editor.selectionStart);
+    const parts = upto.split('\n');
+    cursorPos.textContent = `Ln ${parts.length}, Col ${parts[parts.length - 1].length + 1}`;
+  }
+
+  function switchTab(name) {
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === name);
+    });
+    ['console', 'bytecode', 'profiler', 'snippets'].forEach(t => {
+      document.getElementById('tab-' + t).classList.toggle('hidden', t !== name);
+    });
+    if (name === 'snippets') loadSnippets();
+  }
+
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    b.addEventListener('click', () => switchTab(b.dataset.tab));
+  });
+
+  function setBusy(busy, label) {
+    runBtn.disabled = busy;
+    fmtBtn.disabled = busy;
+    bcBtn.disabled = busy;
+    profBtn.disabled = busy;
+    statusDot.className = 'dot' + (busy ? ' busy' : '');
+    statusLabel.textContent = label;
+  }
+
+  async function scheduleSyntaxCheck() {
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(async () => {
+      const code = editor.value;
+      if (!code.trim()) {
+        errorLines = new Set();
+        diagMsg.className = 'diag-msg ok';
+        diagMsg.textContent = 'Empty buffer';
+        renderEditorOverlay();
+        return;
+      }
+      try {
+        const resp = await fetch('/api/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code })
+        });
+        const data = await resp.json();
+        errorLines = new Set((data.diagnostics || []).map(d => d.line));
+        if (data.ok) {
+          diagMsg.className = 'diag-msg ok';
+          diagMsg.textContent = 'Syntax OK';
+          statusDot.className = 'dot';
+        } else {
+          const first = (data.diagnostics && data.diagnostics[0]) || { line: 1, message: 'Syntax error' };
+          diagMsg.className = 'diag-msg err';
+          diagMsg.textContent = `Line ${first.line}: ${first.message}`;
+          statusDot.className = 'dot bad';
+        }
+        renderEditorOverlay();
+      } catch (_) { /* ignore transient check error */ }
+    }, 260);
+  }
+
+  async function runCode() {
+    const code = editor.value;
+    if (!code.trim()) return;
+    switchTab('console');
+    setBusy(true, 'Executing on GlowLang VM…');
+    stdoutEl.textContent = '';
+    stderrEl.textContent = '';
+    try { localStorage.setItem('glow_studio_code', code); } catch (_) {}
+    try {
+      const resp = await fetch('/api/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code })
+      });
+      const data = await resp.json();
+      stdoutEl.textContent = data.stdout || (data.ok ? '(no stdout output)' : '');
+      stderrEl.textContent = data.stderr || (data.error || '');
+      timeBadge.textContent = (data.elapsed_ms !== undefined ? data.elapsed_ms : '—') + ' ms';
+      if (data.timed_out) {
+        exitBadge.className = 'badge err';
+        exitBadge.textContent = 'TIMEOUT';
+        stderrEl.textContent += '\nExecution stopped after reaching the server time limit.';
+      } else if (data.ok) {
+        exitBadge.className = 'badge ok';
+        exitBadge.textContent = 'EXIT 0';
+      } else {
+        exitBadge.className = 'badge err';
+        exitBadge.textContent = 'EXIT ' + (data.code !== undefined ? data.code : 1);
+      }
+      setBusy(false, 'GlowLang VM ready');
+    } catch (err) {
+      stderrEl.textContent = 'Request error: ' + err.message;
+      setBusy(false, 'Connection error');
+    }
+  }
+
+  async function formatCode() {
+    const code = editor.value;
+    if (!code.trim()) return;
+    setBusy(true, 'Formatting in-process…');
+    try {
+      const resp = await fetch('/api/fmt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code })
+      });
+      const data = await resp.json();
+      if (data.ok && typeof data.code === 'string') {
+        editor.value = data.code;
+        renderEditorOverlay();
+        diagMsg.className = 'diag-msg ok';
+        diagMsg.textContent = 'Formatted (4-space canonical style)';
+      } else if (data.stderr) {
+        diagMsg.className = 'diag-msg err';
+        diagMsg.textContent = data.stderr;
+      }
+    } catch (err) {
+      diagMsg.className = 'diag-msg err';
+      diagMsg.textContent = err.message;
+    }
+    setBusy(false, 'GlowLang VM ready');
+  }
+
+  async function inspectBytecode() {
+    const code = editor.value;
+    if (!code.trim()) return;
+    switchTab('bytecode');
+    setBusy(true, 'Disassembling register bytecode…');
+    bcView.innerHTML = '';
+    try {
+      const resp = await fetch('/api/bytecode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code })
+      });
+      const data = await resp.json();
+      if (!data.ok && (!data.blocks || data.blocks.length === 0)) {
+        bcView.innerHTML = `<div class='out-err'>${escHtml(data.stderr || data.error || 'Compilation failed')}</div>`;
+      } else {
+        let html = '';
+        (data.blocks || []).forEach(b => {
+          html += `<div class='bc-block'><div class='bc-title'>${escHtml(b.name)}</div><div class='bc-lines'>${escHtml(b.body)}</div></div>`;
+        });
+        bcView.innerHTML = html || `<div class='out-pre'>${escHtml(data.raw || '')}</div>`;
+      }
+      timeBadge.textContent = (data.elapsed_ms || 0) + ' ms';
+      exitBadge.className = data.ok ? 'badge ok' : 'badge err';
+      exitBadge.textContent = data.ok ? 'BYTECODE' : 'ERROR';
+    } catch (err) {
+      bcView.innerHTML = `<div class='out-err'>${escHtml(err.message)}</div>`;
+    }
+    setBusy(false, 'GlowLang VM ready');
+  }
+
+  async function profileCode() {
+    const code = editor.value;
+    if (!code.trim()) return;
+    switchTab('profiler');
+    setBusy(true, 'Profiling execution…');
+    profView.innerHTML = '';
+    try {
+      const resp = await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code })
+      });
+      const data = await resp.json();
+      let html = '';
+      if (data.functions && data.functions.length > 0) {
+        const maxSelf = Math.max(...data.functions.map(f => f.self_ms), 0.001);
+        html += `<div class='prof-card'><div style='font-weight:700;margin-bottom:8px;color:var(--accent)'>Time by Function</div>`;
+        data.functions.forEach(fn => {
+          const pct = Math.min(100, Math.max(3, (fn.self_ms / maxSelf) * 100));
+          html += `<div class='prof-row'><div class='prof-label'><span>${escHtml(fn.name)} (${fn.calls} calls)</span><span>self ${fn.self_ms.toFixed(2)} ms / total ${fn.total_ms.toFixed(2)} ms</span></div><div class='prof-track'><div class='prof-fill' style='width:${pct}%'></div></div></div>`;
+        });
+        html += `</div>`;
+      }
+      html += `<div class='bc-block'><div class='bc-title'>Profiler Report</div><div class='bc-lines'>${escHtml(data.report || data.stderr || '')}</div></div>`;
+      profView.innerHTML = html;
+      timeBadge.textContent = (data.elapsed_ms || 0) + ' ms';
+      exitBadge.className = data.ok ? 'badge ok' : 'badge err';
+      exitBadge.textContent = data.ok ? 'PROFILED' : 'ERROR';
+    } catch (err) {
+      profView.innerHTML = `<div class='out-err'>${escHtml(err.message)}</div>`;
+    }
+    setBusy(false, 'GlowLang VM ready');
+  }
+
+  async function loadSnippets() {
+    const listEl = document.getElementById('snippets-list');
+    try {
+      const resp = await fetch('/api/snippets');
+      const data = await resp.json();
+      const items = data.snippets || [];
+      if (items.length === 0) {
+        listEl.innerHTML = `<div class='out-muted'>No saved snippets yet. Save your current buffer above to create a local SQLite permalink.</div>`;
+        return;
+      }
+      listEl.innerHTML = '';
+      items.forEach(it => {
+        const row = document.createElement('div');
+        row.className = 'snip-item';
+        row.innerHTML = `<div class='snip-meta'><div class='snip-title'>${escHtml(it.title)}</div><div class='snip-sub'>/s/${escHtml(it.slug)}</div></div>`;
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.textContent = 'Open';
+        btn.addEventListener('click', () => { window.location.href = '/s/' + it.slug; });
+        row.appendChild(btn);
+        listEl.appendChild(row);
+      });
+    } catch (_) {}
+  }
+
+  document.getElementById('save-snip-btn').addEventListener('click', async () => {
+    const title = document.getElementById('snip-title').value.trim() || 'Untitled Snippet';
+    const code = editor.value;
+    const resEl = document.getElementById('share-result');
+    if (!code.trim()) return;
+    const resp = await fetch('/api/share', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, code })
+    });
+    const data = await resp.json();
+    if (data.ok) {
+      const link = window.location.origin + data.url;
+      resEl.innerHTML = `Saved permalink: <a href='${escHtml(data.url)}' style='color:var(--accent)'>${escHtml(link)}</a>`;
+      loadSnippets();
+    } else {
+      resEl.textContent = data.error || 'Could not save snippet';
+    }
+  });
+
+  editor.addEventListener('input', () => {
+    renderEditorOverlay();
+    updateCursor();
+    scheduleSyntaxCheck();
+  });
+  editor.addEventListener('scroll', syncScroll);
+  editor.addEventListener('click', updateCursor);
+  editor.addEventListener('keyup', updateCursor);
+
+  editor.addEventListener('keydown', e => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const s = editor.selectionStart;
+      const end = editor.selectionEnd;
+      if (e.shiftKey) {
+        const before = editor.value.slice(0, s);
+        const lineStart = before.lastIndexOf('\n') + 1;
+        if (editor.value.slice(lineStart, lineStart + 4) === '    ') {
+          editor.value = editor.value.slice(0, lineStart) + editor.value.slice(lineStart + 4);
+          editor.selectionStart = Math.max(lineStart, s - 4);
+          editor.selectionEnd = Math.max(lineStart, end - 4);
+        }
+      } else {
+        editor.value = editor.value.slice(0, s) + '    ' + editor.value.slice(end);
+        editor.selectionStart = editor.selectionEnd = s + 4;
+      }
+      renderEditorOverlay();
+      updateCursor();
+    } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+      const s = editor.selectionStart;
+      const before = editor.value.slice(0, s);
+      const curLine = before.slice(before.lastIndexOf('\n') + 1);
+      const indentMatch = curLine.match(/^[ ]*/);
+      let indent = indentMatch ? indentMatch[0] : '';
+      const trimmed = curLine.replace(/#.*$/, '').trimEnd();
+      if (trimmed.endsWith(':')) indent += '    ';
+      e.preventDefault();
+      const insert = '\n' + indent;
+      editor.value = editor.value.slice(0, s) + insert + editor.value.slice(editor.selectionEnd);
+      editor.selectionStart = editor.selectionEnd = s + insert.length;
+      renderEditorOverlay();
+      updateCursor();
+    }
+  });
+
+  exSelect.addEventListener('change', () => {
+    const id = exSelect.value;
+    if (id && exById[id]) {
+      editor.value = exById[id].code;
+      docTitle.textContent = id + '.glow';
+      errorLines = new Set();
+      renderEditorOverlay();
+      scheduleSyntaxCheck();
+      exSelect.value = '';
+    }
+  });
+
+  runBtn.addEventListener('click', runCode);
+  fmtBtn.addEventListener('click', formatCode);
+  bcBtn.addEventListener('click', inspectBytecode);
+  profBtn.addEventListener('click', profileCode);
+  themeBtn.addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme');
+    document.documentElement.setAttribute('data-theme', cur === 'light' ? '' : 'light');
+  });
+
+  function openPalette() {
+    paletteModal.classList.remove('hidden');
+    paletteInput.value = '';
+    renderPalette('');
+    paletteInput.focus();
+  }
+  function closePalette() { paletteModal.classList.add('hidden'); }
+
+  function renderPalette(q) {
+    const needle = q.trim().toLowerCase();
+    const actions = [
+      { name: 'Run Current Program (Ctrl+Enter)', cat: 'Command', run: runCode },
+      { name: 'Format Code with lib/formatter.glow', cat: 'Command', run: formatCode },
+      { name: 'Inspect VM Register Bytecode', cat: 'Command', run: inspectBytecode },
+      { name: 'Profile Functions & Lines', cat: 'Command', run: profileCode },
+      { name: 'Toggle Dark / Light Theme', cat: 'Command', run: () => themeBtn.click() }
+    ];
+    catalog.forEach(item => {
+      actions.push({
+        name: item.title + ' — ' + item.summary,
+        cat: item.category,
+        run: () => {
+          editor.value = item.code;
+          docTitle.textContent = item.id + '.glow';
+          errorLines = new Set();
+          renderEditorOverlay();
+          scheduleSyntaxCheck();
+        }
+      });
+    });
+    const matches = actions.filter(a => !needle || a.name.toLowerCase().includes(needle) || a.cat.toLowerCase().includes(needle));
+    paletteList.innerHTML = '';
+    matches.forEach(m => {
+      const el = document.createElement('div');
+      el.className = 'palette-item';
+      el.innerHTML = `<span class='palette-name'>${escHtml(m.name)}</span><span class='palette-cat'>${escHtml(m.cat)}</span>`;
+      el.addEventListener('click', () => { closePalette(); m.run(); });
+      paletteList.appendChild(el);
+    });
+  }
+
+  paletteBtn.addEventListener('click', openPalette);
+  paletteModal.addEventListener('click', e => { if (e.target === paletteModal) closePalette(); });
+  paletteInput.addEventListener('input', () => renderPalette(paletteInput.value));
+
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runCode(); }
+    else if (e.shiftKey && e.altKey && (e.key === 'F' || e.key === 'f')) { e.preventDefault(); formatCode(); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(); }
+    else if (e.key === 'Escape') { closePalette(); }
+  });
+
+  const splitter = document.getElementById('splitter');
+  const paneEditor = document.getElementById('pane-editor');
+  const workspace = document.getElementById('workspace');
+  let dragging = false;
+  splitter.addEventListener('mousedown', () => { dragging = true; splitter.classList.add('dragging'); document.body.style.userSelect = 'none'; });
+  splitter.addEventListener('dblclick', () => { paneEditor.style.width = '52%'; });
+  document.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const r = workspace.getBoundingClientRect();
+    const pct = Math.min(76, Math.max(24, ((e.clientX - r.left) / r.width) * 100));
+    paneEditor.style.width = pct + '%';
+  });
+  document.addEventListener('mouseup', () => {
+    if (dragging) { dragging = false; splitter.classList.remove('dragging'); document.body.style.userSelect = ''; }
+  });
+
+  let startCode = boot.initial_code || '';
+  if (!boot.is_shared) {
+    try {
+      const saved = localStorage.getItem('glow_studio_code');
+      if (saved && saved.trim()) startCode = saved;
+    } catch (_) {}
+  }
+  editor.value = startCode;
+  renderEditorOverlay();
+  updateCursor();
+})();
+</script>
+</body>
+</html>"""
+
+    return head + _safe_script_json(boot_data) + tail
+end

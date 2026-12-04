@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Churn AI - Real-time Churn Prediction & Customer Insights</title>
+    <meta name="description" content="AI-driven customer analytics and real-time churn prediction portal powered by GlowLang, SQLite, and Neural Networks.">
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --bg-primary: #080c14;
+            --bg-secondary: #0f1626;
+            --bg-card: rgba(22, 32, 54, 0.7);
+            --bg-card-border: rgba(255, 255, 255, 0.08);
+            --accent-primary: #8b5cf6;
+            --accent-secondary: #06b6d4;
+            --text-main: #f3f4f6;
+            --text-muted: #9ca3af;
+            --success: #10b981;
+            --danger: #ef4444;
+            --glow-primary: rgba(139, 92, 246, 0.35);
+            --glow-secondary: rgba(6, 182, 212, 0.3);
+            --font-display: 'Outfit', sans-serif;
+            --font-sans: 'Plus Jakarta Sans', sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        body {
+            background-color: var(--bg-primary);
+            color: var(--text-main);
+            font-family: var(--font-sans);
+            min-height: 100vh;
+            overflow-x: hidden;
+            display: flex;
+            flex-direction: column;
+            background-image: 
+                radial-gradient(at 0% 0%, var(--glow-primary) 0px, transparent 50%),
+                radial-gradient(at 100% 100%, var(--glow-secondary) 0px, transparent 50%);
+            background-attachment: fixed;
+        }
+
+        /* Header / Navbar */
+        header {
+            width: 100%;
+            padding: 1.5rem 2.5rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--bg-card-border);
+            backdrop-filter: blur(12px);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            background-color: rgba(8, 12, 20, 0.85);
+        }
+
+        .logo-container {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .logo-icon {
+            width: 2.2rem;
+            height: 2.2rem;
+            background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+            border-radius: 0.6rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 0 15px var(--accent-primary);
+            animation: pulse-glow 3s infinite alternate;
+        }
+
+        .logo-text {
+            font-family: var(--font-display);
+            font-size: 1.5rem;
+            font-weight: 700;
+            letter-spacing: -0.5px;
+            background: linear-gradient(135deg, #ffffff, #9ca3af);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .system-status {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.875rem;
+            color: var(--text-muted);
+            background: rgba(255, 255, 255, 0.05);
+            padding: 0.4rem 0.8rem;
+            border-radius: 2rem;
+            border: 1px solid var(--bg-card-border);
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            background-color: var(--success);
+            border-radius: 50%;
+            box-shadow: 0 0 10px var(--success);
+            animation: pulse-dot 1.5s infinite;
+        }
+
+        /* Main Layout */
+        main {
+            flex: 1;
+            max-width: 1400px;
+            width: 100%;
+            margin: 2rem auto;
+            padding: 0 2rem;
+            display: grid;
+            grid-template-columns: 1.2fr 1.8fr;
+            gap: 2rem;
+        }
+
+        @media (max-width: 1024px) {
+            main {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        /* Cards & Containers */
+        .glass-card {
+            background: var(--bg-card);
+            border: 1px solid var(--bg-card-border);
+            border-radius: 1.25rem;
+            padding: 2rem;
+            backdrop-filter: blur(16px);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .glass-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 4px;
+            background: linear-gradient(90deg, var(--accent-primary), var(--accent-secondary));
+            opacity: 0.8;
+        }
+
+        .card-header {
+            margin-bottom: 1.75rem;
+        }
+
+        .card-title {
+            font-family: var(--font-display);
+            font-size: 1.35rem;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .card-desc {
+            font-size: 0.875rem;
+            color: var(--text-muted);
+            margin-top: 0.25rem;
+        }
+
+        /* Form Controls */
+        .form-group {
+            margin-bottom: 1.25rem;
+        }
+
+        .form-label {
+            display: block;
+            font-size: 0.875rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            margin-bottom: 0.5rem;
+        }
+
+        .input-wrapper {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+
+        .form-input {
+            width: 100%;
+            background: rgba(8, 12, 20, 0.6);
+            border: 1px solid var(--bg-card-border);
+            border-radius: 0.75rem;
+            padding: 0.75rem 1rem;
+            color: var(--text-main);
+            font-family: var(--font-sans);
+            font-size: 1rem;
+            outline: none;
+        }
+
+        .form-input:focus {
+            border-color: var(--accent-primary);
+            box-shadow: 0 0 10px rgba(139, 92, 246, 0.2);
+            background: rgba(8, 12, 20, 0.8);
+        }
+
+        .btn {
+            width: 100%;
+            background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+            color: white;
+            border: none;
+            border-radius: 0.75rem;
+            padding: 0.85rem 1.5rem;
+            font-family: var(--font-display);
+            font-weight: 600;
+            font-size: 1rem;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(139, 92, 246, 0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(139, 92, 246, 0.45);
+        }
+
+        .btn:active {
+            transform: translateY(1px);
+        }
+
+        /* Prediction Result Section */
+        .result-panel {
+            margin-top: 1.5rem;
+            padding: 1.5rem;
+            border-radius: 0.75rem;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--bg-card-border);
+            display: none;
+            animation: slide-in 0.4s ease-out;
+        }
+
+        .result-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+
+        .result-label {
+            font-size: 0.875rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .risk-badge {
+            padding: 0.25rem 0.75rem;
+            border-radius: 2rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+
+        .risk-high {
+            background-color: rgba(239, 68, 68, 0.15);
+            color: var(--danger);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+
+        .risk-low {
+            background-color: rgba(16, 185, 129, 0.15);
+            color: var(--success);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+        }
+
+        .probability-bar-container {
+            width: 100%;
+            height: 10px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            overflow: hidden;
+            margin-bottom: 0.5rem;
+        }
+
+        .probability-bar {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, var(--accent-secondary), var(--accent-primary));
+            border-radius: 10px;
+        }
+
+        .probability-text {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.875rem;
+        }
+
+        /* Analytics Section (Right Column) */
+        .analytics-container {
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+        }
+
+        /* Historical Records Table */
+        .table-container {
+            width: 100%;
+            overflow-x: auto;
+            margin-top: 1rem;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+        }
+
+        th {
+            padding: 0.85rem 1rem;
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            border-bottom: 1px solid var(--bg-card-border);
+        }
+
+        td {
+            padding: 1rem;
+            font-size: 0.875rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.02);
+        }
+
+        tr:hover td {
+            background-color: rgba(255, 255, 255, 0.02);
+        }
+
+        /* Visual Chart placeholder/representation */
+        .chart-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .bar-chart {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            height: 150px;
+            padding-top: 1rem;
+            border-bottom: 1px solid var(--bg-card-border);
+            margin-top: 1rem;
+        }
+
+        .chart-bar-wrapper {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            flex: 1;
+            gap: 0.5rem;
+        }
+
+        .chart-bar {
+            width: 32px;
+            background: linear-gradient(0deg, var(--accent-secondary), var(--accent-primary));
+            border-radius: 4px 4px 0 0;
+            animation: grow-bar 1s ease-out;
+            position: relative;
+            box-shadow: 0 0 10px rgba(6, 182, 212, 0.2);
+        }
+
+        .chart-bar:hover {
+            filter: brightness(1.2);
+            box-shadow: 0 0 15px var(--accent-primary);
+        }
+
+        .chart-label {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+
+        /* Animations */
+        @keyframes pulse-glow {
+            0% { box-shadow: 0 0 10px var(--accent-primary); }
+            100% { box-shadow: 0 0 25px var(--accent-primary); }
+        }
+
+        @keyframes pulse-dot {
+            0% { transform: scale(0.9); opacity: 0.6; }
+            50% { transform: scale(1.1); opacity: 1; }
+            100% { transform: scale(0.9); opacity: 0.6; }
+        }
+
+        @keyframes slide-in {
+            from { transform: translateY(10px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        @keyframes grow-bar {
+            from { height: 0; }
+        }
+
+        footer {
+            text-align: center;
+            padding: 2.5rem;
+            color: var(--text-muted);
+            font-size: 0.85rem;
+            border-top: 1px solid var(--bg-card-border);
+            margin-top: auto;
+            backdrop-filter: blur(12px);
+            background-color: rgba(8, 12, 20, 0.5);
+        }
+
+        .spinner {
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            border-left-color: #fff;
+            animation: spin 1s linear infinite;
+            display: none;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo-container">
+            <div class="logo-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                </svg>
+            </div>
+            <div class="logo-text">GlowAI Insights</div>
+        </div>
+        <div class="system-status">
+            <div class="status-dot"></div>
+            <span>System Online</span>
+        </div>
+    </header>
+
+    <main>
+        <!-- Real-Time Inference Section -->
+        <section class="glass-card">
+            <div class="card-header">
+                <h2 class="card-title" id="predict-heading">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <path d="M12 8v4l3 3"></path>
+                    </svg>
+                    Predict Customer Churn
+                </h2>
+                <p class="card-desc">Enter customer parameters to calculate churn probability using the backprop neural net.</p>
+            </div>
+
+            <form id="churnForm">
+                <div class="form-group">
+                    <label class="form-label" for="customerId">Customer ID</label>
+                    <input class="form-input" type="text" id="customerId" placeholder="e.g. CUST-2408" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="age">Age (years)</label>
+                    <input class="form-input" type="number" id="age" min="18" max="100" placeholder="e.g. 35" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="tenure">Tenure (months)</label>
+                    <input class="form-input" type="number" id="tenure" min="0" max="120" placeholder="e.g. 24" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="charges">Monthly Charges ($)</label>
+                    <input class="form-input" type="number" id="charges" min="10" max="250" placeholder="e.g. 85" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="tickets">Support Tickets (count)</label>
+                    <input class="form-input" type="number" id="tickets" min="0" max="30" placeholder="e.g. 2" required>
+                </div>
+
+                <button class="btn" type="submit" id="submitBtn">
+                    <span class="spinner" id="spinner"></span>
+                    <span id="btnText">Execute AI Inference</span>
+                </button>
+            </form>
+
+            <div class="result-panel" id="resultPanel">
+                <div class="result-header">
+                    <span class="result-label">Prediction Result</span>
+                    <span class="risk-badge" id="riskBadge">Low Risk</span>
+                </div>
+                <div class="probability-bar-container">
+                    <div class="probability-bar" id="probBar"></div>
+                </div>
+                <div class="probability-text">
+                    <span>Churn Probability</span>
+                    <span id="probVal">0.00%</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Insights & Database Log -->
+        <section class="analytics-container">
+            <!-- SVG / CSS Chart Card -->
+            <div class="glass-card chart-panel">
+                <div class="card-header">
+                    <h2 class="card-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M18 20V10M12 20V4M6 20v-6"></path>
+                        </svg>
+                        Risk Distribution Insights
+                    </h2>
+                    <p class="card-desc">Average churn score normalized across age segments.</p>
+                </div>
+                <div class="bar-chart" id="barChart">
+                    <div class="chart-bar-wrapper">
+                        <div class="chart-bar" style="height: 25%" title="25%"></div>
+                        <span class="chart-label">18-29</span>
+                    </div>
+                    <div class="chart-bar-wrapper">
+                        <div class="chart-bar" style="height: 55%" title="55%"></div>
+                        <span class="chart-label">30-45</span>
+                    </div>
+                    <div class="chart-bar-wrapper">
+                        <div class="chart-bar" style="height: 75%" title="75%"></div>
+                        <span class="chart-label">46-60</span>
+                    </div>
+                    <div class="chart-bar-wrapper">
+                        <div class="chart-bar" style="height: 40%" title="40%"></div>
+                        <span class="chart-label">60+</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Database logs table -->
+            <div class="glass-card">
+                <div class="card-header">
+                    <h2 class="card-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                        </svg>
+                        Historical Log (SQLite)
+                    </h2>
+                    <p class="card-desc">Real-time prediction audit logs fetched directly from the backend.</p>
+                </div>
+
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Customer ID</th>
+                                <th>Age</th>
+                                <th>Tenure</th>
+                                <th>Charges</th>
+                                <th>Tickets</th>
+                                <th>Score</th>
+                            </tr>
+                        </thead>
+                        <tbody id="logBody">
+                            <tr>
+                                <td colspan="6" style="text-align: center; color: var(--text-muted);">No records found. Submit prediction requests to populate logs.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer>
+        <p>&copy; 2026 GlowLang AI Portal. Built using native compilation, SQLite, and Neural Networks.</p>
+    </footer>
+
+    <script>
+        const form = document.getElementById('churnForm');
+        const submitBtn = document.getElementById('submitBtn');
+        const btnText = document.getElementById('btnText');
+        const spinner = document.getElementById('spinner');
+        const resultPanel = document.getElementById('resultPanel');
+        const riskBadge = document.getElementById('riskBadge');
+        const probBar = document.getElementById('probBar');
+        const probVal = document.getElementById('probVal');
+        const logBody = document.getElementById('logBody');
+
+        // Fetch History on Load
+        async function fetchHistory() {
+            try {
+                const response = await fetch('/history');
+                const data = await response.json();
+                updateTable(data);
+                updateChart(data);
+            } catch (err) {
+                console.error("Error fetching history:", err);
+            }
+        }
+
+        function updateTable(logs) {
+            if (!logs || logs.length === 0) {
+                logBody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-muted);">No records found. Submit prediction requests to populate logs.</td></tr>`;
+                return;
+            }
+
+            logBody.innerHTML = logs.map(row => {
+                const prob = (row.churn_prob * 100).toFixed(1);
+                const isHigh = row.churn_prob > 0.5;
+                const scoreColor = isHigh ? 'var(--danger)' : 'var(--success)';
+                return `
+                    <tr>
+                        <td><strong>${row.customer_id}</strong></td>
+                        <td>${row.age} yrs</td>
+                        <td>${row.tenure} m</td>
+                        <td>$${row.monthly_charges}</td>
+                        <td>${row.support_tickets}</td>
+                        <td style="color: ${scoreColor}; font-weight: 600;">${prob}%</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function updateChart(logs) {
+            if (!logs || logs.length === 0) return;
+            
+            // Segments: 18-29, 30-45, 46-60, 60+
+            const sums = [0, 0, 0, 0];
+            const counts = [0, 0, 0, 0];
+
+            logs.forEach(row => {
+                const age = row.age;
+                const score = row.churn_prob;
+                if (age >= 18 && age <= 29) { sums[0] += score; counts[0]++; }
+                else if (age >= 30 && age <= 45) { sums[1] += score; counts[1]++; }
+                else if (age >= 46 && age <= 60) { sums[2] += score; counts[2]++; }
+                else if (age > 60) { sums[3] += score; counts[3]++; }
+            });
+
+            const avgs = sums.map((sum, i) => counts[i] > 0 ? (sum / counts[i]) * 100 : 20); // fallback default to 20%
+            
+            const bars = document.querySelectorAll('.chart-bar');
+            avgs.forEach((val, index) => {
+                if(bars[index]) {
+                    bars[index].style.height = `${Math.max(10, Math.min(100, val))}%`;
+                    bars[index].title = `${val.toFixed(1)}% Avg Risk`;
+                }
+            });
+        }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            // Set loading state
+            submitBtn.disabled = true;
+            spinner.style.display = 'inline-block';
+            btnText.textContent = 'Running Model Inference...';
+
+            const payload = {
+                customer_id: document.getElementById('customerId').value,
+                age: parseFloat(document.getElementById('age').value),
+                tenure: parseFloat(document.getElementById('tenure').value),
+                monthly_charges: parseFloat(document.getElementById('charges').value),
+                support_tickets: parseFloat(document.getElementById('tickets').value)
+            };
+
+            try {
+                const response = await fetch('/predict', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(payload)
+                });
+                
+                const data = await response.json();
+                
+                // Show Result Panel
+                resultPanel.style.display = 'block';
+                const prob = data.churn_probability;
+                probBar.style.width = `${prob * 100}%`;
+                probVal.textContent = `${(prob * 100).toFixed(2)}%`;
+
+                if (prob > 0.5) {
+                    riskBadge.textContent = 'High Risk';
+                    riskBadge.className = 'risk-badge risk-high';
+                } else {
+                    riskBadge.textContent = 'Low Risk';
+                    riskBadge.className = 'risk-badge risk-low';
+                }
+
+                // Reset form inputs except customer ID format logic
+                form.reset();
+                
+                // Refresh log history & charts
+                await fetchHistory();
+
+            } catch (err) {
+                console.error("Error predicting:", err);
+            } finally {
+                // Restore button state
+                submitBtn.disabled = false;
+                spinner.style.display = 'none';
+                btnText.textContent = 'Execute AI Inference';
+            }
+        });
+
+        // Initialize log history and chart values on page load
+        fetchHistory();
+    </script>
+</body>
+</html>

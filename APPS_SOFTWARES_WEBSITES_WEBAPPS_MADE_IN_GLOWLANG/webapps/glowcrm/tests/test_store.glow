@@ -1,0 +1,142 @@
+# Tests for lib/store.glow against an in-memory database.
+#   glowlang run tests/test_store.glow
+
+use "check.glow"
+use "../lib/store.glow"
+
+store_open(":memory:")
+
+# The error kind thrown by f(), or "none" when it does not throw.
+func error_of(f):
+    try:
+        f()
+    catch e:
+        return str(e)
+    end
+    return "none"
+end
+
+func starts(text, prefix):
+    return text.starts_with(prefix)
+end
+
+section("companies")
+let acme = create_company({"name": "  Acme Corp  ", "industry": "Manufacturing", "website": "https://acme.example"})
+check_eq("name is trimmed", acme["name"], "Acme Corp")
+check_eq("new company has no contacts", acme["contact_count"], 0)
+let globex = create_company({"name": "Globex", "industry": "Energy"})
+check("duplicate name (any case) is a conflict", starts(error_of(lambda(): create_company({"name": "acme corp"})), "conflict:"))
+check("name is required", starts(error_of(lambda(): create_company({"industry": "x"})), "invalid: name is required"))
+check("empty name is refused", starts(error_of(lambda(): create_company({"name": "   "})), "invalid:"))
+check("a number is not a name", starts(error_of(lambda(): create_company({"name": 42})), "invalid:"))
+check("a list is not a company", starts(error_of(lambda(): create_company([1, 2])), "invalid: expected a JSON object"))
+check_eq("update one field", update_company(globex["id"], {"phone": "+1 555 0100"})["phone"], "+1 555 0100")
+check_eq("other fields stay", get_company(globex["id"])["industry"], "Energy")
+check("missing company", starts(error_of(lambda(): get_company(999)), "not found:"))
+check("rename onto another name is a conflict", starts(error_of(lambda(): update_company(globex["id"], {"name": "ACME CORP"})), "conflict:"))
+
+section("contacts")
+let ann = create_contact({"first_name": "Ann", "last_name": "Lee", "email": "Ann.Lee@Acme.Example", "company_id": acme["id"], "status": "customer"})
+check_eq("email is lower-cased", ann["email"], "ann.lee@acme.example")
+check_eq("company name is joined in", ann["company_name"], "Acme Corp")
+let bob = create_contact({"first_name": "Bob", "last_name": "O'Brien", "company_id": globex["id"]})
+check_eq("status defaults to lead", bob["status"], "lead")
+check_eq("a quote is stored as written", bob["last_name"], "O'Brien")
+let zoe = create_contact({"first_name": "Zoë", "last_name": "'; DROP TABLE contacts; --"})
+check_eq("SQL in a value is only text", get_contact(zoe["id"])["last_name"], "'; DROP TABLE contacts; --")
+check_eq("unicode survives", zoe["first_name"], "Zoë")
+check("bad email", starts(error_of(lambda(): create_contact({"first_name": "X", "email": "not-an-email"})), "invalid: email"))
+check("bad status", starts(error_of(lambda(): create_contact({"first_name": "X", "status": "vip"})), "invalid: status"))
+check("company must exist", starts(error_of(lambda(): create_contact({"first_name": "X", "company_id": 777})), "invalid: company_id 777"))
+check("company id must be a number", starts(error_of(lambda(): create_contact({"first_name": "X", "company_id": "1"})), "invalid: company_id"))
+check("first name required", starts(error_of(lambda(): create_contact({"last_name": "X"})), "invalid: first_name is required"))
+check_eq("search by last name", len(list_contacts({"q": "brien"})), 1)
+check_eq("search by full name", list_contacts({"q": "ann lee"})[0]["id"], ann["id"])
+check_eq("search by company", list_contacts({"q": "globex"})[0]["id"], bob["id"])
+check_eq("a % in the search is literal", len(list_contacts({"q": "%"})), 0)
+check_eq("filter by status", len(list_contacts({"status": "customer"})), 1)
+check_eq("filter by company", len(list_contacts({"company_id": acme["id"]})), 1)
+check_eq("sorted by last name", list_contacts({})[0]["first_name"], "Zoë")
+check_eq("limit", len(list_contacts({"limit": 2})), 2)
+check_eq("offset", len(list_contacts({"limit": 2, "offset": 2})), 1)
+let moved = update_contact(bob["id"], {"company_id": none, "status": "prospect"})
+check_eq("unlink a company", moved["company_name"], none)
+check_eq("status updated", moved["status"], "prospect")
+check("cannot clear the first name", starts(error_of(lambda(): update_contact(bob["id"], {"first_name": ""})), "invalid:"))
+check_eq("company counts its contacts", get_company(acme["id"])["contact_count"], 1)
+
+section("deals")
+let d1 = create_deal({"title": "Widgets 2027", "value": 12000, "contact_id": ann["id"], "company_id": acme["id"], "close_date": "2026-12-15"})
+check_eq("stage defaults to new", d1["stage"], "new")
+check_eq("names are joined in", [d1["contact_name"], d1["company_name"]], ["Ann Lee", "Acme Corp"])
+let d2 = create_deal({"title": "Gas supply", "value": 2500.5, "stage": "proposal", "company_id": globex["id"]})
+let d3 = create_deal({"title": "Lost one", "value": 800, "stage": "lost"})
+check("negative value", starts(error_of(lambda(): create_deal({"title": "X", "value": -1})), "invalid: value"))
+check("text value", starts(error_of(lambda(): create_deal({"title": "X", "value": "100"})), "invalid: value"))
+check("bad stage", starts(error_of(lambda(): create_deal({"title": "X", "stage": "maybe"})), "invalid: stage"))
+check("bad date", starts(error_of(lambda(): create_deal({"title": "X", "close_date": "15/12/2026"})), "invalid: close_date"))
+check("bad month", starts(error_of(lambda(): create_deal({"title": "X", "close_date": "2026-13-01"})), "invalid: close_date"))
+let won = update_deal(d1["id"], {"stage": "won"})
+check_eq("stage updated", won["stage"], "won")
+let history = deal_details(d1["id"])["notes"]
+check_eq("stage change is written to the notes", history[0]["body"], "Stage changed from new to won")
+update_deal(d1["id"], {"stage": "won", "value": 13000})
+check_eq("same stage writes no note", len(deal_details(d1["id"])["notes"]), 1)
+check_eq("filter by stage", len(list_deals({"stage": "proposal"})), 1)
+check_eq("search deals by company", list_deals({"q": "globex"})[0]["id"], d2["id"])
+check_eq("company open value", get_company(globex["id"])["open_value"], 2500.5)
+
+section("notes")
+let n1 = create_note({"body": "Called Ann, wants a quote", "contact_id": ann["id"]})
+check_eq("note saved", n1["body"], "Called Ann, wants a quote")
+check("a note needs a link", starts(error_of(lambda(): create_note({"body": "orphan"})), "invalid: a note needs"))
+check("the link must exist", starts(error_of(lambda(): create_note({"body": "x", "deal_id": 999})), "invalid: deal_id 999"))
+check_eq("edit a note", update_note(n1["id"], {"body": "Called Ann twice"})["body"], "Called Ann twice")
+let long_text = ""
+let k = 0
+while k < 2000:
+    long_text = long_text + "word "
+    k = k + 1
+end
+check_eq("a long note", len(create_note({"body": long_text, "company_id": acme["id"]})["body"]), 9999)
+let ann_full = contact_details(ann["id"])
+check_eq("contact details: deals", len(ann_full["deals"]), 1)
+check_eq("contact details: notes", ann_full["notes"][0]["body"], "Called Ann twice")
+check_eq("company details: contacts", company_details(acme["id"])["contacts"][0]["first_name"], "Ann")
+
+section("dashboard")
+let s = stats()
+check_eq("counts", [s["companies"], s["contacts"], s["deals"]], [2, 3, 3])
+check_eq("contacts by status", s["contacts_by_status"], {"lead": 1, "prospect": 1, "customer": 1, "inactive": 0})
+check_eq("open pipeline value", s["open_value"], 2500.5)
+check_eq("won value", s["won_value"], 13000)
+check_eq("win rate", s["win_rate"], 0.5)
+check_eq("pipeline lists every stage", len(s["pipeline"]), 6)
+check_eq("pipeline: proposal", s["pipeline"][2], {"stage": "proposal", "count": 1, "value": 2500.5})
+
+section("export")
+let csv = contacts_csv()
+let csv_lines = csv.split("\r\n")
+check_eq("header", csv_lines[0], "id,first_name,last_name,email,phone,title,status,company_name,created_at")
+check_eq("one line per contact (+ header and end)", len(csv_lines), 5)
+check("a single quote needs no quoting", csv.contains("\"'; DROP TABLE contacts; --\"") == false and csv.contains("O'Brien"))
+check_eq("a comma is quoted", csv_cell("a, b"), "\"a, b\"")
+check_eq("a double quote is doubled", csv_cell("say \"hi\""), "\"say \"\"hi\"\"\"")
+
+section("deleting")
+delete_company(acme["id"])
+check_eq("contact keeps living without its company", get_contact(ann["id"])["company_name"], none)
+check_eq("deal keeps living without its company", get_deal(d1["id"])["company_name"], none)
+check_eq("company notes are removed", len(list_notes({"company_id": acme["id"]})), 0)
+delete_contact(ann["id"])
+check_eq("contact notes are removed", len(list_notes({"contact_id": ann["id"]})), 0)
+check_eq("deal loses its contact", get_deal(d1["id"])["contact_id"], none)
+delete_deal(d1["id"])
+check_eq("deal notes are removed", len(list_notes({"deal_id": d1["id"]})), 0)
+check("deleting twice", starts(error_of(lambda(): delete_deal(d1["id"])), "not found:"))
+check_eq("the rest is untouched", stats()["contacts"], 2)
+
+store_close()
+if check_done() > 0:
+    os.exit(1)
+end

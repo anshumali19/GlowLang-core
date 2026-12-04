@@ -1,0 +1,113 @@
+# Curated runnable examples for the GlowLang Playground Studio.
+# Every snippet is self-contained and verified on GlowLang 1.15.
+
+func playground_catalog():
+    return [
+        {
+            "id": "hello",
+            "title": "Hello GlowLang",
+            "category": "Basics",
+            "summary": "Variables, loops and f-strings",
+            "code": "show \"Hello from GlowLang 1.15!\"\n\nlet langs = [\"GlowLang\", \"C\", \"SQLite\"]\nevery i, item in enumerate(langs):\n    show f\"  {i + 1}. {item}\"\nend"
+        },
+        {
+            "id": "natural",
+            "title": "Natural Syntax",
+            "category": "Basics",
+            "summary": "when / eif / otherwise, every and repeat",
+            "code": "let score = 88\n\nwhen score >= 85:\n    show \"Grade: Distinction\"\neif score >= 70:\n    show \"Grade: Merit\"\notherwise:\n    show \"Grade: Keep practicing\"\nend\n\nrepeat 3 times:\n    show \"  tick\"\nend"
+        },
+        {
+            "id": "fstrings",
+            "title": "Unicode & Strings",
+            "category": "Basics",
+            "summary": "Slices, methods and formatted strings",
+            "code": "let name = \"GlowLang\"\nlet version = \"1.15.0\"\nshow f\"Welcome to {name} {version}\"\n\nlet text = \"fast bytecode + native JIT\"\nshow f\"Title:  {text.title()}\"\nshow f\"Prefix: {text[0:13]}\"\nshow f\"Words:  {text.split(' ')}\""
+        },
+        {
+            "id": "fibonacci",
+            "title": "Memoized Fibonacci",
+            "category": "Functions",
+            "summary": "@cache decorator and big integers",
+            "code": "import \"functools\"\n\n@cache\nfunc fib(n):\n    when n < 2:\n        return n\n    end\n    return fib(n - 1) + fib(n - 2)\nend\n\nfor n in [10, 30, 60, 90]:\n    show f\"fib({n}) = {fib(n)}\"\nend"
+        },
+        {
+            "id": "factorial",
+            "title": "Arbitrary-Precision Math",
+            "category": "Functions",
+            "summary": "Exact integers that never overflow",
+            "code": "func factorial(n):\n    let acc = 1\n    every k from 2 to n:\n        acc = acc * k\n    end\n    return acc\nend\n\nshow \"20! =\", factorial(20)\nshow \"40! =\", factorial(40)"
+        },
+        {
+            "id": "closures",
+            "title": "Closures & Higher-Order",
+            "category": "Functions",
+            "summary": "Stateful closures, named args and ...rest",
+            "code": "func make_counter(start = 0, step = 1):\n    let value = start\n    return lambda():\n        value = value + step\n        return value\n    end\nend\n\nlet next_even = make_counter(start = 0, step = 2)\nshow next_even(), next_even(), next_even()\n\nfunc sum_all(label, ...nums):\n    return f\"{label}: {sum(nums)}\"\nend\nshow sum_all(\"Total\", 10, 20, 30, 40)"
+        },
+        {
+            "id": "list_ops",
+            "title": "Lists & Slices",
+            "category": "Collections",
+            "summary": "Sorting, negative indexing and step slices",
+            "code": "let nums = [42, 15, 8, 23, 4, 16]\nshow \"Original:\", nums\nnums.sort()\nshow \"Sorted:  \", nums\nshow \"Top 3:   \", nums[-3:]\nshow \"Reversed:\", nums[::-1]"
+        },
+        {
+            "id": "dict_ops",
+            "title": "Dicts & Sets",
+            "category": "Collections",
+            "summary": "Key-value maps and set algebra",
+            "code": "let service = {\"name\": \"billing\", \"port\": 8080, \"tls\": true}\nservice[\"workers\"] = 4\n\nfor each k in sorted(service.keys()):\n    show f\"{k}: {service[k]}\"\nend\n\nlet a = {1, 2, 3, 4}\nlet b = {3, 4, 5, 6}\nshow \"Union:\", a | b, \"Intersection:\", a & b"
+        },
+        {
+            "id": "listcomp",
+            "title": "Comprehensions & Generators",
+            "category": "Collections",
+            "summary": "List/dict comprehensions and lazy yield",
+            "code": "func primes_up_to(limit):\n    for n from 2 to limit:\n        let ok = true\n        let d = 2\n        while d * d <= n:\n            when n % d == 0:\n                ok = false\n                stop\n            end\n            d = d + 1\n        end\n        when ok:\n            yield n\n        end\n    end\nend\n\nlet ps = [p for each p in primes_up_to(30)]\nshow \"Primes <= 30:\", ps\nshow \"Squares map: \", {p: p * p for each p in ps[:5]}"
+        },
+        {
+            "id": "classes",
+            "title": "Blueprints & Classes",
+            "category": "Data & Types",
+            "summary": "Object methods and method chaining",
+            "code": "blueprint Ledger:\n    action init(owner):\n        self.owner = owner\n        self.entries = []\n        self.balance = 0\n    end\n\n    action record(label, amount):\n        self.entries.push([label, amount])\n        self.balance = self.balance + amount\n        return self\n    end\n\n    action summary():\n        return f\"{self.owner}: balance={self.balance} ({len(self.entries)} entries)\"\n    end\nend\n\nlet acct = Ledger(\"Asha\").record(\"invoice\", 1200).record(\"hosting\", -180)\nshow acct.summary()"
+        },
+        {
+            "id": "pattern_match",
+            "title": "Pattern Matching & Enums",
+            "category": "Data & Types",
+            "summary": "match / case destructuring with guards",
+            "code": "enum Role: VIEWER, EDITOR, ADMIN\n\nfunc describe_event(ev):\n    match ev:\n        case [\"login\", user]:\n            return f\"{user} signed in\"\n        case [\"charge\", amount, ...tags] when amount >= 100:\n            return f\"large charge ${amount} tags={tags}\"\n        case [\"charge\", amount]:\n            return f\"charge ${amount}\"\n        otherwise:\n            return \"unhandled event\"\n    end\nend\n\nshow describe_event([\"login\", \"meera\"])\nshow describe_event([\"charge\", 250, \"priority\", \"inr\"])\nshow \"Role:\", Role.ADMIN"
+        },
+        {
+            "id": "trycatch",
+            "title": "Errors & None-Safety",
+            "category": "Data & Types",
+            "summary": "try / catch / finally, ?. and ??",
+            "code": "func parse_port(cfg):\n    let port = cfg?.server?.port ?? 8080\n    when port < 1 or port > 65535:\n        throw f\"invalid port: {port}\"\n    end\n    return port\nend\n\nshow \"Default port:\", parse_port(none)\n\ntry:\n    show parse_port({\"server\": {\"port\": 99999}})\ncatch err:\n    show \"Caught:\", err\nfinally:\n    show \"Cleanup complete\"\nend"
+        },
+        {
+            "id": "sqlite_notes",
+            "title": "In-Memory SQLite",
+            "category": "Batteries",
+            "summary": "with resource block and parameterized SQL",
+            "code": "with sqlite.open(\":memory:\") as db:\n    sqlite.exec(db, \"CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT, done INTEGER)\")\n    sqlite.exec(db, \"INSERT INTO tasks (title, done) VALUES (?, ?)\", [\"Write VM bytecode\", 1])\n    sqlite.exec(db, \"INSERT INTO tasks (title, done) VALUES (?, ?)\", [\"Ship single binary\", 1])\n    sqlite.exec(db, \"INSERT INTO tasks (title, done) VALUES (?, ?)\", [\"Profile hot loops\", 0])\n\n    for each row in sqlite.query(db, \"SELECT title, done FROM tasks ORDER BY id\"):\n        let mark = \"[ ]\"\n        when row[\"done\"] == 1:\n            mark = \"[x]\"\n        end\n        show f\"{mark} {row['title']}\"\n    end\nend"
+        },
+        {
+            "id": "spawn",
+            "title": "Concurrent Threads",
+            "category": "Batteries",
+            "summary": "spawn worker threads and join_all",
+            "code": "let results = []\n\nfunc compute_chunk(worker_id, start, finish):\n    let subtotal = 0\n    every n from start to finish:\n        subtotal = subtotal + n * n\n    end\n    results.push(f\"worker-{worker_id}: {subtotal}\")\nend\n\nspawn compute_chunk(1, 1, 50)\nspawn compute_chunk(2, 51, 100)\nthreads.join_all()\n\nfor each line in sorted(results):\n    show line\nend"
+        }
+    ]
+end
+
+func playground_examples_map():
+    let out = {}
+    for each item in playground_catalog():
+        out[item["id"]] = item["code"]
+    end
+    return out
+end

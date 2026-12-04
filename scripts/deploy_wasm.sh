@@ -6,10 +6,11 @@ cd "$(dirname "$0")/.."
 echo "Building WASM target..."
 make wasm
 
-echo "Copying artifacts to web/playground/..."
-mkdir -p web/playground
-cp bin/glowlang.js web/playground/
-cp bin/glowlang.wasm web/playground/
+echo "Copying artifacts to build/wasm_demo/..."
+mkdir -p build/wasm_demo
+cp bin/glowlang.js build/wasm_demo/
+cp bin/glowlang.wasm build/wasm_demo/
 
-echo "WASM playground ready at web/playground/index.html"
-echo "Serve with: python3 -m http.server 8080 -d web/playground"
+echo "WASM runtime artifacts ready in build/wasm_demo/"
+echo "For the full interactive GlowLang Playground Studio, run:"
+echo "  ./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/playground.glow"

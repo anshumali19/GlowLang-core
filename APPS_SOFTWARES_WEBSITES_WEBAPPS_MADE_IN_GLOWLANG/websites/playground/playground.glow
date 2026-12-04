@@ -1,0 +1,377 @@
+# GlowLang Playground Studio — written 100% in GlowLang.
+#
+#   glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/playground.glow [--port 8090] [--timeout 5] [--db path]
+#
+# Renders the interactive Studio UI directly from GlowLang modules, formats code
+# in-process via `formatter`, disassembles VM register bytecode (`--dump-bc`),
+# profiles functions and lines (`profile`), checks live syntax (`check`), and
+# stores shareable snippets in SQLite. Execution endpoints accept requests only
+# on localhost / 127.0.0.1 / [::1] to block DNS-rebinding requests.
+
+use "web"
+import "formatter"
+import "re"
+use "catalog.glow"
+use "studio_ui.glow"
+
+let port = 8090
+let run_timeout = 5.0
+let db_path = fs.join(os.temp_dir(), "glowlang_playground_snippets.db")
+let seq_id = 0
+
+let idx = 0
+while idx < len(os.args):
+    let arg = os.args[idx]
+    when arg == "--port" and idx + 1 < len(os.args):
+        port = int(os.args[idx + 1])
+        idx = idx + 2
+    eif arg == "--timeout" and idx + 1 < len(os.args):
+        run_timeout = float(os.args[idx + 1])
+        idx = idx + 2
+    eif arg == "--db" and idx + 1 < len(os.args):
+        db_path = os.args[idx + 1]
+        idx = idx + 2
+    otherwise:
+        idx = idx + 1
+    end
+end
+
+func init_snippet_db():
+    with sqlite.open(db_path) as db:
+        sqlite.exec(db, "CREATE TABLE IF NOT EXISTS snippets (slug TEXT PRIMARY KEY, title TEXT NOT NULL, code TEXT NOT NULL, created_at INTEGER NOT NULL)")
+    end
+end
+
+init_snippet_db()
+
+func is_loopback_host(req):
+    let host = ""
+    for each k in req.headers.keys():
+        when k.lower() == "host":
+            host = req.headers[k].trim().lower()
+        end
+    end
+    when host == "localhost" or host == "127.0.0.1" or host == "[::1]":
+        return true
+    end
+    when host.starts_with("localhost:") or host.starts_with("127.0.0.1:") or host.starts_with("[::1]:"):
+        return true
+    end
+    return false
+end
+
+func read_json_body(req, res):
+    when not is_loopback_host(req):
+        res.status(403).send_json({"ok": false, "error": "playground accepts localhost requests only"})
+        return none
+    end
+    when len(req.body) == 0:
+        res.status(400).send_json({"ok": false, "error": "request body is empty"})
+        return none
+    end
+    when len(req.body) > 65536:
+        res.status(413).send_json({"ok": false, "error": "payload exceeds 64 KB limit"})
+        return none
+    end
+    let payload = none
+    try:
+        payload = json.parse(req.body)
+    catch e:
+        res.status(400).send_json({"ok": false, "error": "invalid JSON body"})
+        return none
+    end
+    when type(payload) != "dict":
+        res.status(400).send_json({"ok": false, "error": "expected JSON object"})
+        return none
+    end
+    return payload
+end
+
+func parse_code_payload(req, res):
+    let payload = read_json_body(req, res)
+    when payload is none:
+        return none
+    end
+    when not ("code" in payload) or type(payload["code"]) != "string":
+        res.status(400).send_json({"ok": false, "error": "expected {\"code\": \"...\"}"})
+        return none
+    end
+    return payload["code"]
+end
+
+func next_temp_file():
+    seq_id = seq_id + 1
+    return fs.join(os.temp_dir(), f"glow_studio_{os.pid()}_{seq_id}_{int(os.time() * 1000000)}.glow")
+end
+
+func strip_ansi(s):
+    return re.replace("\x1b\\[[0-9;]*m", s, "")
+end
+
+func parse_bytecode_blocks(stdout_text):
+    let blocks = []
+    let cur_name = ""
+    let cur_lines = []
+    for each line in stdout_text.replace("\r\n", "\n").lines():
+        when line.starts_with("Function: ") or line == "Main:":
+            when cur_name != "":
+                blocks.push({"name": cur_name, "body": "\n".join(cur_lines).trim()})
+            end
+            cur_name = line.trim_end(":")
+            cur_lines = []
+        eif cur_name != "":
+            when re.find("^\\d{4}:\\s+", line) != none:
+                let clean_inst = re.replace("\\s+ptr:(?:\\(nil\\)|0x0+|0+)$", line, "")
+                cur_lines.push(clean_inst)
+            otherwise:
+                blocks.push({"name": cur_name, "body": "\n".join(cur_lines).trim()})
+                cur_name = ""
+                cur_lines = []
+            end
+        end
+    end
+    when cur_name != "":
+        blocks.push({"name": cur_name, "body": "\n".join(cur_lines).trim()})
+    end
+    return blocks
+end
+
+func parse_profile_functions(text):
+    let fns = []
+    let in_table = false
+    for each line in text.replace("\r\n", "\n").lines():
+        when line.contains("--- Time by Function ---"):
+            in_table = true
+            skip
+        end
+        when in_table:
+            when line.starts_with("----"):
+                stop
+            end
+            let m = re.find("^\\s*(\\d+)\\s*\\|\\s*([0-9.]+)\\s*\\|\\s*([0-9.]+)\\s*\\|\\s*(.+)$", line)
+            when m != none:
+                fns.push({
+                    "name": m.groups[3].trim(),
+                    "calls": int(m.groups[0]),
+                    "self_ms": float(m.groups[1]),
+                    "total_ms": float(m.groups[2])
+                })
+            end
+        end
+    end
+    return fns
+end
+
+let catalog = playground_catalog()
+let examples_map = playground_examples_map()
+let default_code = catalog[0]["code"]
+
+let server = Server(port)
+
+server.get("/", lambda(req, res):
+    let boot = {
+        "version": "1.15.0",
+        "title": "playground.glow",
+        "is_shared": false,
+        "initial_code": default_code,
+        "examples": catalog
+    }
+    res.html(render_studio_html(boot))
+end)
+
+server.get("/s/:id", lambda(req, res):
+    let slug = req.params["id"] ?? ""
+    when re.fullmatch("[A-Za-z0-9_-]{4,32}", slug) == none:
+        res.status(404).text("Snippet not found")
+        return none
+    end
+    let rows = []
+    with sqlite.open(db_path) as db:
+        rows = sqlite.query(db, "SELECT slug, title, code FROM snippets WHERE slug = ?", [slug])
+    end
+    when len(rows) == 0:
+        res.status(404).text("Snippet not found")
+        return none
+    end
+    let row = rows[0]
+    let boot = {
+        "version": "1.15.0",
+        "title": row["title"] + " (" + row["slug"] + ".glow)",
+        "is_shared": true,
+        "initial_code": row["code"],
+        "examples": catalog
+    }
+    res.html(render_studio_html(boot))
+end)
+
+server.get("/api/health", lambda(req, res):
+    res.send_json({"ok": true, "live": true, "version": "1.15.0"})
+end)
+
+server.get("/api/examples", lambda(req, res):
+    res.send_json({"ok": true, "examples": examples_map, "catalog": catalog})
+end)
+
+server.post("/api/run", lambda(req, res):
+    let code = parse_code_payload(req, res)
+    when code is none:
+        return none
+    end
+    let tmp = next_temp_file()
+    try:
+        fs.write(tmp, code)
+        let t0 = os.time()
+        let r = process.run([process.executable, "run", tmp],
+            {"timeout": run_timeout, "env": {"DISPLAY": none}})
+        let elapsed_ms = int((os.time() - t0) * 1000)
+        res.send_json({
+            "ok": r["ok"],
+            "code": r["code"],
+            "timed_out": r["timed_out"],
+            "stdout": r["stdout"],
+            "stderr": strip_ansi(r["stderr"]),
+            "elapsed_ms": elapsed_ms
+        })
+    finally:
+        when fs.exists(tmp):
+            fs.remove(tmp)
+        end
+    end
+end)
+
+server.post("/api/fmt", lambda(req, res):
+    let code = parse_code_payload(req, res)
+    when code is none:
+        return none
+    end
+    let r = formatter.format_checked(code)
+    res.send_json({
+        "ok": r["ok"],
+        "code": r["code"],
+        "stderr": r["error"]
+    })
+end)
+
+server.post("/api/check", lambda(req, res):
+    let code = parse_code_payload(req, res)
+    when code is none:
+        return none
+    end
+    let tmp = next_temp_file()
+    try:
+        fs.write(tmp, code)
+        let r = process.run([process.executable, "check", tmp], {"timeout": 5.0})
+        let clean_err = strip_ansi(r["stderr"])
+        let diags = []
+        when not r["ok"]:
+            let msg_m = re.find("SyntaxError:\\s*(.+)", clean_err)
+            let loc_m = re.find(":(\\d+)\\s*$", clean_err.trim())
+            let line_no = 1
+            when loc_m != none:
+                line_no = int(loc_m.groups[0])
+            end
+            let msg = "syntax error"
+            when msg_m != none:
+                msg = msg_m.groups[0].trim()
+            end
+            diags.push({"line": line_no, "message": msg})
+        end
+        res.send_json({"ok": r["ok"], "diagnostics": diags})
+    finally:
+        when fs.exists(tmp):
+            fs.remove(tmp)
+        end
+    end
+end)
+
+server.post("/api/bytecode", lambda(req, res):
+    let code = parse_code_payload(req, res)
+    when code is none:
+        return none
+    end
+    let tmp = next_temp_file()
+    try:
+        fs.write(tmp, code)
+        let chk = process.run([process.executable, "check", tmp], {"timeout": 5.0})
+        when not chk["ok"]:
+            res.send_json({"ok": false, "blocks": [], "stderr": strip_ansi(chk["stderr"]), "elapsed_ms": 0})
+            return none
+        end
+        let t0 = os.time()
+        let r = process.run([process.executable, "--dump-bc", tmp],
+            {"timeout": run_timeout, "env": {"DISPLAY": none}})
+        let elapsed_ms = int((os.time() - t0) * 1000)
+        res.send_json({
+            "ok": r["ok"],
+            "blocks": parse_bytecode_blocks(r["stdout"]),
+            "raw": r["stdout"],
+            "stderr": strip_ansi(r["stderr"]),
+            "elapsed_ms": elapsed_ms
+        })
+    finally:
+        when fs.exists(tmp):
+            fs.remove(tmp)
+        end
+    end
+end)
+
+server.post("/api/profile", lambda(req, res):
+    let code = parse_code_payload(req, res)
+    when code is none:
+        return none
+    end
+    let tmp = next_temp_file()
+    try:
+        fs.write(tmp, code)
+        let t0 = os.time()
+        let r = process.run([process.executable, "profile", tmp],
+            {"timeout": run_timeout, "env": {"DISPLAY": none}})
+        let elapsed_ms = int((os.time() - t0) * 1000)
+        let combined = strip_ansi(r["stdout"] + "\n" + r["stderr"]).trim()
+        res.send_json({
+            "ok": r["ok"],
+            "functions": parse_profile_functions(combined),
+            "report": combined,
+            "stderr": strip_ansi(r["stderr"]),
+            "elapsed_ms": elapsed_ms
+        })
+    finally:
+        when fs.exists(tmp):
+            fs.remove(tmp)
+        end
+    end
+end)
+
+server.post("/api/share", lambda(req, res):
+    let payload = read_json_body(req, res)
+    when payload is none:
+        return none
+    end
+    when not ("code" in payload) or type(payload["code"]) != "string" or len(payload["code"].trim()) == 0:
+        res.status(400).send_json({"ok": false, "error": "code is required"})
+        return none
+    end
+    let title = "Untitled Snippet"
+    when "title" in payload and type(payload["title"]) == "string" and len(payload["title"].trim()) > 0:
+        title = payload["title"].trim()[0:80]
+    end
+    let code = payload["code"]
+    let slug = crypto.sha256(title + ":" + code)[0:10]
+    let now_ts = int(os.time())
+    with sqlite.open(db_path) as db:
+        sqlite.exec(db, "INSERT OR REPLACE INTO snippets (slug, title, code, created_at) VALUES (?, ?, ?, ?)",
+            [slug, title, code, now_ts])
+    end
+    res.send_json({"ok": true, "slug": slug, "url": "/s/" + slug})
+end)
+
+server.get("/api/snippets", lambda(req, res):
+    let rows = []
+    with sqlite.open(db_path) as db:
+        rows = sqlite.query(db, "SELECT slug, title, created_at FROM snippets ORDER BY created_at DESC LIMIT 25")
+    end
+    res.send_json({"ok": true, "snippets": rows})
+end)
+
+show f"GlowLang Playground Studio on http://127.0.0.1:{port}"
+server.start_server()

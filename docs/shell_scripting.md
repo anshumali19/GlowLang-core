@@ -179,4 +179,4 @@ usage and exits with code 2, and prints the usage and exits for `--help`.
 The library also has `ColorOutput()` (`success`, `info`, `warning`, `error`;
 colored only on a terminal and when `NO_COLOR` is not set), `ProgressBar(total,
 width)`, `TextTable()` and `Prompt()` (`ask`, `confirm`, `menu`). See
-`examples/cli_app.glow`.
+`APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/apps/cli-task-manager/cli_app.glow`.

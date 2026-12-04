@@ -1,0 +1,127 @@
+# AI-Powered Customer Churn Predictor API in GlowLang
+use "web"
+use "db"
+use "ai"
+use "tensor"
+
+# 1. Initialize SQLite Database
+show "=== Initializing Database ==="
+let db = sqlite.open("churn.db")
+sqlite.exec(db, "CREATE TABLE IF NOT EXISTS prediction_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id TEXT, age REAL, tenure REAL, monthly_charges REAL, support_tickets REAL, churn_prob REAL, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)")
+show "[DB] SQLite Database initialized."
+
+# 2. Setup AI Neural Network
+show "=== Initializing Neural Network ==="
+let net = NeuralNet([4, 1])
+
+# Training inputs (Normalized): [age, tenure, monthly_charges, support_tickets]
+let inputs = [[0.1, 0.9, 0.2, 0.1], [0.8, 0.1, 0.9, 0.9], [0.3, 0.8, 0.3, 0.2], [0.7, 0.2, 0.8, 0.8]]
+let targets = [[0.0], [1.0], [0.0], [1.0]]
+
+# Convert raw lists to Tensors as expected by the AI library
+let inputs_t = []
+for each item in inputs:
+    append(inputs_t, list_to_tensor(item))
+end
+
+let targets_t = []
+for each item in targets:
+    append(targets_t, list_to_tensor(item))
+end
+
+show "=== Training Model ==="
+let opt = Optimizer(0.02)
+let loss_fn = LossFunction("mse")
+let trainer = TrainingLoop(net, opt, loss_fn)
+trainer.train(inputs_t, targets_t, 300, 1)
+show "[Model] Neural Network training complete."
+
+# 3. Define API Route Handlers
+func handle_predict(req, res):
+    try:
+        let body = json.parse(req.body)
+        when body is none:
+            res.status(400).send_json({"error": "Invalid JSON body"})
+            return none
+        end
+
+        let cust_id = body["customer_id"]
+        let age = body["age"]
+        let tenure = body["tenure"]
+        let charges = body["monthly_charges"]
+        let tickets = body["support_tickets"]
+
+        # Normalize inputs for model prediction
+        let n_age = (age - 18.0) / 62.0
+        let n_tenure = tenure / 72.0
+        let n_charges = (charges - 10.0) / 140.0
+        let n_tickets = tickets / 20.0
+
+        let features = tensor.zeros(4)
+        tensor.set(features, 0, n_age)
+        tensor.set(features, 1, n_tenure)
+        tensor.set(features, 2, n_charges)
+        tensor.set(features, 3, n_tickets)
+
+        # Run AI prediction inference
+        let out_tensor = net.predict(features)
+        let churn_prob = tensor.get(out_tensor, 0)
+        if churn_prob < 0.0:
+            churn_prob = 0.0
+        eif churn_prob > 1.0:
+            churn_prob = 1.0
+        end
+
+        # Log to SQLite database using bound parameters
+        sqlite.exec(db,
+            "INSERT INTO prediction_logs (customer_id, age, tenure, monthly_charges, support_tickets, churn_prob) VALUES (?, ?, ?, ?, ?, ?)",
+            [str(cust_id), float(age), float(tenure), float(charges), float(tickets), float(churn_prob)])
+
+        let class_label = "Low Risk"
+        when churn_prob > 0.5:
+            class_label = "High Risk"
+        end
+
+        let resp_data = {}
+        resp_data["customer_id"] = cust_id
+        resp_data["churn_probability"] = churn_prob
+        resp_data["classification"] = class_label
+        res.status(200).send_json(resp_data)
+    catch err:
+        res.status(500).send_json({"error": err})
+    end
+end
+
+func handle_history(req, res):
+    try:
+        let logs = []
+        let q = sqlite.query(db, "SELECT customer_id, age, tenure, monthly_charges, support_tickets, churn_prob, timestamp FROM prediction_logs ORDER BY id DESC LIMIT 10")
+        for each row in q:
+            append(logs, row)
+        end
+        res.status(200).send_json(logs)
+    catch err:
+        res.status(500).send_json({"error": err})
+    end
+end
+
+func handle_home(req, res):
+    try:
+        let html_path = "public/index.html"
+        when not fs.exists(html_path):
+            html_path = "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/webapps/churn-predictor/public/index.html"
+        end
+        res.html(fs.read(html_path))
+    catch err:
+        res.status(500).text("Error loading index.html: " + err)
+    end
+end
+
+# 4. Setup and start Web Server
+let server = Server(8080)
+server.get("/", handle_home)
+server.post("/predict", handle_predict)
+server.get("/history", handle_history)
+
+show "[GlowWeb] Starting server on port 8080..."
+server.start_server()

@@ -1,0 +1,555 @@
+# MiniLang Compiler & VM in GlowLang
+# Compiles a simple math & variable assignment language to flat bytecode arrays,
+# then executes it on a custom Virtual Machine.
+
+# ==============================================================================
+# 1. Lexer (Tokenizer)
+# ==============================================================================
+blueprint Token:
+    action setup(type, value):
+        self.type = type
+        self.value = value
+        return self
+    end
+
+    action to_string():
+        return "Token(" + self.type + ", '" + self.value + "')"
+    end
+end
+
+blueprint Lexer:
+    action init(source):
+        self.source = source
+        self.cursor = 0
+        self.len = len(source)
+    end
+
+    action peek_char():
+        if self.cursor >= self.len:
+            return ""
+        end
+        return self.source.slice(self.cursor, self.cursor + 1)
+    end
+
+    action next_char():
+        let c = self.peek_char()
+        self.cursor = self.cursor + 1
+        return c
+    end
+
+    action is_digit(c):
+        if c == "":
+            return false
+        end
+        let digits = "0123456789"
+        return digits.contains(c)
+    end
+
+    action is_alpha(c):
+        if c == "":
+            return false
+        end
+        let alpha = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
+        return alpha.contains(c)
+    end
+
+    action is_whitespace(c):
+        return c == " " or c == "\t" or c == "\n" or c == "\r"
+    end
+
+    action check_keyword(id_str):
+        if id_str == "let":
+            return Token().setup("LET", "let")
+        else:
+            if id_str == "print":
+                return Token().setup("PRINT", "print")
+            else:
+                return Token().setup("IDENT", id_str)
+            end
+        end
+    end
+
+    action tokenize():
+        let tokens = []
+        while self.cursor < self.len:
+            let c = self.peek_char()
+            if self.is_whitespace(c):
+                self.next_char()
+            else:
+                if self.is_digit(c):
+                    # Parse integer
+                    let num_str = ""
+                    while self.is_digit(self.peek_char()):
+                        num_str = num_str + self.next_char()
+                    end
+                    append(tokens, Token().setup("INT", num_str))
+                else:
+                    if self.is_alpha(c):
+                        # Parse identifier or keyword
+                        let id_str = ""
+                        while self.is_alpha(self.peek_char()) or self.is_digit(self.peek_char()):
+                            id_str = id_str + self.next_char()
+                        end
+                        append(tokens, self.check_keyword(id_str))
+                    else:
+                        if c == "=":
+                            self.next_char()
+                            append(tokens, Token().setup("ASSIGN", "="))
+                        else:
+                            if c == "+":
+                                self.next_char()
+                                append(tokens, Token().setup("PLUS", "+"))
+                            else:
+                                if c == "-":
+                                    self.next_char()
+                                    append(tokens, Token().setup("MINUS", "-"))
+                                else:
+                                    if c == "*":
+                                        self.next_char()
+                                        append(tokens, Token().setup("MUL", "*"))
+                                    else:
+                                        if c == "/":
+                                            self.next_char()
+                                            append(tokens, Token().setup("DIV", "/"))
+                                        else:
+                                            if c == "(":
+                                                self.next_char()
+                                                append(tokens, Token().setup("LPAREN", "("))
+                                            else:
+                                                if c == ")":
+                                                    self.next_char()
+                                                    append(tokens, Token().setup("RPAREN", ")"))
+                                                else:
+                                                    show "Lexer Error: Unknown character: ", c
+                                                    self.next_char()
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        append(tokens, Token().setup("EOF", ""))
+        return tokens
+    end
+end
+
+
+# ==============================================================================
+# 2. Parser (Recursive Descent Parser)
+# ==============================================================================
+blueprint Parser:
+    action init(tokens):
+        self.tokens = tokens
+        self.cursor = 0
+    end
+
+    action peek_token():
+        return self.tokens[self.cursor]
+    end
+
+    action next_token():
+        let t = self.peek_token()
+        self.cursor = self.cursor + 1
+        return t
+    end
+
+    action match_token(expected_type):
+        let t = self.peek_token()
+        if t.type == expected_type:
+            return self.next_token()
+        end
+        show "Parser Error: Expected token type ", expected_type, " but got ", t.type
+        return none
+    end
+
+    action parse():
+        let statements = []
+        while self.peek_token().type != "EOF":
+            let stmt = self.parse_statement()
+            if stmt is not none:
+                append(statements, stmt)
+            end
+        end
+        let program = {}
+        program["type"] = "program"
+        program["statements"] = statements
+        return program
+    end
+
+    action parse_statement():
+        let t = self.peek_token()
+        if t.type == "LET":
+            self.next_token() # consume 'let'
+            let name_tok = self.match_token("IDENT")
+            self.match_token("ASSIGN")
+            let expr = self.parse_expr()
+            let node = {}
+            node["type"] = "assign"
+            node["name"] = name_tok.value
+            node["value"] = expr
+            return node
+        else:
+            if t.type == "PRINT":
+                self.next_token() # consume 'print'
+                let expr = self.parse_expr()
+                let node = {}
+                node["type"] = "print"
+                node["expr"] = expr
+                return node
+            else:
+                # Try to parse an expression statement
+                return self.parse_expr()
+            end
+        end
+    end
+
+    action parse_expr():
+        let left = self.parse_term()
+        while self.peek_token().type == "PLUS" or self.peek_token().type == "MINUS":
+            let op_tok = self.next_token()
+            let right = self.parse_term()
+            let node = {}
+            node["type"] = "binop"
+            node["op"] = op_tok.value
+            node["left"] = left
+            node["right"] = right
+            left = node
+        end
+        return left
+    end
+
+    action parse_term():
+        let left = self.parse_factor()
+        while self.peek_token().type == "MUL" or self.peek_token().type == "DIV":
+            let op_tok = self.next_token()
+            let right = self.parse_factor()
+            let node = {}
+            node["type"] = "binop"
+            node["op"] = op_tok.value
+            node["left"] = left
+            node["right"] = right
+            left = node
+        end
+        return left
+    end
+
+    action parse_factor():
+        let t = self.peek_token()
+        if t.type == "INT":
+            self.next_token()
+            let node = {}
+            node["type"] = "num"
+            node["value"] = t.value
+            return node
+        else:
+            if t.type == "IDENT":
+                self.next_token()
+                let node = {}
+                node["type"] = "var"
+                node["name"] = t.value
+                return node
+            else:
+                if t.type == "LPAREN":
+                    self.next_token()
+                    let expr = self.parse_expr()
+                    self.match_token("RPAREN")
+                    return expr
+                else:
+                    show "Parser Error: Unexpected token in factor: ", t.to_string()
+                    self.next_token()
+                    return none
+                end
+            end
+        end
+    end
+end
+
+
+# ==============================================================================
+# 3. Compiler (Bytecode Generator)
+# ==============================================================================
+blueprint Compiler:
+    action init():
+        self.opcodes = []
+        self.operands = []
+    end
+
+    action emit(op, arg):
+        append(self.opcodes, op)
+        append(self.operands, arg)
+    end
+
+    action compile_binop(op):
+        if op == "+":
+            self.emit("ADD", "")
+        else:
+            if op == "-":
+                self.emit("SUB", "")
+            else:
+                if op == "*":
+                    self.emit("MUL", "")
+                else:
+                    if op == "/":
+                        self.emit("DIV", "")
+                    end
+                end
+            end
+        end
+    end
+
+    action compile(node):
+        let ntype = node["type"]
+        if ntype == "program":
+            for each stmt in node["statements"]:
+                self.compile(stmt)
+            end
+        else:
+            if ntype == "assign":
+                self.compile(node["value"])
+                self.emit("STORE", node["name"])
+            else:
+                if ntype == "print":
+                    self.compile(node["expr"])
+                    self.emit("PRINT", "")
+                else:
+                    if ntype == "binop":
+                        self.compile(node["left"])
+                        self.compile(node["right"])
+                        self.compile_binop(node["op"])
+                    else:
+                        if ntype == "num":
+                            self.emit("PUSH", node["value"])
+                        else:
+                            if ntype == "var":
+                                self.emit("LOAD", node["name"])
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    action finalize():
+        self.emit("HALT", "")
+    end
+end
+
+
+# ==============================================================================
+# 4. Virtual Machine (Execution Engine)
+# ==============================================================================
+blueprint VM:
+    action init(opcodes, operands):
+        self.opcodes = opcodes
+        self.operands = operands
+        self.ip = 0
+        self.stack = []
+        self.env = {}
+    end
+
+    action push(val):
+        append(self.stack, val)
+    end
+
+    action pop():
+        let idx = len(self.stack) - 1
+        let val = self.stack[idx]
+        # Remove last item
+        let new_stack = []
+        for i from 0 to idx - 1:
+            append(new_stack, self.stack[i])
+        end
+        self.stack = new_stack
+        return val
+    end
+    action to_num(s):
+        let res = 0.0
+        let decimal_found = false
+        let divisor = 10.0
+        let is_neg = false
+        let start_idx = 0
+        if len(s) > 0:
+            if s.slice(0, 1) == "-":
+                is_neg = true
+                start_idx = 1
+            end
+        end
+        for i from start_idx to len(s) - 1:
+            let char = s.slice(i, i + 1)
+            if char == ".":
+                decimal_found = true
+            else:
+                let digit = -1.0
+                if char == "0":
+                    digit = 0.0
+                else:
+                    if char == "1":
+                        digit = 1.0
+                    else:
+                        if char == "2":
+                            digit = 2.0
+                        else:
+                            if char == "3":
+                                digit = 3.0
+                            else:
+                                if char == "4":
+                                    digit = 4.0
+                                else:
+                                    if char == "5":
+                                        digit = 5.0
+                                    else:
+                                        if char == "6":
+                                            digit = 6.0
+                                        else:
+                                            if char == "7":
+                                                digit = 7.0
+                                            else:
+                                                if char == "8":
+                                                    digit = 8.0
+                                                else:
+                                                    if char == "9":
+                                                        digit = 9.0
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                if digit >= 0.0:
+                    if decimal_found:
+                        res = res + digit / divisor
+                        divisor = divisor * 10.0
+                    else:
+                        res = res * 10.0 + digit
+                    end
+                end
+            end
+        end
+        if is_neg:
+            return -res
+        end
+        return res
+    end
+
+    action run():
+        let running = true
+        while running:
+            let op = self.opcodes[self.ip]
+            let operand = self.operands[self.ip]
+            show "VM Step IP=", self.ip, " OP=", op, " OPERAND=", operand, " STACK=", self.stack
+
+            if op == "PUSH":
+                self.push(self.to_num(operand))
+            else:
+                if op == "STORE":
+                    let name = operand
+                    let val = self.pop()
+                    self.env[name] = val
+                else:
+                    if op == "LOAD":
+                        let name = operand
+                        if self.env.has(name):
+                            self.push(self.env[name])
+                        else:
+                            show "VM Runtime Error: Variable not defined: ", name
+                            self.push(0.0)
+                        end
+                    else:
+                        if op == "ADD":
+                            let b = self.pop()
+                            let a = self.pop()
+                            self.push(a + b)
+                        else:
+                            if op == "SUB":
+                                let b = self.pop()
+                                let a = self.pop()
+                                self.push(a - b)
+                            else:
+                                if op == "MUL":
+                                    let b = self.pop()
+                                    let a = self.pop()
+                                    self.push(a * b)
+                                else:
+                                    if op == "DIV":
+                                        let b = self.pop()
+                                        let a = self.pop()
+                                        self.push(a / b)
+                                    else:
+                                        if op == "PRINT":
+                                            let val = self.pop()
+                                            show "STDOUT: ", val
+                                        else:
+                                            if op == "HALT":
+                                                running = false
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            self.ip = self.ip + 1
+        end
+        show "[VM] Execution Halted successfully."
+    end
+end
+
+
+# ==============================================================================
+# 5. Program Verification & Testing
+# ==============================================================================
+show "=== Bootstrapping MiniLang Compiler ==="
+let source_code = "
+let a = 10 + 5 * 2
+let b = a / 2
+print b
+print (a + b) * 3
+"
+show "--- Source Program ---"
+show source_code
+
+# Run Lexer
+show "--- Tokenizing ---"
+let lexer = Lexer(source_code)
+let tokens = lexer.tokenize()
+for each tok in tokens:
+    show "  ", tok.to_string()
+end
+
+# Run Parser
+show "--- Parsing ---"
+let parser = Parser(tokens)
+let ast = parser.parse()
+show "AST parsed successfully."
+
+# Run Compiler
+show "--- Compiling ---"
+let compiler = Compiler()
+compiler.compile(ast)
+compiler.finalize()
+
+let opcodes = compiler.opcodes
+let operands = compiler.operands
+
+show "Generated Bytecode:"
+let len_bytecode = len(opcodes)
+for idx from 0 to len_bytecode - 1:
+    show "  [", idx, "] ", opcodes[idx], " \t", operands[idx]
+end
+
+# Run VM
+show "--- Executing in VM ---"
+let vm = VM(opcodes, operands)
+vm.run()

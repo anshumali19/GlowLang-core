@@ -1,0 +1,366 @@
+# A small HTTP/1.1 server for GlowCRM: reads whole requests, routes them by
+# method and path pattern ("/api/contacts/:id"), and writes responses.
+#
+# http.read returns at most about 4 KB per call, so a request is read in a
+# loop until the headers and the whole body (Content-Length bytes) are in.
+
+let MAX_BODY = 1000000
+
+# ---- text helpers ----
+
+func hex_value(two):
+    try:
+        return int(two, 16)
+    catch e:
+        return -1
+    end
+end
+
+# UTF-8 bytes to text.
+func text_from_bytes(bs):
+    let out = ""
+    let i = 0
+    let n = len(bs)
+    while i < n:
+        let b = bs[i]
+        let cp = b
+        let extra = 0
+        if b >= 240:
+            cp = b - 240
+            extra = 3
+        eif b >= 224:
+            cp = b - 224
+            extra = 2
+        eif b >= 192:
+            cp = b - 192
+            extra = 1
+        end
+        let k = 0
+        while k < extra and i + 1 < n:
+            i = i + 1
+            cp = cp * 64 + (bs[i] - 128)
+            k = k + 1
+        end
+        out = out + chr(cp)
+        i = i + 1
+    end
+    return out
+end
+
+# "a%20b+c%C3%A9" -> "a b cé"
+func url_decode(s):
+    if not s.contains("%") and not s.contains("+"):
+        return s
+    end
+    let bs = s.bytes()
+    let out = []
+    let i = 0
+    while i < len(bs):
+        let b = bs[i]
+        let hv = -1
+        if b == 37 and i + 2 < len(bs):
+            hv = hex_value(chr(bs[i + 1]) + chr(bs[i + 2]))
+        end
+        if b == 43:
+            out.push(32)
+        eif hv >= 0:
+            out.push(hv)
+            i = i + 2
+        else:
+            out.push(b)
+        end
+        i = i + 1
+    end
+    return text_from_bytes(out)
+end
+
+func parse_query(qs):
+    let out = {}
+    if qs == none or len(qs) == 0:
+        return out
+    end
+    for each pair in qs.split("&"):
+        if len(pair) > 0:
+            let eq = pair.find("=")
+            if eq < 0:
+                out[url_decode(pair)] = ""
+            else:
+                out[url_decode(pair[:eq])] = url_decode(pair[eq + 1:])
+            end
+        end
+    end
+    return out
+end
+
+# ---- requests ----
+
+blueprint Request:
+    action init(method, target, headers, body):
+        self.method = method
+        self.headers = headers
+        self.body = body
+        self.params = {}
+        let qpos = target.find("?")
+        if qpos >= 0:
+            self.path = target[:qpos]
+            self.query = parse_query(target[qpos + 1:])
+        else:
+            self.path = target
+            self.query = {}
+        end
+    end
+
+    action header(name):
+        let key = name.lower()
+        if self.headers.has(key):
+            return self.headers[key]
+        end
+        return none
+    end
+
+    # The body parsed as JSON. Throws "invalid: ..." when it is not JSON.
+    action json():
+        if self.body == none or len(self.body.strip()) == 0:
+            throw "invalid: the request has no JSON body"
+        end
+        try:
+            return json.parse(self.body)
+        catch e:
+            throw "invalid: the body is not valid JSON"
+        end
+    end
+end
+
+# Reads one request from the connection, or returns none when the client
+# sent nothing usable.
+func read_request(client):
+    let raw = http.read(client)
+    if raw == none:
+        return none
+    end
+    let tries = 0
+    while raw.find("\r\n\r\n") < 0 and tries < 64:
+        let more = http.read(client)
+        if more == none:
+            return none
+        end
+        raw = raw + more
+        tries = tries + 1
+    end
+    let split = raw.find("\r\n\r\n")
+    if split < 0:
+        return none
+    end
+    let head = raw[:split]
+    let body = raw[split + 4:]
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if len(first) < 2:
+        return none
+    end
+    let headers = {}
+    let i = 1
+    while i < len(lines):
+        let c = lines[i].find(":")
+        if c > 0:
+            headers[lines[i][:c].strip().lower()] = lines[i][c + 1:].strip()
+        end
+        i = i + 1
+    end
+    let want = 0
+    if headers.has("content-length"):
+        try:
+            want = int(headers["content-length"])
+        catch e:
+            want = 0
+        end
+    end
+    if want > MAX_BODY:
+        want = MAX_BODY
+    end
+    while body.byte_len() < want:
+        let more = http.read(client)
+        if more == none:
+            return none
+        end
+        body = body + more
+    end
+    return Request(first[0].upper(), first[1], headers, body)
+end
+
+# ---- responses ----
+
+blueprint Response:
+    action init():
+        self.status = 200
+        self.headers = {}
+        self.body = ""
+    end
+
+    action json(status, data):
+        self.status = status
+        self.headers["Content-Type"] = "application/json; charset=utf-8"
+        self.body = json.stringify(data)
+        return self
+    end
+
+    action error(status, message):
+        return self.json(status, {"error": message})
+    end
+
+    action text(status, content_type, body):
+        self.status = status
+        self.headers["Content-Type"] = content_type
+        self.body = body
+        return self
+    end
+end
+
+func status_text(code):
+    let names = {"200": "OK", "201": "Created", "204": "No Content", "400": "Bad Request", "404": "Not Found", "405": "Method Not Allowed", "409": "Conflict", "413": "Payload Too Large", "500": "Internal Server Error"}
+    let key = str(code)
+    if names.has(key):
+        return names[key]
+    end
+    return "Unknown"
+end
+
+func response_bytes(res):
+    let out = "HTTP/1.1 " + str(res.status) + " " + status_text(res.status) + "\r\n"
+    for each key in res.headers.keys():
+        out = out + key + ": " + res.headers[key] + "\r\n"
+    end
+    out = out + "Content-Length: " + str(res.body.byte_len()) + "\r\n"
+    out = out + "Connection: close\r\n\r\n" + res.body
+    return out
+end
+
+# ---- routing ----
+
+let routes = []
+
+# pattern: "/api/contacts/:id"; handler: func(req, res)
+func route(method, pattern, handler):
+    let parts = pattern.split("/")
+    routes.push({"method": method, "parts": parts, "handler": handler})
+end
+
+# The path parameters when `parts` matches `path_parts`, else none.
+func match_parts(parts, path_parts):
+    if len(parts) != len(path_parts):
+        return none
+    end
+    let params = {}
+    let i = 0
+    while i < len(parts):
+        let p = parts[i]
+        if len(p) > 0 and p[0] == ":":
+            if len(path_parts[i]) == 0:
+                return none
+            end
+            params[p[1:]] = url_decode(path_parts[i])
+        eif p != path_parts[i]:
+            return none
+        end
+        i = i + 1
+    end
+    return params
+end
+
+# Kinds of thrown text, see lib/store.glow.
+func error_status(text):
+    if text.starts_with("invalid:"):
+        return 400
+    end
+    if text.starts_with("not found:"):
+        return 404
+    end
+    if text.starts_with("conflict:"):
+        return 409
+    end
+    return 500
+end
+
+func error_message(text):
+    let c = text.find(": ")
+    if c > 0 and error_status(text) != 500:
+        return text[c + 2:]
+    end
+    return text
+end
+
+func dispatch(req):
+    let res = Response()
+    let path = req.path
+    if len(path) > 1 and path[len(path) - 1] == "/":
+        path = path[:len(path) - 1]
+    end
+    let path_parts = path.split("/")
+    let path_matched = false
+    for each r in routes:
+        let params = match_parts(r["parts"], path_parts)
+        if params != none:
+            path_matched = true
+            if r["method"] == req.method:
+                req.params = params
+                try:
+                    let handler = r["handler"]
+                    handler(req, res)
+                catch e:
+                    let text = str(e)
+                    let code = error_status(text)
+                    if code == 500:
+                        show "[crm] error in " + req.method + " " + req.path + ": " + text
+                        res.error(500, "internal error")
+                    else:
+                        res.error(code, error_message(text))
+                    end
+                end
+                return res
+            end
+        end
+    end
+    if path_matched:
+        return res.error(405, "method not allowed")
+    end
+    return res.error(404, "no such route")
+end
+
+func handle_client(client, quiet):
+    let start = os.time()
+    let req = none
+    try:
+        req = read_request(client)
+    catch e:
+        req = none
+    end
+    let res = none
+    if req == none:
+        res = Response().error(400, "could not read the request")
+    else:
+        res = dispatch(req)
+    end
+    http.send(client, response_bytes(res))
+    http.close(client)
+    if not quiet and req != none:
+        let ms = floor((os.time() - start) * 1000)
+        show req.method + " " + req.path + " -> " + str(res.status) + " (" + str(ms) + " ms)"
+    end
+end
+
+let server_running = false
+
+func serve(port, quiet):
+    let listener = http.listen(port)
+    if listener < 0:
+        throw "cannot listen on port " + str(port) + " (is it in use?)"
+    end
+    server_running = true
+    while server_running:
+        let client = http.accept(listener)
+        if client >= 0:
+            spawn handle_client(client, quiet)
+        end
+    end
+    http.close(listener)
+end

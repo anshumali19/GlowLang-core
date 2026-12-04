@@ -3,15 +3,15 @@
 # Usage: ./deploy.sh [environment] [app_file]
 #
 # Examples:
-#   ./deploy.sh production examples/web_server.glow
-#   ./deploy.sh staging examples/hello.glow
+#   ./deploy.sh production APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/webapps/api-and-dashboards/web_server.glow
+#   ./deploy.sh staging APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/hello.glow
 
 set -euo pipefail
 
 # Configuration
 APP_NAME="${APP_NAME:-glowlang-app}"
 DEPLOY_ENV="${1:-production}"
-APP_FILE="${2:-examples/hello.glow}"
+APP_FILE="${2:-APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/hello.glow}"
 DEPLOY_DIR="${DEPLOY_DIR:-/opt/glowlang}"
 LOG_DIR="${LOG_DIR:-/var/log/glowlang}"
 PID_FILE="${DEPLOY_DIR}/${APP_NAME}.pid"

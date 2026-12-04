@@ -1,5 +1,0 @@
-nums = [1, 2]
-nums = nums + [3]
-nums = nums + [4]
-print nums
-print len(nums)

@@ -1,0 +1,18 @@
+# Churn Predictor API Test Client
+
+show "=== Client Test ==="
+
+# 1. Request Churn Prediction
+show "1. Requesting Churn Prediction for CUST_2408..."
+let body_str = "{\"customer_id\": \"CUST_2408\", \"age\": 22.0, \"tenure\": 3.0, \"monthly_charges\": 115.0, \"support_tickets\": 8.0}"
+let res = http.request("POST", "http://127.0.0.1:8080/predict", {"body": body_str})
+show "Response from Predict API:"
+show res
+show ""
+
+# 2. Request History
+show "2. Requesting Prediction History..."
+let res_history = http.request("GET", "http://127.0.0.1:8080/history", {})
+show "Response from History API:"
+show res_history
+show ""

@@ -1,12 +1,12 @@
-# The command-line tools in examples/tools, run as a user would run them,
-# on files made here.
+# The command-line tools in APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/tools,
+# run as a user would run them, on files made here.
 use "lib/web.glow"
 
 let dir = fs.join(os.temp_dir(), "glow_tools_test_" + str(os.pid()))
 fs.mkdirs(dir)
 
 func tool(name, args):
-    let r = process.run([process.executable, "run", "examples/tools/" + name + ".glow"] + args, {})
+    let r = process.run([process.executable, "run", "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/tools/" + name + ".glow"] + args, {})
     return [r["code"], r["stdout"].replace("\r\n", "\n").strip(), r["stderr"].replace("\r\n", "\n").strip()]
 end
 

@@ -1,0 +1,184 @@
+# End-to-end test: starts the CRM server on a spare port with a fresh
+# database file, then calls every route over real HTTP.
+#   glowlang run tests/test_api.glow
+
+use "check.glow"
+use "../lib/store.glow"
+use "../lib/http_server.glow"
+use "../lib/api.glow"
+use "../lib/seed.glow"
+
+let PORT = 18431
+let DB_FILE = "glowcrm_test_api.db"
+let BASE = "http://127.0.0.1:" + str(PORT)
+
+if fs.exists(DB_FILE):
+    fs.remove(DB_FILE)
+end
+store_open(DB_FILE)
+crm_public_dir = "public"
+if not fs.exists("public/index.html"):
+    crm_public_dir = "../public"
+end
+spawn serve(PORT, true)
+os.sleep(300)
+
+# http.request returns the body as text; parse JSON answers here.
+func parsed(r):
+    let ct = ""
+    if r["headers"].has("Content-Type"):
+        ct = str(r["headers"]["Content-Type"])
+    end
+    if type(r["body"]) == "string" and ct.starts_with("application/json"):
+        r["body"] = json.parse(r["body"])
+    end
+    return r
+end
+
+func call(method, path, body):
+    let opts = {}
+    if body != none:
+        opts["body"] = json.stringify(body)
+        opts["headers"] = {"Content-Type": "application/json"}
+    end
+    return parsed(http.request(method, BASE + path, opts))
+end
+
+func call_raw(method, path, text):
+    return parsed(http.request(method, BASE + path, {"body": text, "headers": {"Content-Type": "application/json"}}))
+end
+
+section("api: basics")
+check_eq("health", call("GET", "/api/health", none)["body"], {"ok": true})
+let home = call("GET", "/", none)
+check_eq("web page", home["status"], 200)
+check("web page is HTML", str(home["body"]).contains("<title>GlowCRM</title>"))
+check_eq("unknown route", call("GET", "/api/nothing", none)["status"], 404)
+check_eq("wrong method", call("PATCH", "/api/contacts", none)["status"], 405)
+check_eq("a trailing slash is fine", call("GET", "/api/contacts/", none)["status"], 200)
+check_eq("empty list", call("GET", "/api/contacts", none)["body"], [])
+
+section("api: companies")
+let r = call("POST", "/api/companies", {"name": "Acme Corp", "industry": "Manufacturing"})
+check_eq("create returns 201", r["status"], 201)
+let acme_id = r["body"]["id"]
+check_eq("created company", r["body"]["name"], "Acme Corp")
+check_eq("duplicate is 409", call("POST", "/api/companies", {"name": "acme corp"})["status"], 409)
+let bad = call("POST", "/api/companies", {"industry": "x"})
+check_eq("missing name is 400", bad["status"], 400)
+check_eq("error says why", bad["body"]["error"], "name is required")
+check_eq("not JSON is 400", call_raw("POST", "/api/companies", "{name: oops")["status"], 400)
+check_eq("no body is 400", call_raw("POST", "/api/companies", "")["status"], 400)
+check_eq("update", call("PUT", "/api/companies/" + str(acme_id), {"website": "https://acme.example"})["body"]["website"], "https://acme.example")
+check_eq("missing id is 404", call("GET", "/api/companies/9999", none)["status"], 404)
+check_eq("a word as id is 404", call("GET", "/api/companies/abc", none)["status"], 404)
+let globex_id = call("POST", "/api/companies", {"name": "Globex"})["body"]["id"]
+
+section("api: contacts")
+let ann = call("POST", "/api/contacts", {"first_name": "Ann", "last_name": "Lee", "email": "ann@acme.example", "company_id": acme_id, "status": "customer"})
+check_eq("create contact", ann["status"], 201)
+let ann_id = ann["body"]["id"]
+check_eq("company joined", ann["body"]["company_name"], "Acme Corp")
+let zoe_id = call("POST", "/api/contacts", {"first_name": "Zoë", "last_name": "Ångström", "company_id": globex_id})["body"]["id"]
+check_eq("unicode round trip", call("GET", "/api/contacts/" + str(zoe_id), none)["body"]["last_name"], "Ångström")
+check_eq("bad email is 400", call("POST", "/api/contacts", {"first_name": "X", "email": "nope"})["status"], 400)
+check_eq("unknown company is 400", call("POST", "/api/contacts", {"first_name": "X", "company_id": 4242})["status"], 400)
+check_eq("search", len(call("GET", "/api/contacts?q=lee", none)["body"]), 1)
+check_eq("search with a space (url-encoded)", call("GET", "/api/contacts?q=ann%20lee", none)["body"][0]["id"], ann_id)
+check_eq("search with + for space", call("GET", "/api/contacts?q=ann+lee", none)["body"][0]["id"], ann_id)
+check_eq("search with UTF-8 escapes", call("GET", "/api/contacts?q=%C3%85ngstr", none)["body"][0]["id"], zoe_id)
+check_eq("filter by status", len(call("GET", "/api/contacts?status=customer", none)["body"]), 1)
+check_eq("filter by company", call("GET", "/api/contacts?company_id=" + str(globex_id), none)["body"][0]["id"], zoe_id)
+check_eq("bad limit is 400", call("GET", "/api/contacts?limit=many", none)["status"], 400)
+check_eq("limit", len(call("GET", "/api/contacts?limit=1", none)["body"]), 1)
+check_eq("clear a field with null", call("PUT", "/api/contacts/" + str(zoe_id), {"company_id": none})["body"]["company_id"], none)
+
+section("api: deals")
+let deal = call("POST", "/api/deals", {"title": "Widgets", "value": 5000, "contact_id": ann_id, "company_id": acme_id, "close_date": "2026-12-01"})
+check_eq("create deal", deal["status"], 201)
+let deal_id = deal["body"]["id"]
+check_eq("bad stage is 400", call("POST", "/api/deals", {"title": "X", "stage": "dreaming"})["status"], 400)
+let moved = call("PUT", "/api/deals/" + str(deal_id), {"stage": "proposal"})
+check_eq("move stage", moved["body"]["stage"], "proposal")
+let deal_full = call("GET", "/api/deals/" + str(deal_id), none)["body"]
+check_eq("stage history note", deal_full["notes"][0]["body"], "Stage changed from new to proposal")
+check_eq("filter by stage", len(call("GET", "/api/deals?stage=proposal", none)["body"]), 1)
+call("POST", "/api/deals", {"title": "Small win", "value": 100.5, "stage": "won"})
+
+section("api: notes")
+let long_text = ""
+let k = 0
+while k < 1000:
+    long_text = long_text + "Notes çan be long. "
+    k = k + 1
+end
+let big = call("POST", "/api/notes", {"body": long_text, "contact_id": ann_id})
+check_eq("a 20 KB note (read in several pieces)", big["status"], 201)
+check_eq("all of it arrived", len(big["body"]["body"]), len(long_text.strip()))
+check_eq("a note over 20000 characters is 400", call("POST", "/api/notes", {"body": long_text + long_text, "contact_id": ann_id})["status"], 400)
+let note_id = call("POST", "/api/notes", {"body": "Call back Monday", "contact_id": ann_id, "deal_id": deal_id})["body"]["id"]
+check_eq("edit note", call("PUT", "/api/notes/" + str(note_id), {"body": "Call back Tuesday"})["body"]["body"], "Call back Tuesday")
+check_eq("note without a link is 400", call("POST", "/api/notes", {"body": "x"})["status"], 400)
+check_eq("notes of a contact", len(call("GET", "/api/notes?contact_id=" + str(ann_id), none)["body"]), 2)
+let ann_full = call("GET", "/api/contacts/" + str(ann_id), none)["body"]
+check_eq("contact details", [len(ann_full["deals"]), len(ann_full["notes"])], [1, 2])
+let acme_full = call("GET", "/api/companies/" + str(acme_id), none)["body"]
+check_eq("company details", [len(acme_full["contacts"]), len(acme_full["deals"]), acme_full["open_value"]], [1, 1, 5000])
+
+section("api: stats and export")
+let s = call("GET", "/api/stats", none)["body"]
+check_eq("stats counts", [s["companies"], s["contacts"], s["deals"]], [2, 2, 2])
+check_eq("open value", s["open_value"], 5000)
+check_eq("won value", s["won_value"], 100.5)
+check_eq("win rate", s["win_rate"], 1)
+let csv = call("GET", "/api/export/contacts.csv", none)
+check_eq("csv status", csv["status"], 200)
+check("csv has a header and both contacts", str(csv["body"]).contains("first_name") and str(csv["body"]).contains("Ångström"))
+
+section("api: many requests at once")
+func hammer(results, n):
+    let i = 0
+    while i < n:
+        let got = call("GET", "/api/stats", none)
+        if got["status"] == 200:
+            results.push(1)
+        end
+        i = i + 1
+    end
+end
+let ok_count = []
+let w = 0
+while w < 4:
+    spawn hammer(ok_count, 25)
+    w = w + 1
+end
+let waited = 0
+while len(ok_count) < 100 and waited < 200:
+    os.sleep(50)
+    waited = waited + 1
+end
+check_eq("100 requests from 4 threads", len(ok_count), 100)
+
+section("api: deleting")
+check_eq("delete note", call("DELETE", "/api/notes/" + str(note_id), none)["body"], {"deleted": true})
+check_eq("delete company", call("DELETE", "/api/companies/" + str(acme_id), none)["status"], 200)
+check_eq("contact keeps living", call("GET", "/api/contacts/" + str(ann_id), none)["body"]["company_id"], none)
+check_eq("deleting again is 404", call("DELETE", "/api/companies/" + str(acme_id), none)["status"], 404)
+check_eq("delete contact", call("DELETE", "/api/contacts/" + str(ann_id), none)["status"], 200)
+check_eq("delete deal", call("DELETE", "/api/deals/" + str(deal_id), none)["status"], 200)
+
+section("seed data")
+store_close()
+fs.remove(DB_FILE)
+store_open(DB_FILE)
+check_eq("seed adds sample records", seed_sample_data(), 21)
+check_eq("seeding twice adds nothing", seed_sample_data(), 0)
+check_eq("seeded deals visible over HTTP", len(call("GET", "/api/deals", none)["body"]), 6)
+
+server_running = false
+store_close()
+fs.remove(DB_FILE)
+if check_done() > 0:
+    os.exit(1)
+end
+os.exit(0)

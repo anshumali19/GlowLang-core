@@ -1,5 +1,0 @@
-nums = [10, 20, 30]
-
-for each item in nums:
-    print item
-end

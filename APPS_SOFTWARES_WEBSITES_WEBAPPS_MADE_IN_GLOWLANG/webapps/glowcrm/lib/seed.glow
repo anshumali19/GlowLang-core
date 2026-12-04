@@ -1,0 +1,38 @@
+# Sample data for trying GlowCRM out. Adds records only when the database
+# has no companies yet; returns how many records it added.
+
+func seed_sample_data():
+    if stats()["companies"] > 0:
+        return 0
+    end
+    let n = 0
+    let acme = create_company({"name": "Acme Manufacturing", "industry": "Manufacturing", "website": "https://acme.example", "phone": "+1 555 0100"})
+    let globex = create_company({"name": "Globex Energy", "industry": "Energy", "website": "https://globex.example"})
+    let initech = create_company({"name": "Initech", "industry": "Software"})
+    let umbrella = create_company({"name": "Umbrella Health", "industry": "Healthcare"})
+    n = n + 4
+
+    let ann = create_contact({"first_name": "Ann", "last_name": "Lee", "email": "ann.lee@acme.example", "phone": "+1 555 0101", "title": "Head of Purchasing", "status": "customer", "company_id": acme["id"]})
+    let raj = create_contact({"first_name": "Raj", "last_name": "Mehta", "email": "raj@acme.example", "title": "Plant Manager", "status": "customer", "company_id": acme["id"]})
+    let lena = create_contact({"first_name": "Lena", "last_name": "Fischer", "email": "lena.fischer@globex.example", "title": "CFO", "status": "prospect", "company_id": globex["id"]})
+    let peter = create_contact({"first_name": "Peter", "last_name": "Gibbons", "email": "peter@initech.example", "title": "Engineer", "status": "lead", "company_id": initech["id"]})
+    let mia = create_contact({"first_name": "Mia", "last_name": "Santos", "email": "mia.santos@umbrella.example", "title": "Operations Director", "status": "prospect", "company_id": umbrella["id"]})
+    let tom = create_contact({"first_name": "Tom", "last_name": "O'Neil", "email": "tom.oneil@example.com", "status": "inactive"})
+    n = n + 6
+
+    let d1 = create_deal({"title": "Conveyor upgrade", "value": 48000, "stage": "negotiation", "close_date": "2026-12-10", "contact_id": ann["id"], "company_id": acme["id"]})
+    let d2 = create_deal({"title": "Spare parts contract 2027", "value": 15500, "stage": "won", "contact_id": raj["id"], "company_id": acme["id"]})
+    let d3 = create_deal({"title": "Solar monitoring pilot", "value": 22000, "stage": "proposal", "close_date": "2027-01-20", "contact_id": lena["id"], "company_id": globex["id"]})
+    let d4 = create_deal({"title": "TPS report automation", "value": 6000, "stage": "qualified", "contact_id": peter["id"], "company_id": initech["id"]})
+    let d5 = create_deal({"title": "Clinic scheduling", "value": 31000, "stage": "new", "contact_id": mia["id"], "company_id": umbrella["id"]})
+    let d6 = create_deal({"title": "Warehouse sensors", "value": 9000, "stage": "lost", "contact_id": tom["id"]})
+    n = n + 6
+
+    create_note({"body": "Met at the trade fair. Interested in replacing the line-2 conveyor before spring.", "contact_id": ann["id"], "deal_id": d1["id"]})
+    create_note({"body": "Sent the revised quote with a 5% volume discount.", "deal_id": d1["id"]})
+    create_note({"body": "Wants a two-month pilot on one site before committing.", "contact_id": lena["id"], "deal_id": d3["id"]})
+    create_note({"body": "Budget is approved for Q1.", "company_id": umbrella["id"]})
+    create_note({"body": "Chose a cheaper local supplier.", "deal_id": d6["id"]})
+    n = n + 5
+    return n
+end

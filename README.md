@@ -314,8 +314,9 @@ memory from 138 MB to 76 MB compared with 1.7.0
 
 **Start here**
 - [Getting Started](docs/getting_started.md): install, first program, packages
-- [GlowLang in 10 Minutes](docs/glowlang_in_10_minutes.md): the language by example ([examples/tour.glow](examples/tour.glow))
-- [Tools you can ship as one file](examples/tools/README.md): a log summarizer, CSV cleaner, folder backup, API checker and bulk renamer, each a single executable with `glowlang package`
+- [GlowLang in 10 Minutes](docs/glowlang_in_10_minutes.md): the language by example ([tour.glow](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/tour.glow))
+- [Apps, websites and softwares made in GlowLang](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/README.md): the GlowLang Playground Studio, GlowCRM, inventory web app, churn API, GlowBot and mini-compiler
+- [Tools you can ship as one file](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/tools/README.md): a log summarizer, CSV cleaner, folder backup, API checker and bulk renamer, each a single executable with `glowlang package`
 - [Language Reference](docs/language_reference.md): every statement, operator and built-in
 - [Release notes 1.15.0](docs/release_notes_1.15.0.md) (and [1.14.0](docs/release_notes_1.14.0.md), [1.13.0](docs/release_notes_1.13.0.md), [1.12.0](docs/release_notes_1.12.0.md), [1.11.0](docs/release_notes_1.11.0.md), [1.10.0](docs/release_notes_1.10.0.md), [1.9.0](docs/release_notes_1.9.0.md), [1.8.0](docs/release_notes_1.8.0.md))
 
@@ -385,7 +386,7 @@ Needed only to work on GlowLang itself.
 sudo apt-get install gcc make flex bison libsqlite3-dev libssl-dev
 
 make                  # bin/glowlang and bin/gdu
-./bin/glowlang run examples/hello.glow
+./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/hello.glow
 make test             # output-checked test suite (scripts/run-tests.sh)
 ```
 
@@ -397,7 +398,7 @@ Requirements: Visual Studio 2022+ Build Tools (C++), `win_flex` / `win_bison`
 
 ```powershell
 .\build.bat                      # builds and signs bin\glowlang.exe (see scripts\build-windows.ps1)
-.\bin\glowlang.exe run examples\hello.glow
+.\bin\glowlang.exe run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG\softwares\systems-and-ml\hello.glow
 .\run_all_tests.bat              # the output-checked test suite
 ```
 
@@ -444,7 +445,7 @@ GlowLang/
 ├── lib/                    # Libraries written in GlowLang
 ├── tests/                  # Test programs; expected output in tests/expected/
 ├── benchmarks/             # Benchmark programs, runners and results
-├── examples/               # Example programs
+├── APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/ # Showcase apps, webapps, tools and Playground Studio
 ├── editors/                # Editor integrations
 ├── tools/                  # gdu, debugger, profiler, inspector
 ├── docs/                   # Documentation
