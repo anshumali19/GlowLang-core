@@ -77,4 +77,4 @@ code .
 
 ## License
 
-Part of the GlowLang project — licensed under the Apache License 2.0 with the Commons Clause (see the repository's LICENSE).
+Part of the GlowLang project — licensed under the Apache License 2.0 (see the repository's LICENSE).

@@ -1,6 +1,6 @@
 <p align="center">
   <h1 align="center">🔥 GlowLang</h1>
-  <p align="center"><strong>A fast, free programming language that reads like plain English: a JIT-compiled VM, built-in web server, PostgreSQL, SQLite, WebSockets and SIMD tensors, on Windows, Linux and macOS.</strong></p>
+  <p align="center"><strong>A fast, free programming language that reads like plain English: a JIT-compiled VM, built-in web server, PostgreSQL, SQLite, WebSockets and single-file executables, on Windows, Linux and macOS.</strong></p>
 </p>
 
 <p align="center">
@@ -8,7 +8,7 @@
   <a href="https://apps.microsoft.com/detail/9P2D8F466LBX"><img src="https://img.shields.io/badge/Microsoft%20Store-Get%20GlowLang-0078D4" alt="Get GlowLang from the Microsoft Store"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey" alt="Platform">
   <img src="https://img.shields.io/badge/tests-output--checked%20on%203%20OSes-brightgreen" alt="Tests">
-  <img src="https://img.shields.io/badge/license-Apache%202.0%20%2B%20Commons%20Clause-blue" alt="License">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License"></a>
 </p>
 
 ---
@@ -17,8 +17,9 @@
 (`show`, `when` / `otherwise`, `every`, `blueprint`), written in C. Programs run on a register
 bytecode virtual machine with JIT compilers for x86-64 and ARM64 and a generational garbage
 collector, and on the benchmarks below they finish 1.4× to 7.9× faster than CPython.
-It ships with what web and data programs need: an HTTP server and client, PostgreSQL and SQLite,
-WebSockets, JSON, JWT / OAuth logins, SIMD tensors and its own package manager, `gdu`.
+It ships with what scripts, tools and web services need: an HTTP server and client, PostgreSQL and
+SQLite, WebSockets, JSON, TOML, YAML, JWT / OAuth logins, single-file packaging (`glowlang package`)
+and its own package manager, `gdu`.
 
 The current version is **1.14.0** ([what's new](docs/release_notes_1.14.0.md): five more
 standard modules written in GlowLang (`cron`, `ini`, `retry`, `textwrap` and `humanize`), writing
@@ -275,7 +276,8 @@ GlowWeb serves 9,324 requests a second to 8 clients, where 1.11.0 served 412, Py
 `http.server` 3,532 and Node.js 16,588 ([benchmarks/web](benchmarks/web/README.md)).
 In 1.11.0, `name = value` calls to methods are 3× faster and to constructors 2× faster, a function
 that uses `show` or `throw` is compiled (calls to it about 4× faster), and `parallel.map` spreads
-work over every core: 7.8× faster on 24 threads ([release notes](docs/release_notes_1.11.0.md)).
+work over worker processes (`207 ms` on one core to `44 ms` on 8 workers;
+[benchmarks/libs](benchmarks/libs/README.md#parallel)).
 In 1.10.0, a call with `name = value` arguments to a function defined in the program runs as fast
 as a plain call, 3× faster than in 1.9.0 ([release notes](docs/release_notes_1.10.0.md)). 1.9.0
 made `name = value` and `...spread` calls 23 to 43% faster than 1.8.0
@@ -295,7 +297,7 @@ memory from 138 MB to 76 MB compared with 1.7.0
 | **Databases** | SQLite built in; a PostgreSQL client with TLS, SCRAM logins, parameterized queries and transactions; Redis |
 | **Security** | SHA-256, HMAC, BLAKE3, random tokens; JWT signing and checking (HS / RS / ES); OAuth 2.0 and OpenID Connect sign-in with Google, Microsoft and GitHub presets |
 | **Services** | Clients for Razorpay, WhatsApp Cloud API, SMS through Twilio and Google Sheets |
-| **Data and AI** | SIMD tensors (AVX2 + FMA when the CPU has them); `glownum`, `glowframe`, `glowlearn`, `glowgrad` and `glowtext`, libraries like NumPy, pandas, scikit-learn and PyTorch written in GlowLang |
+| **Data** | Flat numeric arrays (`tensor`, with AVX2 + FMA on x86-64); small pure-GlowLang modules on lists for matrices (`glownum`), tables (`glowframe`), classic ML (`glowlearn`), autograd (`glowgrad`) and text (`glowtext`) |
 | **Concurrency** | `spawn` on OS threads with a global interpreter lock; `parallel.map` and `parallel.Pool` over worker processes for every core; channels, tasks and timers in `lib/async.glow` |
 | **Text** | Unicode strings (lengths and slices count characters), f-strings, regular expressions, JSON, CSV with quoted cells, TOML, YAML and INI config files, line diffs in `diff -u` form (`diff`), wrapping and shortening (`textwrap`) |
 | **Tooling** | `check`, `trace`, `debug`, `profile` and `package` subcommands; a language server (errors, completion, hover, go-to-definition); the `gdu` package manager |
@@ -313,7 +315,7 @@ memory from 138 MB to 76 MB compared with 1.7.0
 
 **Building things**
 - Web: [web guide](docs/web_guide.md), [GlowWeb tutorial](docs/glowweb_tutorial.md), [WebSockets](docs/websocket.md)
-- Data: [PostgreSQL](docs/postgres.md), [AI libraries](docs/ai_libraries.md), [AI/ML guide](docs/ai_ml_guide.md), [tensors](docs/tensor_guide.md)
+- Data: [PostgreSQL](docs/postgres.md), [tensors](docs/tensor_guide.md), [data and ML modules](docs/ai_libraries.md)
 - Logins and services: [JWT and OAuth](docs/jwt_oauth.md), [Razorpay, WhatsApp, SMS, Google Sheets](docs/services.md)
 - Programs and scripts: [concurrency](docs/concurrency_guide.md), [async](docs/async_guide.md), [processes](docs/process_guide.md), [shell scripting](docs/shell_scripting.md), [FFI](docs/ffi_guide.md)
 - Packages: [writing a package](docs/package_authoring.md), [the ecosystem](docs/ecosystem_guide.md)
@@ -360,8 +362,8 @@ Yes. Releases are built and tested for macOS on Apple silicon and Intel, Linux x
 x64, and the JIT also compiles for ARM64 Linux when built from source.
 
 **Is it free for commercial use?**
-Yes. Programs you write in GlowLang are yours to sell or license. GlowLang itself may not be
-sold (see [License](#-license)).
+Yes. GlowLang is open source under the [Apache License 2.0](LICENSE); programs you write in it are
+yours to use, distribute or sell under any terms.
 
 **Where do I report a bug or ask a question?**
 Open an [issue](https://github.com/anshumali19/GlowLang-core/issues).
@@ -460,12 +462,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 📄 License
 
-GlowLang is licensed under the **Apache License 2.0 with the Commons Clause** and the GlowLang
-Additional Terms; see [LICENSE](LICENSE).
+GlowLang is open source under the **[Apache License, Version 2.0](LICENSE)**.
 
-- Use it for free, for anything, including commercial work. Programs you write in GlowLang are yours to sell or license as you like.
-- Read, modify and fork the source, and contribute back (see [CONTRIBUTING.md](CONTRIBUTING.md)).
-- GlowLang itself may not be sold or patented; it remains the work of Anshumali Sharma and Anamika Mukherjee.
+- Use, modify and distribute it for free, including in commercial work. Programs you write in GlowLang are yours to license or sell however you like.
+- Read, fork and contribute back (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- Under Section 6 of the license, the name "GlowLang" and its logos remain the marks of Anshumali Sharma and Anamika Mukherjee (see [NOTICE](NOTICE)).
 
 ---
 
