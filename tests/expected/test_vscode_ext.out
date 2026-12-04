@@ -1,10 +1,7 @@
-name: glowlang-vscode
-license: Apache-2.0
-icon exists: true
-main exists: true
-lang config valid: true
-light icon exists: true
-grammar scope: source.glow
-snippets valid: true
-all commands registered: true
-stale duplicate gone: true
+manifest: glowlang-vscode Apache-2.0 true true
+assets parse: true source.glow true
+lsp init caps: true true
+lsp hover show: true
+lsp dot completion: true
+lsp definition line: 0
+lsp stderr free of syntax traces: true
