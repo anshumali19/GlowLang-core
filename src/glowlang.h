@@ -12,12 +12,30 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <setjmp.h>
+#include <time.h>
 #ifdef _WIN32
 #include "win_pthread.h"
 #else
 #include <pthread.h>
 #endif
 #include "arena.h"
+
+/* Nanoseconds on a clock that never goes back (unlike the time of day),
+   for timeouts and for timing. */
+static inline uint64_t glow_monotonic_ns(void) {
+#ifdef _WIN32
+    LARGE_INTEGER freq, c;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&c);
+    return (uint64_t)((double)c.QuadPart * 1e9 / (double)freq.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
+/* The same clock in seconds. */
+static inline double glow_monotonic_s(void) { return (double)glow_monotonic_ns() / 1e9; }
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #ifndef __builtin_expect

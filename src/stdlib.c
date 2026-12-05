@@ -3694,16 +3694,6 @@ static char *http_resolve_location(const HttpUrl *base, const char *loc) {
     return out;
 }
 
-/* A monotonic clock in seconds. */
-static double http_now(void) {
-#ifdef _WIN32
-    return (double)GetTickCount64() / 1000.0;
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
-#endif
-}
 
 static void http_set_timeouts(http_sock_t s, double seconds) {
 #ifdef _WIN32
@@ -3912,13 +3902,13 @@ static int http_exchange(const HttpUrl *u, const char *method, const char *extra
     char chunk[16384];
     int timed_out = 0;
     for (;;) {
-        double waited_from = http_now();
+        double waited_from = glow_monotonic_s();
         int n = ssl ? SSL_read(ssl, chunk, sizeof(chunk)) : recv(s, chunk, sizeof(chunk), 0);
         if (n > 0) { hb_add(&resp, chunk, (size_t)n); continue; }
         /* A read that failed after waiting the whole timeout timed out
            (the error codes for that differ between systems and TLS). */
         if (n < 0 || (ssl && SSL_get_error(ssl, n) != SSL_ERROR_ZERO_RETURN))
-            timed_out = http_now() - waited_from >= timeout * 0.9;
+            timed_out = glow_monotonic_s() - waited_from >= timeout * 0.9;
         break;
     }
     if (ssl) { SSL_shutdown(ssl); SSL_free(ssl); }
@@ -4455,9 +4445,9 @@ static int pg_roundtrip(PgConn *c, const HttpBuf *req, HttpBuf *raw, char *err, 
     char last_error[600] = "";
     for (;;) {
         char type; unsigned char *body; size_t len;
-        double waited_from = http_now();
+        double waited_from = glow_monotonic_s();
         if (!pg_read_msg(c, &type, &body, &len, err, errsz)) {
-            if (c->timeout > 0 && http_now() - waited_from >= c->timeout * 0.95)
+            if (c->timeout > 0 && glow_monotonic_s() - waited_from >= c->timeout * 0.95)
                 snprintf(err, errsz, "the server did not answer within %g second%s; the connection is closed", c->timeout, c->timeout == 1 ? "" : "s");
             else if (last_error[0])   /* the server said why before closing, e.g. an admin ended the session */
                 snprintf(err, errsz, "the connection to the server was lost: %s", last_error);
@@ -6188,20 +6178,6 @@ static ProfTime *prof_times;
 static uint64_t *prof_start, *prof_child;   /* by call-stack depth */
 static uint64_t prof_began;
 
-static uint64_t prof_now_ns(void) {
-#ifdef _WIN32
-    static LARGE_INTEGER freq;
-    LARGE_INTEGER c;
-    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&c);
-    return (uint64_t)((double)c.QuadPart * 1e9 / (double)freq.QuadPart);
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-#endif
-}
-
 /* The entry for fe, made on first use; NULL once the table is full. */
 static ProfTime *prof_slot(FuncEntry *fe) {
     size_t h = ((uintptr_t)fe >> 4) & (PROF_SLOTS - 1);
@@ -6214,7 +6190,7 @@ static ProfTime *prof_slot(FuncEntry *fe) {
 
 void glow_prof_enter(FuncEntry *fe, int depth) {
     if (!prof_start || depth < 0 || depth >= PROF_DEPTH) return;
-    prof_start[depth] = prof_now_ns();
+    prof_start[depth] = glow_monotonic_ns();
     prof_child[depth] = 0;
     ProfTime *t = fe ? prof_slot(fe) : NULL;
     if (t) t->active++;
@@ -6223,7 +6199,7 @@ void glow_prof_enter(FuncEntry *fe, int depth) {
 void glow_prof_leave(FuncEntry *fe, int depth) {
     /* A frame entered before profiling began has no start time. */
     if (!prof_start || depth < 0 || depth >= PROF_DEPTH || !prof_start[depth]) return;
-    uint64_t elapsed = prof_now_ns() - prof_start[depth];
+    uint64_t elapsed = glow_monotonic_ns() - prof_start[depth];
     prof_start[depth] = 0;
     if (depth > 0) prof_child[depth - 1] += elapsed;
     ProfTime *t = fe ? prof_slot(fe) : NULL;
@@ -6279,7 +6255,7 @@ static Value native_profile_start(int argc, Value *args) {
             prof_times = NULL; prof_start = prof_child = NULL;
         }
     }
-    prof_began = prof_now_ns();
+    prof_began = glow_monotonic_ns();
     return value_none();
 }
 
@@ -6296,7 +6272,7 @@ static int profile_compare(const void *a, const void *b) {
 
 static Value native_profile_stop(int argc, Value *args) {
     (void)argc; (void)args;
-    uint64_t stopped = prof_now_ns();
+    uint64_t stopped = glow_monotonic_ns();
     if (profiling_active) glow_nojitexec = profile_saved_nojit;
     profiling_active = 0;
     typedef struct { const char *file; int line; long count; } ProfileEntry;
