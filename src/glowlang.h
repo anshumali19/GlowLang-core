@@ -85,7 +85,8 @@ typedef struct { Value callee; int argc; Value *args; const char *name; int daem
 typedef enum {
     OBJ_STRING, OBJ_ROPE, OBJ_LIST, OBJ_DICT, OBJ_CLOSURE, OBJ_CLASS, OBJ_INSTANCE, OBJ_BOUND_METHOD, OBJ_SHAPE, OBJ_TRAIT, OBJ_NATIVE_FUNC, OBJ_PACKED_ARRAY, OBJ_ITERATOR, OBJ_STRING_BUILDER, OBJ_BIGINT, OBJ_SQLITE_ITER, OBJ_SQLITE_HANDLE,
     OBJ_SET,
-    OBJ_GENERATOR
+    OBJ_GENERATOR,
+    OBJ_TYPE_COUNT   /* not a type: one past the last, for range checks */
 } ObjType;
 
 typedef struct GCObject {
