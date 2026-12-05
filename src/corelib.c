@@ -1127,8 +1127,152 @@ static Value s_is_alpha(int argc, Value *args) { (void)argc; return char_kinds(a
 static Value s_is_alnum(int argc, Value *args) { (void)argc; return char_kinds(args[0], CH_ALPHA | CH_DIGIT); }
 static Value s_is_space(int argc, Value *args) { (void)argc; return char_kinds(args[0], CH_SPACE); }
 
-typedef struct { const char *name; NativeFuncPtr fn; } MethodEntry;
+/* ---- locks: threads.lock() ----
+   The held flag and owner live behind a mutex that is held only for a few
+   instructions or while waiting on a condition, so waits can time out on
+   every platform (Windows SRW locks have no timed lock) and the lock knows
+   which thread holds it. A thread lets go of the GIL before it waits for a
+   lock or a notify, and never waits for the GIL while it holds `m`, so a
+   lock and the GIL cannot deadlock. */
 
+Value glow_lock_new(int argc, Value *args) {
+    (void)argc; (void)args;
+    GlowLock *l = gc_alloc(sizeof(GlowLock), OBJ_LOCK);
+#ifdef _WIN32
+    InitializeSRWLock(&l->m);
+    InitializeConditionVariable(&l->freed);
+    InitializeConditionVariable(&l->notified);
+#else
+    pthread_mutex_init(&l->m, NULL);
+    pthread_cond_init(&l->freed, NULL);
+    pthread_cond_init(&l->notified, NULL);
+#endif
+    l->owner = NULL;
+    return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)l);
+}
+
+void glow_lock_destroy(GlowLock *l) {
+#ifndef _WIN32
+    pthread_mutex_destroy(&l->m);
+    pthread_cond_destroy(&l->freed);
+    pthread_cond_destroy(&l->notified);
+#else
+    (void)l;   /* SRW locks and condition variables own nothing */
+#endif
+}
+
+#define AS_LOCK(v) ((GlowLock*)(uintptr_t)((v) & MASK_PAYLOAD))
+
+/* The deadline (glow_monotonic_s) for an optional timeout in milliseconds
+   at args[i]; -1 when there is none, so the wait has no end. */
+static double lock_deadline(int argc, Value *args, int i) {
+    if (argc <= i || GET_TYPE(args[i]) == VAL_NONE) return -1;
+    double ms = val_to_double(args[i]);
+    return glow_monotonic_s() + (ms > 0 ? ms : 0) / 1000.0;
+}
+
+/* Wait on c (l->m held) once; false when the deadline has passed. */
+static int lock_wait_once(GlowLock *l, pthread_cond_t *c, double deadline) {
+    if (deadline < 0) { pthread_cond_wait(c, &l->m); return 1; }
+    double left = deadline - glow_monotonic_s();
+    if (left <= 0) return 0;
+    glow_cond_timed_wait(c, &l->m, (long)(left * 1000.0) + 1);
+    return 1;
+}
+
+/* lock.acquire(timeout_ms = none): true once this thread holds the lock,
+   false if timeout_ms passed first (0 only tries). */
+Value glow_lock_acquire(int argc, Value *args) {
+    GlowLock *l = AS_LOCK(args[0]);
+    double deadline = lock_deadline(argc, args, 1);
+    int only_try = deadline >= 0 && val_to_double(args[1]) <= 0;
+    void *me = &glow_thread_ctx;
+    pthread_mutex_lock(&l->m);
+    if (l->owner == me) {
+        pthread_mutex_unlock(&l->m);
+        return raise("lock.acquire: this thread already holds the lock");
+    }
+    int waited = l->owner && !only_try;
+    if (waited) {
+        glow_gil_release();
+        while (l->owner && lock_wait_once(l, &l->freed, deadline)) {}
+    }
+    int got = l->owner == NULL;
+    if (got) l->owner = me;
+    pthread_mutex_unlock(&l->m);
+    if (waited) glow_gil_acquire();
+    return value_bool(got);
+}
+
+/* Fails with "<fn>: this thread does not hold the lock" unless it does;
+   returns with l->m held when it does. */
+static int lock_held_here(GlowLock *l, const char *fn) {
+    pthread_mutex_lock(&l->m);
+    if (l->owner == &glow_thread_ctx) return 1;
+    pthread_mutex_unlock(&l->m);
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: this thread does not hold the lock", fn);
+    raise(msg);
+    return 0;
+}
+
+Value glow_lock_release(int argc, Value *args) {
+    (void)argc;
+    GlowLock *l = AS_LOCK(args[0]);
+    if (!lock_held_here(l, "lock.release")) return value_none();
+    l->owner = NULL;
+    pthread_cond_signal(&l->freed);
+    pthread_mutex_unlock(&l->m);
+    return value_none();
+}
+
+/* lock.wait(timeout_ms = none): let go of the lock until another thread
+   calls notify() or notify_all() (or the time runs out), then take it again.
+   False when the time ran out. A wait can also end with no notify, so
+   callers check what they wait for in a loop. */
+static Value lock_m_wait(int argc, Value *args) {
+    GlowLock *l = AS_LOCK(args[0]);
+    double deadline = lock_deadline(argc, args, 1);
+    if (!lock_held_here(l, "lock.wait")) return value_none();
+    l->owner = NULL;
+    pthread_cond_signal(&l->freed);
+    glow_gil_release();
+    int in_time = lock_wait_once(l, &l->notified, deadline) && (deadline < 0 || glow_monotonic_s() < deadline);
+    while (l->owner) pthread_cond_wait(&l->freed, &l->m);
+    l->owner = &glow_thread_ctx;
+    pthread_mutex_unlock(&l->m);
+    glow_gil_acquire();
+    return value_bool(in_time);
+}
+
+static Value lock_m_notify(int argc, Value *args) {
+    (void)argc;
+    GlowLock *l = AS_LOCK(args[0]);
+    if (!lock_held_here(l, "lock.notify")) return value_none();
+    pthread_cond_signal(&l->notified);
+    pthread_mutex_unlock(&l->m);
+    return value_none();
+}
+
+static Value lock_m_notify_all(int argc, Value *args) {
+    (void)argc;
+    GlowLock *l = AS_LOCK(args[0]);
+    if (!lock_held_here(l, "lock.notify_all")) return value_none();
+    pthread_cond_broadcast(&l->notified);
+    pthread_mutex_unlock(&l->m);
+    return value_none();
+}
+
+static Value lock_m_locked(int argc, Value *args) {
+    (void)argc;
+    GlowLock *l = AS_LOCK(args[0]);
+    pthread_mutex_lock(&l->m);
+    int held = l->owner != NULL;
+    pthread_mutex_unlock(&l->m);
+    return value_bool(held);
+}
+
+typedef struct { const char *name; NativeFuncPtr fn; } MethodEntry;
 static const MethodEntry string_methods[] = {
     {"upper", s_upper}, {"lower", s_lower}, {"trim", s_trim}, {"strip", s_trim},
     {"trim_start", s_trim_start}, {"trim_end", s_trim_end},
@@ -1158,6 +1302,11 @@ static const MethodEntry set_methods[] = {
     {"copy", set_m_copy}, {"clear", set_m_clear}, {"to_list", set_m_to_list},
     {"len", set_m_len}, {"is_empty", set_m_is_empty}, {NULL, NULL}
 };
+static const MethodEntry lock_methods[] = {
+    {"acquire", glow_lock_acquire}, {"release", glow_lock_release}, {"wait", lock_m_wait},
+    {"notify", lock_m_notify}, {"notify_all", lock_m_notify_all}, {"locked", lock_m_locked},
+    {NULL, NULL}
+};
 static const MethodEntry dict_methods[] = {
     {"has", native_dict_has}, {"keys", native_dict_keys}, {"values", native_dict_values},
     {"remove", native_dict_remove}, {"merge", native_dict_merge}, {"len", native_len},
@@ -1184,7 +1333,9 @@ NativeFuncPtr glow_builtin_method(Value v, const char *name) {
             }
             return find_method(dict_methods, name);
         }
-        default: return is_set(v) ? find_method(set_methods, name) : NULL;
+        default:
+            if (is_set(v)) return find_method(set_methods, name);
+            return is_lock(v) ? find_method(lock_methods, name) : NULL;
     }
 }
 
@@ -1194,7 +1345,7 @@ const char *glow_suggest_method(Value v, const char *name) {
         case VAL_STRING: t = string_methods; break;
         case VAL_LIST: t = list_methods; break;
         case VAL_DICT: t = dict_methods; break;
-        default: if (is_set(v)) t = set_methods; break;
+        default: t = is_set(v) ? set_methods : is_lock(v) ? lock_methods : NULL; break;
     }
     if (!t || !name) return NULL;
     const char *cands[160];
@@ -1222,7 +1373,7 @@ const char *glow_suggest_method(Value v, const char *name) {
    A callable dict member wins over a built-in of the same name (fs.remove,
    os.exit) and is returned in *member (and NULL); so is a
    non-callable member when there is no built-in by that name. */
-static const char kind_string, kind_list, kind_dict, kind_set;
+static const char kind_string, kind_list, kind_dict, kind_set, kind_lock;
 
 static int is_callable_obj(Value m) {
     if (GET_TYPE(m) != VAL_OBJECT || !(m & MASK_PAYLOAD)) return 0;
@@ -1237,13 +1388,14 @@ static NativeFuncPtr cached_find(Instruction *pc, const char *kind, const Method
     return fn;
 }
 
-/* Is name a built-in method of some value (a string, list, dict, set or
-   generator)? Those take no name = value arguments (see resolve_named_call
+/* Is name a built-in method of some value (a string, list, dict, set, lock
+   or generator)? Those take no name = value arguments (see resolve_named_call
    in compiler.c). The names glow_get_property adds are included. */
 int glow_is_builtin_method_name(const char *name) {
     static const char *extra[] = { "type", "close", "has", "keys", "values", "remove", "merge", "contains", "find", "slice", "split", NULL };
     if (find_method(string_methods, name) || find_method(list_methods, name) ||
-        find_method(set_methods, name) || find_method(dict_methods, name)) return 1;
+        find_method(set_methods, name) || find_method(dict_methods, name) ||
+        find_method(lock_methods, name)) return 1;
     for (int i = 0; extra[i]; i++) if (strcmp(extra[i], name) == 0) return 1;
     return 0;
 }
@@ -1270,7 +1422,8 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, Instruction *pc, Val
         }
         default:
             if (glow_is_generator(v)) return strcmp(name, "close") == 0 ? glow_native_gen_close : NULL;
-            return is_set(v) ? cached_find(pc, &kind_set, set_methods, name) : NULL;
+            if (is_set(v)) return cached_find(pc, &kind_set, set_methods, name);
+            return is_lock(v) ? cached_find(pc, &kind_lock, lock_methods, name) : NULL;
     }
 }
 

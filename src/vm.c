@@ -258,8 +258,7 @@ void glow_thread_ctx_init(void) {
     glow_thread_ctx.stack_limit = lo + margin;
 }
 
-/* Wait on c (with m held) for at most ms; true when the time ran out. */
-static int cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms) {
+int glow_cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms) {
 #ifdef _WIN32
     return !SleepConditionVariableSRW(c, m, (DWORD)ms, 0);
 #else
@@ -271,7 +270,7 @@ static int cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms) {
     return pthread_cond_timedwait(c, m, &ts) != 0;
 #endif
 }
-#define gil_timed_wait(c, ms) cond_timed_wait((c), &gil_mutex, (ms))
+#define gil_timed_wait(c, ms) glow_cond_timed_wait((c), &gil_mutex, (ms))
 
 void glow_gil_acquire(void) {
     pthread_mutex_lock(&gil_mutex);
@@ -1147,7 +1146,7 @@ static ThreadData *spawn_next_task(void) {
     pthread_mutex_lock(&spawn_pool_mutex);
     spawn_idle++;
     while (spawn_queue_len == 0)
-        if (cond_timed_wait(&spawn_pool_cond, &spawn_pool_mutex, SPAWN_IDLE_MS) && spawn_queue_len == 0) break;
+        if (glow_cond_timed_wait(&spawn_pool_cond, &spawn_pool_mutex, SPAWN_IDLE_MS) && spawn_queue_len == 0) break;
     ThreadData *td = NULL;
     if (spawn_queue_len > 0) {
         td = spawn_queue[0];

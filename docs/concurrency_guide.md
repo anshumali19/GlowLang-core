@@ -58,6 +58,37 @@ os.sleep(1500)
 show "Counter: " + shared[0]
 ```
 
+### Locks (`lib/sync.glow`)
+Threads can switch at a function call or a loop, so a read and a later
+write of the same value can interleave with another thread's and lose an
+update. A `Mutex` keeps other threads out for the length of a `with` block:
+```
+use "lib/sync.glow"
+let m = Mutex()
+let counter = [0]
+
+func add(n):
+    let i = 0
+    while i < n:
+        with m:
+            counter[0] = counter[0] + 1
+        end
+        i = i + 1
+    end
+end
+
+spawn add(1000)
+spawn add(1000)
+threads.join_all()
+show counter[0]               # 2000
+```
+`lib/sync.glow` also has `AtomicCounter`, `WaitGroup` (wait for a number of
+`done()` calls), `Barrier` (wait until n threads arrive) and `Channel` (a
+queue whose `receive()` waits for a message). They are built on the lock
+that `threads.lock()` makes, with its `acquire`, `release`, `wait` and
+`notify` methods (see the language reference), and a thread waiting on any
+of them lets the others run.
+
 ### Message Passing (via Shared List)
 ```
 let messages = []
@@ -125,7 +156,8 @@ spawn delayed_action(5000, "cleanup")
 ## Best Practices
 
 1. **Avoid shared mutable state** — prefer message passing via shared lists
-2. **Use os.sleep() for coordination** — the GIL is released during sleep
+2. **Wait with `WaitGroup`, `Channel` or a lock's `wait()`**, not a loop around `os.sleep()`:
+   a waiting thread is woken at once instead of on its next poll
 3. **Keep critical sections short** — minimize time between reads and writes
 4. **Use lists as mutable cells** — `let counter = [0]` allows cross-thread mutation
 5. **Graceful shutdown** — use a shared flag to signal threads to stop
@@ -133,7 +165,6 @@ spawn delayed_action(5000, "cleanup")
 
 ## Known Limitations
 
-- No built-in mutex/semaphore primitives (GIL provides basic safety)
 - No per-thread join handle (`threads.join_all()` waits for all of them)
 - No thread cancellation (threads must check for stop flags)
 - CPU-bound parallelism limited by GIL

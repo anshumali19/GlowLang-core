@@ -41,6 +41,8 @@ Because threads switch at 1 ms boundaries and across every GIL-releasing call, r
 - **`Barrier(n)`:** Blocks `n` participating threads at `.arrive()` / `.wait()` until all `n` reach the phase boundary.
 - **`Channel()`:** Thread-safe FIFO message queue with `.send(val)`, `.receive()`, `.try_receive()`, `.close()`, and `.size()`.
 
+All five are built on the `lock` type that `threads.lock()` makes: `.acquire(ms)`, `.release()`, `.wait(ms)`, `.notify()`, `.notify_all()`, `.locked()` and `with lock:`. A thread waiting on a lock, a `WaitGroup`, a `Barrier` or a `Channel` lets the other threads run and is woken as soon as it can go on.
+
 ```glow
 use "lib/sync.glow"
 
