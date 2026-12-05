@@ -25,6 +25,17 @@
 #endif
 #endif
 
+/* Atomic access, with no ordering, to an int that threads read without a
+   lock. MSVC has no __atomic builtins; its volatile access to an aligned
+   int is atomic. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define GLOW_LOAD_RELAXED(p) (*(volatile int *)(p))
+#define GLOW_STORE_RELAXED(p, v) (*(volatile int *)(p) = (v))
+#else
+#define GLOW_LOAD_RELAXED(p) __atomic_load_n((p), __ATOMIC_RELAXED)
+#define GLOW_STORE_RELAXED(p, v) __atomic_store_n((p), (v), __ATOMIC_RELAXED)
+#endif
+
 /* True when the compiler supports GNU labels-as-values (computed goto). MSVC
    does not; clang-cl and GCC do, so the VM uses threaded dispatch with them. */
 #if defined(__GNUC__) || defined(__clang__)
@@ -1018,8 +1029,8 @@ static inline int glow_stack_low(void) {
 void glow_gil_acquire(void);
 void glow_gil_release(void);
 void glow_gil_yield(void);
-extern volatile int glow_gil_waiters;
-#define GLOW_GIL_POLL() do { if (__builtin_expect(glow_gil_waiters != 0, 0)) glow_gil_yield(); } while (0)
+extern int glow_gil_waiters;
+#define GLOW_GIL_POLL() do { if (__builtin_expect(GLOW_LOAD_RELAXED(&glow_gil_waiters) != 0, 0)) glow_gil_yield(); } while (0)
 void glow_threads_join_all(void);
 int glow_threads_alive(void);
 void glow_thread_ctx_init(void);

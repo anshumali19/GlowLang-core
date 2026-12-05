@@ -66,8 +66,14 @@
  *  their `marked` byte (gc_epoch); block objects use the marks bitmap.
  * ================================================================ */
 
+/* The conservative scan reads memory the program does not own as objects:
+   stack slots ASan may poison, and the stacks of threads in a blocking
+   native call, which run on without the GIL and write their own C locals
+   meanwhile. Those locals hold no heap pointers (a thread touches the heap
+   only with the GIL), so a torn read is at worst a spurious mark; neither
+   sanitizer is told about these reads. */
 #if defined(__clang__) || defined(__GNUC__)
-#define GC_NO_SANITIZE __attribute__((no_sanitize_address))
+#define GC_NO_SANITIZE __attribute__((no_sanitize("address", "thread")))
 #define GC_NOINLINE __attribute__((noinline))
 #elif defined(_MSC_VER)
 #define GC_NO_SANITIZE
