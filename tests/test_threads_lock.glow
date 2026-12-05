@@ -1,0 +1,172 @@
+# threads.lock(): acquire, release, timeouts, wait / notify, with, and the
+# lib/sync.glow tools built on it, with threads that really contend.
+use "lib/sync.glow"
+
+# ---- one thread
+let l = threads.lock()
+show "locked at first:", l.locked()
+show "acquire:", l.acquire()
+show "locked now:", l.locked()
+try:
+    l.acquire()
+catch e:
+    show e
+end
+l.release()
+show "locked after release:", l.locked()
+try:
+    l.release()
+catch e:
+    show e
+end
+try:
+    l.notify()
+catch e:
+    show e
+end
+show "type:", type(l), l
+with l:
+    show "held in with:", l.locked()
+end
+show "free after with:", l.locked()
+l.acquire()
+show "wait with nobody to notify:", l.wait(20)
+show "still held after the wait:", l.locked()
+l.release()
+
+# ---- another thread holds the lock: try and timeout give up
+let held = threads.lock()
+let ready = threads.lock()
+let state = ["start"]
+func holder():
+    held.acquire()
+    ready.acquire()
+    state[0] = "holding"
+    ready.notify_all()
+    while state[0] != "let go":
+        ready.wait()
+    end
+    ready.release()
+    held.release()
+end
+ready.acquire()
+spawn holder()
+while state[0] != "holding":
+    ready.wait()
+end
+ready.release()
+show "try while held elsewhere:", held.acquire(0)
+let t0 = os.time()
+let got = held.acquire(60)
+let waited = os.time() - t0
+show "timed acquire while held elsewhere:", got
+show "waited about the timeout:", waited >= 0.04
+ready.acquire()
+state[0] = "let go"
+ready.notify_all()
+ready.release()
+show "acquire once let go:", held.acquire()
+held.release()
+threads.join_all()
+
+# ---- updates with a thread switch in the middle are not lost
+let m = Mutex()
+let counter = [0]
+func bump(rounds):
+    let i = 0
+    while i < rounds:
+        with m:
+            let v = counter[0]
+            os.sleep(0)             # lets the other threads run here
+            counter[0] = v + 1
+        end
+        i = i + 1
+    end
+end
+let k = 0
+while k < 4:
+    spawn bump(100)
+    k = k + 1
+end
+threads.join_all()
+show "counter:", counter[0]
+show "mutex free at the end:", m.is_locked() == false, m.try_lock()
+m.unlock()
+
+let ac = AtomicCounter(0)
+func add_many():
+    let i = 0
+    while i < 100:
+        ac.increment()
+        os.sleep(0)
+        i = i + 1
+    end
+end
+k = 0
+while k < 4:
+    spawn add_many()
+    k = k + 1
+end
+threads.join_all()
+show "atomic counter:", ac.get()
+show "counter starts at:", AtomicCounter().get()
+
+# ---- WaitGroup: wait() returns after every done()
+let wg = WaitGroup()
+let finished = []
+func job(n):
+    os.sleep(5 * n)
+    finished.push(n)
+    wg.done()
+end
+wg.add(3)
+spawn job(1)
+spawn job(2)
+spawn job(3)
+wg.wait()
+show "waitgroup:", len(finished), wg.count()
+
+# ---- Barrier: nobody passes until all have arrived
+let b = Barrier(3)
+let passed = []
+let before = AtomicCounter(0)
+func runner(n):
+    before.increment()
+    b.wait()
+    passed.push(before.get())
+end
+spawn runner(1)
+spawn runner(2)
+spawn runner(3)
+threads.join_all()
+show "barrier:", passed, b.is_complete()
+
+# ---- Channel: messages in order, then none once closed
+let ch = Channel()
+let received = []
+func consumer():
+    while true:
+        let v = ch.receive()
+        when v == none:
+            stop
+        end
+        received.push(v)
+    end
+end
+spawn consumer()
+let i = 0
+while i < 200:
+    ch.send(i)
+    i = i + 1
+end
+ch.close()
+threads.join_all()
+let in_order = true
+i = 0
+while i < len(received):
+    when received[i] != i:
+        in_order = false
+    end
+    i = i + 1
+end
+show "channel:", len(received), in_order, ch.try_receive()

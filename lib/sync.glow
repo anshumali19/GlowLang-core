@@ -1,39 +1,36 @@
-# GlowSync — Concurrency Primitives for GlowLang
+# GlowSync: locks and the tools built on them, for threads started with spawn.
 # Usage:
 #   use "lib/sync.glow"
 #   let mutex = Mutex()
-#   let wg = WaitGroup()
+#   with mutex:
+#       ...
+#   end
+#
+# Everything here is built on threads.lock(). A thread that waits (for a
+# lock, a message, the rest of a group) lets go of the global interpreter
+# lock meanwhile, so the other threads run and nothing spins.
 
-# Mutex — simple lock using a shared flag + os.sleep spin-wait
+# Mutex: one thread at a time. lock() waits for it, try_lock() does not, and
+# only the thread that locked it may unlock it.
 blueprint Mutex:
     action init():
-        self.locked = false
-        self.owner = ""
-        self.spin_ms = 1
+        self.handle = threads.lock()
     end
 
     action lock():
-        while self.locked:
-            os.sleep(self.spin_ms)
-        end
-        self.locked = true
+        self.handle.acquire()
     end
 
     action unlock():
-        self.locked = false
-        self.owner = ""
+        self.handle.release()
     end
 
     action try_lock():
-        if not self.locked:
-            self.locked = true
-            return true
-        end
-        return false
+        return self.handle.acquire(0)
     end
 
     action is_locked():
-        return self.locked
+        return self.handle.locked()
     end
 
     # `with mutex:` holds the lock for the block and lets go of it however
@@ -49,47 +46,29 @@ blueprint Mutex:
     end
 end
 
-# AtomicCounter — thread-safe counter with a guard flag
+# AtomicCounter: a number that threads change without losing updates.
 blueprint AtomicCounter:
-    action init(initial):
+    action init(initial = 0):
         self.value = initial
-        self.guard = false
-        self.spin_ms = 1
-    end
-
-    action _acquire():
-        while self.guard:
-            os.sleep(self.spin_ms)
-        end
-        self.guard = true
-    end
-
-    action _release():
-        self.guard = false
-    end
-
-    action increment():
-        self._acquire()
-        self.value = self.value + 1
-        let v = self.value
-        self._release()
-        return v
-    end
-
-    action decrement():
-        self._acquire()
-        self.value = self.value - 1
-        let v = self.value
-        self._release()
-        return v
+        self.handle = threads.lock()
     end
 
     action add(n):
-        self._acquire()
-        self.value = self.value + n
-        let v = self.value
-        self._release()
-        return v
+        self.handle.acquire()
+        try:
+            self.value = self.value + n
+            return self.value
+        finally:
+            self.handle.release()
+        end
+    end
+
+    action increment():
+        return self.add(1)
+    end
+
+    action decrement():
+        return self.add(-1)
     end
 
     action get():
@@ -97,139 +76,143 @@ blueprint AtomicCounter:
     end
 
     action set(val):
-        self._acquire()
+        self.handle.acquire()
         self.value = val
-        self._release()
+        self.handle.release()
     end
 end
 
-# WaitGroup — track completion of spawned tasks
+# WaitGroup: wait() returns once done() has been called as many times as
+# add() counted.
 blueprint WaitGroup:
     action init():
-        self.counter = AtomicCounter(0)
-        self.spin_ms = 5
+        self.pending = 0
+        self.handle = threads.lock()
     end
 
     action add(n):
-        self.counter.add(n)
+        self.handle.acquire()
+        try:
+            self.pending = self.pending + n
+            when self.pending <= 0:
+                self.handle.notify_all()
+            end
+        finally:
+            self.handle.release()
+        end
     end
 
     action done():
-        self.counter.decrement()
+        self.add(-1)
     end
 
     action wait():
-        while self.counter.get() > 0:
-            os.sleep(self.spin_ms)
+        self.handle.acquire()
+        while self.pending > 0:
+            self.handle.wait()
         end
+        self.handle.release()
     end
 
     action count():
-        return self.counter.get()
+        return self.pending
     end
 end
 
-# Barrier — wait for N tasks to reach a synchronization point
+# Barrier: wait() returns once n threads have reached it (or called arrive()).
 blueprint Barrier:
     action init(n):
         self.target = n
-        self.arrived = AtomicCounter(0)
-        self.spin_ms = 5
+        self.arrived = 0
+        self.handle = threads.lock()
     end
 
     action arrive():
-        self.arrived.increment()
+        self.handle.acquire()
+        self.arrived = self.arrived + 1
+        when self.arrived >= self.target:
+            self.handle.notify_all()
+        end
+        self.handle.release()
     end
 
     action wait():
-        self.arrived.increment()
-        while self.arrived.get() < self.target:
-            os.sleep(self.spin_ms)
+        self.arrive()
+        self.handle.acquire()
+        while self.arrived < self.target:
+            self.handle.wait()
         end
+        self.handle.release()
     end
 
     action is_complete():
-        return self.arrived.get() >= self.target
+        return self.arrived >= self.target
     end
 
     action reset():
-        self.arrived.set(0)
+        self.handle.acquire()
+        self.arrived = 0
+        self.handle.release()
     end
 end
 
-# Channel — simple thread-safe message passing
+# Channel: a first-in, first-out queue between threads. receive() waits for
+# a message, and returns none once the channel is closed and empty.
 blueprint Channel:
     action init():
         self.buffer = []
-        self.guard = false
-        self.spin_ms = 1
+        self.head = 0
         self.closed = false
-    end
-
-    action _acquire():
-        while self.guard:
-            os.sleep(self.spin_ms)
-        end
-        self.guard = true
-    end
-
-    action _release():
-        self.guard = false
+        self.handle = threads.lock()
     end
 
     action send(value):
-        self._acquire()
-        append(self.buffer, value)
-        self._release()
+        self.handle.acquire()
+        self.buffer.push(value)
+        self.handle.notify()
+        self.handle.release()
     end
 
     action receive():
-        while true:
-            self._acquire()
-            if len(self.buffer) > 0:
-                # Get first item (simple shift)
-                let val = self.buffer[0]
-                let new_buf = []
-                let i = 1
-                while i < len(self.buffer):
-                    append(new_buf, self.buffer[i])
-                    i = i + 1
-                end
-                self.buffer = new_buf
-                self._release()
-                return val
-            end
-            self._release()
-            if self.closed:
-                return none
-            end
-            os.sleep(self.spin_ms)
+        self.handle.acquire()
+        while self.head >= len(self.buffer) and not self.closed:
+            self.handle.wait()
         end
+        let val = self._take()
+        self.handle.release()
+        return val
     end
 
     action try_receive():
-        self._acquire()
-        if len(self.buffer) > 0:
-            let val = self.buffer[0]
-            let new_buf = []
-            let i = 1
-            while i < len(self.buffer):
-                append(new_buf, self.buffer[i])
-                i = i + 1
-            end
-            self.buffer = new_buf
-            self._release()
-            return val
+        self.handle.acquire()
+        let val = self._take()
+        self.handle.release()
+        return val
+    end
+
+    # The next message, or none; called with the lock held. Messages already
+    # taken are dropped once they are half of the buffer.
+    action _take():
+        when self.head >= len(self.buffer):
+            return none
         end
-        self._release()
-        return none
+        let val = self.buffer[self.head]
+        self.head = self.head + 1
+        when self.head > 64 and self.head * 2 > len(self.buffer):
+            self.buffer = self.buffer[self.head:]
+            self.head = 0
+        end
+        return val
     end
 
     action close():
+        self.handle.acquire()
         self.closed = true
+        self.handle.notify_all()
+        self.handle.release()
     end
 
     action size():
-        return len(self.buffer)
+        return len(self.buffer) - self.head
     end
 end

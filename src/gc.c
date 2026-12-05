@@ -573,6 +573,7 @@ static void gc_trace_object(GCObject *obj) {
         }
         case OBJ_SQLITE_ITER: break;
         case OBJ_SQLITE_HANDLE: break;
+        case OBJ_LOCK: break;
         case OBJ_BIGINT: break;
         case OBJ_CLASS: {
             Class *c = (Class*)obj;
@@ -649,6 +650,7 @@ static void gc_free_object_payload(GCObject *unmarked) {
     if (unmarked->type == OBJ_LIST) list_free_storage((List*)unmarked);
     else if (unmarked->type == OBJ_DICT) dict_free_storage((Dict*)unmarked);
     else if (unmarked->type == OBJ_GENERATOR) { free(((Generator*)unmarked)->regs); }
+    else if (unmarked->type == OBJ_LOCK) glow_lock_destroy((GlowLock*)unmarked);
     else if (unmarked->type == OBJ_SQLITE_ITER) { if (((SQLiteIter*)unmarked)->stmt) sqlite3_finalize(((SQLiteIter*)unmarked)->stmt); }
     /* close_v2: the handle and its query iterators may be swept in any order. */
     else if (unmarked->type == OBJ_SQLITE_HANDLE) { if (((SQLiteHandle*)unmarked)->db) sqlite3_close_v2(((SQLiteHandle*)unmarked)->db); }
@@ -672,7 +674,7 @@ static inline int gc_type_always_final(ObjType t) {
     switch (t) {
         case OBJ_CLASS: case OBJ_TRAIT: case OBJ_PACKED_ARRAY: case OBJ_STRING_BUILDER:
         case OBJ_NATIVE_FUNC: case OBJ_CLOSURE: case OBJ_SQLITE_ITER: case OBJ_SQLITE_HANDLE:
-        case OBJ_GENERATOR:
+        case OBJ_GENERATOR: case OBJ_LOCK:
             return 1;
         default:
             return 0;

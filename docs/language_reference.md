@@ -76,9 +76,12 @@ GlowLang is dynamically typed with the following value types:
 | Boolean | `true`, `false` | Boolean value |
 | List | `[1, 2, 3]` | Dynamic array |
 | Dictionary | `{"a": 1}` | Hash map |
+| Set | `{1, 2, 3}` | Unordered collection of distinct items |
 | None | `none` | Null/absent value |
 | Tensor | `tensor.zeros(10)` | SIMD-accelerated numeric array |
 | Lambda | `lambda(x): x * 2` | Anonymous function |
+| Generator | `numbers()` (a function that uses `yield`) | Values produced one at a time |
+| Lock | `threads.lock()` | Lets one thread at a time hold it (see Threads) |
 | Object | `MyClass()` | Class instance |
 
 **Number literals.** Whole numbers can be written in hex (`0xff`), binary
@@ -1871,7 +1874,44 @@ compared in constant time; anything not in that form gives `false`. `lib/crypto.
 them as `hash.password(pw)` and `hash.check_password(pw, stored)`.
 
 ### Threads (`threads.`)
-`join_all()`, `active()`. See also `lib/async.glow` and `lib/sync.glow`.
+`join_all()` waits for every spawned thread; `active()` counts the ones still running.
+
+`lock()` makes a lock, a value of type `lock`. `with l:` holds it for the
+length of a block. Its methods:
+
+| Method | What it does |
+|---|---|
+| `acquire()` | waits until this thread holds the lock; returns `true` |
+| `acquire(ms)` | the same, but gives up after `ms` milliseconds and returns `false` (`0` only tries) |
+| `release()` | lets go of it |
+| `wait()`, `wait(ms)` | lets go of the lock until another thread calls `notify()` or `notify_all()`, then takes it again; `false` if the time ran out |
+| `notify()`, `notify_all()` | wakes one waiting thread, or all of them |
+| `locked()` | whether any thread holds it |
+
+A wait can also end without a notify, so check what you wait for in a loop.
+Taking a lock this thread already holds, or releasing, waiting on or
+notifying one it does not hold, is an error. Every wait lets other threads
+run.
+```glow
+let l = threads.lock()
+let queue = []
+func consumer():
+    l.acquire()
+    while len(queue) == 0:
+        l.wait()
+    end
+    show "got", queue.pop()
+    l.release()
+end
+spawn consumer()
+l.acquire()
+queue.push("job")
+l.notify()
+l.release()
+threads.join_all()            # got job
+```
+`lib/sync.glow` builds `Mutex`, `AtomicCounter`, `WaitGroup`, `Barrier` and
+`Channel` on locks; see also `lib/async.glow`.
 
 ### Logging (`import "log"`)
 ```glow

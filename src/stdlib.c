@@ -2065,6 +2065,7 @@ static void ds_value(DStr *d, Value v, int depth) {
             }
             ds_puts(d, "}");
         }
+        else if (ot == OBJ_LOCK) ds_puts(d, "<lock>");
         else if (ot == OBJ_GENERATOR) {
             Generator *g = (Generator*)(uintptr_t)(v & MASK_PAYLOAD);
             ds_puts(d, "<generator ");
@@ -7110,6 +7111,7 @@ const char *glow_type_name(Value v) {
         if (ot == OBJ_BIGINT) return "int";
         if (ot == OBJ_TRAIT) return "trait";
         if (ot == OBJ_GENERATOR) return "generator";
+        if (ot == OBJ_LOCK) return "lock";
         return "object";
     }
     return "none";
@@ -7500,6 +7502,7 @@ static FuncEntry *with_method(Value m, const char *name) {
 static Value native_glow_with_enter(int argc, Value *args) {
     Value m = argc >= 1 ? args[0] : value_none();
     if (is_obj_type(m, OBJ_SQLITE_HANDLE) || glow_is_generator(m)) return m;
+    if (is_lock(m)) { glow_lock_acquire(1, &m); return m; }
     FuncEntry *enter = with_method(m, "enter");
     if (enter) return glow_call_method_fe(enter, m, 0, NULL);
     if (with_method(m, "exit") || with_method(m, "close")) return m;
@@ -7514,6 +7517,7 @@ static Value native_glow_with_exit(int argc, Value *args) {
     Value m = argc >= 1 ? args[0] : value_none();
     Value err = argc >= 2 ? args[1] : value_none();
     if (is_obj_type(m, OBJ_SQLITE_HANDLE)) { native_sqlite_close(1, &m); return value_bool(0); }
+    if (is_lock(m)) { glow_lock_release(1, &m); return value_bool(0); }
     if (glow_is_generator(m)) {
         /* A generator: close it, so its finally blocks run. */
         Value saved = pending_exception; int had = has_exception;
@@ -7928,6 +7932,7 @@ void std_init(void) {
     Dict *threads = dict_new(4);
     dict_set(threads, "join_all", native_func_new("join_all", native_threads_join_all));
     dict_set(threads, "active", native_func_new("active", native_threads_active));
+    dict_set(threads, "lock", native_func_new("lock", glow_lock_new));
     var_set("threads", value_dict(threads));
 
     Dict *re_native = dict_new(8);

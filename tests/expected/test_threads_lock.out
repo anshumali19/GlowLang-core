@@ -1,0 +1,23 @@
+locked at first: false
+acquire: true
+locked now: true
+lock.acquire: this thread already holds the lock
+locked after release: false
+lock.release: this thread does not hold the lock
+lock.notify: this thread does not hold the lock
+type: lock <lock>
+held in with: true
+free after with: false
+wait with nobody to notify: false
+still held after the wait: true
+try while held elsewhere: false
+timed acquire while held elsewhere: false
+waited about the timeout: true
+acquire once let go: true
+counter: 400
+mutex free at the end: true true
+atomic counter: 400
+counter starts at: 0
+waitgroup: 3 0
+barrier: [3, 3, 3] true
+channel: 200 true none

@@ -104,6 +104,7 @@ typedef enum {
     OBJ_STRING, OBJ_ROPE, OBJ_LIST, OBJ_DICT, OBJ_CLOSURE, OBJ_CLASS, OBJ_INSTANCE, OBJ_BOUND_METHOD, OBJ_SHAPE, OBJ_TRAIT, OBJ_NATIVE_FUNC, OBJ_PACKED_ARRAY, OBJ_ITERATOR, OBJ_STRING_BUILDER, OBJ_BIGINT, OBJ_SQLITE_ITER, OBJ_SQLITE_HANDLE,
     OBJ_SET,
     OBJ_GENERATOR,
+    OBJ_LOCK,
     OBJ_TYPE_COUNT   /* not a type: one past the last, for range checks */
 } ObjType;
 
@@ -130,6 +131,17 @@ typedef struct GlowSet {
     GCObject obj;
     Value map;
 } GlowSet;
+
+/* A lock for threads (threads.lock(); methods in corelib.c). The flag and
+   owner are guarded by m, which is held only briefly or while waiting on
+   one of the conditions. */
+typedef struct GlowLock {
+    GCObject obj;
+    pthread_mutex_t m;
+    pthread_cond_t freed;      /* the lock was released */
+    pthread_cond_t notified;   /* notify() / notify_all() */
+    void *owner;               /* &glow_thread_ctx of the holder, or NULL */
+} GlowLock;
 
 typedef struct {
     GCObject obj;
@@ -1050,6 +1062,8 @@ void glow_gil_release(void);
 void glow_gil_yield(void);
 extern int glow_gil_waiters;
 #define GLOW_GIL_POLL() do { if (__builtin_expect(GLOW_LOAD_RELAXED(&glow_gil_waiters) != 0, 0)) glow_gil_yield(); } while (0)
+/* Wait on c (with m held) for at most ms; true when the time ran out. */
+int glow_cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms);
 void glow_threads_join_all(void);
 int glow_threads_alive(void);
 void glow_thread_ctx_init(void);
@@ -1111,6 +1125,12 @@ const char *glow_type_name(Value v);
 /* Sets (corelib.c). */
 #define AS_SET(v) ((GlowSet*)(uintptr_t)((v) & MASK_PAYLOAD))
 static inline int is_set(Value v) { return GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_SET; }
+/* Locks (corelib.c). */
+static inline int is_lock(Value v) { return GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_LOCK; }
+Value glow_lock_new(int argc, Value *args);  /* threads.lock() */
+Value glow_lock_acquire(int argc, Value *args);
+Value glow_lock_release(int argc, Value *args);
+void glow_lock_destroy(GlowLock *l);         /* called by the GC */
 Value glow_set_new(void);
 int glow_set_add(Value s, Value x);          /* 0 (with an error) for an item a set cannot hold */
 int glow_set_has(Value s, Value x);
