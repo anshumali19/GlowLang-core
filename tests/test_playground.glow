@@ -1,5 +1,6 @@
 # Tests for the pure-GlowLang Playground Studio:
-# 1. Every example in catalog.glow runs with exit code 0.
+# 1. Every example and every guided tour step in catalog.glow runs with exit
+#    code 0, and the page carries the tour.
 # 2. playground.glow renders the Studio HTML, runs code, enforces timeouts,
 #    formats via lib/formatter.glow, reports syntax diagnostics, disassembles
 #    VM bytecode, profiles function calls, stores SQLite permalinks, and
@@ -27,6 +28,19 @@ try:
         end
     end
     show "all examples pass:", all_ok
+
+    let steps = playground_tour()
+    let tour_ok = true
+    every i, step in steps:
+        let f = fs.join(tmp_dir, f"tour_{i}.glow")
+        fs.write(f, step["code"])
+        let r = process.run([process.executable, "run", f], {"timeout": 15.0})
+        when not r["ok"] or len(step["title"]) == 0 or len(step["text"]) == 0:
+            show "tour step failed:", step["title"], r["stderr"]
+            tour_ok = false
+        end
+    end
+    show "tour steps:", len(steps), "all run:", tour_ok
 
     let port = 29895
     let base = "http://127.0.0.1:" + str(port)
@@ -56,7 +70,7 @@ try:
     show "server ready:", ready
 
     let home = http.request("GET", base + "/", {})
-    show "studio html:", home["status"], home["body"].contains("GlowLang Playground"), home["body"].contains("id='glow-boot'"), home["body"].contains("id='explorer-rail'"), home["body"].contains("id='tab-bytecode'"), home["body"].contains("id='tab-profiler'")
+    show "studio html:", home["status"], home["body"].contains("GlowLang Playground"), home["body"].contains("id='glow-boot'"), home["body"].contains("id='explorer-rail'"), home["body"].contains("id='tab-bytecode'"), home["body"].contains("id='tab-profiler'"), home["body"].contains("id='tour-strip'"), home["body"].contains("\"tour\": [{\"title\": \"Say hello\"")
 
     let ex_resp = http.request("GET", base + "/api/examples", {})
     let ex_data = json.parse(ex_resp["body"])
@@ -74,7 +88,7 @@ try:
         "body": json.stringify({"code": "throw \"bad input\""})
     })
     let err_data = json.parse(run_err["body"])
-    show "run error caught:", not err_data["ok"], err_data["stderr"].contains("bad input")
+    show "run error caught:", not err_data["ok"], err_data["stderr"].contains("bad input"), not err_data["stderr"].contains(chr(27)), err_data["stderr"].contains("in playground.glow:1")
 
     let run_slow = http.request("POST", base + "/api/run", {
         "headers": {"Content-Type": "application/json"},

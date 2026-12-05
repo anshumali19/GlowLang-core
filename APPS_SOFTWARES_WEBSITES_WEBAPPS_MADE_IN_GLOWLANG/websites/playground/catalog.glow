@@ -1,4 +1,4 @@
-# Curated runnable examples for the GlowLang Playground Studio.
+# Curated runnable examples and the guided tour for the GlowLang Playground Studio.
 # Every snippet is self-contained and verified on GlowLang 1.15.
 
 func playground_catalog():
@@ -110,4 +110,60 @@ func playground_examples_map():
         out[item["id"]] = item["code"]
     end
     return out
+end
+
+# Steps of the guided tour shown in the Tour tab. tests/test_playground.glow runs each one.
+func playground_tour():
+    return [
+        {
+            "title": "Say hello",
+            "text": "`show` prints its arguments, separated by spaces. `let` declares a variable. An `f` string fills each `{...}` with the value of the expression inside it.",
+            "code": "let name = \"GlowLang\"\nlet year = 2026\nshow \"Hello from\", name\nshow f\"{name} says hi in {year}\"\nshow f\"Two plus two is {2 + 2}\""
+        },
+        {
+            "title": "Make decisions",
+            "text": "`when`, `eif` and `otherwise` are if, else-if and else. Each block opens with a colon and closes with `end`.",
+            "code": "let temp = 31\n\nwhen temp > 30:\n    show \"hot\"\neif temp > 15:\n    show \"mild\"\notherwise:\n    show \"cold\"\nend"
+        },
+        {
+            "title": "Repeat things",
+            "text": "`every i from a to b` counts and includes both ends. `repeat n times` runs a block n times. `for each x in list` walks a list; `skip` moves to the next item and `stop` leaves the loop.",
+            "code": "every i from 1 to 3:\n    show \"step\", i\nend\n\nrepeat 2 times:\n    show \"again\"\nend\n\nfor each fruit in [\"apple\", \"fig\", \"kiwi\", \"plum\"]:\n    when fruit == \"fig\":\n        skip\n    end\n    when fruit == \"plum\":\n        stop\n    end\n    show fruit\nend"
+        },
+        {
+            "title": "Write functions",
+            "text": "`func` defines a function. Parameters can have defaults, and callers can pass them by name. A `lambda` is a function without a name; its body goes on its own lines.",
+            "code": "func greet(name, greeting = \"Hello\"):\n    return f\"{greeting}, {name}!\"\nend\n\nshow greet(\"Ada\")\nshow greet(\"Linus\", greeting = \"Hi\")\n\nlet double = lambda(x):\n    return x * 2\nend\nshow double(21)"
+        },
+        {
+            "title": "Lists and dicts",
+            "text": "Lists hold items in order and grow with `push`. Slices like `nums[0:2]` copy part of a list. Dicts map keys to values; `keys()` lists the keys.",
+            "code": "let nums = [5, 3, 8, 1]\nnums.push(10)\nshow nums, \"has\", len(nums), \"items\"\nshow \"sorted:\", sorted(nums)\nshow \"first two:\", nums[0:2]\n\nlet ages = {\"ada\": 36, \"alan\": 41}\nages[\"grace\"] = 85\nfor each name in sorted(ages.keys()):\n    show f\"{name} is {ages[name]}\"\nend"
+        },
+        {
+            "title": "Blueprints",
+            "text": "A `blueprint` is a class and an `action` is a method. Calling the blueprint runs `init`, and `self` is the new object. Returning `self` lets calls chain.",
+            "code": "blueprint Account:\n    action init(owner):\n        self.owner = owner\n        self.balance = 0\n    end\n\n    action deposit(amount):\n        self.balance = self.balance + amount\n        return self\n    end\nend\n\nlet acct = Account(\"Mira\")\nacct.deposit(50).deposit(25)\nshow acct.owner, \"has\", acct.balance"
+        },
+        {
+            "title": "Missing values",
+            "text": "`none` means no value. `a?.b` gives `none` instead of an error when `a` is `none`, and `x ?? y` gives `y` when `x` is `none`.",
+            "code": "let user = {\"name\": \"Sam\", \"address\": none}\n\nlet city = user?.address?.city ?? \"unknown\"\nshow \"city:\", city\n\nlet nickname = none\nshow \"called:\", nickname ?? user[\"name\"]"
+        },
+        {
+            "title": "Handle errors",
+            "text": "`throw` raises an error and `try` / `catch` handles it; `finally` always runs. An error nobody catches stops the program, and the Playground marks its line in the editor.",
+            "code": "func safe_divide(a, b):\n    when b == 0:\n        throw \"cannot divide by zero\"\n    end\n    return a / b\nend\n\ntry:\n    show safe_divide(10, 2)\n    show safe_divide(1, 0)\ncatch err:\n    show \"caught:\", err\nfinally:\n    show \"done\"\nend"
+        },
+        {
+            "title": "Pattern matching",
+            "text": "`match` tries each `case` from top to bottom. A list pattern names the items it matches, and `...rest` collects the items left over. `otherwise` catches everything else.",
+            "code": "func describe(value):\n    match value:\n        case [x, y]:\n            return f\"a pair: {x} and {y}\"\n        case [first, ...rest]:\n            return f\"starts with {first}, then {len(rest)} more\"\n        otherwise:\n            return \"something else\"\n    end\nend\n\nshow describe([1, 2])\nshow describe([1, 2, 3, 4])\nshow describe(\"hi\")"
+        },
+        {
+            "title": "Your turn",
+            "text": "Change the loop so it prints the square of each number, then press Ctrl+Enter. The examples in the sidebar show more of the language and the standard library.",
+            "code": "# Your turn: make this print the squares 1, 4, 9, 16, 25.\nevery n from 1 to 5:\n    show n\nend"
+        }
+    ]
 end
