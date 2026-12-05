@@ -105,18 +105,6 @@ static int buf_add(Buf *b, const char *s, size_t n) {
 
 static void buf_free(Buf *b) { free(b->p); b->p = NULL; b->n = b->cap = 0; }
 
-/* ---- monotonic clock ---- */
-
-static double now_seconds(void) {
-#ifdef _WIN32
-    return (double)GetTickCount64() / 1000.0;
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
-#endif
-}
-
 /* ---- options ---- */
 
 enum { IO_PIPE, IO_INHERIT, IO_NULL, IO_STDOUT };
@@ -651,7 +639,7 @@ static Value process_run(int argc, Value *args) {
     if (c.in_w) threads[nt++] = CreateThread(NULL, 0, writer_main, &in, 0, NULL);
 
     int timed_out = 0;
-    double deadline = o.timeout >= 0 ? now_seconds() + o.timeout : 0;
+    double deadline = o.timeout >= 0 ? glow_monotonic_s() + o.timeout : 0;
     DWORD wait_ms = o.timeout >= 0 ? (DWORD)(o.timeout * 1000.0 + 0.5) : INFINITE;
     if (WaitForSingleObject(c.proc, wait_ms) == WAIT_TIMEOUT) {
         timed_out = 1;
@@ -660,7 +648,7 @@ static Value process_run(int argc, Value *args) {
     }
     /* The pipes close once every program holding them has exited. */
     DWORD rest = INFINITE;
-    if (o.timeout >= 0) { double left = deadline - now_seconds(); rest = left > 0 ? (DWORD)(left * 1000.0) : 0; }
+    if (o.timeout >= 0) { double left = deadline - glow_monotonic_s(); rest = left > 0 ? (DWORD)(left * 1000.0) : 0; }
     if (nt && WaitForMultipleObjects((DWORD)nt, threads, TRUE, timed_out ? 2000 : rest) == WAIT_TIMEOUT) {
         timed_out = 1;
         if (c.job) TerminateJobObject(c.job, 1);
@@ -896,7 +884,7 @@ static Value process_run(int argc, Value *args) {
     size_t in_at = 0;
     if (c.in_w >= 0) fcntl(c.in_w, F_SETFL, fcntl(c.in_w, F_GETFL) | O_NONBLOCK);
     int timed_out = 0;
-    double deadline = o.timeout >= 0 ? now_seconds() + o.timeout : 0, grace_end = 0;
+    double deadline = o.timeout >= 0 ? glow_monotonic_s() + o.timeout : 0, grace_end = 0;
     char tmp[65536];
     while (c.in_w >= 0 || c.out_r >= 0 || c.err_r >= 0) {
         if (c.in_w >= 0 && in_at >= o.input_len) { close_fd(&c.in_w); continue; }
@@ -907,16 +895,16 @@ static Value process_run(int argc, Value *args) {
         if (c.err_r >= 0) { ie = nf; fds[nf].fd = c.err_r; fds[nf].events = POLLIN; nf++; }
         int wait_ms = -1;
         if (timed_out) {
-            double left = grace_end - now_seconds();
+            double left = grace_end - glow_monotonic_s();
             if (left <= 0) break;
             wait_ms = (int)(left * 1000.0) + 1;
         } else if (o.timeout >= 0) {
-            double left = deadline - now_seconds();
+            double left = deadline - glow_monotonic_s();
             if (left <= 0) {
                 timed_out = 1;
                 kill_tree(c.pid);
                 close_fd(&c.in_w);
-                grace_end = now_seconds() + 2.0;
+                grace_end = glow_monotonic_s() + 2.0;
                 continue;
             }
             wait_ms = (int)(left * 1000.0) + 1;
@@ -951,7 +939,7 @@ static Value process_run(int argc, Value *args) {
         for (;;) {
             pid_t r = waitpid(c.pid, &st, WNOHANG);
             if (r == c.pid || (r < 0 && errno != EINTR)) goto reaped;
-            if (now_seconds() >= deadline) { timed_out = 1; break; }
+            if (glow_monotonic_s() >= deadline) { timed_out = 1; break; }
             struct timespec ts = { 0, (long)sleep_us * 1000 };
             nanosleep(&ts, NULL);
             if (sleep_us < 20000) sleep_us *= 2;
@@ -1098,7 +1086,7 @@ static char *take(Proc *p, size_t n, size_t skip, size_t *outn) {
    timeout. Returns the line without its line ending; NULL at the end of
    output (*timed is set when the timeout passed instead). */
 static char *read_line_c(Proc *p, double timeout, int all, size_t *outn, int *timed) {
-    double deadline = timeout >= 0 ? now_seconds() + timeout : 0;
+    double deadline = timeout >= 0 ? glow_monotonic_s() + timeout : 0;
     char *res = NULL;
     *timed = 0;
 #ifdef _WIN32
@@ -1119,7 +1107,7 @@ static char *read_line_c(Proc *p, double timeout, int all, size_t *outn, int *ti
             if (avail) res = take(p, avail, 0, outn);
             break;
         }
-        double left = timeout >= 0 ? deadline - now_seconds() : -1;
+        double left = timeout >= 0 ? deadline - glow_monotonic_s() : -1;
         if (timeout >= 0 && left <= 0) { *timed = 1; break; }
 #ifdef _WIN32
         SleepConditionVariableCS(&p->cv, &p->cs, timeout >= 0 ? (DWORD)(left * 1000.0) + 1 : INFINITE);
@@ -1185,7 +1173,7 @@ static int wait_c(Proc *p, double timeout, int *code) {
     return 1;
 #else
     if (p->exited) { *code = p->code; return 1; }
-    double deadline = timeout >= 0 ? now_seconds() + timeout : 0;
+    double deadline = timeout >= 0 ? glow_monotonic_s() + timeout : 0;
     int sleep_us = 500;
     for (;;) {
         int st;
@@ -1193,7 +1181,7 @@ static int wait_c(Proc *p, double timeout, int *code) {
         if (r == p->c.pid) { p->exited = 1; p->code = exit_code(st); *code = p->code; return 1; }
         if (r < 0 && errno != EINTR) { p->exited = 1; p->code = -1; *code = -1; return 1; }
         if (r == 0) {
-            if (now_seconds() >= deadline) return 0;
+            if (glow_monotonic_s() >= deadline) return 0;
             struct timespec ts = { 0, (long)sleep_us * 1000 };
             nanosleep(&ts, NULL);
             if (sleep_us < 20000) sleep_us *= 2;
