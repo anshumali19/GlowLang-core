@@ -83,6 +83,20 @@ build to time Windows.
 spend money to test an integration (payments, SMS, cloud). Test against a
 local fake server, the way `tests/test_tools.glow` and the GlowBot test do.
 
+**Rule 11: fix the cause, not the symptom.** Find out why something is
+wrong and change the code where it goes wrong, so every caller gets the
+fix. Fix it in the shared function, not in the one caller that showed the
+bug. Do not add a special case for the input that failed, a sleep or a
+retry that hides a race, a `try` that swallows an error nobody understood,
+or a looser check to make a test pass. A new kind of thing gets a real
+place in the design: a new kind of value is its own object type with
+its own type name and methods, the way sets are, not a value of another type
+in disguise. A range check names the end of the range
+(`OBJ_TYPE_COUNT`), not the type that happened to be last. When the same
+mistake appears elsewhere, fix every place or name the rest in the PR. If
+the root fix is too large for one PR, say so in the PR and leave a `shortcut:`
+comment at the stopgap.
+
 ## How a change is made
 
 1. **Start from a fresh main:** `git switch main && git pull --ff-only`, then
@@ -181,6 +195,9 @@ when it breaks, in this order:
 - **Correct:** empty input, zero, the last item, a missing file, text with
   spaces or quotes, a second run over the same data. Grep every caller of
   anything whose behaviour changed.
+- **At the root (Rule 11):** a fix changes the code that was wrong, not the
+  code that noticed it. If you can't say in one sentence why the bug
+  happened, keep looking before you write the fix.
 - **Safe:** values reach SQL only as bound parameters; a list (not a shell
   string) is passed to `process.run`; secrets are compared with
   `crypto.equal`; passwords are stored with `hash.password`; user-supplied
