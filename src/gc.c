@@ -158,11 +158,6 @@ extern void gc_mark_pending_spawn_roots(void (*mark)(Value));
    time went, on stderr. */
 static int gc_stats = 0;
 static struct { long full, minor; double roots, mark, sweep; long long freed, kept; } gc_st;
-static double gc_now(void) {
-    struct timespec ts;
-    timespec_get(&ts, TIME_UTC);
-    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
-}
 static void gc_print_stats(void) {
     fprintf(stderr, "[gc] %ld collections (%ld minor): roots %.3fs, mark %.3fs, sweep %.3fs; "
             "%lld objects freed, %lld kept (summed over collections); %zu bytes live\n",
@@ -1000,7 +995,7 @@ static void gc_unmark_aged(void) {
 }
 
 GC_NOINLINE static void gc_collect_impl(int major) {
-    double t0 = gc_stats ? gc_now() : 0, t1 = 0, t2 = 0;
+    double t0 = gc_stats ? glow_monotonic_s() : 0, t1 = 0, t2 = 0;
     /* A new number for this collection (large objects compare against it). */
     gc_epoch = gc_epoch >= 254 ? 1 : (unsigned char)(gc_epoch + 1);
     gc_live_bytes = 0;
@@ -1021,11 +1016,11 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     gc_mark_precise_roots(gc_mark_root_checked);
     gc_scan_native_stacks(stack_marker, push_grey_fn);
     if (!major) gc_mark_remembered();
-    if (gc_stats) t1 = gc_now();
+    if (gc_stats) t1 = glow_monotonic_s();
     process_grey_stack();
     if (gc_gen_reg_len) gc_rescue_generators(major);
     gc_minor = 0;
-    if (gc_stats) t2 = gc_now();
+    if (gc_stats) t2 = glow_monotonic_s();
     if (major) gc_clear_remembered(); else gc_remset_rebuild();
     if (!major && gc_verify) gc_verify_minor();
 
@@ -1050,7 +1045,7 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     gc_set_next_threshold();
     gc_collections++;
     if (gc_stats) {
-        double t3 = gc_now();
+        double t3 = glow_monotonic_s();
         if (major) gc_st.full++; else gc_st.minor++;
         gc_st.roots += t1 - t0; gc_st.mark += t2 - t1; gc_st.sweep += t3 - t2;
     }

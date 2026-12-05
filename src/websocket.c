@@ -112,16 +112,6 @@ static WsConn *ws_table[WS_SLOTS];
 static uint32_t ws_gen[WS_SLOTS];
 static int ws_next_slot = 0;
 
-static double ws_now(void) {
-#ifdef _WIN32
-    return (double)GetTickCount64() / 1000.0;
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
-#endif
-}
-
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 1, 0)))
 #endif
@@ -266,10 +256,10 @@ static int ws_wait(WsConn *c, int for_write, double deadline) {
     ws_sock_t s = c->sock;
     for (;;) {
         if (c->state == WS_CLOSED) return -1;
-        if (c->close_deadline > 0 && ws_now() > c->close_deadline) return -1;
+        if (c->close_deadline > 0 && glow_monotonic_s() > c->close_deadline) return -1;
         int ms = -1;
         if (deadline >= 0) {
-            double left = deadline - ws_now();
+            double left = deadline - glow_monotonic_s();
             if (left <= 0) return 0;
             ms = (int)(left * 1000) + 1;
             if (ms > 1000) ms = 1000;      /* wake up now and then: the socket may be shut down */
@@ -381,7 +371,7 @@ static int ws_send_frame(WsConn *c, int opcode, const unsigned char *data, size_
     if (len) memcpy(frame + h, data, len);
     if (c->is_client) for (size_t i = 0; i < len; i++) frame[h + i] ^= key[i & 3];
     pthread_mutex_lock(&c->wlock);
-    int r = ws_write_all(c, frame, h + len, ws_now() + c->send_timeout);
+    int r = ws_write_all(c, frame, h + len, glow_monotonic_s() + c->send_timeout);
     pthread_mutex_unlock(&c->wlock);
     free(frame);
     return r;
@@ -459,7 +449,7 @@ static void ws_fail_conn(WsConn *c, int code, const char *why, WsMsg *out) {
 #endif
                               );
         unsigned char sink[16384];
-        double until = ws_now() + 2;
+        double until = glow_monotonic_s() + 2;
         while (ws_read_some(c, sink, sizeof(sink), until) > 0) {}
     }
     pthread_mutex_lock(&c->state_lock);
@@ -806,7 +796,7 @@ static Value ws_connect_native(int argc, Value *args) {
         intptr_t si = glow_net_connect(host, port, timeout, err, sizeof(err));
         if (si < 0) break;
         s = (ws_sock_t)si;
-        double deadline = ws_now() + timeout;
+        double deadline = glow_monotonic_s() + timeout;
         if (tls) {
             if (!ctx || !(ssl = SSL_new(ctx))) { snprintf(err, sizeof(err), "cannot start TLS"); break; }
             SSL_set_fd(ssl, (int)s);
@@ -836,7 +826,7 @@ static Value ws_connect_native(int argc, Value *args) {
         size_t got = 0;
         char *end = NULL;
         while (!end && got < WS_MAX_HEAD) {
-            if (ws_now() > deadline) break;
+            if (glow_monotonic_s() > deadline) break;
             int r = ssl ? SSL_read(ssl, head + got, (int)(WS_MAX_HEAD - got)) : (int)recv(s, head + got, (int)(WS_MAX_HEAD - got), 0);
             if (r <= 0) break;
             got += (size_t)r; head[got] = '\0';
@@ -918,10 +908,10 @@ static Value ws_accept_native(int argc, Value *args) {
         /* read the request head ourselves */
         raw = malloc(WS_MAX_HEAD + 1);
         if (!raw) return ws_fail("websocket.accept: out of memory%s", "");
-        double deadline = ws_now() + 30;
+        double deadline = glow_monotonic_s() + 30;
         glow_gil_release();
         while (rawn < WS_MAX_HEAD) {
-            if (ws_now() > deadline) break;
+            if (glow_monotonic_s() > deadline) break;
             int r = (int)recv(s, raw + rawn, (int)(WS_MAX_HEAD - rawn), 0);
             if (r <= 0) break;
             rawn += (size_t)r; raw[rawn] = '\0';
@@ -1057,7 +1047,7 @@ static Value ws_recv_native(int argc, Value *args) {
         double deadline = -1;
         if (argc > 1 && (GET_TYPE(args[1]) == VAL_INT || GET_TYPE(args[1]) == VAL_FLOAT)) {
             double t = GET_TYPE(args[1]) == VAL_INT ? (double)AS_INT(args[1]) : AS_FLOAT(args[1]);
-            deadline = ws_now() + (t > 0 ? t : 0);
+            deadline = glow_monotonic_s() + (t > 0 ? t : 0);
         }
         WsMsg m;
         glow_gil_release();
@@ -1119,10 +1109,10 @@ static Value ws_close_native(int argc, Value *args) {
     pthread_mutex_lock(&c->state_lock);
     if (!c->close_code) { c->close_code = code; snprintf(c->close_reason, sizeof(c->close_reason), "%s", reason); }
     pthread_mutex_unlock(&c->state_lock);
-    c->close_deadline = ws_now() + 5;   /* a receiving thread gives up then too */
+    c->close_deadline = glow_monotonic_s() + 5;   /* a receiving thread gives up then too */
     ws_send_close(c, code, reason);
     if (ws_mutex_trylock(&c->rlock) == 0) {
-        double deadline = ws_now() + 5;
+        double deadline = glow_monotonic_s() + 5;
         while (c->state != WS_CLOSED) {
             WsMsg m;
             ws_next(c, deadline, &m);
