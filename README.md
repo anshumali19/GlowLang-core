@@ -314,6 +314,7 @@ memory from 138 MB to 76 MB compared with 1.7.0
 
 **Start here**
 - [Getting Started](docs/getting_started.md): install, first program, packages
+- [Programming in GlowLang (Official Book)](book/README.md): 12 chapters and 2 appendices covering the language, standard library, C FFI/embedding, and VM/JIT/GC internals, with an interactive GlowLang reader (`glowlang run book/book_app.glow`)
 - [GlowLang in 10 Minutes](docs/glowlang_in_10_minutes.md): the language by example ([tour.glow](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/tour.glow))
 - [Apps, websites and softwares made in GlowLang](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/README.md): the GlowLang Playground Studio, GlowCRM, inventory web app, churn API, GlowBot and mini-compiler
 - [Tools you can ship as one file](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/tools/README.md): a log summarizer, CSV cleaner, folder backup, API checker and bulk renamer, each a single executable with `glowlang package`
@@ -445,6 +446,7 @@ GlowLang/
 ├── lib/                    # Libraries written in GlowLang
 ├── tests/                  # Test programs; expected output in tests/expected/
 ├── benchmarks/             # Benchmark programs, runners and results
+├── book/                   # "Programming in GlowLang" official book & reader
 ├── APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/ # Showcase apps, webapps, tools and Playground Studio
 ├── editors/                # Editor integrations
 ├── tools/                  # gdu, debugger, profiler, inspector
