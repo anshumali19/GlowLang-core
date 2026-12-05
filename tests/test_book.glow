@@ -1,0 +1,110 @@
+# Automated verification for "Programming in GlowLang" (book/):
+# 1. Every chapter in book/chapters/ exists and is non-empty.
+# 2. Every ```glow code listing across all 12 chapters and 2 appendices
+#    executes (or syntax-checks for `# book: check-only`) with exit code 0.
+# 3. book/book_app.glow serves chapters, searches chapters, executes code
+#    listings on loopback, and blocks non-loopback Host headers.
+
+let chapters_dir = "book/chapters"
+let chapter_files = sorted(fs.list(chapters_dir))
+let md_files = [f for each f in chapter_files when f.ends_with(".md")]
+show "chapter files:", len(md_files), fs.exists("book/README.md")
+
+let tmp_dir = fs.join(os.temp_dir(), f"glow_book_test_{os.pid()}")
+fs.mkdirs(tmp_dir)
+let snip_file = fs.join(tmp_dir, "snippet.glow")
+
+let srv = none
+try:
+    let total_blocks = 0
+    let failed_blocks = 0
+
+    for each fname in md_files:
+        let lines = fs.read(fs.join(chapters_dir, fname)).replace("\r\n", "\n").split("\n")
+        let i = 0
+        let block_idx = 0
+        while i < len(lines):
+            when lines[i].trim() == "```glow":
+                block_idx += 1
+                i += 1
+                let buf = []
+                while i < len(lines) and lines[i].trim() != "```":
+                    buf.push(lines[i])
+                    i += 1
+                end
+                let code = buf.join("\n") + "\n"
+                let first = buf[0].trim() when len(buf) > 0 otherwise ""
+                total_blocks += 1
+                fs.write(snip_file, code)
+                when first.starts_with("# book: check-only"):
+                    let r = process.run([process.executable, "check", snip_file], {"timeout": 20.0})
+                    when not r["ok"]:
+                        show "check-only failed:", fname, block_idx, r["stderr"]
+                        failed_blocks += 1
+                    end
+                otherwise:
+                    let r = process.run([process.executable, "run", snip_file], {"timeout": 30.0})
+                    when not r["ok"]:
+                        show "listing failed:", fname, block_idx, r["stderr"]
+                        failed_blocks += 1
+                    end
+                end
+            end
+            i += 1
+        end
+    end
+    show "listings verified:", total_blocks >= 90, failed_blocks
+
+    let port = 29899
+    let base = f"http://127.0.0.1:{port}"
+    srv = process.start([
+        process.executable, "run", "book/book_app.glow",
+        "--port", str(port),
+        "--timeout", "2.0"
+    ], {"stdout": "null", "stderr": "null"})
+
+    let ready = false
+    every attempt from 1 to 200:
+        try:
+            let h = http.request("GET", base + "/api/health", {"timeout": 2})
+            when h["status"] == 200:
+                let hd = json.parse(h["body"])
+                ready = hd["ok"] and hd["chapters"] == 14
+                stop
+            end
+        catch e:
+        end
+        os.sleep(100)
+    end
+    show "reader ready:", ready
+
+    let home = http.request("GET", base + "/", {})
+    show "reader home:", home["status"], home["body"].contains("Programming in GlowLang"), home["body"].contains("A Tour of GlowLang"), home["body"].contains("id='book-boot'")
+
+    let ch11 = http.request("GET", base + "/chapter/11-inside-the-compiler-vm-and-gc", {})
+    let missing = http.request("GET", base + "/chapter/no-such-chapter", {})
+    show "chapter routes:", ch11["status"], ch11["body"].contains("NaN-Boxing"), missing["status"]
+
+    let search = json.parse(http.request("GET", base + "/api/search?q=NaN-Boxing", {})["body"])
+    show "book search:", search["ok"], len(search["hits"]) >= 1
+
+    let run_ok = json.parse(http.request("POST", base + "/api/run", {
+        "headers": {"Content-Type": "application/json"},
+        "body": json.stringify({"code": "show 11 * 11"})
+    })["body"])
+    show "listing runner:", run_ok["ok"], run_ok["stdout"].trim()
+
+    let blocked = http.request("POST", base + "/api/run", {
+        "headers": {"Content-Type": "application/json", "Host": "evil.example.com"},
+        "body": json.stringify({"code": "show 1"})
+    })
+    show "host guard:", blocked["status"]
+finally:
+    when srv is not none:
+        process.kill(srv)
+        process.close(srv)
+    end
+    when fs.exists(tmp_dir):
+        fs.remove_all(tmp_dir)
+    end
+end

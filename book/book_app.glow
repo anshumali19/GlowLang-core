@@ -1,0 +1,217 @@
+# Interactive Web Reader & Single-File HTML/PDF Builder for "Programming in GlowLang".
+#
+#   glowlang run book/book_app.glow [--port 8092] [--timeout 5]
+#   glowlang run book/book_app.glow --build build/Programming_in_GlowLang.html
+
+use "web"
+import "markdown"
+import "re"
+use "book_ui.glow"
+
+func book_manifest():
+    return [
+        {"slug": "01-tour-of-glowlang", "file": "01_tour_of_glowlang.md", "num": "01", "label": "Chapter 1", "part": "Part I — The Core Language", "title": "A Tour of GlowLang"},
+        {"slug": "02-values-types-and-control-flow", "file": "02_values_types_and_control_flow.md", "num": "02", "label": "Chapter 2", "part": "Part I — The Core Language", "title": "Lexical Structure, Types, Operators, and Control Flow"},
+        {"slug": "03-functions-closures-and-generators", "file": "03_functions_closures_and_generators.md", "num": "03", "label": "Chapter 3", "part": "Part I — The Core Language", "title": "Functions, Scoping, Closures, Decorators, and Generators"},
+        {"slug": "04-collections-blueprints-and-matching", "file": "04_collections_blueprints_and_matching.md", "num": "04", "label": "Chapter 4", "part": "Part I — The Core Language", "title": "Collections, Blueprints, Traits, Enums, and Pattern Matching"},
+        {"slug": "05-errors-contexts-and-testing", "file": "05_errors_contexts_and_testing.md", "num": "05", "label": "Chapter 5", "part": "Part I — The Core Language", "title": "Errors, Context Managers, Modules, and Testing"},
+        {"slug": "06-files-processes-and-cli-binaries", "file": "06_files_processes_and_cli_binaries.md", "num": "06", "label": "Chapter 6", "part": "Part II — Building Real Software", "title": "Files, Regular Expressions, Subprocesses, and CLI Binaries"},
+        {"slug": "07-sqlite-postgres-and-persistence", "file": "07_sqlite_postgres_and_persistence.md", "num": "07", "label": "Chapter 7", "part": "Part II — Building Real Software", "title": "SQLite, PostgreSQL, ORM, and Data Integrity"},
+        {"slug": "08-web-servers-websockets-and-security", "file": "08_web_servers_websockets_and_security.md", "num": "08", "label": "Chapter 8", "part": "Part II — Building Real Software", "title": "Web Applications, WebSockets, Authentication, and Security"},
+        {"slug": "09-concurrency-and-parallel-execution", "file": "09_concurrency_and_parallel_execution.md", "num": "09", "label": "Chapter 9", "part": "Part II — Building Real Software", "title": "Concurrency, Synchronization, and Multi-Process Pools"},
+        {"slug": "10-ffi-tensors-and-c-embedding", "file": "10_ffi_tensors_and_c_embedding.md", "num": "10", "label": "Chapter 10", "part": "Part II — Building Real Software", "title": "Native FFI, SIMD Tensors, Bridges, and Embedding in C"},
+        {"slug": "11-inside-the-compiler-vm-and-gc", "file": "11_inside_the_compiler_vm_and_gc.md", "num": "11", "label": "Chapter 11", "part": "Part III — Inside the Runtime", "title": "Inside the Compiler, Virtual Machine, and Garbage Collector"},
+        {"slug": "12-jit-profiling-and-performance", "file": "12_jit_profiling_and_performance.md", "num": "12", "label": "Chapter 12", "part": "Part III — Inside the Runtime", "title": "Native JIT Compilation, Profiling, and Performance"},
+        {"slug": "appendix-a-grammar-and-operators", "file": "appendix_a_grammar_and_operators.md", "num": "A", "label": "Appendix A", "part": "Appendices", "title": "Lexical Rules, Keywords, and Operator Precedence"},
+        {"slug": "appendix-b-standard-library-reference", "file": "appendix_b_standard_library_reference.md", "num": "B", "label": "Appendix B", "part": "Appendices", "title": "CLI, Built-in Functions, Type Methods, and Standard Library Reference"}
+    ]
+end
+
+let book_root = fs.dirname(fs.abspath(os.script ?? "book/book_app.glow"))
+let chapters_dir = fs.join(book_root, "chapters")
+
+let port = 8092
+let run_timeout = 5.0
+let build_out = ""
+let seq_id = 0
+
+let idx = 0
+while idx < len(os.args):
+    let arg = os.args[idx]
+    when arg == "--port" and idx + 1 < len(os.args):
+        port = int(os.args[idx + 1])
+        idx += 2
+    eif arg == "--timeout" and idx + 1 < len(os.args):
+        run_timeout = float(os.args[idx + 1])
+        idx += 2
+    eif arg == "--build" and idx + 1 < len(os.args):
+        build_out = os.args[idx + 1]
+        idx += 2
+    otherwise:
+        idx += 1
+    end
+end
+
+let manifest = book_manifest()
+let chapters_by_slug = {}
+let chapter_texts = {}
+let chapter_htmls = {}
+
+for each item in manifest:
+    let raw_md = fs.read(fs.join(chapters_dir, item["file"]))
+    when raw_md is none:
+        throw "missing book chapter: " + item["file"]
+    end
+    chapters_by_slug[item["slug"]] = item
+    chapter_texts[item["slug"]] = raw_md
+end
+
+func get_chapter_html(slug):
+    when not chapter_htmls.has(slug):
+        chapter_htmls[slug] = markdown.to_html(chapter_texts[slug])
+    end
+    return chapter_htmls[slug]
+end
+
+when build_out != "":
+    let rendered = []
+    for each item in manifest:
+        rendered.push({
+            "slug": item["slug"],
+            "label": item["label"],
+            "part": item["part"],
+            "title": item["title"],
+            "html": get_chapter_html(item["slug"])
+        })
+    end
+    let out_dir = fs.dirname(build_out)
+    when out_dir != "." and not fs.exists(out_dir):
+        fs.mkdirs(out_dir)
+    end
+    let full_html = render_printable_book_html(rendered)
+    fs.write(build_out, full_html)
+    show f"Built standalone book ({len(rendered)} chapters, {len(full_html)} bytes) -> {build_out}"
+    os.exit(0)
+end
+
+func is_loopback_host(req):
+    let host = (req.get_header("Host") ?? "").trim().lower()
+    when host == "localhost" or host == "127.0.0.1" or host == "[::1]":
+        return true
+    end
+    return host.starts_with("localhost:") or host.starts_with("127.0.0.1:") or host.starts_with("[::1]:")
+end
+
+func strip_ansi(s):
+    return re.replace("\x1b\\[[0-9;]*m", s, "")
+end
+
+func render_chapter_page(slug, res):
+    when not chapters_by_slug.has(slug):
+        res.status(404).text("Chapter not found")
+        return none
+    end
+    let nav_items = [
+        {
+            "slug": c["slug"],
+            "num": c["num"],
+            "label": c["label"],
+            "part": c["part"],
+            "title": c["title"]
+        }
+        for each c in manifest
+    ]
+    let boot = {
+        "active_slug": slug,
+        "chapters": nav_items,
+        "html": get_chapter_html(slug)
+    }
+    res.header("Cache-Control", "no-store").html(render_book_reader_html(boot))
+end
+
+let server = Server(port)
+
+server.get("/", lambda(req, res):
+    render_chapter_page(manifest[0]["slug"], res)
+end)
+
+server.get("/chapter/:slug", lambda(req, res):
+    render_chapter_page(req.params["slug"] ?? "", res)
+end)
+
+server.get("/api/health", lambda(req, res):
+    res.send_json({"ok": true, "chapters": len(manifest), "version": "1.15.0"})
+end)
+
+server.get("/api/search", lambda(req, res):
+    let q = (req.query_params.get("q", "")).trim().lower()
+    when len(q) < 2:
+        res.send_json({"ok": true, "hits": []})
+        return none
+    end
+    let hits = []
+    for each item in manifest:
+        let lines = chapter_texts[item["slug"]].lines()
+        for each line in lines:
+            let trimmed = line.trim()
+            when len(trimmed) > 0 and trimmed.lower().contains(q):
+                hits.push({
+                    "slug": item["slug"],
+                    "label": item["label"],
+                    "title": item["title"],
+                    "line": trimmed[0:120]
+                })
+                stop
+            end
+        end
+        when len(hits) >= 15:
+            stop
+        end
+    end
+    res.send_json({"ok": true, "hits": hits})
+end)
+
+server.post("/api/run", lambda(req, res):
+    when not is_loopback_host(req):
+        res.status(403).send_json({"ok": false, "error": "book runner accepts localhost requests only"})
+        return none
+    end
+    when len(req.body) == 0 or len(req.body) > 65536:
+        res.status(400).send_json({"ok": false, "error": "invalid payload size"})
+        return none
+    end
+    let payload = none
+    try:
+        payload = json.parse(req.body)
+    catch e:
+        res.status(400).send_json({"ok": false, "error": "invalid JSON"})
+        return none
+    end
+    when type(payload) != "dict" or not payload.has("code") or type(payload["code"]) != "string":
+        res.status(400).send_json({"ok": false, "error": "expected {\"code\": \"...\"}"})
+        return none
+    end
+    seq_id += 1
+    let tmp = fs.join(os.temp_dir(), f"glow_book_run_{os.pid()}_{seq_id}.glow")
+    try:
+        fs.write(tmp, payload["code"])
+        let t0 = os.time()
+        let r = process.run([process.executable, "run", tmp], {"timeout": run_timeout, "env": {"DISPLAY": none}})
+        let elapsed_ms = int((os.time() - t0) * 1000)
+        res.send_json({
+            "ok": r["ok"],
+            "code": r["code"],
+            "timed_out": r["timed_out"],
+            "stdout": r["stdout"],
+            "stderr": strip_ansi(r["stderr"]).replace(tmp, "listing.glow"),
+            "elapsed_ms": elapsed_ms
+        })
+    finally:
+        when fs.exists(tmp):
+            fs.remove(tmp)
+        end
+    end
+end)
+
+show f"Programming in GlowLang — Book Reader on http://127.0.0.1:{port}"
+server.start_server()
