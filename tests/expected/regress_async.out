@@ -1,5 +1,8 @@
 channel: 5 [0, 1, 4, 9, 16]
 empty receive: none
 start_all: [9, 16]
+receive_wait: late message
+receive_wait with nothing sent: none
+task wait: 25 done
 failed task: failed Cannot apply '+' to none and int
 timer + periodic runs: 4

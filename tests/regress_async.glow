@@ -24,6 +24,18 @@ group.create("a", lambda(): slow_square(3))
 group.create("b", lambda(): slow_square(4))
 show "start_all:", group.start_all()
 
+# Waiting for a message or a task is woken by the other thread.
+let late = Channel("late")
+func send_later():
+    os.sleep(30)
+    late.send("late message")
+end
+spawn send_later()
+show "receive_wait:", late.receive_wait(5000)
+show "receive_wait with nothing sent:", late.receive_wait(20)
+let t = Task("t", lambda(): slow_square(5)).start()
+show "task wait:", t.wait(), t.status
+
 # A failing task is reported, not fatal.
 let bad = Task("bad", lambda(): none + 1)
 bad.run()

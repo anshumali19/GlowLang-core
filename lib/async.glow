@@ -8,6 +8,7 @@
 #
 # Background work runs on `spawn` threads. Threads share one interpreter
 # lock, so they overlap waiting (sleep, sockets, HTTP), not computation.
+# Waiting for a message or a task lets the other threads run.
 
 # Channel — a first-in, first-out message queue that threads can share.
 blueprint Channel:
@@ -15,10 +16,14 @@ blueprint Channel:
         self.name = name
         self.items = []
         self.head = 0
+        self.lock = threads.lock()
     end
 
     action send(value):
-        self.items.push(value)
+        with self.lock:
+            self.items.push(value)
+            self.lock.notify()
+        end
         return self
     end
 
@@ -32,48 +37,49 @@ blueprint Channel:
 
     # Next message, or none when the channel is empty.
     action receive():
-        if self.head >= len(self.items):
-            return none
+        with self.lock:
+            return self._take()
         end
-        let value = self.items[self.head]
-        self.head = self.head + 1
-        if self.head > 64 and self.head * 2 > len(self.items):
-            self.compact()
-        end
-        return value
     end
 
     # Wait up to timeout_ms for a message (another thread may send one).
     action receive_wait(timeout_ms):
-        let waited = 0
-        while self.size() == 0 and waited < timeout_ms:
-            os.sleep(1)
-            waited = waited + 1
+        let deadline = os.time() + timeout_ms / 1000
+        with self.lock:
+            while self.head >= len(self.items):
+                let left = (deadline - os.time()) * 1000
+                when left <= 0:
+                    stop
+                end
+                self.lock.wait(left)
+            end
+            return self._take()
         end
-        return self.receive()
     end
 
     # Every waiting message, in order; the channel is left empty.
     action drain():
-        let out = []
-        while self.head < len(self.items):
-            out.push(self.items[self.head])
-            self.head = self.head + 1
+        with self.lock:
+            let out = self.items[self.head:]
+            self.items = []
+            self.head = 0
+            return out
         end
-        self.items = []
-        self.head = 0
-        return out
     end
 
-    action compact():
-        let rest = []
-        let i = self.head
-        while i < len(self.items):
-            rest.push(self.items[i])
-            i = i + 1
+    # The next message or none; called with the lock held. Messages already
+    # taken are dropped once they are half of the list.
+    action _take():
+        when self.head >= len(self.items):
+            return none
         end
-        self.items = rest
-        self.head = 0
+        let value = self.items[self.head]
+        self.head = self.head + 1
+        when self.head > 64 and self.head * 2 > len(self.items):
+            self.items = self.items[self.head:]
+            self.head = 0
+        end
+        return value
     end
 end
 
@@ -85,7 +91,8 @@ blueprint Task:
         self.status = "pending"
         self.result = none
         self.error = none
-        self.done = [false]
+        self.done = false
+        self.lock = threads.lock()
     end
 
     # Run now, on this thread.
@@ -99,7 +106,10 @@ blueprint Task:
             self.error = e
             self.status = "failed"
         end
-        self.done[0] = true
+        with self.lock:
+            self.done = true
+            self.lock.notify_all()
+        end
         return self.result
     end
 
@@ -111,8 +121,10 @@ blueprint Task:
     end
 
     action wait():
-        while not self.done[0]:
-            os.sleep(1)
+        with self.lock:
+            while not self.done:
+                self.lock.wait()
+            end
         end
         return self.result
     end
