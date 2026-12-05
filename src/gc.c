@@ -1173,7 +1173,7 @@ Value native_verify_gc(int argc, Value *args) {
 
 static void gc_verify_one(GCObject *curr) {
     {
-        if (curr->type > OBJ_SQLITE_HANDLE) {
+        if (curr->type >= OBJ_TYPE_COUNT) {
             fprintf(stderr, "Heap Corruption Detected: Invalid object type %d at %p\n", curr->type, (void*)curr);
             abort();
         }

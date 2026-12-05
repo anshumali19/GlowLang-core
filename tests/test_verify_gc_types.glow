@@ -1,0 +1,43 @@
+# os.verify_gc() checks every object in the heap, so it must accept every
+# kind of object a program can make (it once called every type added after
+# SQLite handles, such as sets and generators, heap corruption).
+let text = "abc"
+let joined = text + "def" + str(42)
+let items = [1, 2, 3]
+let table = {"a": 1}
+let big = 2 ** 100
+let numbers = tensor.zeros(4)
+let unique = {1, 2, 3}
+
+func counter():
+    let n = 0
+    yield n
+end
+let gen = counter()
+
+func make_adder(k):
+    return lambda(x):
+        return x + k
+    end
+end
+let add2 = make_adder(2)
+
+blueprint Point:
+    action init(x):
+        self.x = x
+    end
+    action get():
+        return self.x
+    end
+end
+let p = Point(1)
+let getter = p.get
+
+let db = sqlite.open(":memory:")
+sqlite.exec(db, "create table t (n int)")
+sqlite.exec(db, "insert into t (n) values (1)")
+let rows = sqlite.query(db, "select n from t")
+
+show "kinds:", type(unique), type(gen), type(big), type(numbers), type(add2), type(getter)
+show "heap ok:", os.verify_gc()
+show "still usable:", len(unique), add2(1), getter(), len(joined), big > 0
