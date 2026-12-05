@@ -1171,13 +1171,14 @@ static double lock_deadline(int argc, Value *args, int i) {
     return glow_monotonic_s() + (ms > 0 ? ms : 0) / 1000.0;
 }
 
-/* Wait on c (l->m held) once; false when the deadline has passed. */
+/* Wait on c (l->m held) once; false when the wait timed out, as the wait
+   itself reports. The clock can't tell: Windows ends timed waits on its
+   system timer tick, so one may time out a few ms before the deadline. */
 static int lock_wait_once(GlowLock *l, pthread_cond_t *c, double deadline) {
     if (deadline < 0) { pthread_cond_wait(c, &l->m); return 1; }
     double left = deadline - glow_monotonic_s();
     if (left <= 0) return 0;
-    glow_cond_timed_wait(c, &l->m, (long)(left * 1000.0) + 1);
-    return 1;
+    return !glow_cond_timed_wait(c, &l->m, (long)(left * 1000.0) + 1);
 }
 
 /* lock.acquire(timeout_ms = none): true once this thread holds the lock,
@@ -1195,7 +1196,9 @@ Value glow_lock_acquire(int argc, Value *args) {
     int waited = l->owner && !only_try;
     if (waited) {
         glow_gil_release();
-        while (l->owner && lock_wait_once(l, &l->freed, deadline)) {}
+        /* A timed wait that ends early just waits again for the rest. */
+        while (l->owner && (deadline < 0 || glow_monotonic_s() < deadline))
+            lock_wait_once(l, &l->freed, deadline);
     }
     int got = l->owner == NULL;
     if (got) l->owner = me;
@@ -1237,7 +1240,7 @@ static Value lock_m_wait(int argc, Value *args) {
     l->owner = NULL;
     pthread_cond_signal(&l->freed);
     glow_gil_release();
-    int in_time = lock_wait_once(l, &l->notified, deadline) && (deadline < 0 || glow_monotonic_s() < deadline);
+    int in_time = lock_wait_once(l, &l->notified, deadline);
     while (l->owner) pthread_cond_wait(&l->freed, &l->m);
     l->owner = &glow_thread_ctx;
     pthread_mutex_unlock(&l->m);
