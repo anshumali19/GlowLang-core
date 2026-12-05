@@ -104,8 +104,9 @@ func next_temp_file():
     return fs.join(os.temp_dir(), f"glow_studio_{os.pid()}_{seq_id}_{int(os.time() * 1000000)}.glow")
 end
 
+# GlowLang strings have no \x escape, so the ESC byte comes from chr(27).
 func strip_ansi(s):
-    return re.replace("\x1b\\[[0-9;]*m", s, "")
+    return re.replace(chr(27) + "\\[[0-9;]*m", s, "")
 end
 
 func parse_bytecode_blocks(stdout_text):
@@ -188,6 +189,7 @@ end
 
 let catalog = playground_catalog()
 let examples_map = playground_examples_map()
+let tour = playground_tour()
 let default_code = catalog[0]["code"]
 
 let server = Server(port)
@@ -199,7 +201,8 @@ server.get("/", lambda(req, res):
         "active_id": catalog[0]["id"],
         "is_shared": false,
         "initial_code": default_code,
-        "examples": catalog
+        "examples": catalog,
+        "tour": tour
     }
     res.header("Cache-Control", "no-store").html(render_studio_html(boot))
 end)
@@ -225,7 +228,8 @@ server.get("/s/:id", lambda(req, res):
         "active_id": "",
         "is_shared": true,
         "initial_code": row["code"],
-        "examples": catalog
+        "examples": catalog,
+        "tour": tour
     }
     res.header("Cache-Control", "no-store").html(render_studio_html(boot))
 end)
