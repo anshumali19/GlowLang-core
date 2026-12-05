@@ -209,7 +209,10 @@ static int gil_locked = 0;
 static int gil_waiting = 0;
 static unsigned long gil_switches = 0;   /* how many times the lock was taken */
 #define GIL_SWITCH_MS 1
-volatile int glow_gil_waiters = 0;
+/* Read at every poll without gil_mutex, so C code reads and writes it with
+   GLOW_LOAD_RELAXED / GLOW_STORE_RELAXED (the JIT's poll is one aligned
+   load, which is atomic too). */
+int glow_gil_waiters = 0;
 THREAD_LOCAL GlowThreadCtx glow_thread_ctx;
 
 void glow_thread_ctx_init(void) {
@@ -274,12 +277,13 @@ void glow_gil_acquire(void) {
     pthread_mutex_lock(&gil_mutex);
     gil_waiting++;
     while (gil_locked)
-        if (gil_timed_wait(&gil_cond, GIL_SWITCH_MS) && gil_locked) glow_gil_waiters = 1;
+        if (gil_timed_wait(&gil_cond, GIL_SWITCH_MS) && gil_locked)
+            GLOW_STORE_RELAXED(&glow_gil_waiters, 1);
     gil_waiting--;
     gil_locked = 1;
     gil_switches++;
     /* The new holder gets a full interval before anyone asks again. */
-    glow_gil_waiters = 0;
+    GLOW_STORE_RELAXED(&glow_gil_waiters, 0);
     pthread_cond_broadcast(&gil_switch_cond);
     pthread_mutex_unlock(&gil_mutex);
 }

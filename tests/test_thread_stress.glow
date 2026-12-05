@@ -1,0 +1,148 @@
+# Many threads using shared values at once. Every check here must keep
+# holding when threads run without the global interpreter lock: no update
+# that is a single operation is lost, nothing shared is corrupted, and
+# collections and compiled code work while all threads run.
+let THREADS = 8
+let N = 3000
+
+# Each push is one operation, so none may be lost.
+let shared = []
+func pusher(id):
+    let i = 0
+    while i < N:
+        shared.push(id * 100000 + i)
+        i = i + 1
+    end
+end
+
+# Distinct keys from every thread into one dict, which grows meanwhile.
+let table = {}
+func setter(id):
+    let i = 0
+    while i < N:
+        table["k" + id + "_" + i] = i
+        i = i + 1
+    end
+end
+
+# Fields of one object written by distinct threads.
+blueprint Slots:
+    action init():
+        self.filled = {}
+    end
+end
+let slots = Slots()
+func filler(id):
+    slots.filled[id] = "thread " + id
+end
+
+# Text built from pieces in each thread, read by every thread while the
+# others still build theirs: reading a joined text must not disturb it.
+let texts = []
+func builder(id):
+    let t = ""
+    let i = 0
+    while i < 100:
+        t = t + id
+        i = i + 1
+    end
+    texts.push(t)
+    let j = 0
+    while j < len(texts):
+        when len(texts[j]) != 100:
+            show "bad text length:", len(texts[j])
+        end
+        j = j + 1
+    end
+end
+
+# A function hot enough to be compiled, called by every thread.
+func square_sum(n):
+    let s = 0
+    let i = 0
+    while i < n:
+        s = s + i * i
+        i = i + 1
+    end
+    return s
+end
+let sums = []
+func computer(id):
+    let k = 0
+    let total = 0
+    while k < 50:
+        total = total + square_sum(200)
+        k = k + 1
+    end
+    sums.push(total)
+end
+
+# Garbage made in every thread, with a few values kept, so collections run
+# while all the threads hold live data.
+let kept = []
+func churner(id):
+    let i = 0
+    while i < N:
+        let junk = [i, "x" + i, {"i": i}]
+        when i % 500 == 0:
+            kept.push(junk)
+        end
+        i = i + 1
+    end
+end
+
+# A reader walking the list while the pushers add to it.
+let reader_ok = [true]
+func reader():
+    let seen = 0
+    let rounds = 0
+    while rounds < 20:
+        let n = len(shared)
+        when n < seen:
+            reader_ok[0] = false
+        end
+        seen = n
+        let i = 0
+        while i < n:
+            when shared[i] == none:
+                reader_ok[0] = false
+            end
+            i = i + 1
+        end
+        rounds = rounds + 1
+    end
+end
+
+spawn reader()
+let id = 0
+while id < THREADS:
+    spawn pusher(id)
+    spawn setter(id)
+    spawn filler(id)
+    spawn builder(id)
+    spawn computer(id)
+    spawn churner(id)
+    id = id + 1
+end
+threads.join_all()
+
+show "pushed:", len(shared)
+let total = 0
+for each v in shared:
+    total = total + v
+end
+let want = 0
+id = 0
+while id < THREADS:
+    want = want + id * 100000 * N + N * (N - 1) / 2
+    id = id + 1
+end
+show "push sum right:", total == want
+show "dict keys:", len(table)
+show "dict value right:", table["k7_2999"] == 2999 and table["k0_0"] == 0
+show "slots:", len(slots.filled), slots.filled[3]
+show "texts:", len(texts)
+show "sums agree:", len(sums), sums[0] == sums[THREADS - 1], sums[0] == 50 * square_sum(200)
+show "kept:", len(kept)
+show "reader ok:", reader_ok[0]
+show "threads still running:", threads.active()

@@ -130,6 +130,12 @@ runs the suite five times:
 4. AddressSanitizer;
 5. `GLOW_GC_VERIFY=1` + GC stress + AddressSanitizer.
 
+A change to threads, the GIL, the GC or the JIT must also pass
+`scripts/test-tsan.sh`, which runs the suite with a ThreadSanitizer build:
+any data race it reports fails the test that hit it.
+`tests/test_thread_stress.glow` uses shared lists, dicts, objects, texts,
+compiled code and the collector from many threads at once.
+
 **On a Windows checkout**, run it in WSL from a tarball, because Git
 converts line endings and the suite then fails on expected-output comparisons
 that are fine:
