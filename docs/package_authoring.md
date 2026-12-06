@@ -39,13 +39,26 @@ directly, never through a shell.
 
 ## Publishing
 
-```bash
-# Validate the package
-gdu verify my_package
+The registry is the
+[GlowLang-packages](https://github.com/anshumali19/GlowLang-packages)
+repository, and a package is published by a pull request to it. In the
+folder that holds `my_package.glow` (or `lib/my_package.glow`), run:
 
-# Publish to the registry
+```bash
 gdu publish my_package 1.0.0
 ```
+
+It uploads nothing. It writes `publish/packages/my_package/`, with the
+source and a `package.json` whose author and description you fill in, and
+prints the steps: copy the folder into `packages/` in your fork, run
+`glowlang scripts/make_index.glow` there to add it to `index.txt`, and
+open a pull request. Running it again copies the source again and keeps
+the `package.json` you edited.
+
+## Finding packages
+
+`gdu search <text>` downloads the registry's `index.txt` and lists the
+packages whose name or description contains the text, ignoring case.
 
 ## Using Your Package
 

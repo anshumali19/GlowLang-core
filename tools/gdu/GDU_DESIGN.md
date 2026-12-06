@@ -16,7 +16,9 @@ project's dependencies and can install the GlowLang toolchain itself.
 | `gdu remove <pkg>` | Remove a dependency and its file |
 | `gdu resolve` | Resolve versions and write `Glow.lock` (with SHA-256 checksums) |
 | `gdu verify [pkg]` | Check installed packages against their SHA-256 checksums |
-| `gdu list`, `gdu info <pkg>`, `gdu search <query>`, `gdu outdated` | Inspect packages |
+| `gdu list`, `gdu info <pkg>`, `gdu outdated` | Inspect packages |
+| `gdu search <text>` | Search the registry's `index.txt` by name and description |
+| `gdu publish <pkg> <version>` | Write `publish/packages/<pkg>/` for a pull request to the registry; uploads nothing |
 | `gdu cache list`, `gdu cache clean` | Manage the download cache |
 | `gdu install glowlang` | Download the latest GlowLang release and add it to PATH |
 | `gdu run <file>` | Run a GlowLang script |
@@ -35,6 +37,11 @@ project's dependencies and can install the GlowLang toolchain itself.
 `Glow.deps`, from a local GlowLang `lib/` folder, or else downloads
 `packages/<name>/<name>.glow` from the registry on GitHub, in that order. If none has it, the
 install fails with an error.
+
+The registry's root holds `index.txt`, one `name<TAB>version<TAB>description` line per
+package, which `gdu search` reads. The `GDU_REGISTRY` environment variable points gdu at
+another copy of the registry (an `https://` URL, or `http://` to this machine);
+`tests/test_gdu.glow` uses it.
 
 Downloads run `curl` with an argument list, never through a shell, into
 `.glow_pkg/.cache/download.tmp`. When `Glow.lock` has a checksum for the package, the file must
