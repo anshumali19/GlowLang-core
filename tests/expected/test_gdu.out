@@ -1,0 +1,21 @@
+[GlowWeb] Starting server on port {{ANY}}
+--- names that are not names are refused
+1 true false
+1 true
+1 true
+1 true
+--- URLs must be https, or http to this machine
+1 true
+1 true
+1 true
+--- install and lock
+0 true
+0 true
+--- a download that does not match Glow.lock is refused
+1 true false false
+--- so is a cached copy that changed
+0 true true
+1 true false false
+0 true
+--- a checksum that is not one
+1 true
