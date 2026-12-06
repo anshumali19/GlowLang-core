@@ -5,6 +5,8 @@
 # 3. book/book_app.glow serves chapters, searches chapters, executes code
 #    listings on loopback, and blocks non-loopback Host headers.
 
+use "tests/modules/ports.glow"
+
 let chapters_dir = "book/chapters"
 let chapter_files = sorted(fs.list(chapters_dir))
 let md_files = [f for each f in chapter_files when f.ends_with(".md")]
@@ -55,7 +57,7 @@ try:
     end
     show "listings verified:", total_blocks >= 90, failed_blocks
 
-    let port = 29899
+    let port = free_port()
     let base = f"http://127.0.0.1:{port}"
     srv = process.start([
         process.executable, "run", "book/book_app.glow",

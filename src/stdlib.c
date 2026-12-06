@@ -5607,6 +5607,14 @@ static Value http_listen(int argc, Value *args) {
     if (bind(sockfd, (struct sockaddr *)&addr, sizeof(addr)) < 0) return value_int(-1);
     listen(sockfd, 1024); return value_int(sockfd);
 }
+/* The port a listener is bound to: the one the system picked for listen(0). */
+static Value http_port(int argc, Value *args) {
+    if (argc < 1 || GET_TYPE(args[0]) != VAL_INT) return value_int(-1);
+    struct sockaddr_in addr;
+    socklen_t len = sizeof(addr);
+    if (getsockname((int)AS_INT(args[0]), (struct sockaddr *)&addr, &len) != 0) return value_int(-1);
+    return value_int(ntohs(addr.sin_port));
+}
 static Value http_accept(int argc, Value *args) {
     if (argc < 1) return value_int(-1);
     int sockfd = AS_INT(args[0]);
@@ -7993,6 +8001,7 @@ void std_init(void) {
     Dict *net = dict_new(4); dict_set(net, "listen", native_func_new("listen", net_listen)); dict_set(net, "close", native_func_new("close", net_close)); var_set("net", value_dict(net));
     Dict *http = dict_new(4);
     dict_set(http, "listen", native_func_new("listen", http_listen));
+    dict_set(http, "port", native_func_new("port", http_port));
     dict_set(http, "accept", native_func_new("accept", http_accept));
     dict_set(http, "read", native_func_new("read", http_read));
     dict_set(http, "send", native_func_new("send", http_write));

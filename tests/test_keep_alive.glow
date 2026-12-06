@@ -5,8 +5,8 @@
 # systems without python3 skip that part.
 use "lib/web.glow"
 
-let port = 29891
-let server = Server(port)
+let server = Server(0)
+let port = server.bind()
 server.route("/n/:i", lambda(req):
     return {"n": int(req.params["i"])}
 end)

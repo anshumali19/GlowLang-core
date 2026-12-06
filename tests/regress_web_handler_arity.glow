@@ -17,8 +17,8 @@ func log_two(req, res):
     seen.push("after " + str(res.status_code))
 end
 
-let port = 29871
-let app = Server(port)
+let app = Server(0)
+let port = app.bind()
 app.route("/", home)
 app.route("/api", api)
 app.use_before(log_one)

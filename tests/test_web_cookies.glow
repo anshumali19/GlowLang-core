@@ -36,8 +36,8 @@ catch e:
 end
 
 show "--- a real server"
-let port = 29893
-let server = Server(port)
+let server = Server(0)
+let port = server.bind()
 server.get("/login", lambda(req, res):
     res.set_cookie("session", "s3cret")
     res.text("logged in")

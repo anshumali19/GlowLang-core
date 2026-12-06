@@ -1,4 +1,4 @@
-[GlowWeb] Starting server on port 29877
+[GlowWeb] Starting server on port {{ANY}}
 hello Asha on /chat
 you said: namaste
 closed: 1000

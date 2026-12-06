@@ -2,6 +2,7 @@
 # Malformed frames, other implementations (Node, Python) and the Autobahn
 # test suite are run by tests/websocket/run.sh in CI.
 use "websocket"
+use "tests/modules/ports.glow"
 
 let passed = 0
 let failed = 0
@@ -22,7 +23,7 @@ func errs(f):
     return "no error"
 end
 
-let port = 21000 + int(os.time() * 1000) % 2000
+let port = free_port()
 let url = "ws://127.0.0.1:" + str(port)
 let events = []
 

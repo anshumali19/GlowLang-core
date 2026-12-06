@@ -28,7 +28,12 @@ func raises(name, f, part):
     end
 end
 
-let port = 26000 + int(os.time() * 1000) % 2000
+let server = http.listen(0)
+if server < 0:
+    show "cannot listen"
+    os.exit(1)
+end
+let port = http.port(server)
 let base = "http://127.0.0.1:" + str(port)
 let keys = crypto.generate_keypair("RS256")
 let account = {"type": "service_account", "project_id": "glow-test", "private_key_id": "kid-1", "private_key": keys["private"],
@@ -135,11 +140,6 @@ func serve(server):
     end
 end
 
-let server = http.listen(port)
-if server < 0:
-    show "cannot listen on port " + str(port)
-    os.exit(1)
-end
 spawn serve(server)
 
 let gs = sheets.service_account(json.stringify(account), {"base_url": base})

@@ -1,4 +1,4 @@
-[GlowWeb] Starting server on port 29890
+[GlowWeb] Starting server on port {{ANY}}
 --- send before login
 1 glowbot: not signed in yet: run glowbot login first
 --- login
@@ -12,7 +12,7 @@ Waiting for Google...
 Signed in. GlowBot can now send email from your Gmail (and nothing else).
 rt-secret-1
 refresh token printed: false
-redirect_uri: http://127.0.0.1:29891/
+redirect_uri: http://127.0.0.1:{{ANY}}/
 --- send, answered no
 0
 To (addresses, separated by commas): Subject: What should it say? (end with a line holding only a dot)

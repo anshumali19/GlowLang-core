@@ -1,5 +1,5 @@
 === Running GlowWeb Integration Test ===
-[GlowWeb] Starting server on port 29883
+[GlowWeb] Starting server on port {{ANY}}
 GET /hello status: ok
 GET /hello body: ok
 GET /echo body: ok

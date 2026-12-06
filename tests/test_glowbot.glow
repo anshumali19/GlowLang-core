@@ -3,13 +3,18 @@
 # API. No real account or network is used. The test plays the browser for
 # glowbot login.
 use "lib/web.glow"
+use "tests/modules/ports.glow"
 
 let dir = fs.join(os.temp_dir(), "glowbot_test_" + str(os.pid()))
 fs.mkdirs(dir)
 let cfg = fs.join(dir, "config.json")
-let mock = "http://127.0.0.1:29890"
+let server = Server(0)
+let mock = "http://127.0.0.1:" + str(server.bind())
+# glowbot login listens here for the browser; nothing listens on no_ai.
+let login_port = free_port()
+let no_ai = free_port()
 # The shape of the file Google's console downloads, plus the test's endpoints.
-fs.write(cfg, json.stringify({"installed": {"client_id": "cid", "client_secret": "csecret"}, "port": 29891,
+fs.write(cfg, json.stringify({"installed": {"client_id": "cid", "client_secret": "csecret"}, "port": login_port,
     "auth_url": mock + "/auth", "token_url": mock + "/token", "gmail_url": mock}))
 
 # What the mock server saw.
@@ -26,7 +31,6 @@ func form(body):
     return out
 end
 
-let server = Server(29890)
 server.post("/token", lambda(req, res):
     let f = form(req.body)
     seen["token_forms"].push(f)
@@ -116,9 +120,9 @@ try:
     let state = url[url.find("state=") + 6:]
     state = state[0:state.find("&")]
     # A request without this sign-in's state is turned away.
-    show http.request("GET", "http://127.0.0.1:29891/favicon.ico")["status"]
-    show http.request("GET", "http://127.0.0.1:29891/?code=stolen&state=wrong")["status"]
-    let back = http.request("GET", "http://127.0.0.1:29891/?code=good%2Fcode&state=" + state)
+    show http.request("GET", "http://127.0.0.1:" + str(login_port) + "/favicon.ico")["status"]
+    show http.request("GET", "http://127.0.0.1:" + str(login_port) + "/?code=stolen&state=wrong")["status"]
+    let back = http.request("GET", "http://127.0.0.1:" + str(login_port) + "/?code=good%2Fcode&state=" + state)
     show back["status"], back["body"]
     let rest = process.read_all(w, 20)
     show process.wait(w, 20)
@@ -157,7 +161,7 @@ try:
     show r[1]
     show seen["ai"][0]["model"], seen["ai"][0]["stream"], seen["ai"][0]["messages"][0]["content"].contains("thx for notes")
     show "sent so far:", len(seen["sent"])
-    r = bot(["send", "--ai", "--to", "ana@example.com", "--subject", "x"], "notes\n.\n", {"ANTHROPIC_API_KEY": "", "GLOWBOT_OLLAMA_URL": "http://127.0.0.1:29899"})
+    r = bot(["send", "--ai", "--to", "ana@example.com", "--subject", "x"], "notes\n.\n", {"ANTHROPIC_API_KEY": "", "GLOWBOT_OLLAMA_URL": "http://127.0.0.1:" + str(no_ai)})
     show r[0], r[2]
 
     show "--- --ai with Claude when a key is set, still asks"

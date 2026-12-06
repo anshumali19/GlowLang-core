@@ -1,4 +1,4 @@
-[GlowWeb] Starting server on port 29871
+[GlowWeb] Starting server on port {{ANY}}
 one-parameter handler: 200 <h1>home</h1>
 two-parameter handler: 200 {"path": "/api", "header": "abc"}
 middleware: ["before /", "after 200", "before /api", "after 200"]

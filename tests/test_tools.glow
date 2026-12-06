@@ -59,7 +59,8 @@ try:
     show r[0], r[2]
 
     show "--- apicheck"
-    let server = Server(29886)
+    let server = Server(0)
+    let base = "http://127.0.0.1:" + str(server.bind())
     server.route("/health", lambda(req):
         return "all ok"
     end)
@@ -71,7 +72,7 @@ try:
     let tries = 0
     while not up and tries < 100:
         try:
-            http.request("GET", "http://127.0.0.1:29886/health")
+            http.request("GET", base + "/health")
             up = true
         catch e:
             os.sleep(100)
@@ -80,14 +81,14 @@ try:
     end
     fs.write(fs.join(dir, "checks.txt"),
         "# comments and blank lines are skipped\n\n" +
-        "http://127.0.0.1:29886/health status=200 contains=ok\n" +
-        "http://127.0.0.1:29886/user json=data.id\n" +
-        "http://127.0.0.1:29886/user json=data.email\n" +
-        "http://127.0.0.1:29886/missing\n")
+        base + "/health status=200 contains=ok\n" +
+        base + "/user json=data.id\n" +
+        base + "/user json=data.email\n" +
+        base + "/missing\n")
     r = tool("apicheck", [fs.join(dir, "checks.txt"), "--timeout", "5"])
     # Stop: the accept loop sees running = false after its next connection.
     server.running = false
-    http.request("GET", "http://127.0.0.1:29886/health")
+    http.request("GET", base + "/health")
     show r[0]
     # The time column changes from run to run: show the others.
     for each line in r[1].split("\n"):

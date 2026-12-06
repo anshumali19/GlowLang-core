@@ -11,8 +11,8 @@ func check(what, got, want):
     show what + ": ok"
 end
 
-let port = 29883
-let server = Server(port)
+let server = Server(0)
+let port = server.bind()
 
 server.route("/hello", lambda(req):
     return "Hello from GlowWeb!"

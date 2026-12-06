@@ -91,7 +91,12 @@ func form_decode(text):
 end
 
 # ---- the mock Twilio API ----
-let port = 24000 + int(os.time() * 1000) % 2000
+let server = http.listen(0)
+if server < 0:
+    show "cannot listen"
+    os.exit(1)
+end
+let port = http.port(server)
 let base = "http://127.0.0.1:" + str(port)
 let seen = {}
 let sid = "AC00000000000000000000000000000001"
@@ -150,11 +155,6 @@ func serve(server):
     end
 end
 
-let server = http.listen(port)
-if server < 0:
-    show "cannot listen on port " + str(port)
-    os.exit(1)
-end
 spawn serve(server)
 
 let tw = sms.twilio(sid, "tok-123", "+15005550006", {"base_url": base})

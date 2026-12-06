@@ -34,6 +34,19 @@ app.route("/api/health", lambda(req): '{"status":"ok"}')
 app.start()
 ```
 
+`Server(0)` listens on a free port that the system picks. `app.bind()` starts
+listening at once and returns the port; `start()` calls it when you have not.
+Tests use this so they never clash over a fixed port:
+
+```
+let app = Server(0)
+let port = app.bind()
+spawn app.start()
+let res = http.request("GET", "http://127.0.0.1:" + str(port) + "/")
+```
+
+`bind()` throws if the port is taken.
+
 ### Path parameters
 A part of a route path that starts with `:` matches any one part of the
 request path, and what it matched is in `req.params`, decoded
@@ -127,7 +140,8 @@ package app.glow` turns it into one file to copy to a server.
 ### Core Functions
 | Function | Description |
 |----------|-------------|
-| `http.listen(port)` | Create a TCP listener on the given port |
+| `http.listen(port)` | Create a TCP listener on the given port; 0 picks a free port, -1 means it failed |
+| `http.port(server)` | The port a listener is bound to |
 | `http.accept(server)` | Accept an incoming connection (blocking) |
 | `http.read(client)` | Read the raw HTTP request as a string |
 | `http.send(client, data)` | Send response data to the client |
