@@ -757,9 +757,9 @@ static void gc_scan_native_stacks(void *current_lo, void (*mark_obj)(GCObject*))
 }
 
 static void gc_mark_precise_roots(void (*mark_root)(Value)) {
-    for (int i=0; i<global_table.count; i++) mark_root(global_table.values[i]);
-    if (vm_last_class) mark_root(value_class(vm_last_class));
-    if (vm_last_trait) mark_root(value_trait(vm_last_trait));
+    for (int i=0; i<glow_vm->globals.count; i++) mark_root(glow_vm->globals.values[i]);
+    if (glow_vm->last_class) mark_root(value_class(glow_vm->last_class));
+    if (glow_vm->last_trait) mark_root(value_trait(glow_vm->last_trait));
     for (int i = 0; i < glow_heap->const_roots_len; i++) mark_root(glow_heap->const_roots[i]);
     for (int i = 0; i < glow_heap->gen_pending_count; i++) mark_root(make_value(VAL_OBJECT, (uintptr_t)glow_heap->gen_pending[i]));
     gc_mark_pending_spawn_roots(mark_root);

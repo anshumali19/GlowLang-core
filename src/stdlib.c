@@ -257,14 +257,8 @@ static int simd_dot_f64(const double *a, const double *b, int n, double *sum) { 
 static int simd_matmul_cell(const double *row_a, const double *db, int cA, int cB, int j, double *sum) { (void)row_a; (void)db; (void)cA; (void)cB; (void)j; *sum = 0; return 0; }
 #endif
 
-Class *vm_last_class = NULL;
-Trait *vm_last_trait = NULL;
-GlobalTable global_table = {NULL, NULL, 0, 0, NULL, 0};
-
-FuncEntry *func_table = NULL;
-int func_table_size = 1024;
-int func_table_capacity = 0;
-FuncEntry main_fe;
+static GlowVM glow_main_vm = { .method_epoch = 1 };
+THREAD_LOCAL GlowVM *glow_vm = &glow_main_vm;
 
 const char *compiling_file = NULL;
 
@@ -1117,19 +1111,21 @@ static uint32_t hash_string(const char *s);
 /* Insert an existing slot into the open-addressed name->slot index.
    index_cap must be a power of two with a free bucket available. */
 static void global_index_insert_slot(int slot) {
-    uint32_t mask = (uint32_t)(global_table.index_cap - 1);
-    uint32_t h = hash_string(global_table.names[slot]) & mask;
-    while (global_table.index[h] != -1) h = (h + 1) & mask;
-    global_table.index[h] = slot;
+    GlobalTable *g = &glow_vm->globals;
+    uint32_t mask = (uint32_t)(g->index_cap - 1);
+    uint32_t h = hash_string(g->names[slot]) & mask;
+    while (g->index[h] != -1) h = (h + 1) & mask;
+    g->index[h] = slot;
 }
 
 /* (Re)allocate the index to new_cap buckets and reinsert every live slot. */
 static void global_index_rebuild(int new_cap) {
-    global_table.index = realloc(global_table.index, sizeof(int) * new_cap);
-    global_table.index_cap = new_cap;
-    for (int i = 0; i < new_cap; i++) global_table.index[i] = -1;
-    for (int s = 0; s < global_table.count; s++) {
-        if (global_table.names[s]) global_index_insert_slot(s);
+    GlobalTable *g = &glow_vm->globals;
+    g->index = realloc(g->index, sizeof(int) * new_cap);
+    g->index_cap = new_cap;
+    for (int i = 0; i < new_cap; i++) g->index[i] = -1;
+    for (int s = 0; s < g->count; s++) {
+        if (g->names[s]) global_index_insert_slot(s);
     }
 }
 
@@ -1137,96 +1133,96 @@ static void global_index_rebuild(int new_cap) {
    defined as a function, or registered as a builtin), as opposed to merely
    referenced. The compiler uses this to decide whether an assignment inside a
    function targets a global or creates a new local. */
-static unsigned char *global_declared = NULL;
-static int global_declared_cap = 0;
-
 void global_mark_declared(int slot) {
+    GlowVM *vm = glow_vm;
     if (slot < 0) return;
-    if (slot >= global_declared_cap) {
-        int ncap = global_declared_cap ? global_declared_cap : 1024;
+    if (slot >= vm->declared_cap) {
+        int ncap = vm->declared_cap ? vm->declared_cap : 1024;
         while (ncap <= slot) ncap *= 2;
-        global_declared = realloc(global_declared, (size_t)ncap);
-        memset(global_declared + global_declared_cap, 0, (size_t)(ncap - global_declared_cap));
-        global_declared_cap = ncap;
+        vm->declared = realloc(vm->declared, (size_t)ncap);
+        memset(vm->declared + vm->declared_cap, 0, (size_t)(ncap - vm->declared_cap));
+        vm->declared_cap = ncap;
     }
-    global_declared[slot] = 1;
+    vm->declared[slot] = 1;
 }
 
 /* Look a global up without creating its slot. */
 int global_find_slot(const char *name) {
-    if (!name || global_table.index_cap == 0) return -1;
-    uint32_t mask = (uint32_t)(global_table.index_cap - 1);
+    GlobalTable *g = &glow_vm->globals;
+    if (!name || g->index_cap == 0) return -1;
+    uint32_t mask = (uint32_t)(g->index_cap - 1);
     uint32_t h = hash_string(name) & mask;
-    while (global_table.index[h] != -1) {
-        int s = global_table.index[h];
-        if (global_table.names[s] && strcmp(global_table.names[s], name) == 0) return s;
+    while (g->index[h] != -1) {
+        int s = g->index[h];
+        if (g->names[s] && strcmp(g->names[s], name) == 0) return s;
         h = (h + 1) & mask;
     }
     return -1;
 }
 
 int global_slot_declared(int slot) {
-    return slot >= 0 && slot < global_declared_cap && global_declared[slot];
+    return slot >= 0 && slot < glow_vm->declared_cap && glow_vm->declared[slot];
 }
 
 int global_is_declared(const char *name) {
     int slot = global_find_slot(name);
-    return slot >= 0 && slot < global_declared_cap && global_declared[slot];
+    return slot >= 0 && slot < glow_vm->declared_cap && glow_vm->declared[slot];
 }
 
 int global_get_slot(const char *name) {
+    GlobalTable *g = &glow_vm->globals;
     if (!name) return -1;
 
     // Keep the index at <0.75 load factor. Slot indices are stable, so growing
     // the parallel names/values arrays never requires a rehash; only growth in
     // the number of entries does.
-    if (global_table.index_cap == 0 ||
-        (global_table.count + 1) * 4 >= global_table.index_cap * 3) {
-        global_index_rebuild(global_table.index_cap ? global_table.index_cap * 2 : 2048);
+    if (g->index_cap == 0 ||
+        (g->count + 1) * 4 >= g->index_cap * 3) {
+        global_index_rebuild(g->index_cap ? g->index_cap * 2 : 2048);
     }
 
-    uint32_t mask = (uint32_t)(global_table.index_cap - 1);
+    uint32_t mask = (uint32_t)(g->index_cap - 1);
     uint32_t h = hash_string(name) & mask;
-    while (global_table.index[h] != -1) {
-        int s = global_table.index[h];
+    while (g->index[h] != -1) {
+        int s = g->index[h];
         // strcmp-confirm preserves the original content-equality semantics.
-        if (global_table.names[s] && strcmp(global_table.names[s], name) == 0) return s;
+        if (g->names[s] && strcmp(g->names[s], name) == 0) return s;
         h = (h + 1) & mask;
     }
     // Not found — `h` is the empty bucket where the new slot belongs.
 
-    if (global_table.count >= global_table.capacity) {
-        int old_cap = global_table.capacity;
-        global_table.capacity = global_table.capacity == 0 ? 1024 : global_table.capacity * 2;
-        global_table.names = realloc(global_table.names, sizeof(char*) * global_table.capacity);
-        global_table.values = realloc(global_table.values, sizeof(Value) * global_table.capacity);
-        for (int i = old_cap; i < global_table.capacity; i++) {
-            global_table.names[i] = NULL;
-            global_table.values[i] = value_none();
+    if (g->count >= g->capacity) {
+        int old_cap = g->capacity;
+        g->capacity = g->capacity == 0 ? 1024 : g->capacity * 2;
+        g->names = realloc(g->names, sizeof(char*) * g->capacity);
+        g->values = realloc(g->values, sizeof(Value) * g->capacity);
+        for (int i = old_cap; i < g->capacity; i++) {
+            g->names[i] = NULL;
+            g->values[i] = value_none();
         }
     }
-    int slot = global_table.count++;
+    int slot = g->count++;
     /* Interned (permanently): callers may pass a dict key or other string
        that does not outlive this table. */
-    global_table.names[slot] = intern_string(name);
-    global_table.index[h] = slot;
+    g->names[slot] = intern_string(name);
+    g->index[h] = slot;
 
     // Check if this is a builtin or already defined function
     FuncEntry *fe = func_get(name);
-    if (fe) global_table.values[slot] = bound_method_new(value_none(), fe);
-    else global_table.values[slot] = value_none();
+    if (fe) g->values[slot] = bound_method_new(value_none(), fe);
+    else g->values[slot] = value_none();
 
     return slot;
 }
 
 void var_set(const char *name, Value value) {
     int slot = global_get_slot(name);
-    if (slot >= 0) { global_table.values[slot] = value; global_mark_declared(slot); }
+    if (slot >= 0) { glow_vm->globals.values[slot] = value; global_mark_declared(slot); }
 }
 
 Value var_get(const char *name) {
     int slot = global_get_slot(name);
-    if (slot >= 0) return global_table.values[slot];
+    if (slot >= 0) return glow_vm->globals.values[slot];
     return value_none();
 }
 
@@ -1242,41 +1238,40 @@ static unsigned int hash_str(const char *s) {
 }
 
  void func_table_init(void) {
-     func_table = calloc(func_table_size, sizeof(FuncEntry));
-     func_table_capacity = func_table_size;
-     main_fe.name = "<main>";
-     main_fe.param_count = 0;
-     main_fe.body = NULL;
+     glow_vm->funcs = calloc(FUNC_TABLE_SIZE, sizeof(FuncEntry));
+     glow_vm->main_fe.name = "<main>";
+     glow_vm->main_fe.param_count = 0;
+     glow_vm->main_fe.body = NULL;
  }
 FuncEntry* func_table_add(const char *name) {
-    unsigned int h = hash_str(name) % func_table_size;
+    unsigned int h = hash_str(name) % FUNC_TABLE_SIZE;
     unsigned int idx = h;
     do {
-        if (!func_table[idx].used || strcmp(func_table[idx].name, name) == 0) {
-            if (!func_table[idx].used) {
-                func_table[idx].used = 1;
+        if (!glow_vm->funcs[idx].used || strcmp(glow_vm->funcs[idx].name, name) == 0) {
+            if (!glow_vm->funcs[idx].used) {
+                glow_vm->funcs[idx].used = 1;
             }
-            func_table[idx].name = name;
+            glow_vm->funcs[idx].name = name;
             /* Use the O(1) hashed global index instead of linear scan. */
             int gslot = global_get_slot(name);
             if (gslot >= 0) {
-                global_table.values[gslot] = bound_method_new(value_none(), &func_table[idx]);
+                glow_vm->globals.values[gslot] = bound_method_new(value_none(), &glow_vm->funcs[idx]);
                 global_mark_declared(gslot);
             }
-            return &func_table[idx];
+            return &glow_vm->funcs[idx];
         }
-        idx = (idx + 1) % func_table_size;
+        idx = (idx + 1) % FUNC_TABLE_SIZE;
     } while (idx != h);
     return NULL;
 }
 FuncEntry* func_get(const char *name) {
-    if (!name || !func_table) return NULL;
-    unsigned int h = hash_str(name) % func_table_size;
+    if (!name || !glow_vm->funcs) return NULL;
+    unsigned int h = hash_str(name) % FUNC_TABLE_SIZE;
     unsigned int idx = h;
     do {
-        if (!func_table[idx].used) break;
-        if (strcmp(func_table[idx].name, name) == 0) return &func_table[idx];
-        idx = (idx + 1) % func_table_size;
+        if (!glow_vm->funcs[idx].used) break;
+        if (strcmp(glow_vm->funcs[idx].name, name) == 0) return &glow_vm->funcs[idx];
+        idx = (idx + 1) % FUNC_TABLE_SIZE;
     } while (idx != h);
     return NULL;
 }
@@ -1821,16 +1816,14 @@ Value class_get_method(Class *k, const char *n) {
     return value_none();
 }
 
-unsigned glow_method_epoch = 1;
-
 /* The class's init method (or none), looked up once per class instead of on
    every construction. Methods are only added while classes and traits are
-   defined, and each addition bumps glow_method_epoch. The cached value is
+   defined, and each addition bumps glow_vm->method_epoch. The cached value is
    also stored in the class's methods dict, so the GC keeps it alive. */
 Value class_init_method(Class *k) {
-    if (k->init_epoch != glow_method_epoch) {
+    if (k->init_epoch != glow_vm->method_epoch) {
         k->init_method = class_get_method(k, "init");
-        k->init_epoch = glow_method_epoch;
+        k->init_epoch = glow_vm->method_epoch;
     }
     return k->init_method;
 }
@@ -6249,10 +6242,10 @@ static Value native_profile_stop(int argc, Value *args) {
     ProfileEntry *entries = malloc(sizeof(ProfileEntry) * max_entries);
     int count = 0;
 
-    // Collect from func_table
-    for (int i=0; i<func_table_size; i++) {
-        if (func_table[i].used && func_table[i].body) {
-            Bytecode *bc = func_table[i].body;
+    // Collect from glow_vm->funcs
+    for (int i=0; i<FUNC_TABLE_SIZE; i++) {
+        if (glow_vm->funcs[i].used && glow_vm->funcs[i].body) {
+            Bytecode *bc = glow_vm->funcs[i].body;
             for (int j=0; j<bc->count; j++) {
                 Instruction *pc = &bc->code[j];
                 if (pc->exec_count > 0 && pc->line > 0 && pc->file) {
@@ -6273,9 +6266,9 @@ static Value native_profile_stop(int argc, Value *args) {
             }
         }
     }
-    // Collect from main_fe
-    if (main_fe.body) {
-        Bytecode *bc = main_fe.body;
+    // Collect from glow_vm->main_fe
+    if (glow_vm->main_fe.body) {
+        Bytecode *bc = glow_vm->main_fe.body;
         for (int j=0; j<bc->count; j++) {
             Instruction *pc = &bc->code[j];
             if (pc->exec_count > 0 && pc->line > 0 && pc->file) {
@@ -7990,23 +7983,23 @@ void std_init(void) {
 Value glow_native_pairs(int argc, Value *args) { return native_pairs(argc, args); }
 
 static void func_table_cleanup(void) {
-    if (func_table) {
-        for (int i = 0; i < func_table_size; i++) {
-            if (func_table[i].used) {
-                func_entry_cleanup(&func_table[i]);
+    if (glow_vm->funcs) {
+        for (int i = 0; i < FUNC_TABLE_SIZE; i++) {
+            if (glow_vm->funcs[i].used) {
+                func_entry_cleanup(&glow_vm->funcs[i]);
             }
         }
-        free(func_table);
-        func_table = NULL;
+        free(glow_vm->funcs);
+        glow_vm->funcs = NULL;
     }
-    func_entry_cleanup(&main_fe);
+    func_entry_cleanup(&glow_vm->main_fe);
 }
 
 void std_cleanup(void) {
     gui_cleanup();
     // 1. Clear all global table values so they can be GC'd
-    for (int i = 0; i < global_table.count; i++) {
-        global_table.values[i] = value_none();
+    for (int i = 0; i < glow_vm->globals.count; i++) {
+        glow_vm->globals.values[i] = value_none();
     }
 
     // 2. Clear VM stack values and reset top to allow them to be GC'd.
@@ -8026,28 +8019,28 @@ void std_cleanup(void) {
     pending_exception = value_none();
 
     // 3.5 Clear GC roots
-    vm_last_class = NULL;
-    vm_last_trait = NULL;
+    glow_vm->last_class = NULL;
+    glow_vm->last_trait = NULL;
 
     // 4. Perform a full garbage collection sweep to free now-unreferenced objects
     gc_full_collect();
 
-    // 3. Free the global_table allocations
-    if (global_table.names) {
-        free(global_table.names);
-        global_table.names = NULL;
+    // 3. Free the glow_vm->globals allocations
+    if (glow_vm->globals.names) {
+        free(glow_vm->globals.names);
+        glow_vm->globals.names = NULL;
     }
-    if (global_table.values) {
-        free(global_table.values);
-        global_table.values = NULL;
+    if (glow_vm->globals.values) {
+        free(glow_vm->globals.values);
+        glow_vm->globals.values = NULL;
     }
-    if (global_table.index) {
-        free(global_table.index);
-        global_table.index = NULL;
+    if (glow_vm->globals.index) {
+        free(glow_vm->globals.index);
+        glow_vm->globals.index = NULL;
     }
-    global_table.count = 0;
-    global_table.capacity = 0;
-    global_table.index_cap = 0;
+    glow_vm->globals.count = 0;
+    glow_vm->globals.capacity = 0;
+    glow_vm->globals.index_cap = 0;
 
     // 4. Clean up main thread VM stack
     vm_stack_cleanup();

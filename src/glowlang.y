@@ -1236,8 +1236,8 @@ static int glow_run_package(int argc, char **argv, int *rc) {
     *rc = 0;
     if (parse_res != 0) { std_cleanup(); *rc = 1; return 1; }
     if (root) {
-        Bytecode *main_bc = bc_new(&main_fe); compiling_bc = main_bc;
-        main_fe.body = main_bc; compile(root);
+        Bytecode *main_bc = bc_new(&glow_vm->main_fe); compiling_bc = main_bc;
+        glow_vm->main_fe.body = main_bc; compile(root);
         main_bc->local_count = compiler_reg_peak();
         bc_emit(main_bc, OP_RETURN, 0, 0);
         optimize_bytecode(main_bc);
@@ -1254,13 +1254,13 @@ static int glow_run_package(int argc, char **argv, int *rc) {
 #ifndef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
 void dump_all_bc() {
     printf("Main:\n");
-    if (main_fe.body) {
-        print_bytecode(main_fe.body);
+    if (glow_vm->main_fe.body) {
+        print_bytecode(glow_vm->main_fe.body);
     }
-    for (int i = 0; i < func_table_size; i++) {
-        if (func_table && func_table[i].used && func_table[i].body) {
-            printf("\nFunction '%s':\n", func_table[i].name);
-            print_bytecode(func_table[i].body);
+    for (int i = 0; i < FUNC_TABLE_SIZE; i++) {
+        if (glow_vm->funcs && glow_vm->funcs[i].used && glow_vm->funcs[i].body) {
+            printf("\nFunction '%s':\n", glow_vm->funcs[i].name);
+            print_bytecode(glow_vm->funcs[i].body);
         }
     }
 }
@@ -1390,19 +1390,19 @@ int glow_main(int argc, char **argv) {
                     return 1;
                 }
                 if (root) {
-                    if (main_fe.body) bc_free(main_fe.body);
-                    Bytecode *main_bc = bc_new(&main_fe); compiling_bc = main_bc; next_free_reg = 0;
-                    main_fe.body = main_bc;
+                    if (glow_vm->main_fe.body) bc_free(glow_vm->main_fe.body);
+                    Bytecode *main_bc = bc_new(&glow_vm->main_fe); compiling_bc = main_bc; next_free_reg = 0;
+                    glow_vm->main_fe.body = main_bc;
                     compile(root);
                     main_bc->local_count = compiler_reg_peak();
                     bc_emit(main_bc, OP_RETURN, 0, 0);
                     optimize_bytecode(main_bc);
 
                     if (dump_bc) {
-                        for (int i=0; i<func_table_size; i++) {
-                            if (func_table[i].used && func_table[i].body) {
-                                printf("Function: %s\n", func_table[i].name);
-                                print_bytecode(func_table[i].body);
+                        for (int i=0; i<FUNC_TABLE_SIZE; i++) {
+                            if (glow_vm->funcs[i].used && glow_vm->funcs[i].body) {
+                                printf("Function: %s\n", glow_vm->funcs[i].name);
+                                print_bytecode(glow_vm->funcs[i].body);
                             }
                         }
                         printf("Main:\n");
@@ -1453,9 +1453,9 @@ int glow_main(int argc, char **argv) {
                 return 1;
             }
             if (root) {
-                if (main_fe.body) bc_free(main_fe.body);
-                Bytecode *main_bc = bc_new(&main_fe); compiling_bc = main_bc; next_free_reg = 0;
-                main_fe.body = main_bc;
+                if (glow_vm->main_fe.body) bc_free(glow_vm->main_fe.body);
+                Bytecode *main_bc = bc_new(&glow_vm->main_fe); compiling_bc = main_bc; next_free_reg = 0;
+                glow_vm->main_fe.body = main_bc;
                 compile(root);
                 main_bc->local_count = compiler_reg_peak();
                 bc_emit(main_bc, OP_RETURN, 0, 0);
@@ -1539,8 +1539,8 @@ l_REPL:;
         first_line += src_lines;
         src_len = 0; src_lines = 0; blank_run = 0;
         if (pr == 0 && root) {
-            if (!main_fe.body) main_fe.body = bc_new(&main_fe);
-            Bytecode *main_bc = main_fe.body; compiling_bc = main_bc;
+            if (!glow_vm->main_fe.body) glow_vm->main_fe.body = bc_new(&glow_vm->main_fe);
+            Bytecode *main_bc = glow_vm->main_fe.body; compiling_bc = main_bc;
             int old_count = main_bc->count;
             /* An expression on its own shows its value (unless none). */
             int value_reg = -1;

@@ -435,10 +435,6 @@ static int string_equal_simd(const char *s1, size_t l1, const char *s2, size_t l
    Keyed by the interned char* in pc->ptr (stable for the process lifetime),
    so pc->ptr keeps its original meaning and the JIT is unaffected. An open-
    addressed pointer hash keeps each load O(1). */
-static Value *g_const_cache_vals = NULL;
-static const char **g_const_cache_keys = NULL;
-static uint32_t g_const_cache_cap = 0;
-static uint32_t g_const_cache_len = 0;
 
 static inline uint32_t const_cache_hash(const char *s) {
     uint64_t x = (uint64_t)(uintptr_t)s;
@@ -446,36 +442,37 @@ static inline uint32_t const_cache_hash(const char *s) {
     return (uint32_t)x;
 }
 
-static void const_cache_grow(void) {
-    uint32_t ncap = g_const_cache_cap ? g_const_cache_cap * 2 : 256;
+static void const_cache_grow(GlowVM *vm) {
+    uint32_t ncap = vm->const_cap ? vm->const_cap * 2 : 256;
     const char **nk = calloc(ncap, sizeof(const char*));
     Value *nv = calloc(ncap, sizeof(Value));
-    for (uint32_t i = 0; i < g_const_cache_cap; i++) {
-        if (!g_const_cache_keys[i]) continue;
-        uint32_t j = const_cache_hash(g_const_cache_keys[i]) & (ncap - 1);
+    for (uint32_t i = 0; i < vm->const_cap; i++) {
+        if (!vm->const_keys[i]) continue;
+        uint32_t j = const_cache_hash(vm->const_keys[i]) & (ncap - 1);
         while (nk[j]) j = (j + 1) & (ncap - 1);
-        nk[j] = g_const_cache_keys[i]; nv[j] = g_const_cache_vals[i];
+        nk[j] = vm->const_keys[i]; nv[j] = vm->const_vals[i];
     }
-    free(g_const_cache_keys); free(g_const_cache_vals);
-    g_const_cache_keys = nk; g_const_cache_vals = nv; g_const_cache_cap = ncap;
+    free(vm->const_keys); free(vm->const_vals);
+    vm->const_keys = nk; vm->const_vals = nv; vm->const_cap = ncap;
 }
 
 static Value vm_get_const_string(const char *s) {
-    if (g_const_cache_cap) {
-        uint32_t j = const_cache_hash(s) & (g_const_cache_cap - 1);
-        while (g_const_cache_keys[j]) {
-            if (g_const_cache_keys[j] == s) return g_const_cache_vals[j];
-            j = (j + 1) & (g_const_cache_cap - 1);
+    GlowVM *vm = glow_vm;
+    if (vm->const_cap) {
+        uint32_t j = const_cache_hash(s) & (vm->const_cap - 1);
+        while (vm->const_keys[j]) {
+            if (vm->const_keys[j] == s) return vm->const_vals[j];
+            j = (j + 1) & (vm->const_cap - 1);
         }
     }
     Value v = value_string_copy(s);
     gc_register_constant_root(v);
-    if ((g_const_cache_len + 1) * 2 > g_const_cache_cap) const_cache_grow();
-    uint32_t j = const_cache_hash(s) & (g_const_cache_cap - 1);
-    while (g_const_cache_keys[j]) j = (j + 1) & (g_const_cache_cap - 1);
-    g_const_cache_keys[j] = s;
-    g_const_cache_vals[j] = v;
-    g_const_cache_len++;
+    if ((vm->const_len + 1) * 2 > vm->const_cap) const_cache_grow(vm);
+    uint32_t j = const_cache_hash(s) & (vm->const_cap - 1);
+    while (vm->const_keys[j]) j = (j + 1) & (vm->const_cap - 1);
+    vm->const_keys[j] = s;
+    vm->const_vals[j] = v;
+    vm->const_len++;
     return v;
 }
 
@@ -1630,14 +1627,14 @@ const char *glow_closest(const char *word, const char *const *cands, int n) {
 
 /* The defined global or function nearest to an undefined name. */
 static const char *glow_suggest_name(const char *word) {
-    int cap = global_table.count + func_table_size + 1, n = 0;
+    int cap = glow_vm->globals.count + FUNC_TABLE_SIZE + 1, n = 0;
     const char **cands = malloc(sizeof(char *) * (size_t)cap);
     if (!cands) return NULL;
-    for (int i = 0; i < global_table.count; i++)
-        if (global_table.names[i] && (global_slot_declared(i) || GET_TYPE(global_table.values[i]) != VAL_NONE))
-            cands[n++] = global_table.names[i];
-    for (int i = 0; i < func_table_size; i++)
-        if (func_table && func_table[i].used && func_table[i].name) cands[n++] = func_table[i].name;
+    for (int i = 0; i < glow_vm->globals.count; i++)
+        if (glow_vm->globals.names[i] && (global_slot_declared(i) || GET_TYPE(glow_vm->globals.values[i]) != VAL_NONE))
+            cands[n++] = glow_vm->globals.names[i];
+    for (int i = 0; i < FUNC_TABLE_SIZE; i++)
+        if (glow_vm->funcs && glow_vm->funcs[i].used && glow_vm->funcs[i].name) cands[n++] = glow_vm->funcs[i].name;
     const char *pick = glow_closest(word, cands, n);
     free(cands);
     return pick;
@@ -1866,15 +1863,14 @@ static THREAD_LOCAL Generator *gen_running = NULL;
    the next call the interpreter starts closes it. At the end of a program
    every generator still paused in a try is closed. */
 static THREAD_LOCAL int gen_throw_now = 0;
-static Value gen_exit_v = 0;
 static Value gen_exit_value(void) {
-    if (!gen_exit_v) {
-        gen_exit_v = value_string_copy("generator closed");
-        gc_register_constant_root(gen_exit_v);
+    if (!glow_vm->gen_exit) {
+        glow_vm->gen_exit = value_string_copy("generator closed");
+        gc_register_constant_root(glow_vm->gen_exit);
     }
-    return gen_exit_v;
+    return glow_vm->gen_exit;
 }
-int glow_gen_is_exit(Value v) { return gen_exit_v && v == gen_exit_v; }
+int glow_gen_is_exit(Value v) { return glow_vm->gen_exit && v == glow_vm->gen_exit; }
 static int gen_in_try(Bytecode *bc, int idx) {
     for (int i = 0; i < bc->exception_count; i++)
         if (idx >= bc->exception_table[i].start_pc && idx < bc->exception_table[i].end_pc) return 1;
@@ -2288,6 +2284,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     /* Value being returned by l_DO_RETURN (OP_RETURN, or a native OSR body
        that ran to completion). */
     Value vm_ret_val = 0;
+    GlowVM *const vm = glow_vm;
 
     /* The VM register stack never moves (compiled code holds pointers into
        it), so running out of it is reported like any other deep recursion. */
@@ -2728,11 +2725,11 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     l_OP_CONST_BOOL: R(pc->r0) = value_bool(pc->arg); pc++; goto l_DISPATCH;
     l_OP_LOAD_VAR: {
         int slot = pc->arg;
-        if (slot < 0 || slot >= global_table.count) { pending_exception = value_string_copy("LOAD_VAR slot out of bounds"); has_exception = 1; goto l_OP_THROW; }
+        if (slot < 0 || slot >= vm->globals.count) { pending_exception = value_string_copy("LOAD_VAR slot out of bounds"); has_exception = 1; goto l_OP_THROW; }
 
         bool found_in_closure = false;
         if (current_closure) {
-            const char *var_name = global_table.names[slot];
+            const char *var_name = vm->globals.names[slot];
             if (var_name) {
                 for (int i = 0; i < current_closure->captured_count; i++) {
                     if (strcmp(current_closure->captured_names[i], var_name) == 0) {
@@ -2745,9 +2742,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         }
 
         if (!found_in_closure) {
-            Value v = global_table.values[slot];
+            Value v = vm->globals.values[slot];
             if (GET_TYPE(v) == VAL_NONE) {
-                const char *var_name = global_table.names[slot];
+                const char *var_name = vm->globals.names[slot];
                 FuncEntry *fe = var_name ? func_get(var_name) : NULL;
                 if (fe) {
                     v = bound_method_new(value_none(), fe);
@@ -2770,11 +2767,11 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     }
     l_OP_STORE_VAR: {
         int slot = pc->arg;
-        if (slot < 0 || slot >= global_table.count) { pending_exception = value_string_copy("STORE_VAR slot out of bounds"); has_exception = 1; goto l_OP_THROW; }
+        if (slot < 0 || slot >= vm->globals.count) { pending_exception = value_string_copy("STORE_VAR slot out of bounds"); has_exception = 1; goto l_OP_THROW; }
 
         bool found_in_closure = false;
         if (current_closure) {
-            const char *var_name = global_table.names[slot];
+            const char *var_name = vm->globals.names[slot];
             if (var_name) {
                 for (int i = 0; i < current_closure->captured_count; i++) {
                     if (strcmp(current_closure->captured_names[i], var_name) == 0) {
@@ -2788,7 +2785,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         }
 
         if (!found_in_closure) {
-            global_table.values[slot] = R(pc->r0);
+            vm->globals.values[slot] = R(pc->r0);
             if (!global_slot_declared(slot)) global_mark_declared(slot); /* assigned, so defined */
         }
         pc++; goto l_DISPATCH;
@@ -3386,8 +3383,8 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     l_OP_SHOW: { int n = pc->arg; int base = pc->r0; CLAMP_REG_COUNT(base, n); for (int i=0; i<n; i++) { print_value(R(base+i)); if(i<n-1) printf(" "); } printf("\n"); fflush(stdout); pc++; goto l_DISPATCH; }
     l_OP_STORE_LET: {
         int slot = pc->arg;
-        if (slot < 0 || slot >= global_table.count) { pending_exception = value_string_copy("STORE_LET slot out of bounds"); has_exception = 1; goto l_OP_THROW; }
-        global_table.values[slot] = R(pc->r0);
+        if (slot < 0 || slot >= vm->globals.count) { pending_exception = value_string_copy("STORE_LET slot out of bounds"); has_exception = 1; goto l_OP_THROW; }
+        vm->globals.values[slot] = R(pc->r0);
         if (!global_slot_declared(slot)) global_mark_declared(slot);
         pc++; goto l_DISPATCH;
     }
@@ -3463,7 +3460,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             }
             p = AS_CLASS(pv);
         }
-        Value c = value_class(class_new(n, p)); var_set(n, c); vm_last_class = AS_CLASS(c); pc++; goto l_DISPATCH;
+        Value c = value_class(class_new(n, p)); var_set(n, c); vm->last_class = AS_CLASS(c); pc++; goto l_DISPATCH;
     }
     l_OP_METHOD_DEF: {
         FuncEntry *fe = func_get((const char*)pc->ptr);
@@ -3471,9 +3468,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             const char *mname = fe->name;
             const char *colon = strstr(mname, "::");
             if (colon) mname = colon + 2;
-            if(vm_last_class) dict_set(vm_last_class->methods, mname, bound_method_new(value_none(), fe));
-            else if(vm_last_trait) dict_set(vm_last_trait->methods, mname, bound_method_new(value_none(), fe));
-            glow_method_epoch++;
+            if(vm->last_class) dict_set(vm->last_class->methods, mname, bound_method_new(value_none(), fe));
+            else if(vm->last_trait) dict_set(vm->last_trait->methods, mname, bound_method_new(value_none(), fe));
+            vm->method_epoch++;
         }
         pc++; goto l_DISPATCH;
     }
@@ -4006,20 +4003,20 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         }
         DISPATCH();
     }
-    l_OP_TRAIT_DEF: { const char *n = (const char*)pc->ptr; Value t = value_trait(trait_new(n)); var_set(n, t); vm_last_trait = AS_TRAIT(t);
+    l_OP_TRAIT_DEF: { const char *n = (const char*)pc->ptr; Value t = value_trait(trait_new(n)); var_set(n, t); vm->last_trait = AS_TRAIT(t);
         /* The trait's methods are its own: OP_METHOD_DEF took the last class
            defined before it, so a trait after a class gave that class its
            methods and left the trait empty. */
-        vm_last_class = NULL;
+        vm->last_class = NULL;
         pc++; goto l_DISPATCH; }
     l_OP_USE_TRAIT: {
         Value tv = var_get((const char*)pc->ptr);
-        if (GET_TYPE(tv) == VAL_OBJECT && (tv & MASK_PAYLOAD) && GET_OBJ_TYPE(tv) == OBJ_TRAIT && vm_last_class) {
+        if (GET_TYPE(tv) == VAL_OBJECT && (tv & MASK_PAYLOAD) && GET_OBJ_TYPE(tv) == OBJ_TRAIT && vm->last_class) {
             Trait *t = AS_TRAIT(tv);
             for (int i = 0; i < t->methods->capacity; i++) {
                 if (t->methods->keys[i] != 0 && GET_TYPE(t->methods->keys[i]) != VAL_NONE) {
-                    dict_set(vm_last_class->methods, (const char*)(uintptr_t)(t->methods->keys[i] & MASK_PAYLOAD), t->methods->values[i]);
-                    glow_method_epoch++;
+                    dict_set(vm->last_class->methods, (const char*)(uintptr_t)(t->methods->keys[i] & MASK_PAYLOAD), t->methods->values[i]);
+                    vm->method_epoch++;
                 }
             }
         }
