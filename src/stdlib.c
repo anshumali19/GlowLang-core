@@ -476,12 +476,6 @@ static Value jit_construct(Class *k, int argc, Value *args, Instruction *pc) {
     int saved_top = vm_stack_top;
     vm_stack_top = needed;
 
-    static int self_slot = -1;
-    if (self_slot < 0) self_slot = global_get_slot("self");
-    Value old_self = global_table.values[self_slot];
-    global_table.values[self_slot] = inst;
-    global_mark_declared(self_slot);
-
     func_maybe_tier_up(ife);
     void *code = body->jit_code ? body->jit_code : body->baseline_jit_code;
     if (pc && call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
@@ -496,7 +490,6 @@ static Value jit_construct(Class *k, int argc, Value *args, Instruction *pc) {
     } else {
         run_bytecode(body, NULL, NULL, new_base);
     }
-    global_table.values[self_slot] = old_self;
     vm_stack_top = saved_top;
     return inst;
 }
@@ -631,15 +624,10 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
                 JITFunc cached_jit = (JITFunc)pc->cache[1].val;
                 int deopt_pc = 0;
                 call_stack_push(cached_fe, NULL);
-                static int self_slot = -1;
-                if (self_slot < 0) self_slot = global_get_slot("self");
-                Value old_self = (self_slot >= 0 && self_slot < global_table.count) ? global_table.values[self_slot] : value_none();
-                if (self_slot >= 0 && self_slot < global_table.count) global_table.values[self_slot] = obj;
                 Value res = cached_jit(args, &deopt_pc);
                 call_stack_pop();
                 /* Compiled code can bail out mid-method; finish in the interpreter. */
                 if (IS_DEOPT(res)) res = run_bytecode(cached_fe->body, &cached_fe->body->code[deopt_pc], NULL, (int)(args - vm_stack));
-                if (self_slot >= 0 && self_slot < global_table.count) global_table.values[self_slot] = old_self;
                 vm_stack_top = old_top;
                 return res;
             }
@@ -681,10 +669,6 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
     if (fe && fe->body && argc > fe->param_count) { glow_arity_error(fe->name, argc, fe->param_count); return value_none(); }
     if (fe && fe->body) {
         g_dbg_bc = fe->body;
-        static int self_slot = -1;
-        if (self_slot < 0) self_slot = global_get_slot("self");
-        Value old_self = (self_slot >= 0 && self_slot < global_table.count) ? global_table.values[self_slot] : value_none();
-        if (self_slot >= 0 && self_slot < global_table.count) global_table.values[self_slot] = obj;
         for (int k = 1 + argc; k < fe->body->preserved_locals; k++) args[k] = value_none();
         TypeSignature sig = compute_signature(args, fe->param_count);
         void *jit = func_get_specialization(fe, sig);
@@ -720,7 +704,6 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
         } else {
             final_res = run_bytecode(fe->body, NULL, NULL, (int)(args - vm_stack));
         }
-        if (self_slot >= 0 && self_slot < global_table.count) global_table.values[self_slot] = old_self;
     } else if (native_fe && is_native_dict_str_method) {
         Value temp_args[257];
         temp_args[0] = obj;

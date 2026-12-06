@@ -1081,19 +1081,6 @@ void vm_stack_cleanup(void) {
     free(vm_stack);
     vm_stack = NULL;
 }
-/* The global `self`, swapped around constructor and method calls. Its slot
-   never moves, so look it up once instead of hashing "self" every time. */
-static int glow_self_slot = -1;
-static inline int self_slot(void) {
-    if (glow_self_slot < 0) glow_self_slot = global_get_slot("self");
-    return glow_self_slot;
-}
-static inline Value self_get(void) { return global_table.values[self_slot()]; }
-static inline void self_set(Value v) {
-    int s = self_slot();
-    global_table.values[s] = v;
-    global_mark_declared(s);
-}
 
 
 /* What a spawned callee runs: its bytecode, how many parameters it takes and
@@ -1232,9 +1219,6 @@ static void run_spawned(ThreadData *td) {
             glow_call_native(AS_NATIVE_FUNC(td->callee), td->argc, td->args);
         } else if (ot == OBJ_BOUND_METHOD) {
             BoundMethod *bm = AS_BOUND_METHOD(td->callee);
-            if (GET_TYPE(bm->instance) != VAL_NONE) {
-                self_set(bm->instance);
-            }
             if (bm->method && bm->method->body) {
                 run_bytecode(bm->method->body, NULL, NULL, 0);
             }
