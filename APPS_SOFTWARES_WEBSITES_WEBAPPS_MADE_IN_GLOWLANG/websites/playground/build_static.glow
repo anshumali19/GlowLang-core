@@ -1,0 +1,49 @@
+# Builds the Studio as a static site that runs GlowLang in the visitor's
+# browser (WebAssembly, see docs/wasm_deployment.md). Needs `make wasm` first.
+#
+#   glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/build_static.glow [out-dir] [wasm-dir]
+#
+# out-dir defaults to build/playground-static, wasm-dir (glowlang.js and
+# glowlang.wasm) to bin. Any static host can serve out-dir.
+
+use "catalog.glow"
+use "studio_ui.glow"
+
+let here = fs.dirname(fs.abspath(os.script))
+let out_dir = "build/playground-static"
+let wasm_dir = "bin"
+when len(os.args) > 0:
+    out_dir = os.args[0]
+end
+when len(os.args) > 1:
+    wasm_dir = os.args[1]
+end
+
+for each name in ["glowlang.js", "glowlang.wasm"]:
+    when not fs.exists(fs.join(wasm_dir, name)):
+        throw f"{fs.join(wasm_dir, name)} not found: run make wasm first"
+    end
+end
+
+# shortcut: the browser build cannot start threads, so the one example that
+# does is left out by id; mark examples in catalog.glow if more appear.
+let catalog = [ex for each ex in playground_catalog() when ex["id"] != "spawn"]
+let boot = {
+    "version": "1.15.0",
+    "title": "hello.glow",
+    "active_id": catalog[0]["id"],
+    "is_shared": false,
+    "initial_code": catalog[0]["code"],
+    "examples": catalog,
+    "tour": playground_tour(),
+    "static": true
+}
+
+fs.mkdirs(out_dir)
+fs.write(fs.join(out_dir, "index.html"), render_studio_html(boot))
+fs.copy(fs.join(here, "static", "worker.js"), fs.join(out_dir, "worker.js"))
+fs.copy(fs.join(here, "parsers.glow"), fs.join(out_dir, "parsers.glow"))
+fs.copy(fs.join(here, "static_api.glow"), fs.join(out_dir, "static_api.glow"))
+fs.copy(fs.join(wasm_dir, "glowlang.js"), fs.join(out_dir, "glowlang.js"))
+fs.copy(fs.join(wasm_dir, "glowlang.wasm"), fs.join(out_dir, "glowlang.wasm"))
+show f"Static Studio written to {out_dir}"
