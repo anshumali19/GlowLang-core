@@ -1,7 +1,8 @@
 # gdu, the package manager, run as a user would run it, in a folder made
 # here, against a registry served by this test: names and URLs from
 # Glow.deps never reach a shell or leave .glow_pkg/, and a package that does
-# not match its Glow.lock checksum is refused.
+# not match its Glow.lock checksum is refused. gdu search reads the
+# registry's index, and gdu publish prepares a folder without uploading.
 use "lib/web.glow"
 
 let dir = fs.join(os.temp_dir(), "glow_gdu_test_" + str(os.pid()))
@@ -12,11 +13,16 @@ when exe.ends_with(".exe"):
     gdu = gdu + ".exe"
 end
 let server = Server(0)
-let url = "http://127.0.0.1:" + str(server.bind()) + "/hello.glow"
+let base = "http://127.0.0.1:" + str(server.bind())
+let url = base + "/hello.glow"
 let served = {"text": "func hello():\n    return \"hello\"\nend\n"}
 
-func gdu_run(args):
-    let r = process.run([gdu] + args, {"cwd": dir})
+func gdu_run(args, env = none):
+    let opts = {"cwd": dir}
+    when env != none:
+        opts["env"] = env
+    end
+    let r = process.run([gdu] + args, opts)
     return [r["code"], (r["stdout"] + r["stderr"]).replace("\r\n", "\n")]
 end
 
@@ -34,6 +40,15 @@ let cache = fs.join(dir, ".glow_pkg", ".cache", "hello_1.0.0.glow")
 server.route("/hello.glow", lambda(req):
     return served["text"]
 end)
+# A copy of the registry: its index and one package.
+server.route("/reg/index.txt", lambda(req):
+    let bad = "bad name\t1.0.0\tnot a name\nloud\t1.0.0\tred" + chr(27) + "[31m text\n"
+    return "hello\t1.0.0\tSays Hello\nweb\t1.2.0\tA web framework\n" + bad
+end)
+server.route("/reg/packages/hello/hello.glow", lambda(req):
+    return served["text"]
+end)
+let reg = {"GDU_REGISTRY": base + "/reg/"}
 spawn server.start()
 
 try:
@@ -93,6 +108,44 @@ try:
     fs.write(fs.join(dir, "Glow.lock"), "hello@1.0.0 sha256:abc\n")
     r = gdu_run(["install"])
     show r[0], says(r[1], "is not a SHA-256")
+
+    show "--- search reads the registry's index"
+    r = gdu_run(["search", "HELLO"], reg)
+    show r[0], says(r[1], "hello            1.0.0    Says Hello"), says(r[1], "web")
+    r = gdu_run(["search", "red"], reg)
+    show r[0], says(r[1], "red [31m text"), says(r[1], chr(27))
+    r = gdu_run(["search", "not a name"], reg)
+    show r[0], says(r[1], "No packages match")
+    r = gdu_run(["search", "x"], {"GDU_REGISTRY": base + "/none"})
+    show r[0], says(r[1], "could not download the package index")
+    r = gdu_run(["search", "x"], {"GDU_REGISTRY": "http://example.com"})
+    show r[0], says(r[1], "is not an https URL")
+
+    show "--- install by name from the registry"
+    fs.remove(fs.join(dir, "Glow.lock"))
+    fs.remove(fs.join(dir, "Glow.deps"))
+    fs.remove(cache)
+    fs.remove(pkg)
+    r = gdu_run(["install", "hello"], reg)
+    show r[0], fs.read(pkg) == served["text"]
+
+    show "--- publish prepares a folder and uploads nothing"
+    fs.write(fs.join(dir, "mypkg.glow"), "func mypkg():\n    return 1\nend\n")
+    r = gdu_run(["publish", "mypkg", "1.2.0"])
+    let out_dir = fs.join(dir, "publish", "packages", "mypkg")
+    let meta = fs.join(out_dir, "package.json")
+    show r[0], says(r[1], "Nothing was uploaded"), says(r[1], "published successfully")
+    show fs.read(fs.join(out_dir, "mypkg.glow")) == fs.read(fs.join(dir, "mypkg.glow"))
+    show json.parse(fs.read(meta))["version"], json.parse(fs.read(meta))["entry"]
+    fs.write(meta, fs.read(meta).replace("\"description\": \"\"", "\"description\": \"Mine\""))
+    r = gdu_run(["publish", "mypkg", "1.2.0"])
+    show r[0], says(r[1], "kept"), json.parse(fs.read(meta))["description"]
+    r = gdu_run(["publish", "../mypkg", "1.0.0"])
+    show r[0], says(r[1], "is not a package name")
+    r = gdu_run(["publish", "mypkg", "one"])
+    show r[0], says(r[1], "is not a version")
+    r = gdu_run(["publish", "missing", "1.0.0"])
+    show r[0], says(r[1], "nor lib/missing.glow")
 finally:
     server.running = false
     # The accept loop sees running = false after its next connection.
