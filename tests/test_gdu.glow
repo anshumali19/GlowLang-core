@@ -1,0 +1,105 @@
+# gdu, the package manager, run as a user would run it, in a folder made
+# here, against a registry served by this test: names and URLs from
+# Glow.deps never reach a shell or leave .glow_pkg/, and a package that does
+# not match its Glow.lock checksum is refused.
+use "lib/web.glow"
+
+let dir = fs.join(os.temp_dir(), "glow_gdu_test_" + str(os.pid()))
+fs.mkdirs(dir)
+let exe = process.executable
+let gdu = fs.join(fs.dirname(exe), "gdu")
+when exe.ends_with(".exe"):
+    gdu = gdu + ".exe"
+end
+let server = Server(0)
+let url = "http://127.0.0.1:" + str(server.bind()) + "/hello.glow"
+let served = {"text": "func hello():\n    return \"hello\"\nend\n"}
+
+func gdu_run(args):
+    let r = process.run([gdu] + args, {"cwd": dir})
+    return [r["code"], (r["stdout"] + r["stderr"]).replace("\r\n", "\n")]
+end
+
+func deps(text):
+    fs.write(fs.join(dir, "Glow.deps"), text)
+end
+
+func says(out, text):
+    return out.contains(text)
+end
+
+let pkg = fs.join(dir, ".glow_pkg", "hello.glow")
+let cache = fs.join(dir, ".glow_pkg", ".cache", "hello_1.0.0.glow")
+
+server.route("/hello.glow", lambda(req):
+    return served["text"]
+end)
+spawn server.start()
+
+try:
+    # Answered once start() has printed its line and begun accepting.
+    http.request("GET", url)
+
+    show "--- names that are not names are refused"
+    deps("x';touch pwned;'@1.0.0\n")
+    let r = gdu_run(["install"])
+    show r[0], says(r[1], "is not a package name"), fs.exists(fs.join(dir, "pwned"))
+    deps("../outside@1.0.0\n")
+    r = gdu_run(["install"])
+    show r[0], says(r[1], "is not a package name")
+    r = gdu_run(["install", "..\\outside"])
+    show r[0], says(r[1], "is not a package name")
+    deps("hello@1.0.0;id\n")
+    r = gdu_run(["install"])
+    show r[0], says(r[1], "is not a version")
+
+    show "--- URLs must be https, or http to this machine"
+    deps("hello@1.0.0 (http://example.com/hello.glow)\n")
+    r = gdu_run(["install"])
+    show r[0], says(r[1], "is not an https URL")
+    deps("hello@1.0.0 (http://127.0.0.1.example.com/hello.glow)\n")
+    r = gdu_run(["install"])
+    show r[0], says(r[1], "is not an https URL")
+    deps("hello@1.0.0 (https://x.org/a\"b.glow)\n")
+    r = gdu_run(["install"])
+    show r[0], says(r[1], "is not an https URL")
+
+    show "--- install and lock"
+    deps("hello@1.0.0 (" + url + ")\n")
+    r = gdu_run(["install"])
+    show r[0], fs.read(pkg) == served["text"]
+    r = gdu_run(["resolve"])
+    show r[0], fs.read(fs.join(dir, "Glow.lock")).contains("hello@1.0.0 sha256:" + crypto.sha256(served["text"]))
+
+    show "--- a download that does not match Glow.lock is refused"
+    served["text"] = "func hello():\n    return \"changed\"\nend\n"
+    fs.remove(pkg)
+    fs.remove(cache)
+    r = gdu_run(["install"])
+    show r[0], says(r[1], "does not match Glow.lock"), fs.exists(pkg), fs.exists(cache)
+
+    show "--- so is a cached copy that changed"
+    served["text"] = "func hello():\n    return \"hello\"\nend\n"
+    r = gdu_run(["install"])
+    show r[0], fs.read(pkg) == served["text"], fs.exists(cache)
+    fs.write(cache, "func hello():\n    return \"tampered\"\nend\n")
+    fs.remove(pkg)
+    r = gdu_run(["install"])
+    show r[0], says(r[1], "does not match Glow.lock"), fs.exists(pkg), fs.exists(cache)
+    r = gdu_run(["install"])
+    show r[0], fs.read(pkg) == served["text"]
+
+    show "--- a checksum that is not one"
+    fs.write(fs.join(dir, "Glow.lock"), "hello@1.0.0 sha256:abc\n")
+    r = gdu_run(["install"])
+    show r[0], says(r[1], "is not a SHA-256")
+finally:
+    server.running = false
+    # The accept loop sees running = false after its next connection.
+    try:
+        http.request("GET", url)
+    catch e:
+        let stopped = true
+    end
+    fs.remove_all(dir)
+end

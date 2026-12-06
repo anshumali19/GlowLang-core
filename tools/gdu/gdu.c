@@ -3,17 +3,22 @@
  * Production-grade dependency resolution, semantic versioning,
  * SHA-256 checksum verification, and package caching.
  */
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
 #include <io.h>
 #include <direct.h>
+#include <process.h>
 #define access _access
 #define mkdir(path, mode) _mkdir(path)
 #define unlink _unlink
 #else
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
+extern char **environ;
 #endif
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -218,6 +223,59 @@ int sha256_string(const char *data, size_t len, char *hex_out) {
 }
 
 /* ================================================================
+ *  CHECKING NAMES, VERSIONS AND URLS
+ *  They come from Glow.deps, Glow.lock and the command line, which may
+ *  come from someone else's project, and they end up in file paths and in
+ *  curl's arguments: a name must not reach a path separator, a version
+ *  must not either, and a URL must be one argument.
+ * ================================================================ */
+static int valid_name(const char *s) {
+    size_t n = strlen(s);
+    if (n == 0 || n >= 64) return 0;
+    for (; *s; s++)
+        if (!isalnum((unsigned char)*s) && *s != '_' && *s != '-') return 0;
+    return 1;
+}
+
+/* A version or a constraint: 1.2.0, ^1.2.0, >=1.0.0, 1.0.0-beta, latest, *. */
+static int valid_version(const char *s) {
+    size_t n = strlen(s);
+    if (n == 0 || n >= MAX_VER) return 0;
+    for (; *s; s++)
+        if (!isalnum((unsigned char)*s) && !strchr(".+-_^~<>=*", *s)) return 0;
+    return 1;
+}
+
+/* https, or plain http to this machine (a local registry or a test). No
+   spaces, quotes or backslashes, so it stays one argument on Windows too. */
+static int valid_url(const char *s) {
+    int local = (strncmp(s, "http://127.0.0.1", 16) == 0 || strncmp(s, "http://localhost", 16) == 0) &&
+                (s[16] == ':' || s[16] == '/');
+    if (strncmp(s, "https://", 8) != 0 && !local) return 0;
+    for (; *s; s++)
+        if (*s <= ' ' || *s >= 127 || *s == '"' || *s == '\\' || *s == '\'') return 0;
+    return 1;
+}
+
+static void need_name(const char *name, const char *where) {
+    if (valid_name(name)) return;
+    fprintf(stderr, "Error: %s: '%s' is not a package name (letters, digits, _ and - only)\n", where, name);
+    exit(1);
+}
+
+static void need_version(const char *version, const char *where) {
+    if (valid_version(version)) return;
+    fprintf(stderr, "Error: %s: '%s' is not a version\n", where, version);
+    exit(1);
+}
+
+static void need_url(const char *url, const char *where) {
+    if (valid_url(url)) return;
+    fprintf(stderr, "Error: %s: '%s' is not an https URL\n", where, url);
+    exit(1);
+}
+
+/* ================================================================
  *  DEPENDENCY GRAPH
  * ================================================================ */
 typedef struct {
@@ -400,6 +458,9 @@ int parse_deps_file(const char *path, DepGraph *g) {
         while (end > name && (*end == ' ' || *end == '\t')) *end-- = '\0';
 
         if (name[0]) {
+            need_name(name, path);
+            need_version(version, path);
+            if (url[0]) need_url(url, path);
             dep_graph_add(g, name, version, url);
         }
     }
@@ -446,8 +507,16 @@ int parse_lock_file(const char *path, LockEntry *entries, int max_entries) {
         if (sha) {
             strncpy(e->sha256, sha + 7, 64);
             e->sha256[64] = '\0';
+            if (strlen(e->sha256) != 64 || strspn(e->sha256, "0123456789abcdef") != 64) {
+                fprintf(stderr, "Error: %s: the checksum of '%s' is not a SHA-256 in hex\n", path, e->name);
+                exit(1);
+            }
         }
-        if (e->name[0]) count++;
+        if (e->name[0]) {
+            need_name(e->name, path);
+            need_version(e->version, path);
+            count++;
+        }
     }
     fclose(f);
     return count;
@@ -497,65 +566,92 @@ static int copy_file(const char *src, const char *dst) {
     return 0;
 }
 
+/* Runs curl without a shell, so nothing in url or path can start a command. */
+static int download(const char *url, const char *path) {
+#ifdef _WIN32
+    intptr_t rc = _spawnlp(_P_WAIT, "curl", "curl", "-sf", "--max-time", "30", "-o", path, url, NULL);
+    return rc == 0 ? 0 : -1;
+#else
+    char *argv[] = {"curl", "-sf", "--max-time", "30", "-o", (char *)path, (char *)url, NULL};
+    pid_t pid;
+    int status;
+    if (posix_spawnp(&pid, "curl", NULL, NULL, argv, environ) != 0) return -1;
+    if (waitpid(pid, &status, 0) < 0) return -1;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+#endif
+}
+
+/* The checksum Glow.lock records for name, or "" (no lock, or no line). */
+static void locked_hash(const char *name, char *out) {
+    static LockEntry locks[MAX_DEPS];
+    int n = parse_lock_file("Glow.lock", locks, MAX_DEPS);
+    out[0] = '\0';
+    for (int i = 0; i < n; i++)
+        if (strcmp(locks[i].name, name) == 0) { strcpy(out, locks[i].sha256); return; }
+}
+
+/* Installs name into .glow_pkg/name.glow, from the cache, url, the lib/
+   folder or the registry, in that order. When Glow.lock has a checksum for
+   it, a file that does not match is refused: it never reaches .glow_pkg/,
+   and a cached or downloaded copy is deleted. Returns 0 on success. */
 int install_package(const char *name, const char *version, const char *url) {
+    need_name(name, "install");
+    need_version(version, "install");
+    if (url && url[0]) need_url(url, "install");
     ensure_pkg_dirs(); /* works without `gdu init` */
-    char pkg_path[MAX_PATH];
+    char pkg_path[MAX_PATH], cache_path[MAX_PATH], lib_path[MAX_PATH];
+    const char *tmp_path = CACHE_DIR "/download.tmp";
     snprintf(pkg_path, sizeof(pkg_path), ".glow_pkg/%s.glow", name);
-
-    char cache_path[MAX_PATH];
     snprintf(cache_path, sizeof(cache_path), CACHE_DIR "/%s_%s.glow", name, version);
+    snprintf(lib_path, sizeof(lib_path), "lib/%s.glow", name);
 
-    /* Check cache first */
+    const char *src = NULL;
+    unlink(tmp_path);
     if (file_exists(cache_path)) {
         printf("  Using cached: %s@%s\n", name, version);
-        /* Copy from cache to pkg dir */
-        char *data = file_read(cache_path, NULL);
-        if (data) {
-            FILE *f = fopen(pkg_path, "w");
-            if (f) { fputs(data, f); fclose(f); }
-            free(data);
-        }
-        return 0;
-    }
-
-    /* Try to download from URL or registry */
-    if (url && url[0]) {
+        src = cache_path;
+    } else if (url && url[0]) {
         printf("  Downloading %s from %s...\n", name, url);
-        char cmd[2048];
-        snprintf(cmd, sizeof(cmd),
-            "curl -sf --max-time 10 " SHQ "%s" SHQ " -o " SHQ "%s" SHQ " 2>" DEVNULL, url, pkg_path);
-        if (system(cmd) == 0 && file_exists(pkg_path) && file_size(pkg_path) > 0) {
-            /* Cache the download */
-            copy_file(pkg_path, cache_path);
-            return 0;
-        }
+        if (download(url, tmp_path) == 0 && file_size(tmp_path) > 0) src = tmp_path;
     }
-
-    /* Try standard library first */
-    char lib_path[MAX_PATH];
-    snprintf(lib_path, sizeof(lib_path), "lib/%s.glow", name);
-    if (file_exists(lib_path)) {
+    if (!src && file_exists(lib_path)) {
         printf("  Linking from standard library: %s\n", name);
-        copy_file(lib_path, pkg_path);
-        return 0;
+        src = lib_path;
+    }
+    if (!src) {
+        /* shortcut: the registry keeps one file per package, not one per
+           version, so Glow.lock's checksum is what pins the content. */
+        char reg_url[MAX_URL];
+        printf("  Fetching %s@%s from GitHub Registry...\n", name, version);
+        snprintf(reg_url, sizeof(reg_url),
+                 "https://raw.githubusercontent.com/anshumali19/GlowLang-packages/main/packages/%s/%s.glow", name, name);
+        if (download(reg_url, tmp_path) == 0 && file_size(tmp_path) > 0) src = tmp_path;
+    }
+    if (!src) {
+        unlink(tmp_path);
+        fprintf(stderr, "  Error: Package '%s' (version %s) not found in standard library or remote registry.\n", name, version);
+        return 1;
     }
 
-    /* Fallback: try GitHub Zero-Cost Registry */
-    printf("  Fetching %s@%s from GitHub Registry...\n", name, version);
-    char cmd[2048];
-    /* Try fetching the single .glow file directly from the main branch of the repository */
-    snprintf(cmd, sizeof(cmd),
-        "curl -sf --max-time 10 " SHQ "https://raw.githubusercontent.com/anshumali19/GlowLang-packages/main/packages/%s/%s.glow" SHQ " -o " SHQ "%s" SHQ " 2>" DEVNULL,
-        name, name, pkg_path);
-        
-    if (system(cmd) == 0 && file_exists(pkg_path) && file_size(pkg_path) > 0) {
-        /* Cache */
-        copy_file(pkg_path, cache_path);
-        return 0;
+    char want[65], got[65];
+    locked_hash(name, want);
+    if (want[0] && (sha256_file(src, got) != 0 || strcmp(got, want) != 0)) {
+        fprintf(stderr, "  Error: %s does not match Glow.lock, so it was not installed.\n"
+                        "    Expected: sha256:%s\n    Got:      sha256:%s\n"
+                        "  If the change is expected, check the new file, delete its line in Glow.lock,\n"
+                        "  run 'gdu install' and then 'gdu resolve'.\n", name, want, got);
+        if (src != lib_path) unlink(src);
+        return 1;
     }
-
-    fprintf(stderr, "  Error: Package '%s' (version %s) not found in standard library or remote registry.\n", name, version);
-    return 1;
+    if (copy_file(src, pkg_path) != 0) {
+        fprintf(stderr, "  Error: could not write %s\n", pkg_path);
+        return 1;
+    }
+    if (src == tmp_path) {
+        unlink(cache_path);
+        if (rename(tmp_path, cache_path) != 0) unlink(tmp_path);
+    }
+    return 0;
 }
 
 /* ================================================================
@@ -674,6 +770,7 @@ void cmd_add(int argc, char **argv) {
     if (strcmp(argv[2], "--url") == 0) {
         if (argc < 4) { printf("Usage: gdu add --url <url>\n"); return; }
         strncpy(url, argv[3], MAX_URL - 1);
+        need_url(url, "add");
         /* Extract name from URL */
         const char *slash = strrchr(url, '/');
         if (slash) {
@@ -687,6 +784,8 @@ void cmd_add(int argc, char **argv) {
         strncpy(name, argv[2], MAX_NAME - 1);
         if (argc >= 4) strncpy(version, argv[3], MAX_VER - 1);
     }
+    need_name(name, "add");
+    need_version(version, "add");
 
     /* Check if already in deps */
     DepGraph g = {0};
@@ -720,6 +819,7 @@ void cmd_add(int argc, char **argv) {
 void cmd_remove(int argc, char **argv) {
     if (argc < 3) { printf("Usage: gdu remove <pkg>\n"); return; }
     const char *pkg = argv[2];
+    need_name(pkg, "remove");
 
     /* Rewrite Glow.deps without the package */
     FILE *fin = fopen("Glow.deps", "r");
@@ -755,12 +855,12 @@ void cmd_remove(int argc, char **argv) {
     }
 }
 
-void cmd_install(int argc, char **argv) {
+int cmd_install(int argc, char **argv) {
     if (argc >= 3) {
         /* Intercept toolchain installation */
         if (strcmp(argv[2], "glowlang") == 0) {
             install_glowlang_toolchain();
-            return;
+            return 0;
         }
 
         /* Install a specific package */
@@ -775,7 +875,7 @@ void cmd_install(int argc, char **argv) {
         }
 
         printf("Installing %s@%s...\n", name, version);
-        if (install_package(name, version, NULL) != 0) return;
+        if (install_package(name, version, NULL) != 0) return 1;
 
         /* Add to deps if not present */
         DepGraph g = {0};
@@ -785,16 +885,17 @@ void cmd_install(int argc, char **argv) {
             if (f) { fprintf(f, "%s@%s\n", name, version); fclose(f); }
         }
         printf("Installed: %s@%s\n", name, version);
+        return 0;
     } else {
         /* Install all dependencies from Glow.deps */
         DepGraph g = {0};
         if (parse_deps_file("Glow.deps", &g) < 0) {
             printf("No Glow.deps found. Run 'gdu init' first.\n");
-            return;
+            return 1;
         }
         if (g.count == 0) {
             printf("No dependencies to install.\n");
-            return;
+            return 0;
         }
 
         /* Check lockfile for pinned versions */
@@ -807,10 +908,10 @@ void cmd_install(int argc, char **argv) {
         int order[MAX_DEPS], order_count = 0;
         if (dep_graph_resolve_order(&g, order, &order_count) < 0) {
             fprintf(stderr, "Error: Could not resolve dependency order.\n");
-            return;
+            return 1;
         }
 
-        int installed = 0;
+        int installed = 0, failed = 0;
         for (int i = 0; i < order_count; i++) {
             Package *p = &g.packages[order[i]];
 
@@ -823,10 +924,15 @@ void cmd_install(int argc, char **argv) {
                 }
             }
 
-            install_package(p->name, use_version, p->url);
-            installed++;
+            if (install_package(p->name, use_version, p->url) == 0) installed++;
+            else failed++;
         }
         printf("\n%d packages installed.\n", installed);
+        if (failed) {
+            fprintf(stderr, "%d failed.\n", failed);
+            return 1;
+        }
+        return 0;
     }
 }
 
@@ -1091,6 +1197,7 @@ void cmd_cache(int argc, char **argv) {
 void cmd_info(int argc, char **argv) {
     if (argc < 3) { printf("Usage: gdu info <pkg>\n"); return; }
     const char *pkg = argv[2];
+    need_name(pkg, "info");
 
     char pkg_path[MAX_PATH];
     snprintf(pkg_path, sizeof(pkg_path), ".glow_pkg/%s.glow", pkg);
@@ -1179,7 +1286,7 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "init") == 0)                               cmd_init();
     else if (strcmp(cmd, "add") == 0)                            cmd_add(argc, argv);
     else if (strcmp(cmd, "remove") == 0 || strcmp(cmd, "rm") == 0) cmd_remove(argc, argv);
-    else if (strcmp(cmd, "install") == 0 || strcmp(cmd, "i") == 0) cmd_install(argc, argv);
+    else if (strcmp(cmd, "install") == 0 || strcmp(cmd, "i") == 0) return cmd_install(argc, argv);
     else if (strcmp(cmd, "resolve") == 0 || strcmp(cmd, "lock") == 0) cmd_resolve();
     else if (strcmp(cmd, "verify") == 0)                         cmd_verify(argc, argv);
     else if (strcmp(cmd, "list") == 0 || strcmp(cmd, "ls") == 0)  cmd_list();

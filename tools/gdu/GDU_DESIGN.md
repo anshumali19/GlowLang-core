@@ -31,9 +31,17 @@ project's dependencies and can install the GlowLang toolchain itself.
 
 ## Where packages come from
 
-`gdu install <name>` first looks for the package in a local GlowLang `lib/` folder, then downloads
-`packages/<name>/<name>.glow` from the registry on GitHub (via `curl`). If neither has it, the
+`gdu install <name>` takes the package from the download cache, from the URL given in
+`Glow.deps`, from a local GlowLang `lib/` folder, or else downloads
+`packages/<name>/<name>.glow` from the registry on GitHub, in that order. If none has it, the
 install fails with an error.
+
+Downloads run `curl` with an argument list, never through a shell, into
+`.glow_pkg/.cache/download.tmp`. When `Glow.lock` has a checksum for the package, the file must
+match it before it is copied into `.glow_pkg/`; a download or a cached copy that does not match
+is deleted and the install fails (exit code 1). Names (letters, digits, `_`, `-`), versions and
+URLs (`https://`, or `http://` to 127.0.0.1 or localhost) are checked where they are read, since
+they become file names and download addresses.
 
 ## How programs load packages
 
