@@ -1,0 +1,25 @@
+# Runs inside the WebAssembly build of GlowLang for the static Studio
+# (static/worker.js), where there is no server and no process.run:
+#
+#   static_api.glow fmt <file>        the file formatted, as plain text
+#   static_api.glow check <file>      JSON {"line", "message"} from check's stderr
+#   static_api.glow bytecode <file>   JSON blocks from --dump-bc output
+#   static_api.glow profile <file>    JSON functions and hot lines from profile output
+
+import "formatter"
+use "parsers.glow"
+
+let op = os.args[0]
+let text = fs.read(os.args[1])
+
+when op == "fmt":
+    os.write(formatter.format(text))
+eif op == "check":
+    show json.stringify(parse_check_error(text))
+eif op == "bytecode":
+    show json.stringify(parse_bytecode_blocks(text))
+eif op == "profile":
+    show json.stringify({"functions": parse_profile_functions(text), "hotspots": parse_profile_hotspots(text)})
+otherwise:
+    throw "unknown operation: " + op
+end

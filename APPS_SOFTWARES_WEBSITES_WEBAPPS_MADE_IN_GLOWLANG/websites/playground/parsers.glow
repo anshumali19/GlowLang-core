@@ -1,0 +1,103 @@
+# Parsers for the output of `glowlang check`, `--dump-bc` and `profile`, shared by
+# the Studio server (playground.glow) and the static build (static_api.glow).
+
+import "re"
+
+# GlowLang strings have no \x escape, so the ESC byte comes from chr(27).
+func strip_ansi(s):
+    return re.replace(chr(27) + "\\[[0-9;]*m", s, "")
+end
+
+# The line and message of a failed `glowlang check`, from its stderr.
+func parse_check_error(stderr_text):
+    let clean_err = strip_ansi(stderr_text)
+    let msg_m = re.find("SyntaxError:\\s*(.+)", clean_err)
+    let loc_m = re.find(":(\\d+)\\s*$", clean_err.trim())
+    let line_no = 1
+    when loc_m != none:
+        line_no = int(loc_m.groups[0])
+    end
+    let msg = "syntax error"
+    when msg_m != none:
+        msg = msg_m.groups[0].trim()
+    end
+    return {"line": line_no, "message": msg}
+end
+
+func parse_bytecode_blocks(stdout_text):
+    let blocks = []
+    let cur_name = ""
+    let cur_lines = []
+    for each line in stdout_text.replace("\r\n", "\n").lines():
+        when line.starts_with("Function: ") or line == "Main:":
+            when cur_name != "":
+                blocks.push({"name": cur_name, "body": "\n".join(cur_lines).trim()})
+            end
+            cur_name = line.trim_end(":")
+            cur_lines = []
+        eif cur_name != "":
+            when re.find("^\\d{4}:\\s+", line) != none:
+                let clean_inst = re.replace("\\s+ptr:(?:\\(nil\\)|0x0+|0+)$", line, "")
+                cur_lines.push(clean_inst)
+            otherwise:
+                blocks.push({"name": cur_name, "body": "\n".join(cur_lines).trim()})
+                cur_name = ""
+                cur_lines = []
+            end
+        end
+    end
+    when cur_name != "":
+        blocks.push({"name": cur_name, "body": "\n".join(cur_lines).trim()})
+    end
+    return blocks
+end
+
+func parse_profile_functions(text):
+    let fns = []
+    let in_table = false
+    for each line in text.replace("\r\n", "\n").lines():
+        when line.contains("--- Time by Function ---"):
+            in_table = true
+            skip
+        end
+        when in_table:
+            when line.starts_with("----"):
+                stop
+            end
+            let m = re.find("^\\s*(\\d+)\\s*\\|\\s*([0-9.]+)\\s*\\|\\s*([0-9.]+)\\s*\\|\\s*(.+)$", line)
+            when m != none:
+                fns.push({
+                    "name": m.groups[3].trim(),
+                    "calls": int(m.groups[0]),
+                    "self_ms": float(m.groups[1]),
+                    "total_ms": float(m.groups[2])
+                })
+            end
+        end
+    end
+    return fns
+end
+
+func parse_profile_hotspots(text):
+    let spots = []
+    let in_spots = false
+    for each line in text.replace("\r\n", "\n").lines():
+        when line.contains("--- Performance Hot-Spots ---"):
+            in_spots = true
+            skip
+        end
+        when in_spots:
+            when line.starts_with("----"):
+                stop
+            end
+            let m = re.find("^\\s*(\\d+)\\s*\\|\\s*.+:(\\d+)\\s*$", line)
+            when m != none:
+                spots.push({
+                    "executions": int(m.groups[0]),
+                    "line": int(m.groups[1])
+                })
+            end
+        end
+    end
+    return spots
+end

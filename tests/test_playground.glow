@@ -5,6 +5,7 @@
 #    formats via lib/formatter.glow, reports syntax diagnostics, disassembles
 #    VM bytecode, profiles function calls, stores SQLite permalinks, and
 #    rejects non-loopback Host headers.
+# 3. The static build: static_api.glow and build_static.glow.
 
 use "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/catalog.glow"
 
@@ -142,6 +143,42 @@ try:
         "body": json.stringify({"code": "show 1"})
     })
     show "non-local host blocked:", blocked["status"]
+
+    # The static build. static_api.glow gives the browser what the routes above
+    # give the page, and build_static.glow writes the site; stand-in files take
+    # the place of `make wasm` output, which needs Emscripten.
+    let pg = "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/"
+    let input = fs.join(tmp_dir, "input.txt")
+    func static_api(op, text):
+        fs.write(input, text)
+        let r = process.run([process.executable, "run", pg + "static_api.glow", op, input], {})
+        return r["stdout"].replace("\r\n", "\n")
+    end
+    func glow_out(args, code):
+        let f = fs.join(tmp_dir, "static_src.glow")
+        fs.write(f, code)
+        let r = process.run([process.executable] + args + [f], {})
+        return [r["stdout"], r["stderr"], r["stdout"] + "\n" + r["stderr"]]
+    end
+    show "static fmt:", static_api("fmt", "when true:\nshow 1\nend\n") == "when true:\n    show 1\nend\n"
+    let s_chk = json.parse(static_api("check", glow_out(["check"], "let a = 1\nwhen true:\n    show 1")[1]))
+    show "static check:", s_chk["line"], len(s_chk["message"]) > 0
+    let s_bc = json.parse(static_api("bytecode", glow_out(["--dump-bc"], "func sq(n):\n    return n * n\nend\nshow sq(5)")[0]))
+    show "static bytecode:", [b["name"] for each b in s_bc]
+    let s_prof = json.parse(static_api("profile", glow_out(["profile"], "func add_up(n):\n    let s = 0\n    every i from 1 to n:\n        s = s + i\n    end\n    return s\nend\nshow add_up(25)")[2]))
+    show "static profile:", "add_up" in [f["name"] for each f in s_prof["functions"]], len(s_prof["hotspots"]) > 0
+
+    let wasm_dir = fs.join(tmp_dir, "wasm")
+    let site = fs.join(tmp_dir, "site")
+    fs.mkdirs(wasm_dir)
+    let no_wasm = process.run([process.executable, "run", pg + "build_static.glow", site, wasm_dir], {})
+    show "static build without wasm:", no_wasm["ok"], no_wasm["stderr"].contains("run make wasm first")
+    fs.write(fs.join(wasm_dir, "glowlang.js"), "// stand-in")
+    fs.write(fs.join(wasm_dir, "glowlang.wasm"), "stand-in")
+    let built = process.run([process.executable, "run", pg + "build_static.glow", site, wasm_dir], {})
+    let page = fs.read(fs.join(site, "index.html"))
+    let files = [name for each name in ["worker.js", "parsers.glow", "static_api.glow", "glowlang.js", "glowlang.wasm"] when fs.exists(fs.join(site, name))]
+    show "static build:", built["ok"], len(files), page.contains("\"static\": true"), page.contains("\"id\": \"hello\""), not page.contains("\"id\": \"spawn\"")
 finally:
     when srv is not none:
         process.kill(srv)

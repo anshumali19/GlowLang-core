@@ -1500,7 +1500,7 @@ html, body {
               <button class='tool-btn' id='copy-link-btn'>Copy</button>
             </div>
           </div>
-          <div class='share-card'>
+          <div class='share-card' id='short-link-card'>
             <div style='font-weight:600;font-size:12.5px;color:var(--fg-primary)'>Save a short link</div>
             <div style='font-size:11.5px;color:var(--fg-muted);margin-top:2px'>Stores the code in this server's SQLite file and gives it a short /s/ link.</div>
             <div class='share-box'>
@@ -1596,7 +1596,9 @@ html, body {
   const tourStrip = document.getElementById('tour-strip');
   const codeLinkInput = document.getElementById('code-link');
   const narrowQuery = window.matchMedia('(max-width: 860px)');
-  const READY_LABEL = 'GlowLang ' + (boot.version || '') + ' · Ready';
+  const READY_LABEL = 'GlowLang ' + (boot.version || '') + (boot.static ? ' · Runs in your browser' : ' · Ready');
+  // Short links live in the server's SQLite file; the static build has no server.
+  if (boot.static) document.getElementById('short-link-card').classList.add('hidden');
 
   let activeId = boot.active_id || (catalog[0] ? catalog[0].id : '');
   let cleanBaseline = boot.initial_code || '';
@@ -1934,7 +1936,7 @@ html, body {
     });
     if (name === 'snippets') {
       codeLinkInput.value = codeLink();
-      loadSnippets();
+      if (!boot.static) loadSnippets();
     }
   }
 
@@ -1953,6 +1955,57 @@ html, body {
     statusLabel.textContent = label;
   }
 
+  /* ─── Server or in-browser GlowLang ─── */
+  // The server answers /api/<op>. The static build (boot.static) has no server: a
+  // Web Worker runs GlowLang compiled to WebAssembly and replies with the same fields.
+  // Programs get their own worker, so one that never ends is stopped by ending
+  // that worker, and syntax checks and formatting are not held up behind it.
+  const RUN_LIMIT_MS = 10000;
+  const workers = {};
+  let workerSeq = 0;
+
+  function stopWorker(kind, reply) {
+    const w = workers[kind];
+    if (!w) return;
+    w.worker.terminate();
+    delete workers[kind];
+    w.pending.forEach(p => { clearTimeout(p.timer); p.resolve(reply); });
+  }
+
+  function callWorker(kind, op, code, limitMs) {
+    let w = workers[kind];
+    if (!w) {
+      w = workers[kind] = { worker: new Worker('worker.js'), pending: new Map() };
+      w.worker.onmessage = e => {
+        const p = w.pending.get(e.data.id);
+        if (!p) return;
+        w.pending.delete(e.data.id);
+        clearTimeout(p.timer);
+        p.resolve(e.data);
+      };
+      w.worker.onerror = e => stopWorker(kind, { ok: false, error: 'GlowLang could not start in this browser: ' + (e.message || 'worker error') });
+    }
+    return new Promise(resolve => {
+      const id = ++workerSeq;
+      const timer = limitMs ? setTimeout(() => stopWorker(kind, { ok: false, timed_out: true, stdout: '', stderr: '' }), limitMs) : 0;
+      w.pending.set(id, { resolve, timer });
+      w.worker.postMessage({ id, op, code });
+    });
+  }
+
+  async function api(op, body) {
+    if (boot.static) {
+      const program = op === 'run' || op === 'bytecode' || op === 'profile';
+      return callWorker(program ? 'program' : 'tools', op, body.code, program ? RUN_LIMIT_MS : 0);
+    }
+    const resp = await fetch('/api/' + op, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    return resp.json();
+  }
+
   /* ─── Live Syntax Check (/api/check) ─── */
   function scheduleSyntaxCheck() {
     clearTimeout(checkTimer);
@@ -1965,12 +2018,7 @@ html, body {
         return;
       }
       try {
-        const resp = await fetch('/api/check', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code })
-        });
-        const data = await resp.json();
+        const data = await api('check', { code });
         if (code !== editor.value) return;
         if (data.ok) {
           // Keep the marker of a runtime error until the code changes.
@@ -2025,12 +2073,7 @@ html, body {
       renderEditorOverlay();
     }
     try {
-      const resp = await fetch('/api/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code })
-      });
-      const data = await resp.json();
+      const data = await api('run', { code });
       if (data.stdout) {
         stdoutEl.classList.remove('hidden');
         stdoutEl.className = 'out-pre';
@@ -2046,7 +2089,7 @@ html, body {
       const errText = (data.stderr || data.error || '').trim();
       if (data.timed_out) {
         stderrEl.classList.remove('hidden');
-        stderrEl.textContent = (errText ? errText + '\n' : '') + 'Stopped: the program ran past the server time limit. Look for a loop that never ends.';
+        stderrEl.textContent = (errText ? errText + '\n' : '') + 'Stopped: the program ran past the time limit. Look for a loop that never ends.';
         exitBadge.className = 'badge err';
         exitBadge.textContent = 'TIMEOUT';
       } else if (errText) {
@@ -2077,12 +2120,7 @@ html, body {
     if (!code.trim()) return;
     setBusy(true, 'Formatting via lib/formatter.glow…');
     try {
-      const resp = await fetch('/api/fmt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code })
-      });
-      const data = await resp.json();
+      const data = await api('fmt', { code });
       if (data.ok && typeof data.code === 'string') {
         if (data.code === code) {
           showToast('Already formatted');
@@ -2123,12 +2161,7 @@ html, body {
     switchTab('bytecode');
     setBusy(true, 'Disassembling register bytecode…');
     try {
-      const resp = await fetch('/api/bytecode', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code })
-      });
-      const data = await resp.json();
+      const data = await api('bytecode', { code });
       if (!data.ok && (!data.blocks || data.blocks.length === 0)) {
         bcView.innerHTML = `<div class='out-err-card'>${escHtml(data.stderr || data.error || 'Compilation failed')}</div>`;
       } else {
@@ -2155,12 +2188,7 @@ html, body {
     switchTab('profiler');
     setBusy(true, 'Profiling instructions & functions…');
     try {
-      const resp = await fetch('/api/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code })
-      });
-      const data = await resp.json();
+      const data = await api('profile', { code });
       const fns = data.functions || [];
       const spots = data.hotspots || [];
       hotLines = new Set(spots.slice(0, 5).map(s => s.line));
@@ -2472,10 +2500,11 @@ html, body {
       { name: 'Disassemble VM Register Bytecode', sub: '--dump-bc', cat: 'Inspector', run: inspectBytecode },
       { name: 'Profile Functions & Hot Lines', sub: 'glowlang profile', cat: 'Inspector', run: profileCode },
       { name: 'Copy a Link with the Code', sub: '#code=…', cat: 'Share', run: () => shareTopBtn.click() },
-      { name: 'Save a Short SQLite Link', sub: '/s/:slug', cat: 'Share', run: () => { switchTab('snippets'); document.getElementById('snip-title').focus(); } },
       { name: 'Toggle Dark / Light Theme', sub: '', cat: 'View', run: () => themeBtn.click() },
       { name: 'Toggle Explorer Sidebar', sub: 'Ctrl+B', cat: 'View', run: () => railToggle.click() }
     ];
+    // Short links are stored in the server's SQLite file; the static build has no server.
+    if (!boot.static) actions.push({ name: 'Save a Short SQLite Link', sub: '/s/:slug', cat: 'Share', run: () => { switchTab('snippets'); document.getElementById('snip-title').focus(); } });
     catalog.forEach(item => {
       actions.push({
         name: item.title,

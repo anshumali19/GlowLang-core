@@ -13,3 +13,9 @@ bytecode: true true true true
 profile: true true true
 share: true 1 Cube Demo 200 true true 404
 non-local host blocked: 403
+static fmt: true
+static check: 2 true
+static bytecode: ["Function: sq", "Main"]
+static profile: true true
+static build without wasm: false true
+static build: true 5 true true true

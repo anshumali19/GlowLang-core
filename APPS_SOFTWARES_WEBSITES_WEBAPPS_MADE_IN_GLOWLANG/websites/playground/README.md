@@ -39,3 +39,29 @@ Open `http://localhost:8090`. Options: `--port <port>`, `--timeout <seconds>`,
   work from the keyboard; the pane splitter needs a mouse. Tab
   indents in the editor; press Escape and then Tab to move focus out. Below
   860 px the examples open as a drawer from the sidebar button.
+
+## Static build (no server)
+
+The same Studio can run as a static site, where GlowLang runs in the
+visitor's browser, compiled to WebAssembly (`docs/wasm_deployment.md`):
+
+```bash
+make wasm
+glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/build_static.glow
+```
+
+This writes `build/playground-static/`, which any static host can serve
+(`build_static.glow [out-dir] [wasm-dir]` to change the folders). The page
+sends run, check, format, bytecode and profile requests to a Web Worker
+(`static/worker.js`) instead of `/api/*`. The worker runs the WebAssembly
+build and `static_api.glow`, which uses the server's own parsers
+(`parsers.glow`) and formatter.
+
+Differences from the server:
+
+- A run is stopped after 10 seconds by ending the worker, and output printed
+  before that is lost.
+- No SQLite short links; the `#code=` links work.
+- No threads, child processes or network, so the "Concurrent Threads"
+  example is left out.
+- The first run downloads `glowlang.wasm`, about 5 MB.
