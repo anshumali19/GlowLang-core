@@ -975,8 +975,62 @@ void gc_register_constant_root(Value v);
 /* Call when object o (or the Instance owning an embedded Dict) gets storage
    of its own outside the GC heap, so the sweep frees it when o dies. */
 void gc_note_external_storage(GCObject *o);
-extern size_t gc_allocated;
-extern size_t gc_threshold;
+/* Everything one garbage-collected heap owns (gc.c works on it). A thread
+   allocates in, and collects, the heap glow_heap points to; a spawned
+   thread shares its parent's. The comments in gc.c's header say how the
+   collector uses each part. */
+struct GCBlock;
+typedef struct { uintptr_t *addr; int count; int cap; } GCAddrIndex;
+typedef struct { long full, minor; double roots, mark, sweep; long long freed, kept; } GCStats;
+typedef struct GlowHeap {
+    struct GCBlock *block_list;
+    struct GCBlock *current_block;      /* small objects are bump-allocated here */
+    GCObject *large_objects;            /* objects too big for a block */
+    /* Sorted address indexes of blocks and of large objects, and the bounds
+       of all of them, for address -> object lookups in conservative scans. */
+    GCAddrIndex block_index, large_index;
+    uintptr_t lo, hi;
+    size_t allocated;                   /* bytes allocated since the last collection */
+    size_t threshold;                   /* collect once allocated passes this */
+    size_t allocated_at_last_gc;
+    /* The memory the heap holds on to after a sweep: blocks with anything
+       live in them (a block of mostly garbage still costs all of it: only
+       its free tail is allocated from) plus the large objects. Minor
+       collections keep short-lived survivors in otherwise empty blocks, so
+       this, not the bytes that survived, decides when to run a major one. */
+    size_t footprint;
+    size_t major_threshold;
+    size_t old_bytes;                   /* bytes that survived (estimate between majors) */
+    size_t live_bytes;                  /* bytes marked by the current collection */
+    long collections;
+    unsigned char epoch;                /* number (1..254) of the current collection */
+    int in_collection;
+    int minor;                          /* a minor collection is marking */
+    int verifying;                      /* the GLOW_GC_VERIFY walk is running */
+    /* Old objects written to since the last collection (gc_write_barrier). */
+    GCObject **remset; int remset_len, remset_cap;
+    /* Built during a minor collection: the old objects that will still point
+       to a young object after it (the remembered set from then on). */
+    GCObject **remset_next; int remset_next_len, remset_next_cap;
+    /* Minor collection: the object being traced points to a young object
+       that stays young. */
+    int young_child;
+    /* Block objects that survived their first minor collection this time:
+       their mark bits are cleared after the sweep, so they stay young. */
+    GCObject **aged; size_t aged_len, aged_cap, aged_bytes;
+    GCObject **grey_stack; int grey_capacity, grey_count;
+    /* Generators paused inside a try, and the unreachable ones of them
+       waiting for their finally to run (a root until then). */
+    Generator **gen_reg; int gen_reg_len, gen_reg_cap;
+    Generator **gen_pending; int gen_pending_cap, gen_pending_count;
+    Value *const_roots; int const_roots_cap, const_roots_len;
+    /* GLOW_GC_VERIFY: the objects visited, and the walk's stack. */
+    GCObject **gcv_seen; size_t gcv_cap, gcv_count;
+    GCObject **gcv_stack; size_t gcv_len, gcv_stack_cap;
+    GCObject *gcv_parent;
+    GCStats stats;                      /* GLOW_GC_STATS=1 */
+} GlowHeap;
+extern THREAD_LOCAL GlowHeap *glow_heap;
 extern pthread_mutex_t gc_mutex;
 extern pthread_mutex_t threads_mutex;
 extern THREAD_LOCAL char *stack_arena;
@@ -1159,7 +1213,6 @@ void glow_gen_close_all(void);
    waiting for their finally to run. */
 void gc_gen_register(Generator *g);
 void gc_gen_pending_add(Generator *g);
-extern int gc_gen_pending_count;
 Generator *gc_gen_pending_peek(void);
 void gc_gen_pending_pop(void);
 void gc_gen_for_each_registered(void (*fn)(Generator *));

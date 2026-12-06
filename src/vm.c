@@ -1949,7 +1949,7 @@ void glow_gen_run_pending(void) {
     /* One level deeper than whatever runs now, so an error from a finally
        is never taken for the main program's own (see l_FINISH). */
     call_depth++;
-    while (gc_gen_pending_count > 0) {
+    while (glow_heap->gen_pending_count > 0) {
         Generator *g = gc_gen_pending_peek();
         glow_gen_close(g);
         gc_gen_pending_pop();
@@ -1976,7 +1976,7 @@ static void gen_close_registered(Generator *g) {
    them all, without a collection. */
 void glow_gen_close_all(void) {
     gc_gen_for_each_registered(gen_close_registered);
-    if (gc_gen_pending_count > 0) glow_gen_run_pending();
+    if (glow_heap->gen_pending_count > 0) glow_gen_run_pending();
 }
 
 Value glow_gen_resume(Generator *g, int *done) {
@@ -2263,7 +2263,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     }
     /* Generators the GC found unreachable while paused in a try: run their
        finally blocks now, above this frame (see glow_gen_run_pending). */
-    if (__builtin_expect(gc_gen_pending_count > 0, 0) && !has_exception) glow_gen_run_pending();
+    if (__builtin_expect(glow_heap->gen_pending_count > 0, 0) && !has_exception) glow_gen_run_pending();
 
     // static THREAD_LOCAL long total_instructions = 0;
     // static THREAD_LOCAL Trace *recording_trace = NULL;
