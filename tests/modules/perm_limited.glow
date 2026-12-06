@@ -1,0 +1,80 @@
+# Loaded by tests/test_module_permissions.glow with a `with` list: each
+# function tries one kind of access, and the test checks which ones the
+# list allows.
+use "tests/modules/perm_inner.glow"
+
+func lim_read(path):
+    return fs.read(path)
+end
+
+func lim_write(path, text):
+    fs.write(path, text)
+end
+
+func lim_copy(src, dst):
+    fs.copy(src, dst)
+end
+
+func lim_env(name):
+    return os.getenv(name)
+end
+
+func lim_all_env():
+    return os.env()
+end
+
+func lim_get(url):
+    return http.request("GET", url)["status"]
+end
+
+func lim_listen():
+    return http.listen(0)
+end
+
+func lim_run():
+    return process.run(["glowlang", "--version"])
+end
+
+func lim_system():
+    return os.system("echo hi")
+end
+
+func lim_ffi():
+    return ffi.libc()
+end
+
+func lim_db(path):
+    return sqlite.open(path)
+end
+
+# Runs code the importer handed over: it runs with this module's limits.
+func lim_call(f):
+    return f()
+end
+
+# Starts a thread running f(out) and waits until it has set out["r"].
+func lim_spawn(f, out):
+    spawn f(out)
+    while not ("r" in out):
+        os.sleep(5)
+    end
+end
+
+# Loads a module that asks for every file: it still gets only what this
+# module may read.
+func lim_load_wide():
+    use "tests/modules/perm_wide.glow" with ["read:/"]
+end
+
+# Reads many times, so that the call is compiled; returns how many failed.
+func lim_count_denied(path, count):
+    let denied = 0
+    for each i in range(count):
+        try:
+            lim_read(path)
+        catch e:
+            denied = denied + 1
+        end
+    end
+    return denied
+end

@@ -87,6 +87,7 @@ set(GLOW_SOURCES
     src/websocket.c
     src/embed.c
     src/worker.c
+    src/perms.c
 )
 
 if(CUDAToolkit_FOUND)

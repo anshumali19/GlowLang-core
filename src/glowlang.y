@@ -671,6 +671,7 @@ lines: lines NEWLINE stmt { $$ = newSeqNode($1, $3); } | lines NEWLINE { $$ = $1
 stmt: postfix ASSIGN expr { $$ = assign_node($1, $3); if (!$$) YYERROR; }
     | IMPORT STRING { $$ = node_new(NODE_IMPORT); $$->name = $2; }
     | USE STRING { $$ = node_new(NODE_IMPORT); $$->name = $2; }
+    | USE STRING WITH expr { $$ = node_new(NODE_IMPORT); $$->name = $2; $$->left = $4; }
     | RETURN expr { $$ = newReturnNode($2); }
     | RETURN { $$ = newReturnNode(newVarNode(intern_string("none"))); }
     | YIELD expr { $$ = node_new(NODE_YIELD); $$->left = $2; $$->line = $2->line; }

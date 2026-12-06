@@ -1312,6 +1312,22 @@ import "lib/utils.glow"         # Import local file
 import "lib/ai.glow"            # Import AI library
 ```
 
+### Module permissions
+A `with` list limits what a module, and what it imports, can reach:
+
+```glow
+use "report.glow" with ["read:data/", "net:api.example.com", "env:REPORT_KEY"]
+```
+
+The entries are `read:PATH`, `write:PATH`, `net:HOST` (`net:*` for any
+host), `env:NAME` (`env:*` for all), `listen`, `run` and `ffi`. Anything else
+raises `permission denied: report.glow may not ...`. Every limited module
+whose code is on the call stack must allow the action, so a limited module
+cannot get around its limits through the program's own functions. Modules
+loaded without `with`, and the program itself, are not limited. See
+[module_permissions.md](module_permissions.md) for what each entry allows
+and the limits of the design.
+
 ### Packages (gdu)
 `import` and `use` read local files only; they never download anything. To
 use a published package, install it with `gdu` (the GlowLang package

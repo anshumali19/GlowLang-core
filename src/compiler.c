@@ -243,6 +243,7 @@ Bytecode* bc_new(FuncEntry *owner) {
     bc->capacity = 1024;
     bc->code = calloc(bc->capacity, sizeof(Instruction));
     bc->owner = owner;
+    bc->perms = glow_compiling_perms;
     bc->exception_table = NULL;
     bc->exception_count = 0;
     bc->preserved_locals = owner ? owner->param_count : 0;
@@ -1783,7 +1784,13 @@ static void compile_stmt(Node *n) {
              break;
         }
         case NODE_IMPORT: {
-            bc_emit(compiling_bc, OP_USE_FILE, 0, (intptr_t)n->name);
+            if (n->left) {   /* use "m.glow" with [...]: the list goes in r1 */
+                int r = compile_expr(n->left, -1);
+                int idx = bc_emit(compiling_bc, OP_USE_FILE, 1, (intptr_t)n->name);
+                compiling_bc->code[idx].r1 = r;
+            } else {
+                bc_emit(compiling_bc, OP_USE_FILE, 0, (intptr_t)n->name);
+            }
             break;
         }
         case NODE_WHENEVER: {

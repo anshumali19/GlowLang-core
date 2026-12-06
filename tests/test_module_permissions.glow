@@ -1,0 +1,129 @@
+# Module permissions: `use "m.glow" with [...]` limits what that module,
+# and what it imports, can reach. The program itself keeps full access.
+use "lib/web.glow"
+
+let dir = fs.join(os.temp_dir(), "glow_perm_test_" + str(os.pid()))
+let inside = fs.join(dir, "inside")
+let out = fs.join(dir, "out")
+fs.mkdirs(inside)
+fs.mkdirs(out)
+fs.write(fs.join(inside, "a.txt"), "inside")
+let secret = fs.join(dir, "secret.txt")
+fs.write(secret, "secret")
+os.setenv("GLOW_PERM_OK", "yes")
+os.setenv("GLOW_PERM_NO", "no")
+
+let server = Server(0)
+let base = "http://127.0.0.1:" + str(server.bind())
+server.route("/", lambda(req):
+    return "hello"
+end)
+spawn server.start()
+# Answered once start() has printed its line and begun accepting.
+http.request("GET", base + "/")
+
+use "tests/modules/perm_limited.glow" with ["read:" + inside, "write:" + out, "env:GLOW_PERM_OK", "net:127.0.0.1"]
+
+# "denied" when f(args...) raised a permission error, "allowed" when it
+# ran, or the other error.
+func denied(f, ...args):
+    try:
+        f(...args)
+        return "allowed"
+    catch e:
+        when e.contains("permission denied"):
+            return "denied"
+        end
+        return e
+    end
+end
+
+# The program's own code, which the limited module must not be able to use
+# to get around its limits.
+func main_read():
+    return fs.read(secret)
+end
+
+func main_try_read(result):
+    try:
+        result["r"] = fs.read(secret)
+    catch e:
+        result["r"] = e.contains("permission denied")
+    end
+end
+
+try:
+    show "--- files"
+    show lim_read(fs.join(inside, "a.txt"))
+    show denied(lim_read, secret)
+    show denied(lim_read, fs.join(inside, "..", "secret.txt"))
+    show denied(lim_read, fs.join(inside, "missing", "..", "..", "secret.txt"))
+    lim_write(fs.join(out, "b.txt"), "written")
+    show fs.read(fs.join(out, "b.txt"))
+    show denied(lim_write, fs.join(dir, "c.txt"), "x"), fs.exists(fs.join(dir, "c.txt"))
+    show denied(lim_write, fs.join(inside, "c.txt"), "x")
+    show denied(lim_copy, fs.join(inside, "a.txt"), fs.join(dir, "d.txt"))
+    lim_copy(fs.join(inside, "a.txt"), fs.join(out, "d.txt"))
+    show fs.read(fs.join(out, "d.txt"))
+    # A link inside the allowed folder is judged by where it points. Windows
+    # does not follow links here; see docs/module_permissions.md.
+    when os.platform == "windows":
+        show "denied"
+    otherwise:
+        process.run(["ln", "-s", secret, fs.join(inside, "link.txt")])
+        show denied(lim_read, fs.join(inside, "link.txt"))
+    end
+
+    show "--- environment, network, processes, C code"
+    show lim_env("GLOW_PERM_OK")
+    try:
+        lim_env("GLOW_PERM_NO")
+    catch e:
+        show e
+    end
+    show denied(lim_all_env)
+    show lim_get(base + "/")
+    show denied(lim_get, "https://example.com/")
+    show denied(lim_get, "http://127.0.0.1.example.com/")
+    show denied(lim_listen)
+    show denied(lim_run)
+    show denied(lim_system)
+    show denied(lim_ffi)
+    show denied(lim_db, fs.join(dir, "x.db"))
+    show denied(lim_db, ":memory:")
+
+    show "--- no way around the limits"
+    show denied(lim_call, main_read)
+    let result = {}
+    lim_spawn(main_try_read, result)
+    show result["r"]
+    show denied(inner_read, secret)
+    lim_load_wide()
+    show denied(wide_read, secret)
+    show lim_count_denied(secret, 3000)
+    show lim_count_denied(fs.join(inside, "a.txt"), 3000)
+
+    show "--- the program itself is not limited"
+    show main_read()
+    show os.getenv("GLOW_PERM_NO")
+
+    show "--- a bad list"
+    try:
+        use "tests/modules/perm_inner.glow" with ["fly"]
+    catch e:
+        show e
+    end
+    try:
+        use "tests/modules/perm_inner.glow" with ["read"]
+    catch e:
+        show e
+    end
+finally:
+    server.running = false
+    try:
+        http.request("GET", base + "/")
+    catch e:
+        let stopped = true
+    end
+    fs.remove_all(dir)
+end

@@ -17,7 +17,7 @@ make -j8 >/dev/null 2>&1 || { echo "make failed; run make to see why" >&2; exit 
 flex -o src/lex.yy.c src/glowlang.l && bison -Wnone -d -o src/glowlang.tab.c src/glowlang.y
 gcc src/main.c src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c src/opt.c src/compiler.c src/vm.c \
     src/gc.c src/stdlib.c src/bigint.c src/regex.c src/corelib.c src/process.c src/ffi.c src/datetime.c \
-    src/blake3.c src/websocket.c src/embed.c src/worker.c -o bin/glowlang_asan -O1 -g -lm -pthread -lssl -lcrypto \
+    src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c -o bin/glowlang_asan -O1 -g -lm -pthread -lssl -lcrypto \
     -fsanitize=address -fno-omit-frame-pointer -lfl -lsqlite3 -ldl 2>/dev/null \
     || { echo "the ASan build failed" >&2; exit 2; }
 asan="ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 TEST_TIMEOUT=300 GLOWLANG_BIN=./bin/glowlang_asan"

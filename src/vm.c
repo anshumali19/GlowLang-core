@@ -1191,6 +1191,8 @@ static void* thread_wrapper(void *arg) {
 }
 
 static void run_spawned(ThreadData *td) {
+    glow_thread_perms = td->perms;
+    glow_thread_perms_count = td->perms_count;
     // Push arguments onto the new thread's vm_stack
     if (GET_TYPE(td->callee) == VAL_OBJECT && (td->callee & MASK_PAYLOAD) && GET_OBJ_TYPE(td->callee) == OBJ_BOUND_METHOD) {
         BoundMethod *bm = AS_BOUND_METHOD(td->callee);
@@ -1257,7 +1259,9 @@ static void run_spawned(ThreadData *td) {
     fflush(stdout);
 
     int counted = !td->daemon;
-    free(td->args); free(td);
+    glow_thread_perms = NULL;
+    glow_thread_perms_count = 0;
+    free(td->perms); free(td->args); free(td);
     GlowVM *vm = glow_vm;
     pthread_mutex_lock(&vm->threads.done_mutex);
     vm->threads.alive -= counted;
@@ -3885,6 +3889,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         CLAMP_REG_COUNT(pc->r1, ac);
         td->args = malloc(sizeof(Value)*(ac > 0 ? ac : 1)); for(int i=0; i<ac; i++) td->args[i] = R(pc->r1 + i);
         td->vm = vm; td->heap = glow_heap;
+        td->perms = NULL; td->perms_count = 0;
+        if (glow_perms_active) td->perms = glow_perms_on_stack(&td->perms_count);
+        if (td->perms_count < 0) { free(td->args); free(td); goto l_OP_THROW; }
         vm->threads.pending[vm->threads.pending_count++] = td;
         int counted = !td->daemon;
         pthread_mutex_lock(&vm->threads.done_mutex);
@@ -3895,7 +3902,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         int full = vm->threads.count >= GLOW_MAX_THREADS - 8;
         if (full || pthread_create(&t, NULL, thread_wrapper, td) != 0) {
             pending_spawn_remove(td);
-            free(td->args); free(td);
+            free(td->perms); free(td->args); free(td);
             pthread_mutex_lock(&vm->threads.done_mutex);
             vm->threads.alive -= counted;
             pthread_mutex_unlock(&vm->threads.done_mutex);
@@ -4197,6 +4204,17 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             size_t nread = fread(buf, 1, sz, f); buf[nread] = '\0'; fclose(f);
         }
 
+        /* The module's code gets the importer's limits, narrowed by the
+           `with` list when there is one. */
+        const GlowPerms *importer_perms = bc->perms;
+        const GlowPerms *module_perms = importer_perms;
+        if (pc->arg == 1) {
+            module_perms = glow_perms_from_list(R(pc->r1), path, importer_perms);
+            if (!module_perms) { free(buf); goto l_OP_THROW; }
+        }
+        const GlowPerms *old_perms = glow_compiling_perms;
+        glow_compiling_perms = module_perms;
+
         glow_compile_begin();
         Node *old_root = root;
         const char *old_file = compiling_file;
@@ -4214,6 +4232,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         if (old_bp) yy_switch_to_buffer(old_bp);
         line_num = old_line;
         if (parse_res != 0) {
+            glow_compiling_perms = old_perms;
             root = old_root; compiling_file = old_file; compiling_bc = old_bc;
             next_free_reg = old_reg; compiling_func = old_func;
             last_compiling_class = old_class; last_compiling_trait = old_trait;
@@ -4226,12 +4245,14 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             FuncEntry *fe = arena_alloc(sizeof(FuncEntry)); memset(fe, 0, sizeof(FuncEntry));
             fe->name = "use_file";
             Bytecode *use_bc = bc_new(fe); compiling_bc = use_bc; next_free_reg = 0;
+            fe->body = use_bc;   /* the permission check finds the module's limits through it */
             last_compiling_class = NULL; last_compiling_trait = NULL;
             /* A module's top level is top-level code: its `let`s are globals
                its functions (and the importer) can see. */
             compiling_func = NULL;
             int old_peak = compiler_reg_peak(); compiler_set_reg_peak(0);
             compile(root); bc_emit(use_bc, OP_RETURN, 0, 0);
+            glow_compiling_perms = old_perms;
             use_bc->local_count = compiler_reg_peak();
             compiler_set_reg_peak(old_peak);
             glow_compile_end();

@@ -301,7 +301,7 @@ memory from 138 MB to 76 MB compared with 1.7.0
 | **Collections** | Lists, dicts and sets compared by contents; slices with steps; `sort`, `map`, `filter`, `reduce`, `sorted`, `min`, `max`, `sum`, `enumerate`, `zip`; a heap, a deque and counting (`collections`); a size-limited cache with expiry (`lru`) |
 | **Web** | HTTP server and HTTPS client (`http.request`: certificate checks, redirects, timeouts), the GlowWeb framework, WebSocket client and server (RFC 6455); URLs (`url`), Mustache templates (`template`), Markdown to HTML (`markdown`), JSON Schema checks (`schema`) |
 | **Databases** | SQLite built in; a PostgreSQL client with TLS, SCRAM logins, parameterized queries and transactions; Redis |
-| **Security** | SHA-256, HMAC, BLAKE3, random tokens; JWT signing and checking (HS / RS / ES); OAuth 2.0 and OpenID Connect sign-in with Google, Microsoft and GitHub presets |
+| **Security** | SHA-256, HMAC, BLAKE3, random tokens; JWT signing and checking (HS / RS / ES); OAuth 2.0 and OpenID Connect sign-in with Google, Microsoft and GitHub presets; [module permissions](docs/module_permissions.md): `use "m.glow" with ["read:data/", "net:api.example.com"]` limits what a module can reach |
 | **Services** | Clients for Razorpay, WhatsApp Cloud API, SMS through Twilio and Google Sheets |
 | **Data** | Flat numeric arrays (`tensor`, with AVX2 + FMA on x86-64); small pure-GlowLang modules on lists for matrices (`glownum`), tables (`glowframe`), classic ML (`glowlearn`), autograd (`glowgrad`) and text (`glowtext`) |
 | **Concurrency** | `spawn` on OS threads with a global interpreter lock; `parallel.map` and `parallel.Pool` on workers (threads with an interpreter and heap each) for every core; channels, tasks and timers in `lib/async.glow` |

@@ -114,6 +114,7 @@ typedef struct FuncEntry FuncEntry;
 typedef struct {
     Value callee; int argc; Value *args; const char *name; int daemon;
     struct GlowVM *vm; struct GlowHeap *heap;   /* the spawning thread's: the new one runs in them */
+    const struct GlowPerms **perms; int perms_count;   /* the spawner's limits (glow_perms_on_stack) */
 } ThreadData;
 
 /* ================================================================
@@ -673,7 +674,41 @@ struct Bytecode {
     /* Where compiled code enters this function's best compiled code for a
        direct call (see emit_self_call_direct); NULL until there is one. */
     void *direct_entry;
+    /* What this code may reach outside the program, from the module it was
+       compiled in (`use "m.glow" with [...]`). NULL: no limit. */
+    const struct GlowPerms *perms;
 };
+
+/* The permissions of a module loaded with `use "m.glow" with [...]`. The
+   importer's, when it is limited too, apply as well (parent). Never freed. */
+typedef struct GlowPerms {
+    const struct GlowPerms *parent;
+    const char *module;
+    int count;
+    unsigned char *kinds;   /* PERM_READ, ... */
+    const char **args;      /* resolved path, host or variable name; NULL = any */
+} GlowPerms;
+enum { PERM_NONE, PERM_READ, PERM_WRITE, PERM_NET, PERM_LISTEN, PERM_ENV, PERM_RUN, PERM_FFI };
+
+/* What a native function needs: up to two kinds, each with the index of the
+   argument naming its target (-1: none), read as `target` says. */
+typedef struct GlowPermRule {
+    unsigned char kind[2];
+    signed char arg[2];
+    unsigned char target;
+} GlowPermRule;
+
+/* Set once a module is loaded with limits; until then no check runs. */
+extern int glow_perms_active;
+/* The permissions code compiled now gets (bc_new reads it). */
+extern THREAD_LOCAL const GlowPerms *glow_compiling_perms;
+/* Limits a spawned thread carries from the code that spawned it. */
+extern THREAD_LOCAL const GlowPerms **glow_thread_perms;
+extern THREAD_LOCAL int glow_thread_perms_count;
+int glow_perm_allowed(const GlowPermRule *rule, int argc, Value *args);
+const GlowPerms *glow_perms_from_list(Value list, const char *module, const GlowPerms *parent);
+const GlowPerms **glow_perms_on_stack(int *count);
+void glow_perms_tag_builtins(void);
 
 /* ================================================================
  *  NODE TYPES
@@ -773,12 +808,17 @@ struct NativeFunc {
        glow_current_native; finalize frees it when the GC frees the object. */
     void *data;
     void (*finalize)(void *data);
+    const GlowPermRule *perm;   /* set for natives that reach files, the network, ... */
 };
 
 /* The native function being called on this thread: every call goes through
-   glow_call_native, so a native can find its own data. */
+   glow_call_native, so a native can find its own data, and the permission
+   check runs here once for every caller. */
 extern THREAD_LOCAL NativeFunc *glow_current_native;
 static inline Value glow_call_native(NativeFunc *nf, int argc, Value *args) {
+    if (__builtin_expect(glow_perms_active, 0) && nf->perm &&
+        !glow_perm_allowed(nf->perm, argc, args))
+        return value_none();
     NativeFunc *saved = glow_current_native;
     glow_current_native = nf;
     Value r = nf->func(argc, args);
