@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdint.h>
+#include "glowlang.h"   /* the pattern cache is per interpreter (GlowVM) */
 
 enum { RX_CHAR, RX_ANY, RX_SET, RX_BOL, RX_EOL, RX_WORDB, RX_NWORDB, RX_SPLIT, RX_JMP, RX_MATCH, RX_SAVE };
 
@@ -656,16 +657,16 @@ int glow_regex_each(const GlowRegex *re, const char *text, int len, int limit,
 }
 
 /* Compiled patterns by their text, so a pattern used in a loop is compiled
-   once. Only GIL holders call this, and none releases the GIL while it uses
-   the regex, so the table needs no lock of its own. A regex is not changed
-   by matching, so callers share it; they must not free it. */
-#define RX_CACHE_SLOTS 64
-static struct { char *pattern; GlowRegex *re; } rx_cache[RX_CACHE_SLOTS];
+   once. Each interpreter has its own table (GlowVM.regex_cache); only its
+   GIL holders call this, and none releases the GIL while it uses the regex,
+   so the table needs no lock of its own. A regex is not changed by
+   matching, so callers share it; they must not free it. */
 
 GlowRegex *glow_regex_cached(const char *pattern, char *err, size_t errlen) {
     uint32_t h = 2166136261u;
     for (const unsigned char *p = (const unsigned char *)pattern; *p; p++) h = (h ^ *p) * 16777619u;
-    int slot = (int)(h % RX_CACHE_SLOTS);
+    int slot = (int)(h % GLOW_REGEX_CACHE);
+    GlowRegexSlot *rx_cache = glow_vm->regex_cache;
     if (rx_cache[slot].pattern && strcmp(rx_cache[slot].pattern, pattern) == 0) return rx_cache[slot].re;
     GlowRegex *re = glow_regex_compile(pattern, err, errlen);
     char *copy = re ? strdup(pattern) : NULL;

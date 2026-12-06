@@ -1,7 +1,8 @@
 # parallel.map and parallel.Pool against doing the same work on one core:
 # 24 even items of about 40 ms each, 64 uneven items (the first 8 take 20
 # times as long as the rest), and 20 calls of map on 8 tiny items, which is
-# what starting the workers costs. Prints milliseconds.
+# what starting the workers costs, and 24 lists of 100,000 numbers summed,
+# which is mostly what sending the items costs. Prints milliseconds.
 import "parallel"
 use "parallel_work.glow"
 let work = "benchmarks/libs/parallel_work.glow"
@@ -45,4 +46,21 @@ when parallel.get("Pool") is not none:
     end
     pool.close()
     show format("20 small maps, one Pool", "<28"), ms(start)
+
+    let nums = []
+    every i from 1 to 100000:
+        nums.push(i)
+    end
+    let lists = [nums] * 24
+    start = os.time()
+    for each xs in lists:
+        total(xs)
+    end
+    show format("24 lists of 100k, one core", "<28"), ms(start)
+    let sums = parallel.Pool(work, "total", workers)
+    sums.map(lists[:workers])
+    start = os.time()
+    sums.map(lists)
+    show format("24 lists of 100k, Pool", "<28"), ms(start)
+    sums.close()
 end

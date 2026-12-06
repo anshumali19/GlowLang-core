@@ -1,5 +1,5 @@
-# parallel.map runs a module's function over a list in worker processes and
-# returns the results in order.
+# parallel.map runs a module's function over a list in workers (threads with
+# an interpreter each) and returns the results in order.
 import "parallel"
 let work = "tests/modules/parallel_work.glow"
 
@@ -27,6 +27,14 @@ trial(lambda(): parallel.map(work, "no such", [1]))
 trial(lambda(): parallel.map("tests/modules/missing.glow", "square", [1]))
 trial(lambda(): parallel.map("tests/modules/parallel_recursive.glow", "twice", [1]))
 
+# Values are copied between the interpreters: big ints and floats keep their
+# type; values JSON has no form for (a function) arrive as none.
+show parallel.map(work, "describe", [1000000000000000000000, 2.0, "say \"hi\"", [], {}, len], workers = 2)
+trial(lambda(): parallel.map(work, "cube", [1]))
+let loop = []
+loop.push(loop)
+trial(lambda(): parallel.map(work, "square", [loop]))
+
 # A Pool keeps its workers between calls and hands out items as workers
 # become free; the results still come back in the order of the items.
 let pool = parallel.Pool(work, "square", 3)
@@ -47,3 +55,9 @@ let talk = parallel.Pool(work, "chatty", 1)
 show talk.map([1, 2])
 talk.close()
 trial(lambda(): parallel.Pool(work, "no such", 2))
+# A worker that is given back keeps the module, and its globals, for the
+# next call on the same module.
+let counter = parallel.Pool(work, "count", 1)
+show counter.map([0, 0, 0])
+counter.close()
+show parallel.map(work, "count", [0, 0], workers = 1)

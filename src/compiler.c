@@ -2631,6 +2631,15 @@ static void collect_assigned(Node *n) {
     }
 }
 
+/* The lexer, the parser and the compiler keep their state in globals
+   (flex, bison and this file), so one thread at a time parses and compiles,
+   whichever interpreter it belongs to. It nests: the compiler parses
+   f-strings and enums while it compiles. */
+static pthread_mutex_t compile_mutex = PTHREAD_MUTEX_INITIALIZER;
+static THREAD_LOCAL int compile_depth = 0;
+void glow_compile_begin(void) { if (compile_depth++ == 0) pthread_mutex_lock(&compile_mutex); }
+void glow_compile_end(void) { if (--compile_depth == 0) pthread_mutex_unlock(&compile_mutex); }
+
 void compile(Node *n) {
     collect_assigned(n);
     collect_named_defs(n);

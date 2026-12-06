@@ -383,7 +383,7 @@ typedef struct CallFrame {
     struct FuncEntry *fe;
     struct Instruction *pc;
 } CallFrame;
-extern THREAD_LOCAL CallFrame call_stack[65536];
+extern THREAD_LOCAL CallFrame *call_stack;
 extern THREAD_LOCAL int call_stack_ptr;
 void call_stack_push(struct FuncEntry *fe, struct Instruction *pc);
 void call_stack_pop(void);
@@ -1047,8 +1047,13 @@ typedef struct GlowHeap {
     GCObject **gcv_stack; size_t gcv_len, gcv_stack_cap;
     GCObject *gcv_parent;
     GCStats stats;                      /* GLOW_GC_STATS=1 */
+    /* The last non-ASCII string position looked up (glow_str_byte_offset).
+       The collector resets it, as the string may be freed. */
+    struct { GCString *g; int64_t ch; size_t byte; } str_cursor;
 } GlowHeap;
 extern THREAD_LOCAL GlowHeap *glow_heap;
+/* A new, empty heap, for a worker (worker.c). */
+GlowHeap *gc_heap_new(void);
 extern pthread_mutex_t gc_mutex;
 extern THREAD_LOCAL char *stack_arena;
 extern THREAD_LOCAL size_t stack_arena_used;
@@ -1152,6 +1157,9 @@ void bc_free(Bytecode *bc);
 int bc_emit(Bytecode *bc, OpCode op, int arg, intptr_t ptr);
 void optimize_bytecode(Bytecode *bc);
 void compile(Node *n);
+/* Around every parse and compile: one thread at a time (compiler.c). */
+void glow_compile_begin(void);
+void glow_compile_end(void);
 void func_entry_cleanup(FuncEntry *fe);
 extern Bytecode *compiling_bc;
 extern FuncEntry *compiling_func;
@@ -1264,7 +1272,6 @@ size_t glow_utf8_count(const char *s, size_t n);
 int64_t glow_str_len(Value v);
 size_t glow_str_byte_offset(Value v, int64_t char_index);
 int64_t glow_str_char_index(Value v, size_t byte_offset);
-void glow_str_cursor_reset(void);
 int glow_str_is_ascii(Value v);
 void glow_str_mark_ascii(Value v);
 Value glow_str_char_at(Value v, int64_t char_index);
@@ -1288,6 +1295,8 @@ int glow_is_builtin_method_name(const char *name);
 void glow_corelib_init(void);
 void glow_datetime_init(void);
 void glow_websocket_init(void);
+/* Workers for lib/parallel.glow (worker.c). */
+void glow_worker_init(void);
 /* process module (process.c): run and talk to other programs. */
 void glow_process_init(void);
 /* ffi module (ffi.c): call functions in C libraries. */
@@ -1340,6 +1349,22 @@ extern const char *compiling_file;
 /* Spawns waiting for a thread to pick them up. */
 #define MAX_PENDING_SPAWNS 1024
 
+/* One interpreter's interned strings (glowlang.l). Dynamic dict keys come
+   from free lists by size, in 8-byte steps up to INTERN_POOL_MAX bytes. */
+#define INTERN_POOL_MAX 256
+/* Compiled regular expressions one interpreter keeps by pattern (regex.c). */
+#define GLOW_REGEX_CACHE 64
+struct GlowRegex;
+typedef struct { char *pattern; struct GlowRegex *re; } GlowRegexSlot;
+struct Worker;
+typedef struct { const char *str; uint32_t hash; } InternSlot;
+typedef struct {
+    InternSlot *slots;
+    uint32_t cap, count;
+    void *pool_free[INTERN_POOL_MAX / 8 + 1];
+    char *pool_cur, *pool_end;
+} GlowInterns;
+
 /* What one interpreter owns: its global names, functions and classes, the
    caches that hold its heap's values, its GIL and its threads. Threads made
    by spawn share their parent's; each reaches it through the thread-local
@@ -1361,6 +1386,11 @@ typedef struct GlowVM {
     Value *const_vals;
     uint32_t const_cap, const_len;
     Value gen_exit;              /* what a closed generator raises inside */
+    GlowInterns interns;
+    struct Worker *worker;       /* the worker this interpreter is, or NULL (worker.c) */
+    uint64_t rng[4];             /* random(): xoshiro256** state (corelib.c) */
+    int rng_seeded;
+    GlowRegexSlot regex_cache[GLOW_REGEX_CACHE];
     /* The GIL (vm.c explains the hand-over). waiters is read at every poll
        without the mutex, so C code uses GLOW_LOAD_RELAXED / GLOW_STORE_RELAXED
        on it, and compiled code embeds its address. */
@@ -1394,6 +1424,8 @@ typedef struct GlowVM {
     } pool;
 } GlowVM;
 extern THREAD_LOCAL GlowVM *glow_vm;
+/* A new interpreter's GlowVM, for a worker (worker.c). */
+GlowVM *glow_vm_new(void);
 
 /* Method Specialization Helpers */
 TypeSignature compute_signature(Value *regs, int count);

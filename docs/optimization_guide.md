@@ -407,7 +407,9 @@ spawn fetch_page(url2)
 threads.join_all()
 ```
 
-For number crunching, use tensor operations, which run in native SIMD code.
+For number crunching, use tensor operations, which run in native SIMD code, or
+[`parallel.map`](process_guide.md#using-every-core-import-parallel), whose workers each have an
+interpreter and a GIL of their own and run on every core.
 
 ### Vectorized Math: Combine Concurrency with SIMD
 For high-density numeric operations, use the tensor operations, which run AVX2/FMA kernels when the CPU supports them:

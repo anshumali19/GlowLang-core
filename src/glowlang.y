@@ -1181,9 +1181,7 @@ static int glow_package(const char *src_file, const char *out_file, const char *
 }
 
 /* If this executable is a package, register its modules and run its
-   program: returns 1 with the exit code in *rc. A parallel.map worker
-   (GLOW_PARALLEL_WORKER, started as `<exe> run script ...`) keeps the
-   modules but runs its script like glowlang does. */
+   program: returns 1 with the exit code in *rc. */
 static int glow_run_package(int argc, char **argv, int *rc) {
     char self_path[1024];
     int len = get_self_exe_path(self_path, sizeof(self_path) - 1);
@@ -1223,24 +1221,26 @@ static int glow_run_package(int argc, char **argv, int *rc) {
         at += sz;
     }
     if (!main_src) return 0;
-    if (getenv("GLOW_PARALLEL_WORKER") && argc > 1 && strcmp(argv[1], "run") == 0) return 0;
 
     glow_set_script_args(self_path, argc - 1, argv + 1);
     char *script = malloc(main_len + 1);
     memcpy(script, main_src, main_len); script[main_len] = '\0';
+    glow_compile_begin();
     compiling_file = main_name;
     root = NULL;
     YY_BUFFER_STATE bp = yy_scan_string(script);
     int parse_res = yyparse(); yy_delete_buffer(bp);
     free(script);
     *rc = 0;
-    if (parse_res != 0) { std_cleanup(); *rc = 1; return 1; }
+    if (parse_res != 0) { glow_compile_end(); std_cleanup(); *rc = 1; return 1; }
+    if (!root) glow_compile_end();
     if (root) {
         Bytecode *main_bc = bc_new(&glow_vm->main_fe); compiling_bc = main_bc;
         glow_vm->main_fe.body = main_bc; compile(root);
         main_bc->local_count = compiler_reg_peak();
         bc_emit(main_bc, OP_RETURN, 0, 0);
         optimize_bytecode(main_bc);
+        glow_compile_end();
         run_bytecode(main_bc, NULL, NULL, 0);
         if (has_exception) print_error_trace(pending_exception);
         if (runtime_error_thrown) { fflush(stdout); *rc = 1; return 1; }
@@ -1381,14 +1381,17 @@ int glow_main(int argc, char **argv) {
             glow_pass_script_args(filename, argc, argv);
             yyin = fopen(filename, "r");
             if (yyin) {
+                glow_compile_begin();
                 compiling_file = filename;
                 root = NULL;
                 int parse_res = yyparse();
                 if (parse_res != 0) {
+                    glow_compile_end();
                     if (yyin) fclose(yyin);
                     std_cleanup();
                     return 1;
                 }
+                if (!root) glow_compile_end();
                 if (root) {
                     if (glow_vm->main_fe.body) bc_free(glow_vm->main_fe.body);
                     Bytecode *main_bc = bc_new(&glow_vm->main_fe); compiling_bc = main_bc; next_free_reg = 0;
@@ -1397,6 +1400,7 @@ int glow_main(int argc, char **argv) {
                     main_bc->local_count = compiler_reg_peak();
                     bc_emit(main_bc, OP_RETURN, 0, 0);
                     optimize_bytecode(main_bc);
+                    glow_compile_end();
 
                     if (dump_bc) {
                         for (int i=0; i<FUNC_TABLE_SIZE; i++) {
@@ -1444,14 +1448,17 @@ int glow_main(int argc, char **argv) {
         glow_pass_script_args(filename, argc, argv);
         yyin = fopen(filename, "r");
         if (yyin) {
+            glow_compile_begin();
             compiling_file = filename;
             root = NULL;
             int parse_res = yyparse();
             if (parse_res != 0) {
+                glow_compile_end();
                 if (yyin) fclose(yyin);
                 std_cleanup();
                 return 1;
             }
+            if (!root) glow_compile_end();
             if (root) {
                 if (glow_vm->main_fe.body) bc_free(glow_vm->main_fe.body);
                 Bytecode *main_bc = bc_new(&glow_vm->main_fe); compiling_bc = main_bc; next_free_reg = 0;
@@ -1460,6 +1467,7 @@ int glow_main(int argc, char **argv) {
                 main_bc->local_count = compiler_reg_peak();
                 bc_emit(main_bc, OP_RETURN, 0, 0);
                 optimize_bytecode(main_bc);
+                glow_compile_end();
                 run_bytecode(main_bc, NULL, NULL, 0);
                 if (runtime_error_thrown) {
                     fflush(stdout);
@@ -1534,7 +1542,9 @@ l_REPL:;
         }
         if (src_len && src[src_len - 1] != '\n') { src[src_len++] = '\n'; src[src_len] = 0; }
         glow_clear_errors();
+        glow_compile_begin();
         int pr = glow_repl_parse(src, first_line, at_eof || blank_run >= 2);
+        if (pr != 0 || !root) glow_compile_end();
         if (pr == 1) continue;
         first_line += src_lines;
         src_len = 0; src_lines = 0; blank_run = 0;
@@ -1546,8 +1556,10 @@ l_REPL:;
             int value_reg = -1;
             if (root->type == NODE_EXPR_STMT && root->left) value_reg = compile_repl_value(root->left);
             else compile(root);
+            int reg_peak = compiler_reg_peak();
+            glow_compile_end();
             if (main_bc->count > old_count) {
-                main_bc->local_count = compiler_reg_peak();
+                main_bc->local_count = reg_peak;
                 int ret_idx = bc_emit(main_bc, OP_RETURN, 0, 0);
                 if (value_reg >= 0) main_bc->code[ret_idx].r0 = value_reg;
                 Instruction *start_pc = &main_bc->code[old_count];

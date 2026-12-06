@@ -240,9 +240,9 @@ static Value core_reversed(int argc, Value *args) {
 
 /* ---- random numbers: xoshiro256** (Blackman and Vigna), seeded from the
    clock and the process unless random_seed(n) asks for a repeatable
-   sequence. Not for secrets: use crypto.random_bytes for those. ---- */
-static uint64_t rng_s[4];
-static int rng_ready = 0;
+   sequence. Not for secrets: use crypto.random_bytes for those. Each
+   interpreter has its own state (GlowVM.rng), so a worker's numbers do not
+   depend on the program's. ---- */
 
 static uint64_t splitmix64(uint64_t *x) {
     uint64_t z = (*x += 0x9E3779B97F4A7C15ULL);
@@ -252,17 +252,17 @@ static uint64_t splitmix64(uint64_t *x) {
 }
 
 static void rng_seed(uint64_t seed) {
-    for (int i = 0; i < 4; i++) rng_s[i] = splitmix64(&seed);
-    rng_ready = 1;
+    for (int i = 0; i < 4; i++) glow_vm->rng[i] = splitmix64(&seed);
+    glow_vm->rng_seeded = 1;
 }
 
 static uint64_t rng_next(void) {
-    if (!rng_ready) {
+    if (!glow_vm->rng_seeded) {
         struct timespec ts;
         timespec_get(&ts, TIME_UTC);
         rng_seed((uint64_t)ts.tv_sec * 1000000007ULL ^ (uint64_t)ts.tv_nsec ^ (uint64_t)(uintptr_t)&ts);
     }
-    uint64_t *s = rng_s;
+    uint64_t *s = glow_vm->rng;
     uint64_t r = s[1] * 5;
     r = ((r << 7) | (r >> 57)) * 9;
     uint64_t t = s[1] << 17;

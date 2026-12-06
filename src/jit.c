@@ -82,10 +82,12 @@ static uintptr_t jit_bitop_fn(int op) {
     }
 }
 
+/* GLOW_JIT_DUMP: a folder to write every compiled function into (read by
+   glow_jit_init). */
+static const char *jit_dump_dir = NULL;
+
 static void jit_debug_compiled(Bytecode *bc, FuncEntry *fe, const char *tier, const void *code, size_t bytes) {
-    static const char *dump_dir = NULL;
-    static int dump_checked = 0;
-    if (!dump_checked) { dump_checked = 1; dump_dir = getenv("GLOW_JIT_DUMP"); }
+    const char *dump_dir = jit_dump_dir;
     if (!glow_jit_debug && !dump_dir) return;
     if (!fe) fe = bc->owner;
     const char *name = (fe && fe->name) ? fe->name : "script";
@@ -280,7 +282,7 @@ static void emit_save_cpu_regs(JITBuffer *buf) { (void)buf; }
    bool tag), so helper calls keep them. A function without a loop loads
    them where they are used instead: that is cheaper than the three loads
    on every call to, say, a small recursive function. */
-static int x86_pins = 0;
+static THREAD_LOCAL int x86_pins = 0;
 
 static int jit_has_loop(const Bytecode *bc) {
     for (int k = 0; k < bc->count; k++) {
@@ -312,18 +314,18 @@ static void emit_or_rax_bool_tag(JITBuffer *buf) {
    to other compiled functions): its frame then keeps the thread's
    JitThreadState pointer in a slot at [rbp - JIT_STATE_SLOT], filled on
    entry. */
-static int x86_direct = 0;
+static THREAD_LOCAL int x86_direct = 0;
 /* Where a self-call goes. The code being emitted gets its direct entry at
    its very end (x86_has_entry), so a self-call is emitted with its target
    blank and recorded in x86_self_calls for emit_direct_entry to fill in.
    x86_direct_cell, when set, is a memory cell holding the entry to call
    instead: baseline code calls through the function's cell, so that it
    moves to the optimizing tier's code once that exists. */
-static int x86_has_entry = 0;
-static void **x86_direct_cell = NULL;
+static THREAD_LOCAL int x86_has_entry = 0;
+static THREAD_LOCAL void **x86_direct_cell = NULL;
 #define X86_MAX_SELF_CALLS 64
-static uint32_t x86_self_calls[X86_MAX_SELF_CALLS];
-static int x86_self_call_count = 0;
+static THREAD_LOCAL uint32_t x86_self_calls[X86_MAX_SELF_CALLS];
+static THREAD_LOCAL int x86_self_call_count = 0;
 #ifdef GLOW_JIT_WIN64
 #define JIT_STATE_SLOT 64   /* above the shadow space and the 5th/6th argument slots */
 #else
@@ -1025,7 +1027,7 @@ static int emit_len_fast(JITBuffer *buf, Instruction *pc, int i, const unsigned 
     if (AS_NATIVE_FUNC(fn)->func != native_len) return 0;
     /* The code compares against this object's address, so it must never be
        freed (and its address reused) while the code lives. */
-    static Value rooted = 0;
+    static THREAD_LOCAL Value rooted = 0;
     if (rooted != fn) { gc_register_constant_root(fn); rooted = fn; }
 
     emit_mov_rax_reg(buf, pc->r1);
@@ -1137,21 +1139,19 @@ typedef struct { uint32_t at[8]; int n; } JumpList;
 #else
 #include <cpuid.h>
 #endif
-static int jit_sse41(void) {
-    static int cached = -1;
-    if (cached < 0) {
-        unsigned int ecx = 0;
+static int jit_has_sse41 = 0;   /* set once by glow_jit_init */
+static int jit_sse41(void) { return jit_has_sse41; }
+static void jit_cpu_init(void) {
+    unsigned int ecx = 0;
 #if defined(_MSC_VER)
-        int r[4];
-        __cpuid(r, 1);
-        ecx = (unsigned int)r[2];
+    int r[4];
+    __cpuid(r, 1);
+    ecx = (unsigned int)r[2];
 #else
-        unsigned int eax, ebx, edx;
-        if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx)) ecx = 0;
+    unsigned int eax, ebx, edx;
+    if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx)) ecx = 0;
 #endif
-        cached = ((ecx >> 19) & 1) && !getenv("GLOW_JIT_NO_SSE41");
-    }
-    return cached;
+    jit_has_sse41 = ((ecx >> 19) & 1) && !getenv("GLOW_JIT_NO_SSE41");
 }
 
 static void jump_list_add(JumpList *l, uint32_t pos) { if (l->n < 8) l->at[l->n++] = pos; }
@@ -3604,3 +3604,14 @@ void jit_compile_osr(Bytecode *bc) { if (bc) bc->osr_failed = 1; }
 void jit_maybe_tier_up(Bytecode *bc) { (void)bc; }
 void func_maybe_tier_up(FuncEntry *fe) { (void)fe; }
 #endif
+
+/* What the JIT reads from the CPU and the environment, once at startup,
+   before any other thread compiles. */
+void glow_jit_init(void) {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+    jit_dump_dir = getenv("GLOW_JIT_DUMP");
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+    jit_cpu_init();
+#endif
+}

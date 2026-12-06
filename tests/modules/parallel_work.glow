@@ -25,3 +25,10 @@ func chatty(x):
     show "working on " + str(x)
     return x * 10
 end
+
+# Each worker has its own copy of the module's globals, kept between calls.
+let calls = 0
+func count(x):
+    calls = calls + 1
+    return calls
+end

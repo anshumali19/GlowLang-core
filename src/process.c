@@ -980,6 +980,9 @@ typedef struct {
 #define MAX_PROCS 1024
 static Proc procs[MAX_PROCS];
 static int procs_ready;
+/* Taking and freeing slots: workers start programs at the same time as
+   the program does. */
+static pthread_mutex_t procs_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static void procs_cleanup(void);
 #ifndef _WIN32
@@ -1006,8 +1009,9 @@ static Value process_start(int argc, Value *args) {
     Opts o;
     if (!parse_args("process.start", argc, args, 1, &o)) return value_none();
     int idx = -1;
+    pthread_mutex_lock(&procs_mutex);
     for (int i = 0; i < MAX_PROCS; i++) if (!procs[i].used) { idx = i; break; }
-    if (idx < 0) { opts_free(&o); return proc_error("process.start: too many open processes (close some with process.close)"); }
+    if (idx < 0) { pthread_mutex_unlock(&procs_mutex); opts_free(&o); return proc_error("process.start: too many open processes (close some with process.close)"); }
     if (!procs_ready) {
         procs_ready = 1;
         atexit(procs_cleanup);
@@ -1020,7 +1024,7 @@ static Value process_start(int argc, Value *args) {
     memset(p, 0, sizeof(*p));
     p->gen = gen & 0x7FFFFFF;
     char err[1200];
-    if (!start_child(&o, 1, 1, &p->c, err, sizeof(err))) { opts_free(&o); return proc_error("process.start: %s", err); }
+    if (!start_child(&o, 1, 1, &p->c, err, sizeof(err))) { pthread_mutex_unlock(&procs_mutex); opts_free(&o); return proc_error("process.start: %s", err); }
     /* With stdout "inherit" or "null" there is nothing to read: read_line
        and read_all give none at once. */
     int piped = o.out_mode == IO_PIPE;
@@ -1032,6 +1036,7 @@ static Value process_start(int argc, Value *args) {
     if (piped) p->reader = CreateThread(NULL, 0, start_reader, p, 0, NULL);
 #endif
     p->used = 1;
+    pthread_mutex_unlock(&procs_mutex);
     return value_int(((int64_t)p->gen << 16) | (idx + 1));
 }
 
@@ -1250,9 +1255,11 @@ static void close_proc(Proc *p) {
     wait_c(p, -1, &code);
 #endif
     buf_free(&p->buf);
+    pthread_mutex_lock(&procs_mutex);
     int gen = p->gen;
     memset(p, 0, sizeof(*p));
     p->gen = gen;
+    pthread_mutex_unlock(&procs_mutex);
 }
 
 /* Kill the program if it is still running and free the handle. */

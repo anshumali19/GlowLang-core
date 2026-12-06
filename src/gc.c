@@ -90,11 +90,8 @@
 static void gc_mark_value(Value v);
 
 #define GC_MIN_THRESHOLD ((size_t)32 * 1024 * 1024)
-static GlowHeap gc_main_heap = {
-    .threshold = GC_MIN_THRESHOLD,
-    .major_threshold = (size_t)32 * 1024 * 1024,
-    .epoch = 1,
-};
+#define GC_HEAP_INIT { .threshold = GC_MIN_THRESHOLD, .major_threshold = (size_t)32 * 1024 * 1024, .epoch = 1 }
+static GlowHeap gc_main_heap = GC_HEAP_INIT;
 THREAD_LOCAL GlowHeap *glow_heap = &gc_main_heap;
 
 static int gc_stress = 0;          /* GLOWLANG_GC_STRESS=1: collect very often */
@@ -984,7 +981,7 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     gc_unmark_aged();
     gc_sweep_large(major);
     if (major) intern_sweep();   /* a minor collection does not see old dicts' keys */
-    glow_str_cursor_reset();
+    glow_heap->str_cursor.g = NULL;
     gc_reclaim_empty_blocks();
     if (major) {
         glow_heap->old_bytes = glow_heap->live_bytes;
@@ -1222,3 +1219,12 @@ static void gc_verify_one(GCObject *curr) {
 }
 
 
+
+GlowHeap *gc_heap_new(void) {
+    static const GlowHeap fresh = GC_HEAP_INIT;
+    GlowHeap *h = malloc(sizeof *h);
+    if (!h) return NULL;
+    *h = fresh;
+    if (gc_stress) h->threshold = 64 * 1024;
+    return h;
+}

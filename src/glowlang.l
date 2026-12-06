@@ -15,7 +15,9 @@
 /* String interning: identifiers and dict keys map to one canonical char* so
    dicts can compare keys by pointer. Open addressing with the hash stored per
    slot; the table doubles at 50% load, so lookups stay O(1) however many
-   distinct keys a program creates. Protected by the GIL. */
+   distinct keys a program creates. Each interpreter has its own table
+   (GlowVM.interns): its collector sweeps the keys only its dicts use, and
+   its threads reach the table only while they hold its GIL. */
 /* Every interned string carries a header: its hash (so dicts never hash a
    key twice) and two flags. Strings interned by the lexer, the compiler or
    any other C code are permanent: code and caches hold on to those
@@ -28,47 +30,39 @@
 typedef struct { uint32_t hash; uint8_t dynamic; uint8_t marked; uint16_t pad; } InternHeader;
 #define INTERN_HEADER(s) ((InternHeader*)((char*)(s) - sizeof(InternHeader)))
 
-typedef struct { const char *str; uint32_t hash; } InternSlot;
-static InternSlot *intern_slots = NULL;
-static uint32_t intern_cap = 0;
-static uint32_t intern_count = 0;
-
 /* Dynamic strings come from free lists by size (8-byte steps up to
    INTERN_POOL_MAX bytes, carved from 64 KB pages); a swept string goes back
    on its list for the next key of that size. Cheaper than malloc/free per
    key, and memory stays bounded by the most keys alive at once. */
-#define INTERN_POOL_MAX 256
 #define INTERN_POOL_PAGE 65536
-static void *intern_pool_free[INTERN_POOL_MAX / 8 + 1];
-static char *intern_pool_cur = NULL, *intern_pool_end = NULL;
 
 static size_t intern_pool_size(size_t n) { return (n + 7) & ~(size_t)7; }
 
-static void *intern_pool_alloc(size_t n) {
+static void *intern_pool_alloc(GlowInterns *t, size_t n) {
     n = intern_pool_size(n);
     if (n > INTERN_POOL_MAX) return malloc(n);
-    void **slot = &intern_pool_free[n / 8];
+    void **slot = &t->pool_free[n / 8];
     if (*slot) { void *p = *slot; *slot = *(void**)p; return p; }
-    if (!intern_pool_cur || intern_pool_cur + n > intern_pool_end) {
-        intern_pool_cur = malloc(INTERN_POOL_PAGE);
-        if (!intern_pool_cur) return NULL;
-        intern_pool_end = intern_pool_cur + INTERN_POOL_PAGE;
+    if (!t->pool_cur || t->pool_cur + n > t->pool_end) {
+        t->pool_cur = malloc(INTERN_POOL_PAGE);
+        if (!t->pool_cur) return NULL;
+        t->pool_end = t->pool_cur + INTERN_POOL_PAGE;
     }
-    void *p = intern_pool_cur;
-    intern_pool_cur += n;
+    void *p = t->pool_cur;
+    t->pool_cur += n;
     return p;
 }
 
-static void intern_pool_release(void *p, size_t n) {
+static void intern_pool_release(GlowInterns *t, void *p, size_t n) {
     n = intern_pool_size(n);
     if (n > INTERN_POOL_MAX) { free(p); return; }
-    *(void**)p = intern_pool_free[n / 8];
-    intern_pool_free[n / 8] = p;
+    *(void**)p = t->pool_free[n / 8];
+    t->pool_free[n / 8] = p;
 }
 
-static char *intern_new_string(const char *s, uint32_t h, int dynamic) {
+static char *intern_new_string(GlowInterns *t, const char *s, uint32_t h, int dynamic) {
     size_t len = strlen(s) + 1;
-    InternHeader *hdr = dynamic ? intern_pool_alloc(sizeof(InternHeader) + len)
+    InternHeader *hdr = dynamic ? intern_pool_alloc(t, sizeof(InternHeader) + len)
                                 : arena_alloc(sizeof(InternHeader) + len);
     if (!hdr) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
     hdr->hash = h; hdr->dynamic = (uint8_t)dynamic; hdr->marked = 0; hdr->pad = 0;
@@ -88,41 +82,42 @@ static uint32_t intern_hash(const char *s) {
     return h;
 }
 
-static void intern_rehash(uint32_t new_cap) {
+static void intern_rehash(GlowInterns *t, uint32_t new_cap) {
     InternSlot *ns = calloc(new_cap, sizeof(InternSlot));
     if (!ns) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
     uint32_t mask = new_cap - 1;
-    for (uint32_t i = 0; i < intern_cap; i++) {
-        if (!intern_slots[i].str) continue;
-        uint32_t j = intern_slots[i].hash & mask;
+    for (uint32_t i = 0; i < t->cap; i++) {
+        if (!t->slots[i].str) continue;
+        uint32_t j = t->slots[i].hash & mask;
         while (ns[j].str) j = (j + 1) & mask;
-        ns[j] = intern_slots[i];
+        ns[j] = t->slots[i];
     }
-    free(intern_slots);
-    intern_slots = ns;
-    intern_cap = new_cap;
+    free(t->slots);
+    t->slots = ns;
+    t->cap = new_cap;
 }
 
-static void intern_grow(void) { intern_rehash(intern_cap ? intern_cap * 2 : 4096); }
+static void intern_grow(GlowInterns *t) { intern_rehash(t, t->cap ? t->cap * 2 : 4096); }
 
 /* mode 0: find only; 1: intern permanently; 2: intern as a dict key. */
 static const char *intern_lookup(const char *s, uint32_t h, int mode) {
-    if (!intern_slots) intern_grow();
-    if (mode && (intern_count + 1) * 2 > intern_cap) intern_grow();
-    uint32_t mask = intern_cap - 1;
+    GlowInterns *t = &glow_vm->interns;
+    if (!t->slots) intern_grow(t);
+    if (mode && (t->count + 1) * 2 > t->cap) intern_grow(t);
+    uint32_t mask = t->cap - 1;
     uint32_t i = h & mask;
-    while (intern_slots[i].str) {
-        if (intern_slots[i].hash == h && strcmp(intern_slots[i].str, s) == 0) {
-            if (mode == 1) INTERN_HEADER(intern_slots[i].str)->dynamic = 0;
-            return intern_slots[i].str;
+    while (t->slots[i].str) {
+        if (t->slots[i].hash == h && strcmp(t->slots[i].str, s) == 0) {
+            if (mode == 1) INTERN_HEADER(t->slots[i].str)->dynamic = 0;
+            return t->slots[i].str;
         }
         i = (i + 1) & mask;
     }
     if (!mode) return NULL;
-    char *dup = intern_new_string(s, h, mode == 2);
-    intern_slots[i].str = dup;
-    intern_slots[i].hash = h;
-    intern_count++;
+    char *dup = intern_new_string(t, s, h, mode == 2);
+    t->slots[i].str = dup;
+    t->slots[i].hash = h;
+    t->count++;
     return dup;
 }
 
@@ -159,42 +154,44 @@ void intern_mark(const char *interned) {
 /* After a full collection: free the dynamic strings no live dict marked,
    clear the marks, and rebuild the table without them. */
 void intern_sweep(void) {
-    if (!intern_slots) return;
+    GlowInterns *t = &glow_vm->interns;
+    if (!t->slots) return;
     uint32_t live = 0, freed = 0;
-    for (uint32_t i = 0; i < intern_cap; i++) {
-        const char *str = intern_slots[i].str;
+    for (uint32_t i = 0; i < t->cap; i++) {
+        const char *str = t->slots[i].str;
         if (!str) continue;
         InternHeader *hdr = INTERN_HEADER(str);
         if (hdr->dynamic && !hdr->marked) {
-            intern_pool_release(hdr, sizeof(InternHeader) + strlen(str) + 1);
-            intern_slots[i].str = NULL;
+            intern_pool_release(t, hdr, sizeof(InternHeader) + strlen(str) + 1);
+            t->slots[i].str = NULL;
             freed++;
         } else {
             hdr->marked = 0;
             live++;
         }
     }
-    intern_count = live;
+    t->count = live;
     if (!freed) return;
     /* Rebuild (deleting in place would break the probe chains), shrinking
        when most of the table is now empty. */
     uint32_t cap = 4096;
     while (cap < live * 4) cap *= 2;
-    if (cap > intern_cap) cap = intern_cap;
-    intern_rehash(cap);
+    if (cap > t->cap) cap = t->cap;
+    intern_rehash(t, cap);
 }
 
 void intern_cleanup(void) {
     /* Permanent strings live in the arena (freed by arena_free_all);
        dynamic ones in the pool pages, which live until exit. */
-    free(intern_slots);
-    intern_slots = NULL;
-    intern_cap = 0;
-    intern_count = 0;
+    GlowInterns *t = &glow_vm->interns;
+    free(t->slots);
+    t->slots = NULL;
+    t->cap = 0;
+    t->count = 0;
 }
 
 void intern_table_init(void) {
-    if (!intern_slots) intern_grow();
+    if (!glow_vm->interns.slots) intern_grow(&glow_vm->interns);
 }
 
 int line_num = 1;
