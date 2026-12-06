@@ -27,6 +27,12 @@
 1 true
 --- install by name from the registry
 0 true
+--- the registry's version must match the one asked for
+0 true
+1 true
+1 true
+1 true
+1 true
 --- publish prepares a folder and uploads nothing
 0 true false
 true

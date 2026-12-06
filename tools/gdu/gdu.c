@@ -153,7 +153,7 @@ int semver_satisfies(const SemVer *ver, const char *constraint) {
     else if (spec[0] == '<' && spec[1] == '=') { op = 'L'; spec += 2; }
     else if (spec[0] == '<') { op = '<'; spec++; }
 
-    if (semver_parse(spec, &req) < 0) return 1; /* Can't parse? Allow */
+    if (semver_parse(spec, &req) < 0) return 0;
 
     int cmp = semver_compare(ver, &req);
 
@@ -163,12 +163,12 @@ int semver_satisfies(const SemVer *ver, const char *constraint) {
         case '<': return cmp < 0;
         case 'G': return cmp >= 0;
         case 'L': return cmp <= 0;
-        case '^': /* Compatible: same major, >= minor.patch */
-            return ver->major == req.major && cmp >= 0;
+        case '^': /* Compatible: same major (same minor below 1.0.0), >= minor.patch */
+            return ver->major == req.major && (req.major > 0 || ver->minor == req.minor) && cmp >= 0;
         case '~': /* Approximately: same major.minor, >= patch */
             return ver->major == req.major && ver->minor == req.minor && cmp >= 0;
     }
-    return 1;
+    return 0;
 }
 
 void semver_to_string(const SemVer *sv, char *buf, int bufsz) {
@@ -603,6 +603,60 @@ static void locked_hash(const char *name, char *out) {
         if (strcmp(locks[i].name, name) == 0) { strcpy(out, locks[i].sha256); return; }
 }
 
+/* Downloads the registry's index.txt: one line per package,
+   name<TAB>version<TAB>description, made from the packages' package.json
+   files by the registry's scripts/make_index.glow. NULL when it cannot. */
+static FILE *open_index(void) {
+    const char *path = CACHE_DIR "/index.txt";
+    char url[MAX_URL];
+    snprintf(url, sizeof(url), "%s/index.txt", registry());
+    ensure_pkg_dirs();
+    unlink(path);
+    FILE *f = download(url, path) == 0 ? fopen(path, "r") : NULL;
+    if (!f) fprintf(stderr, "Error: could not download the package index from %s\n", url);
+    return f;
+}
+
+/* Splits one line of index.txt in place. Returns 0 for a line that is not
+   a valid name, version and description. */
+static int index_fields(char *line, char **ver, char **desc) {
+    line[strcspn(line, "\r\n")] = '\0';
+    char *v = strchr(line, '\t');
+    if (!v) return 0;
+    *v++ = '\0';
+    char *d = strchr(v, '\t');
+    if (!d) return 0;
+    *d++ = '\0';
+    if (!valid_name(line) || !valid_version(v)) return 0;
+    *ver = v;
+    *desc = d;
+    return 1;
+}
+
+/* The registry holds one version of each package. Returns 0 when that
+   version matches the constraint, and says why not otherwise. */
+static int registry_has(const char *name, const char *constraint) {
+    if (strcmp(constraint, "latest") == 0 || strcmp(constraint, "*") == 0) return 0;
+    FILE *f = open_index();
+    if (!f) return 1;
+    char line[1024], have[MAX_VER] = "";
+    char *ver, *desc;
+    while (fgets(line, sizeof(line), f))
+        if (index_fields(line, &ver, &desc) && strcmp(line, name) == 0) { snprintf(have, sizeof(have), "%s", ver); break; }
+    fclose(f);
+    unlink(CACHE_DIR "/index.txt");
+    SemVer sv;
+    if (!have[0]) {
+        fprintf(stderr, "  Error: '%s' is not in the registry's index.\n", name);
+        return 1;
+    }
+    if (semver_parse(have, &sv) < 0 || !semver_satisfies(&sv, constraint)) {
+        fprintf(stderr, "  Error: the registry has %s %s, which does not match %s.\n", name, have, constraint);
+        return 1;
+    }
+    return 0;
+}
+
 /* Installs name into .glow_pkg/name.glow, from the cache, url, the lib/
    folder or the registry, in that order. When Glow.lock has a checksum for
    it, a file that does not match is refused: it never reaches .glow_pkg/,
@@ -635,6 +689,7 @@ int install_package(const char *name, const char *version, const char *url) {
         /* shortcut: the registry keeps one file per package, not one per
            version, so Glow.lock's checksum is what pins the content. */
         char reg_url[MAX_URL];
+        if (registry_has(name, version) != 0) return 1;
         printf("  Fetching %s@%s from the registry...\n", name, version);
         snprintf(reg_url, sizeof(reg_url), "%s/packages/%s/%s.glow", registry(), name, name);
         if (download(reg_url, tmp_path) == 0 && file_size(tmp_path) > 0) src = tmp_path;
@@ -877,7 +932,7 @@ int cmd_install(int argc, char **argv) {
 
         /* Install a specific package */
         char name[MAX_NAME] = {0};
-        char version[MAX_VER] = "1.0.0";
+        char version[MAX_VER] = "latest";
 
         strncpy(name, argv[2], MAX_NAME - 1);
         char *at = strchr(name, '@');
@@ -1109,32 +1164,16 @@ static int contains_nocase(const char *text, const char *word) {
     return n == 0;
 }
 
-/* Searches index.txt at the registry's root: one line per package,
-   name<TAB>version<TAB>description, made from the packages' package.json
-   files by the registry's scripts/make_index.glow. */
+/* Searches the registry's index.txt. */
 int cmd_search(int argc, char **argv) {
     if (argc < 3) { printf("Usage: gdu search <query>\n"); return 1; }
     const char *query = argv[2];
-    const char *path = CACHE_DIR "/index.txt";
-    char url[MAX_URL], line[1024];
-    snprintf(url, sizeof(url), "%s/index.txt", registry());
-    unlink(path);
-    FILE *f = download(url, path) == 0 ? fopen(path, "r") : NULL;
-    if (!f) {
-        unlink(path);
-        fprintf(stderr, "Error: could not download the package index from %s\n", url);
-        return 1;
-    }
+    char line[1024], *ver, *desc;
+    FILE *f = open_index();
+    if (!f) return 1;
     int found = 0;
     while (fgets(line, sizeof(line), f)) {
-        line[strcspn(line, "\r\n")] = '\0';
-        char *ver = strchr(line, '\t');
-        if (!ver) continue;
-        *ver++ = '\0';
-        char *desc = strchr(ver, '\t');
-        if (!desc) continue;
-        *desc++ = '\0';
-        if (!valid_name(line) || !valid_version(ver)) continue;
+        if (!index_fields(line, &ver, &desc)) continue;
         /* The index comes from the network: no control characters reach the terminal. */
         for (char *c = desc; *c; c++)
             if ((unsigned char)*c < ' ' || *c == 127) *c = ' ';
@@ -1143,7 +1182,7 @@ int cmd_search(int argc, char **argv) {
         found++;
     }
     fclose(f);
-    unlink(path);
+    unlink(CACHE_DIR "/index.txt");
     if (found == 0) printf("No packages match '%s'.\n", query);
     else printf("\n%d found. Install with: gdu install <package>\n", found);
     return 0;
