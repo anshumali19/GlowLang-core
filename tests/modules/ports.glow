@@ -1,0 +1,10 @@
+# A port nothing listens on right now, picked by the system, for a server
+# that a test runs in another process and must name up front.
+# shortcut: another program may take the port before the child binds it;
+# a server in the test's own process uses Server(0) and bind() instead.
+func free_port():
+    let s = http.listen(0)
+    let p = http.port(s)
+    http.close(s)
+    return p
+end

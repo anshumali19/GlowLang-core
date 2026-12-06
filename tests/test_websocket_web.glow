@@ -20,8 +20,8 @@ func broken(ws):
     throw "oops"
 end
 
-let port = 29877
-let app = Server(port)
+let app = Server(0)
+let port = app.bind()
 app.get("/", home)
 app.websocket("/chat", chat)
 app.websocket("/broken", broken)

@@ -48,11 +48,11 @@ IMG_0002.jpg  ->  trip-0002.jpg
 ["notes.txt", "trip-0001.jpg", "trip-0002.jpg"]
 1 renamer: refusing, these names would clash: same.jpg
 --- apicheck
-[GlowWeb] Starting server on port 29886
+[GlowWeb] Starting server on port {{ANY}}
 1
 result url detail
-ok http://127.0.0.1:29886/health status 200
-ok http://127.0.0.1:29886/user status 200
-FAIL http://127.0.0.1:29886/user JSON has no data.email
-FAIL http://127.0.0.1:29886/missing status 404
+ok http://127.0.0.1:{{ANY}}/health status 200
+ok http://127.0.0.1:{{ANY}}/user status 200
+FAIL http://127.0.0.1:{{ANY}}/user JSON has no data.email
+FAIL http://127.0.0.1:{{ANY}}/missing status 404
 2 of 4 checks passed

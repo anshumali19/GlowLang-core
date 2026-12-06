@@ -30,7 +30,12 @@ func raises(name, f, part):
 end
 
 # ---- the mock API ----
-let port = 20000 + int(os.time() * 1000) % 2000
+let server = http.listen(0)
+if server < 0:
+    show "cannot listen"
+    os.exit(1)
+end
+let port = http.port(server)
 let base = "http://127.0.0.1:" + str(port)
 let seen = {}
 
@@ -124,11 +129,6 @@ func serve(server):
     end
 end
 
-let server = http.listen(port)
-if server < 0:
-    show "cannot listen on port " + str(port)
-    os.exit(1)
-end
 spawn serve(server)
 
 let rp = razorpay.client("rzp_test_abc", "EnLs21M47BllR3X8PSFtjtbd", {"base_url": base + "/v1/"})

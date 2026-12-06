@@ -574,6 +574,7 @@ end
 blueprint Server:
     action init(port):
         self.port = port
+        self.listener = none
         self.router = Router()
         self.middleware = MiddlewareChain()
         self.running = false
@@ -708,13 +709,29 @@ blueprint Server:
         return self.start_server()
     end
 
+    # Listens on the port now, raising if it is taken, and returns it.
+    # Server(0) gets a free port from the system. start() calls this when
+    # it has not been called: a program (or a test) that binds first can
+    # spawn start() and connect at once.
+    action bind():
+        when self.listener == none:
+            let listener = http.listen(self.port)
+            when listener < 0:
+                throw "GlowWeb: cannot listen on port " + str(self.port)
+            end
+            self.listener = listener
+            self.port = http.port(listener)
+        end
+        return self.port
+    end
+
     action start_server():
+        self.bind()
         show "[GlowWeb] Starting server on port " + self.port
-        let listener = http.listen(self.port)
         self.running = true
 
         while self.running:
-            let client = http.accept(listener)
+            let client = http.accept(self.listener)
             if client >= 0:
                 spawn self.handle_client(client)
             end

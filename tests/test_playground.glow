@@ -8,6 +8,7 @@
 # 3. The static build: static_api.glow and build_static.glow.
 
 use "APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/catalog.glow"
+use "tests/modules/ports.glow"
 
 let tmp_dir = fs.join(os.temp_dir(), "glow_pg_studio_test_" + str(os.pid()))
 fs.mkdirs(tmp_dir)
@@ -43,7 +44,7 @@ try:
     end
     show "tour steps:", len(steps), "all run:", tour_ok
 
-    let port = 29895
+    let port = free_port()
     let base = "http://127.0.0.1:" + str(port)
     srv = process.start([
         process.executable, "run",
