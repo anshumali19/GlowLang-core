@@ -63,8 +63,8 @@ func __parallel_check(module, name):
     return path
 end
 
-# The thread for worker k: whatever happens, it says it has finished, so
-# map does not wait for it forever.
+# The thread for worker k: whatever happens, it says it has finished and
+# wakes map, so map does not wait for it forever.
 func __parallel_feed(job, k):
     try:
         __parallel_feed_loop(job, k)
@@ -72,7 +72,10 @@ func __parallel_feed(job, k):
         job["failed"].push("worker " + str(k + 1) + ": " + str(e))
         job["stop"] = true
     finally:
-        job["finished"].push(k)
+        with job["lock"]:
+            job["finished"].push(k)
+            job["lock"].notify_all()
+        end
     end
 end
 
@@ -191,13 +194,14 @@ blueprint Pool:
             i = i - 1
         end
         let job = {"procs": self.procs[:n], "items": items, "queue": queue, "results": [none] * count,
-            "errors": [], "failed": [], "finished": [], "stop": false}
+            "errors": [], "failed": [], "finished": [], "stop": false, "lock": threads.lock()}
         every k from 0 to n - 1:
             spawn __parallel_feed(job, k)
         end
-        # The threads wait on the workers' pipes, which lets this one run.
-        while len(job["finished"]) < n:
-            os.sleep(1)
+        with job["lock"]:
+            while len(job["finished"]) < n:
+                job["lock"].wait()
+            end
         end
         when len(job["errors"]) > 0:
             let first = job["errors"][0]
