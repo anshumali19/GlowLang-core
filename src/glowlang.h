@@ -43,6 +43,22 @@ static inline double glow_monotonic_s(void) { return (double)glow_monotonic_ns()
 #endif
 #endif
 
+/* Writes i in decimal, NUL-terminated, to out (at least GLOW_INT_TEXT bytes)
+   and returns its length. Every integer the runtime turns into text goes
+   through here: snprintf("%lld") parses its format string on each call and
+   costs several times as much. */
+#define GLOW_INT_TEXT 24
+static inline int glow_int_to_text(int64_t i, char *out) {
+    char tmp[GLOW_INT_TEXT], *p = tmp + sizeof(tmp);
+    uint64_t u = i < 0 ? 0 - (uint64_t)i : (uint64_t)i;
+    do { *--p = (char)('0' + u % 10); u /= 10; } while (u);
+    if (i < 0) *--p = '-';
+    int n = (int)(tmp + sizeof(tmp) - p);
+    memcpy(out, p, (size_t)n);
+    out[n] = '\0';
+    return n;
+}
+
 /* Atomic access, with no ordering, to an int that threads read without a
    lock. MSVC has no __atomic builtins; its volatile access to an aligned
    int is atomic. */

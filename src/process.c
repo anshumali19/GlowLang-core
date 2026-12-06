@@ -226,7 +226,7 @@ static int parse_args(const char *fn, int argc, Value *args, int started, Opts *
             else if (is_number(ev) || GET_TYPE(ev) == VAL_BOOL) {
                 char tmp[64];
                 if (GET_TYPE(ev) == VAL_BOOL) snprintf(tmp, sizeof(tmp), "%s", (ev & 1) ? "true" : "false");
-                else if (GET_TYPE(ev) == VAL_INT) snprintf(tmp, sizeof(tmp), "%lld", (long long)AS_INT(ev));
+                else if (GET_TYPE(ev) == VAL_INT) glow_int_to_text(AS_INT(ev), tmp);
                 else snprintf(tmp, sizeof(tmp), "%.17g", val_to_double(ev));
                 val = strdup(tmp);
             } else if (GET_TYPE(ev) != VAL_NONE) { proc_error("%s: env value for \"%s\" must be a string", fn, k); opts_free(o); return 0; }

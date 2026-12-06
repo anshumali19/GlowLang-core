@@ -759,11 +759,11 @@ static const char *set_key(Value x, char *buf, size_t n, char **owned) {
     int t = GET_TYPE(x);
     if (t == VAL_NONE) return "n";
     if (t == VAL_BOOL) return AS_BOOL(x) ? "b1" : "b0";
-    if (t == VAL_INT) { snprintf(buf, n, "i%lld", (long long)AS_INT(x)); return buf; }
+    if (t == VAL_INT) { buf[0] = 'i'; glow_int_to_text(AS_INT(x), buf + 1); return buf; }
     if (t == VAL_FLOAT) {
         double d = AS_FLOAT(x);
         if (isfinite(d) && d == floor(d)) {
-            if (fabs(d) < 9.2e18) snprintf(buf, n, "i%lld", (long long)d);
+            if (fabs(d) < 9.2e18) { buf[0] = 'i'; glow_int_to_text((int64_t)d, buf + 1); }
             else snprintf(buf, n, "i%.0f", d);
         } else {
             snprintf(buf, n, "f%.17g", d);
