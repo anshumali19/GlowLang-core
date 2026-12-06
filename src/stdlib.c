@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <float.h>
 #include <math.h>
 #include <time.h>
 #ifdef _WIN32
@@ -1877,10 +1878,32 @@ void format_double(char *buf, size_t n, double d) {
     /* Shortest text that reads back as the same double (what Python and
        JavaScript print). Plain %g kept only 6 significant digits, so e.g. a
        timestamp printed as 1.79297e+09. */
-    for (int prec = 1; prec <= 17; prec++) {
+    double a = fabs(d);
+    if (a >= 1e-4 && a < 1e15) {
+        /* Few decimals (0.5, 19.99, 3.25): m / 10^j is d for the fewest
+           decimals j. The gap between doubles here is under 10^-j, so that
+           decimal is the only one with j decimals that reads back as d, and
+           %g would print it in plain notation: write it from integers. */
+        static const double p10[] = {1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8};
+        for (int j = 1; j <= 8 && a * p10[j] < 1e15; j++) {
+            double m = floor(a * p10[j] + 0.5);
+            if (m / p10[j] == a) {
+                unsigned long long mi = (unsigned long long)m, p = (unsigned long long)p10[j];
+                snprintf(buf, n, "%s%llu.%0*llu", d < 0 ? "-" : "", mi / p, j, mi % p);
+                return;
+            }
+        }
+    }
+    /* If the shortest text has k digits, %.pg prints exactly it for every p
+       from k to 15: a decimal of up to 15 digits survives a trip through a
+       double (DBL_DIG), and %g drops the trailing zeros. 17 digits always
+       read back. Subnormals hold fewer bits, so for them the search goes
+       one digit at a time. */
+    for (int prec = a < DBL_MIN ? 1 : 15; prec < 17; prec++) {
         snprintf(buf, n, "%.*g", prec, d);
         if (strtod(buf, NULL) == d) return;
     }
+    snprintf(buf, n, "%.17g", d);
 }
 
 /* Runs a method's FuncEntry on self with nargs arguments, in a fresh

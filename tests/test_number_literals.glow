@@ -46,6 +46,19 @@ same("names with digits", x1, 5)
 same("leading underscore name", _private, 7)
 same("member with digits", {"a1": 3}.a1, 3)
 
+show "== floats print as the shortest text that reads back the same"
+same("short", str(0.1), "0.1")
+same("6 digits", str(123.456), "123.456")
+same("7 digits", str(1.234567), "1.234567")
+same("15 digits", str(0.123456789012345), "0.123456789012345")
+same("17 digits", str(0.1 + 0.2), "0.30000000000000004")
+same("16 digits", str(1 / 3), "0.3333333333333333")
+same("negative", str(-2.5e-7), "-2.5e-07")
+same("large", str(1.5e300), "1.5e+300")
+same("subnormal", str(5e-324), "5e-324")
+same("subnormal, shortest", str(5.18250400949125e-311), "5.182504009491e-311")
+same("reads back", float(str(0.1 + 0.7)) == 0.1 + 0.7, true)
+
 show "passed: " + str(passed) + "   failed: " + str(failed)
 if failed > 0:
     os.exit(1)
