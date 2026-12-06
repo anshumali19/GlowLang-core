@@ -2426,8 +2426,8 @@ static Value native_range(int argc, Value *args) {
 static Value native_os_gc_info(int argc, Value *args) {
     (void)argc; (void)args;
     Dict *d = dict_new(2);
-    dict_set(d, "allocated", value_int(gc_allocated));
-    dict_set(d, "threshold", value_int(gc_threshold));
+    dict_set(d, "allocated", value_int(glow_heap->allocated));
+    dict_set(d, "threshold", value_int(glow_heap->threshold));
     return value_dict(d);
 }
 

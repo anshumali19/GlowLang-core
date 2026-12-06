@@ -28,6 +28,10 @@
  *  Collection only runs on the thread that holds the GIL; every other thread
  *  is parked with its stack bounds and registers recorded (see vm.c).
  *
+ *  Everything a heap owns (its blocks, counters, remembered set, ...) is in
+ *  one GlowHeap (glowlang.h), and each thread works on the heap glow_heap
+ *  points to. Today every thread points to the one main heap.
+ *
  *  Small objects live in 1MB blocks, and the sweep works on each block's
  *  bitmaps rather than on the objects: marking sets a bit per live object,
  *  so the dead objects of a block are `starts & ~marks`, found a word at a
@@ -35,7 +39,7 @@
  *  memory outside the heap (a list or dict that grew out of its inline
  *  storage, a closure's captures, ...), so freeing garbage mostly costs
  *  nothing per object; a block with nothing live goes back to a pool.
- *  Large objects are kept on a list (gc_large_objects) and swept one by one.
+ *  Large objects are kept on a list (glow_heap->large_objects) and swept one by one.
  *
  *  Generational, without moving anything. An object that survives two
  *  minor collections (or any major one) becomes old: its header's
@@ -63,7 +67,7 @@
  *  GLOW_GC_GENERATIONAL=0 makes every collection a major one.
  *
  *  Large objects keep the number of the collection that marked them in
- *  their `marked` byte (gc_epoch); block objects use the marks bitmap.
+ *  their `marked` byte (glow_heap->epoch); block objects use the marks bitmap.
  * ================================================================ */
 
 /* The conservative scan reads memory the program does not own as objects:
@@ -85,83 +89,55 @@
 
 static void gc_mark_value(Value v);
 
-static GCObject *gc_large_objects = NULL;  /* objects too big for a block */
-size_t gc_allocated = 0;
 #define GC_MIN_THRESHOLD ((size_t)32 * 1024 * 1024)
-size_t gc_threshold = GC_MIN_THRESHOLD;
-size_t gc_allocated_at_last_gc = 0;
+static GlowHeap gc_main_heap = {
+    .threshold = GC_MIN_THRESHOLD,
+    .major_threshold = (size_t)32 * 1024 * 1024,
+    .epoch = 1,
+};
+THREAD_LOCAL GlowHeap *glow_heap = &gc_main_heap;
 
 static int gc_stress = 0;          /* GLOWLANG_GC_STRESS=1: collect very often */
 int gc_generational = 1;           /* GLOW_GC_GENERATIONAL=0: every collection is major */
-static int gc_minor = 0;           /* a minor collection is marking */
 static int gc_verify = 0;          /* GLOW_GC_VERIFY=1 */
-static int gc_verifying = 0;       /* the verify walk is running */
-static size_t gc_old_bytes = 0;    /* bytes that survived (estimate between majors) */
-/* The memory the heap holds on to after a sweep: blocks with anything live
-   in them (a block of mostly garbage still costs all of it: only its free
-   tail is allocated from) plus the large objects. Minor collections keep
-   short-lived survivors in otherwise empty blocks, so this, not the bytes
-   that survived, is what decides when to run a major collection. */
-static size_t gc_footprint = 0;
-static size_t gc_major_threshold = (size_t)32 * 1024 * 1024;
-static long gc_collections = 0;
-/* Old objects written to since the last collection (gc_write_barrier). */
-static GCObject **gc_remset = NULL;
-static int gc_remset_len = 0, gc_remset_cap = 0;
-/* Built during a minor collection: the old objects that will still point
-   to a young object after it (the remembered set from then on). */
-static GCObject **gc_remset_next = NULL;
-static int gc_remset_next_len = 0, gc_remset_next_cap = 0;
-/* Minor collection: the object being traced points to a young object that
-   stays young. */
-static int gc_young_child = 0;
-/* Block objects that survived their first minor collection this time:
-   their mark bits are cleared after the sweep, so they stay young. */
-static GCObject **gc_aged = NULL;
-static size_t gc_aged_len = 0, gc_aged_cap = 0;
-static size_t gc_aged_bytes = 0;
 static void gc_remset_keep(GCObject *o) {
-    if (gc_remset_next_len == gc_remset_next_cap) {
-        gc_remset_next_cap = gc_remset_next_cap ? gc_remset_next_cap * 2 : 1024;
-        gc_remset_next = realloc(gc_remset_next, sizeof(GCObject*) * (size_t)gc_remset_next_cap);
-        if (!gc_remset_next) { fprintf(stderr, "Fatal: out of memory (remembered set)\n"); abort(); }
+    if (glow_heap->remset_next_len == glow_heap->remset_next_cap) {
+        glow_heap->remset_next_cap = glow_heap->remset_next_cap ? glow_heap->remset_next_cap * 2 : 1024;
+        glow_heap->remset_next = realloc(glow_heap->remset_next, sizeof(GCObject*) * (size_t)glow_heap->remset_next_cap);
+        if (!glow_heap->remset_next) { fprintf(stderr, "Fatal: out of memory (remembered set)\n"); abort(); }
     }
-    gc_remset_next[gc_remset_next_len++] = o;
+    glow_heap->remset_next[glow_heap->remset_next_len++] = o;
 }
 static void gc_aged_push(GCObject *o) {
-    if (gc_aged_len == gc_aged_cap) {
-        gc_aged_cap = gc_aged_cap ? gc_aged_cap * 2 : 4096;
-        gc_aged = realloc(gc_aged, sizeof(GCObject*) * gc_aged_cap);
-        if (!gc_aged) { fprintf(stderr, "Fatal: out of memory (GC)\n"); abort(); }
+    if (glow_heap->aged_len == glow_heap->aged_cap) {
+        glow_heap->aged_cap = glow_heap->aged_cap ? glow_heap->aged_cap * 2 : 4096;
+        glow_heap->aged = realloc(glow_heap->aged, sizeof(GCObject*) * glow_heap->aged_cap);
+        if (!glow_heap->aged) { fprintf(stderr, "Fatal: out of memory (GC)\n"); abort(); }
     }
-    gc_aged[gc_aged_len++] = o;
+    glow_heap->aged[glow_heap->aged_len++] = o;
 }
 void gc_remember(GCObject *o) {
     o->in_remembered_set = 1;
     /* A list remembered without an index is rescanned whole;
        gc_write_barrier_list narrows this after calling here. */
     if (o->type == OBJ_LIST) ((List*)o)->dirty_from = 0;
-    if (gc_remset_len == gc_remset_cap) {
-        gc_remset_cap = gc_remset_cap ? gc_remset_cap * 2 : 1024;
-        gc_remset = realloc(gc_remset, sizeof(GCObject*) * (size_t)gc_remset_cap);
-        if (!gc_remset) { fprintf(stderr, "Fatal: out of memory (remembered set)\n"); abort(); }
+    if (glow_heap->remset_len == glow_heap->remset_cap) {
+        glow_heap->remset_cap = glow_heap->remset_cap ? glow_heap->remset_cap * 2 : 1024;
+        glow_heap->remset = realloc(glow_heap->remset, sizeof(GCObject*) * (size_t)glow_heap->remset_cap);
+        if (!glow_heap->remset) { fprintf(stderr, "Fatal: out of memory (remembered set)\n"); abort(); }
     }
-    gc_remset[gc_remset_len++] = o;
+    glow_heap->remset[glow_heap->remset_len++] = o;
 }
-static int gc_in_collection = 0;
-static unsigned char gc_epoch = 1; /* number (1..254) of the current collection */
-static size_t gc_live_bytes = 0;   /* bytes marked by the current collection */
 
 extern void gc_mark_pending_spawn_roots(void (*mark)(Value));
 
 /* GLOW_GC_STATS=1: at exit, print how many collections ran and where their
    time went, on stderr. */
 static int gc_stats = 0;
-static struct { long full, minor; double roots, mark, sweep; long long freed, kept; } gc_st;
 static void gc_print_stats(void) {
     fprintf(stderr, "[gc] %ld collections (%ld minor): roots %.3fs, mark %.3fs, sweep %.3fs; "
             "%lld objects freed, %lld kept (summed over collections); %zu bytes live\n",
-            gc_st.full + gc_st.minor, gc_st.minor, gc_st.roots, gc_st.mark, gc_st.sweep, gc_st.freed, gc_st.kept, gc_allocated);
+            glow_heap->stats.full + glow_heap->stats.minor, glow_heap->stats.minor, glow_heap->stats.roots, glow_heap->stats.mark, glow_heap->stats.sweep, glow_heap->stats.freed, glow_heap->stats.kept, glow_heap->allocated);
 }
 
 /* ---- Heap blocks -------------------------------------------------------
@@ -189,16 +165,9 @@ typedef struct GCBlock {
 
 #define GC_BLOCK_DATA_SIZE (GC_BLOCK_BYTES - sizeof(GCBlock))
 
-static GCBlock *gc_block_list = NULL;
-static GCBlock *gc_current_block = NULL;
 
-/* Sorted address indexes of blocks and of large (individually allocated)
-   objects, for address -> object lookups during conservative scanning. */
-typedef struct { uintptr_t *addr; int count; int cap; } AddrIndex;
-static AddrIndex gc_block_index = {0};
-static AddrIndex gc_large_index = {0};
 
-static int addr_index_floor(const AddrIndex *ix, uintptr_t a) {
+static int addr_index_floor(const GCAddrIndex *ix, uintptr_t a) {
     int lo = 0, hi = ix->count - 1, ans = -1;
     while (lo <= hi) {
         int mid = lo + (hi - lo) / 2;
@@ -208,7 +177,7 @@ static int addr_index_floor(const AddrIndex *ix, uintptr_t a) {
     return ans;
 }
 
-static void addr_index_insert(AddrIndex *ix, uintptr_t a) {
+static void addr_index_insert(GCAddrIndex *ix, uintptr_t a) {
     if (ix->count == ix->cap) {
         ix->cap = ix->cap ? ix->cap * 2 : 64;
         ix->addr = realloc(ix->addr, sizeof(uintptr_t) * (size_t)ix->cap);
@@ -219,7 +188,7 @@ static void addr_index_insert(AddrIndex *ix, uintptr_t a) {
     ix->count++;
 }
 
-static void addr_index_remove(AddrIndex *ix, uintptr_t a) {
+static void addr_index_remove(GCAddrIndex *ix, uintptr_t a) {
     int pos = addr_index_floor(ix, a);
     if (pos < 0 || ix->addr[pos] != a) return;
     memmove(&ix->addr[pos], &ix->addr[pos + 1], sizeof(uintptr_t) * (size_t)(ix->count - pos - 1));
@@ -264,30 +233,29 @@ static inline void gc_block_set_final(GCBlock *b, void *obj) {
     b->finals[g / 64] |= (uint64_t)1 << (g % 64);
 }
 
-static uintptr_t gc_heap_lo = 0, gc_heap_hi = 0;
 
 static void gc_update_heap_bounds(void) {
     uintptr_t lo = UINTPTR_MAX, hi = 0;
-    if (gc_block_index.count) {
-        lo = gc_block_index.addr[0];
-        hi = gc_block_index.addr[gc_block_index.count - 1] + GC_BLOCK_BYTES;
+    if (glow_heap->block_index.count) {
+        lo = glow_heap->block_index.addr[0];
+        hi = glow_heap->block_index.addr[glow_heap->block_index.count - 1] + GC_BLOCK_BYTES;
     }
-    if (gc_large_index.count) {
-        uintptr_t llo = gc_large_index.addr[0];
-        GCObject *last = (GCObject*)gc_large_index.addr[gc_large_index.count - 1];
+    if (glow_heap->large_index.count) {
+        uintptr_t llo = glow_heap->large_index.addr[0];
+        GCObject *last = (GCObject*)glow_heap->large_index.addr[glow_heap->large_index.count - 1];
         uintptr_t lhi = (uintptr_t)last + last->sz;
         if (llo < lo) lo = llo;
         if (lhi > hi) hi = lhi;
     }
-    gc_heap_lo = lo; gc_heap_hi = hi;
+    glow_heap->lo = lo; glow_heap->hi = hi;
 }
 
 /* Map an arbitrary address to the live heap object containing it, or NULL. */
 GC_NO_SANITIZE static GCObject *gc_find_object(uintptr_t p) {
-    if (p < gc_heap_lo || p >= gc_heap_hi) return NULL;
-    int bi = addr_index_floor(&gc_block_index, p);
+    if (p < glow_heap->lo || p >= glow_heap->hi) return NULL;
+    int bi = addr_index_floor(&glow_heap->block_index, p);
     if (bi >= 0) {
-        GCBlock *b = (GCBlock*)gc_block_index.addr[bi];
+        GCBlock *b = (GCBlock*)glow_heap->block_index.addr[bi];
         if (p < (uintptr_t)b + GC_BLOCK_BYTES) {
             uintptr_t d = (uintptr_t)b->data;
             if (p < d || p >= d + b->used) return NULL;
@@ -305,9 +273,9 @@ GC_NO_SANITIZE static GCObject *gc_find_object(uintptr_t p) {
             }
         }
     }
-    int li = addr_index_floor(&gc_large_index, p);
+    int li = addr_index_floor(&glow_heap->large_index, p);
     if (li >= 0) {
-        GCObject *o = (GCObject*)gc_large_index.addr[li];
+        GCObject *o = (GCObject*)glow_heap->large_index.addr[li];
         if (p < (uintptr_t)o + o->sz) return o;
     }
     return NULL;
@@ -322,48 +290,40 @@ GC_NO_SANITIZE static GCObject *gc_find_object(uintptr_t p) {
    finally blocks run is kept alive and queued; the interpreter closes the
    queue's generators at its next call (glow_gen_run_pending). The queue is
    a root until then. */
-static Generator **gc_gen_reg = NULL;
-static int gc_gen_reg_len = 0, gc_gen_reg_cap = 0;
-static Generator **gc_gen_pending = NULL;
-static int gc_gen_pending_cap = 0;
-int gc_gen_pending_count = 0;
 void gc_gen_register(Generator *g) {
-    if (gc_gen_reg_len == gc_gen_reg_cap) {
-        gc_gen_reg_cap = gc_gen_reg_cap ? gc_gen_reg_cap * 2 : 32;
-        gc_gen_reg = realloc(gc_gen_reg, sizeof(Generator*) * (size_t)gc_gen_reg_cap);
+    if (glow_heap->gen_reg_len == glow_heap->gen_reg_cap) {
+        glow_heap->gen_reg_cap = glow_heap->gen_reg_cap ? glow_heap->gen_reg_cap * 2 : 32;
+        glow_heap->gen_reg = realloc(glow_heap->gen_reg, sizeof(Generator*) * (size_t)glow_heap->gen_reg_cap);
     }
-    gc_gen_reg[gc_gen_reg_len++] = g;
+    glow_heap->gen_reg[glow_heap->gen_reg_len++] = g;
 }
 void gc_gen_pending_add(Generator *g) {
-    for (int i = 0; i < gc_gen_pending_count; i++) if (gc_gen_pending[i] == g) return;
-    if (gc_gen_pending_count == gc_gen_pending_cap) {
-        gc_gen_pending_cap = gc_gen_pending_cap ? gc_gen_pending_cap * 2 : 16;
-        gc_gen_pending = realloc(gc_gen_pending, sizeof(Generator*) * (size_t)gc_gen_pending_cap);
+    for (int i = 0; i < glow_heap->gen_pending_count; i++) if (glow_heap->gen_pending[i] == g) return;
+    if (glow_heap->gen_pending_count == glow_heap->gen_pending_cap) {
+        glow_heap->gen_pending_cap = glow_heap->gen_pending_cap ? glow_heap->gen_pending_cap * 2 : 16;
+        glow_heap->gen_pending = realloc(glow_heap->gen_pending, sizeof(Generator*) * (size_t)glow_heap->gen_pending_cap);
     }
-    gc_gen_pending[gc_gen_pending_count++] = g;
+    glow_heap->gen_pending[glow_heap->gen_pending_count++] = g;
 }
-Generator *gc_gen_pending_peek(void) { return gc_gen_pending_count ? gc_gen_pending[0] : NULL; }
+Generator *gc_gen_pending_peek(void) { return glow_heap->gen_pending_count ? glow_heap->gen_pending[0] : NULL; }
 void gc_gen_pending_pop(void) {
-    if (!gc_gen_pending_count) return;
-    memmove(gc_gen_pending, gc_gen_pending + 1, sizeof(Generator*) * (size_t)(gc_gen_pending_count - 1));
-    gc_gen_pending_count--;
+    if (!glow_heap->gen_pending_count) return;
+    memmove(glow_heap->gen_pending, glow_heap->gen_pending + 1, sizeof(Generator*) * (size_t)(glow_heap->gen_pending_count - 1));
+    glow_heap->gen_pending_count--;
 }
 void gc_gen_for_each_registered(void (*fn)(Generator *)) {
-    for (int i = 0; i < gc_gen_reg_len; i++) fn(gc_gen_reg[i]);
+    for (int i = 0; i < glow_heap->gen_reg_len; i++) fn(glow_heap->gen_reg[i]);
 }
 
-static Value *gc_const_roots = NULL;
-static int gc_const_roots_cap = 0;
-static int gc_const_roots_len = 0;
 
 void gc_register_constant_root(Value v) {
     pthread_mutex_lock(&gc_mutex);
-    if (gc_const_roots_len == gc_const_roots_cap) {
-        int ncap = gc_const_roots_cap ? gc_const_roots_cap * 2 : 64;
-        gc_const_roots = realloc(gc_const_roots, ncap * sizeof(Value));
-        gc_const_roots_cap = ncap;
+    if (glow_heap->const_roots_len == glow_heap->const_roots_cap) {
+        int ncap = glow_heap->const_roots_cap ? glow_heap->const_roots_cap * 2 : 64;
+        glow_heap->const_roots = realloc(glow_heap->const_roots, ncap * sizeof(Value));
+        glow_heap->const_roots_cap = ncap;
     }
-    gc_const_roots[gc_const_roots_len++] = v;
+    glow_heap->const_roots[glow_heap->const_roots_len++] = v;
     pthread_mutex_unlock(&gc_mutex);
 }
 
@@ -397,16 +357,16 @@ static GCBlock* gc_block_new(void) {
     memset(b->starts, 0, sizeof(b->starts));
     memset(b->marks, 0, sizeof(b->marks));
     memset(b->finals, 0, sizeof(b->finals));
-    b->next = gc_block_list;
-    gc_block_list = b;
-    addr_index_insert(&gc_block_index, (uintptr_t)b);
+    b->next = glow_heap->block_list;
+    glow_heap->block_list = b;
+    addr_index_insert(&glow_heap->block_index, (uintptr_t)b);
     gc_update_heap_bounds();
     return b;
 }
 
 /* Find an existing block with at least `sz` bytes of free tail space. */
 static GCBlock* gc_block_find_fit(size_t sz) {
-    for (GCBlock *b = gc_block_list; b; b = b->next) {
+    for (GCBlock *b = glow_heap->block_list; b; b = b->next) {
         if (b->size - b->used >= sz) return b;
     }
     return NULL;
@@ -418,10 +378,10 @@ static GCBlock* gc_block_find_fit(size_t sz) {
    faulting it in again moments later; the rest are freed. */
 #define GC_KEEP_EMPTY_BLOCKS 32
 static void gc_reclaim_empty_blocks(void) {
-    GCBlock **pp = &gc_block_list;
+    GCBlock **pp = &glow_heap->block_list;
     int changed = 0, kept = 0;
     size_t footprint = 0;
-    for (GCObject *o = gc_large_objects; o; o = o->next) footprint += o->sz;
+    for (GCObject *o = glow_heap->large_objects; o; o = o->next) footprint += o->sz;
     while (*pp) {
         GCBlock *b = *pp;
         if (b->live_count) footprint += b->used;
@@ -430,30 +390,27 @@ static void gc_reclaim_empty_blocks(void) {
             kept++;
             pp = &b->next;
         } else if (b->live_count == 0) {
-            if (b == gc_current_block) gc_current_block = NULL;
+            if (b == glow_heap->current_block) glow_heap->current_block = NULL;
             *pp = b->next;
-            addr_index_remove(&gc_block_index, (uintptr_t)b);
+            addr_index_remove(&glow_heap->block_index, (uintptr_t)b);
             gc_block_os_free(b);
             changed = 1;
         } else {
             pp = &b->next;
         }
     }
-    if (!gc_current_block && gc_block_list) gc_current_block = gc_block_list;
+    if (!glow_heap->current_block && glow_heap->block_list) glow_heap->current_block = glow_heap->block_list;
     if (changed) gc_update_heap_bounds();
-    gc_footprint = footprint;
+    glow_heap->footprint = footprint;
 }
 
-static GCObject **grey_stack = NULL;
-static int grey_capacity = 0;
-static int grey_count = 0;
 
 static void grey_push_raw(GCObject *obj) {
-    if (grey_count >= grey_capacity) {
-        grey_capacity = grey_capacity < 256 ? 256 : grey_capacity * 2;
-        grey_stack = realloc(grey_stack, grey_capacity * sizeof(GCObject*));
+    if (glow_heap->grey_count >= glow_heap->grey_capacity) {
+        glow_heap->grey_capacity = glow_heap->grey_capacity < 256 ? 256 : glow_heap->grey_capacity * 2;
+        glow_heap->grey_stack = realloc(glow_heap->grey_stack, glow_heap->grey_capacity * sizeof(GCObject*));
     }
-    grey_stack[grey_count++] = obj;
+    glow_heap->grey_stack[glow_heap->grey_count++] = obj;
 }
 
 /* Mark obj live in this collection and queue it for tracing. A block
@@ -463,39 +420,39 @@ static void grey_push_raw(GCObject *obj) {
 static void gc_verify_visit(GCObject *obj);
 static inline void push_grey(GCObject *obj) {
     if (!obj) return;
-    if (__builtin_expect(gc_verifying, 0)) { gc_verify_visit(obj); return; }
+    if (__builtin_expect(glow_heap->verifying, 0)) { gc_verify_visit(obj); return; }
     /* A minor collection takes old objects as live; the young objects they
        point to are reached through the remembered set. */
-    if (gc_minor && obj->generation) return;
+    if (glow_heap->minor && obj->generation) return;
     int marked = 0;
     if (obj->is_block_allocated) {
         GCBlock *b = (GCBlock*)obj->block_ptr;
-        if ((uintptr_t)b >= gc_heap_lo && (uintptr_t)b < gc_heap_hi) {
+        if ((uintptr_t)b >= glow_heap->lo && (uintptr_t)b < glow_heap->hi) {
             size_t g = (size_t)((char*)obj - b->data) / GC_GRANULE;
             if (g < GC_BITMAP_WORDS * 64) {
                 uint64_t bit = (uint64_t)1 << (g % 64), *w = &b->marks[g / 64];
-                if (*w & bit) { if (!obj->generation) gc_young_child = 1; return; }
+                if (*w & bit) { if (!obj->generation) glow_heap->young_child = 1; return; }
                 *w |= bit;
                 marked = 1;
             }
         }
     }
     if (!marked) {
-        if (obj->marked == gc_epoch) { if (!obj->generation) gc_young_child = 1; return; }
-        obj->marked = gc_epoch;
+        if (obj->marked == glow_heap->epoch) { if (!obj->generation) glow_heap->young_child = 1; return; }
+        obj->marked = glow_heap->epoch;
     }
-    if (gc_minor && !obj->age) {
+    if (glow_heap->minor && !obj->age) {
         /* First survival: young one more time. */
         obj->age = 1;
-        gc_young_child = 1;
+        glow_heap->young_child = 1;
         if (marked) gc_aged_push(obj);
-        gc_aged_bytes += obj->sz;
+        glow_heap->aged_bytes += obj->sz;
     } else {
         obj->generation = (unsigned char)gc_generational;   /* old from now on */
         /* Its field dict too: stores into it check the dict's own header. */
         if (obj->type == OBJ_INSTANCE) ((Instance*)obj)->fields.obj.generation = obj->generation;
     }
-    gc_live_bytes += obj->sz;
+    glow_heap->live_bytes += obj->sz;
     /* Strings and big ints refer to nothing, so tracing them does nothing:
        leave them off the grey stack. Popping them later touched each one a
        second time, usually after it had left the cache (a list of a
@@ -630,16 +587,16 @@ static void gc_trace_object(GCObject *obj) {
 #undef mark_obj
 
 static void process_grey_stack(void) {
-    if (!gc_minor) {
-        while (grey_count > 0) gc_trace_object(grey_stack[--grey_count]);
+    if (!glow_heap->minor) {
+        while (glow_heap->grey_count > 0) gc_trace_object(glow_heap->grey_stack[--glow_heap->grey_count]);
         return;
     }
-    while (grey_count > 0) {
-        GCObject *obj = grey_stack[--grey_count];
-        gc_young_child = 0;
+    while (glow_heap->grey_count > 0) {
+        GCObject *obj = glow_heap->grey_stack[--glow_heap->grey_count];
+        glow_heap->young_child = 0;
         gc_trace_object(obj);
         /* Made old just now, still pointing to a young object. */
-        if (gc_young_child && obj->generation) {
+        if (glow_heap->young_child && obj->generation) {
             if (obj->type == OBJ_LIST) ((List*)obj)->dirty_from = 0;
             gc_remset_keep(obj);
         }
@@ -685,7 +642,7 @@ void gc_note_external_storage(GCObject *o) {
     if (o && o->embedded) o = (GCObject*)o->block_ptr;
     if (!o || !o->is_block_allocated) return;  /* large objects are always swept one by one */
     GCBlock *b = (GCBlock*)o->block_ptr;
-    if ((uintptr_t)b < gc_heap_lo || (uintptr_t)b >= gc_heap_hi) return;
+    if ((uintptr_t)b < glow_heap->lo || (uintptr_t)b >= glow_heap->hi) return;
     gc_block_set_final(b, o);
 }
 
@@ -710,7 +667,7 @@ static void gc_check_skipped(GCObject *o) {
    objects with a finals bit are read (to free what they own); the rest of
    the garbage is dropped by clearing bits. */
 static void gc_sweep_blocks(void) {
-    for (GCBlock *b = gc_block_list; b; b = b->next) {
+    for (GCBlock *b = glow_heap->block_list; b; b = b->next) {
         size_t words = (b->used / GC_GRANULE + 63) / 64;
         size_t live = 0;
         for (size_t w = 0; w < words; w++) {
@@ -744,29 +701,29 @@ static void gc_sweep_blocks(void) {
                 }
                 b->starts[w] &= m;
                 b->finals[w] &= m;
-                if (gc_stats) gc_st.freed += gc_popcount(dead);
+                if (gc_stats) glow_heap->stats.freed += gc_popcount(dead);
             }
             if (m) {
                 live += (size_t)gc_popcount(m);
             }
         }
         b->live_count = live;
-        if (gc_stats) gc_st.kept += (long long)live;
+        if (gc_stats) glow_heap->stats.kept += (long long)live;
     }
 }
 
 static void gc_sweep_large(int major) {
-    GCObject **p = &gc_large_objects;
+    GCObject **p = &glow_heap->large_objects;
     while (*p) {
         GCObject *obj = *p;
-        if (obj->marked != gc_epoch && (major || !obj->generation)) {
+        if (obj->marked != glow_heap->epoch && (major || !obj->generation)) {
             *p = obj->next;
             gc_free_object_payload(obj);
-            addr_index_remove(&gc_large_index, (uintptr_t)obj);
+            addr_index_remove(&glow_heap->large_index, (uintptr_t)obj);
             free(obj);
-            if (gc_stats) gc_st.freed++;
+            if (gc_stats) glow_heap->stats.freed++;
         } else {
-            if (gc_stats) gc_st.kept++;
+            if (gc_stats) glow_heap->stats.kept++;
             p = &obj->next;
         }
     }
@@ -803,8 +760,8 @@ static void gc_mark_precise_roots(void (*mark_root)(Value)) {
     for (int i=0; i<global_table.count; i++) mark_root(global_table.values[i]);
     if (vm_last_class) mark_root(value_class(vm_last_class));
     if (vm_last_trait) mark_root(value_trait(vm_last_trait));
-    for (int i = 0; i < gc_const_roots_len; i++) mark_root(gc_const_roots[i]);
-    for (int i = 0; i < gc_gen_pending_count; i++) mark_root(make_value(VAL_OBJECT, (uintptr_t)gc_gen_pending[i]));
+    for (int i = 0; i < glow_heap->const_roots_len; i++) mark_root(glow_heap->const_roots[i]);
+    for (int i = 0; i < glow_heap->gen_pending_count; i++) mark_root(make_value(VAL_OBJECT, (uintptr_t)glow_heap->gen_pending[i]));
     gc_mark_pending_spawn_roots(mark_root);
     for (int i=0; i<active_stack_count; i++) {
         Value *stk = *(active_stacks[i].vm_stack_ptr);
@@ -822,23 +779,18 @@ static void gc_mark_precise_roots(void (*mark_root)(Value)) {
    (the nursery) have been allocated, or, collecting only fully, once the
    heap has doubled. */
 static void gc_set_next_threshold(void) {
-    gc_allocated_at_last_gc = gc_allocated;
-    if (gc_stress) { gc_threshold = gc_allocated + 64 * 1024; return; }
-    if (gc_generational) { gc_threshold = gc_allocated + GC_MIN_THRESHOLD; return; }
-    size_t next_threshold = gc_allocated * 2;
+    glow_heap->allocated_at_last_gc = glow_heap->allocated;
+    if (gc_stress) { glow_heap->threshold = glow_heap->allocated + 64 * 1024; return; }
+    if (gc_generational) { glow_heap->threshold = glow_heap->allocated + GC_MIN_THRESHOLD; return; }
+    size_t next_threshold = glow_heap->allocated * 2;
     if (next_threshold < GC_MIN_THRESHOLD) next_threshold = GC_MIN_THRESHOLD;
-    gc_threshold = next_threshold;
+    glow_heap->threshold = next_threshold;
 }
 
 /* ---- GLOW_GC_VERIFY: after a minor collection, walk everything reachable
    and stop at any young object the collection did not mark (it would be
    freed while in use): the old object pointing to it was written to
    without gc_write_barrier. Slow; for finding missing barriers. */
-static GCObject **gcv_seen = NULL;      /* open-addressing set of visited objects */
-static size_t gcv_cap = 0, gcv_count = 0;
-static GCObject **gcv_stack = NULL;
-static size_t gcv_len = 0, gcv_stack_cap = 0;
-static GCObject *gcv_parent = NULL;
 static const char *gc_obj_type_name(int t) {
     static const char *names[] = { "string", "rope", "list", "dict", "closure", "class", "instance",
         "bound method", "shape", "trait", "native function", "packed array", "iterator",
@@ -846,20 +798,20 @@ static const char *gc_obj_type_name(int t) {
     return t >= 0 && t < (int)(sizeof names / sizeof names[0]) ? names[t] : "object";
 }
 static int gcv_insert(GCObject *o) {
-    if (gcv_count * 2 >= gcv_cap) {
-        size_t ncap = gcv_cap ? gcv_cap * 2 : 1 << 16;
+    if (glow_heap->gcv_count * 2 >= glow_heap->gcv_cap) {
+        size_t ncap = glow_heap->gcv_cap ? glow_heap->gcv_cap * 2 : 1 << 16;
         GCObject **n = calloc(ncap, sizeof(GCObject*));
-        for (size_t i = 0; i < gcv_cap; i++) {
-            if (!gcv_seen[i]) continue;
-            size_t h = ((uintptr_t)gcv_seen[i] >> 3) & (ncap - 1);
+        for (size_t i = 0; i < glow_heap->gcv_cap; i++) {
+            if (!glow_heap->gcv_seen[i]) continue;
+            size_t h = ((uintptr_t)glow_heap->gcv_seen[i] >> 3) & (ncap - 1);
             while (n[h]) h = (h + 1) & (ncap - 1);
-            n[h] = gcv_seen[i];
+            n[h] = glow_heap->gcv_seen[i];
         }
-        free(gcv_seen); gcv_seen = n; gcv_cap = ncap;
+        free(glow_heap->gcv_seen); glow_heap->gcv_seen = n; glow_heap->gcv_cap = ncap;
     }
-    size_t h = ((uintptr_t)o >> 3) & (gcv_cap - 1);
-    while (gcv_seen[h]) { if (gcv_seen[h] == o) return 0; h = (h + 1) & (gcv_cap - 1); }
-    gcv_seen[h] = o; gcv_count++;
+    size_t h = ((uintptr_t)o >> 3) & (glow_heap->gcv_cap - 1);
+    while (glow_heap->gcv_seen[h]) { if (glow_heap->gcv_seen[h] == o) return 0; h = (h + 1) & (glow_heap->gcv_cap - 1); }
+    glow_heap->gcv_seen[h] = o; glow_heap->gcv_count++;
     return 1;
 }
 static int gc_marked_now(GCObject *o) {
@@ -869,7 +821,7 @@ static int gc_marked_now(GCObject *o) {
         size_t g = (size_t)((char*)o - b->data) / GC_GRANULE;
         return (b->marks[g / 64] >> (g % 64)) & 1;
     }
-    return o->marked == gc_epoch;
+    return o->marked == glow_heap->epoch;
 }
 /* After marking: registered generators nothing reaches. One that still
    needs closing is marked (with all it holds) and queued; the others are
@@ -882,16 +834,16 @@ static int gc_live_after_mark(GCObject *o, int major) {
         size_t g = (size_t)((char*)o - b->data) / GC_GRANULE;
         return (b->marks[g / 64] >> (g % 64)) & 1;
     }
-    return o->marked == gc_epoch;
+    return o->marked == glow_heap->epoch;
 }
 static void gc_rescue_generators(int major) {
     int keep = 0, rescued = 0;
-    for (int i = 0; i < gc_gen_reg_len; i++) {
-        Generator *g = gc_gen_reg[i];
+    for (int i = 0; i < glow_heap->gen_reg_len; i++) {
+        Generator *g = glow_heap->gen_reg[i];
         if (gc_live_after_mark((GCObject*)g, major)) {
             /* Still reachable: keep it listed while it may need closing. */
             if (g->state == GEN_DONE) g->registered = 0;
-            else gc_gen_reg[keep++] = g;
+            else glow_heap->gen_reg[keep++] = g;
             continue;
         }
         g->registered = 0;
@@ -901,12 +853,12 @@ static void gc_rescue_generators(int major) {
             rescued = 1;
         }
     }
-    gc_gen_reg_len = keep;
+    glow_heap->gen_reg_len = keep;
     if (rescued) process_grey_stack();
 }
 
 static void gc_verify_visit(GCObject *obj) {
-    GCObject *p = gcv_parent;
+    GCObject *p = glow_heap->gcv_parent;
     if (p && p->generation && !obj->generation && !p->in_remembered_set &&
         !(p->type == OBJ_INSTANCE && ((Instance*)p)->fields.obj.in_remembered_set)) {
         fprintf(stderr, "GC verify: the old %s (%p) points to the young %s (%p) but is not in the remembered set.\n",
@@ -921,22 +873,22 @@ static void gc_verify_visit(GCObject *obj) {
                 p ? gc_obj_type_name(p->type) : "root", (void*)p);
         abort();
     }
-    if (gcv_len == gcv_stack_cap) {
-        gcv_stack_cap = gcv_stack_cap ? gcv_stack_cap * 2 : 4096;
-        gcv_stack = realloc(gcv_stack, sizeof(GCObject*) * gcv_stack_cap);
+    if (glow_heap->gcv_len == glow_heap->gcv_stack_cap) {
+        glow_heap->gcv_stack_cap = glow_heap->gcv_stack_cap ? glow_heap->gcv_stack_cap * 2 : 4096;
+        glow_heap->gcv_stack = realloc(glow_heap->gcv_stack, sizeof(GCObject*) * glow_heap->gcv_stack_cap);
     }
-    gcv_stack[gcv_len++] = obj;
+    glow_heap->gcv_stack[glow_heap->gcv_len++] = obj;
 }
 static void gc_verify_minor(void) {
-    gc_verifying = 1;
-    gcv_count = 0; if (gcv_seen) memset(gcv_seen, 0, sizeof(GCObject*) * gcv_cap);
-    gcv_len = 0; gcv_parent = NULL;
+    glow_heap->verifying = 1;
+    glow_heap->gcv_count = 0; if (glow_heap->gcv_seen) memset(glow_heap->gcv_seen, 0, sizeof(GCObject*) * glow_heap->gcv_cap);
+    glow_heap->gcv_len = 0; glow_heap->gcv_parent = NULL;
     char *marker = GLOW_STACK_POS();
     gc_mark_precise_roots(gc_mark_root_checked);
     gc_scan_native_stacks(marker, push_grey_fn);
-    while (gcv_len > 0) {
-        GCObject *o = gcv_stack[--gcv_len];
-        gcv_parent = o;
+    while (glow_heap->gcv_len > 0) {
+        GCObject *o = glow_heap->gcv_stack[--glow_heap->gcv_len];
+        glow_heap->gcv_parent = o;
         /* A remembered list is rescanned only from dirty_from. */
         if (o->type == OBJ_LIST && o->generation && o->in_remembered_set) {
             List *l = (List*)o;
@@ -951,17 +903,17 @@ static void gc_verify_minor(void) {
         }
         gc_trace_object(o);
     }
-    gcv_parent = NULL;
-    gc_verifying = 0;
+    glow_heap->gcv_parent = NULL;
+    glow_heap->verifying = 0;
 }
 
 /* Mark what the remembered set's old objects point to (a minor
    collection), keeping those that still point to a young object. A list
    keeps its dirty_from: its young items are all at or after it. */
 static void gc_mark_remembered(void) {
-    for (int i = 0; i < gc_remset_len; i++) {
-        GCObject *o = gc_remset[i];
-        gc_young_child = 0;
+    for (int i = 0; i < glow_heap->remset_len; i++) {
+        GCObject *o = glow_heap->remset[i];
+        glow_heap->young_child = 0;
         if (o->type == OBJ_LIST) {
             List *l = (List*)o;
             int from = l->dirty_from < 0 ? 0 : l->dirty_from;
@@ -969,59 +921,59 @@ static void gc_mark_remembered(void) {
         } else {
             gc_trace_object(o);
         }
-        if (gc_young_child) gc_remset_keep(o);
+        if (glow_heap->young_child) gc_remset_keep(o);
     }
 }
 static void gc_clear_remembered(void) {
-    for (int i = 0; i < gc_remset_len; i++) gc_remset[i]->in_remembered_set = 0;
-    gc_remset_len = 0;
+    for (int i = 0; i < glow_heap->remset_len; i++) glow_heap->remset[i]->in_remembered_set = 0;
+    glow_heap->remset_len = 0;
 }
 /* After a minor collection's marking: the kept objects are the set. */
 static void gc_remset_rebuild(void) {
     gc_clear_remembered();
-    GCObject **t = gc_remset; int tc = gc_remset_cap;
-    gc_remset = gc_remset_next; gc_remset_cap = gc_remset_next_cap; gc_remset_len = gc_remset_next_len;
-    gc_remset_next = t; gc_remset_next_cap = tc; gc_remset_next_len = 0;
-    for (int i = 0; i < gc_remset_len; i++) gc_remset[i]->in_remembered_set = 1;
+    GCObject **t = glow_heap->remset; int tc = glow_heap->remset_cap;
+    glow_heap->remset = glow_heap->remset_next; glow_heap->remset_cap = glow_heap->remset_next_cap; glow_heap->remset_len = glow_heap->remset_next_len;
+    glow_heap->remset_next = t; glow_heap->remset_next_cap = tc; glow_heap->remset_next_len = 0;
+    for (int i = 0; i < glow_heap->remset_len; i++) glow_heap->remset[i]->in_remembered_set = 1;
 }
 /* After the sweep: objects that survived their first minor collection lose
    their mark bits again (a set bit means old). */
 static void gc_unmark_aged(void) {
-    for (size_t i = 0; i < gc_aged_len; i++) {
-        GCObject *o = gc_aged[i];
+    for (size_t i = 0; i < glow_heap->aged_len; i++) {
+        GCObject *o = glow_heap->aged[i];
         GCBlock *b = (GCBlock*)o->block_ptr;
         size_t g = (size_t)((char*)o - b->data) / GC_GRANULE;
         b->marks[g / 64] &= ~((uint64_t)1 << (g % 64));
     }
-    gc_aged_len = 0;
+    glow_heap->aged_len = 0;
 }
 
 GC_NOINLINE static void gc_collect_impl(int major) {
     double t0 = gc_stats ? glow_monotonic_s() : 0, t1 = 0, t2 = 0;
     /* A new number for this collection (large objects compare against it). */
-    gc_epoch = gc_epoch >= 254 ? 1 : (unsigned char)(gc_epoch + 1);
-    gc_live_bytes = 0;
-    gc_aged_bytes = 0;
+    glow_heap->epoch = glow_heap->epoch >= 254 ? 1 : (unsigned char)(glow_heap->epoch + 1);
+    glow_heap->live_bytes = 0;
+    glow_heap->aged_bytes = 0;
     if (major) {
         /* Start from nothing marked: clear the sticky marks and the large
            objects' numbers (one could equal this epoch after wrapping), and
            forget the remembered set, which a full trace does not need. */
-        for (GCBlock *b = gc_block_list; b; b = b->next) {
+        for (GCBlock *b = glow_heap->block_list; b; b = b->next) {
             size_t words = (b->used / GC_GRANULE + 63) / 64;
             memset(b->marks, 0, words * sizeof(uint64_t));
         }
-        for (GCObject *o = gc_large_objects; o; o = o->next) o->marked = 0;
+        for (GCObject *o = glow_heap->large_objects; o; o = o->next) o->marked = 0;
         gc_clear_remembered();
     }
-    gc_minor = !major;
+    glow_heap->minor = !major;
     char *stack_marker = GLOW_STACK_POS();
     gc_mark_precise_roots(gc_mark_root_checked);
     gc_scan_native_stacks(stack_marker, push_grey_fn);
     if (!major) gc_mark_remembered();
     if (gc_stats) t1 = glow_monotonic_s();
     process_grey_stack();
-    if (gc_gen_reg_len) gc_rescue_generators(major);
-    gc_minor = 0;
+    if (glow_heap->gen_reg_len) gc_rescue_generators(major);
+    glow_heap->minor = 0;
     if (gc_stats) t2 = glow_monotonic_s();
     if (major) gc_clear_remembered(); else gc_remset_rebuild();
     if (!major && gc_verify) gc_verify_minor();
@@ -1033,37 +985,37 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     glow_str_cursor_reset();
     gc_reclaim_empty_blocks();
     if (major) {
-        gc_old_bytes = gc_live_bytes;
+        glow_heap->old_bytes = glow_heap->live_bytes;
         /* The next major once the footprint doubles the live data (and grows
            by half from now, so a fragmented heap does not collect fully
            every time). */
-        size_t next = gc_old_bytes * 2;
-        if (next < gc_footprint + gc_footprint / 2) next = gc_footprint + gc_footprint / 2;
-        gc_major_threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
+        size_t next = glow_heap->old_bytes * 2;
+        if (next < glow_heap->footprint + glow_heap->footprint / 2) next = glow_heap->footprint + glow_heap->footprint / 2;
+        glow_heap->major_threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
     } else {
-        gc_old_bytes += gc_live_bytes - gc_aged_bytes;   /* made old now */
+        glow_heap->old_bytes += glow_heap->live_bytes - glow_heap->aged_bytes;   /* made old now */
     }
-    gc_allocated = gc_old_bytes + gc_aged_bytes;
+    glow_heap->allocated = glow_heap->old_bytes + glow_heap->aged_bytes;
     gc_set_next_threshold();
-    gc_collections++;
+    glow_heap->collections++;
     if (gc_stats) {
         double t3 = glow_monotonic_s();
-        if (major) gc_st.full++; else gc_st.minor++;
-        gc_st.roots += t1 - t0; gc_st.mark += t2 - t1; gc_st.sweep += t3 - t2;
+        if (major) glow_heap->stats.full++; else glow_heap->stats.minor++;
+        glow_heap->stats.roots += t1 - t0; glow_heap->stats.mark += t2 - t1; glow_heap->stats.sweep += t3 - t2;
     }
 }
 
 static void gc_collect(int major) {
-    if (gc_in_collection) return;
-    gc_in_collection = 1;
+    if (glow_heap->in_collection) return;
+    glow_heap->in_collection = 1;
     /* Spill callee-saved registers into this frame so the conservative scan
        of the current thread's stack sees values that only live in registers. */
     jmp_buf regs;
     setjmp(regs);
     gc_collect_impl(major);
     /* Keep `regs` observably live across the call. */
-    if (((volatile char*)&regs)[0] == 0x7f && gc_in_collection == 2) abort();
-    gc_in_collection = 0;
+    if (((volatile char*)&regs)[0] == 0x7f && glow_heap->in_collection == 2) abort();
+    glow_heap->in_collection = 0;
 }
 
 void gc_full_collect(void) { gc_collect(1); }
@@ -1073,7 +1025,7 @@ void gc_full_collect(void) { gc_collect(1); }
    Under GLOWLANG_GC_STRESS every fourth one is major, so both kinds run
    often. */
 static void gc_collect_auto(void) {
-    int major = !gc_generational || gc_footprint > gc_major_threshold || (gc_stress && gc_collections % 4 == 3);
+    int major = !gc_generational || glow_heap->footprint > glow_heap->major_threshold || (gc_stress && glow_heap->collections % 4 == 3);
     gc_collect(major);
 }
 
@@ -1084,7 +1036,7 @@ void* gc_alloc(size_t sz, ObjType type) {
     if (!gc_env_checked) {
         gc_env_checked = 1;
         const char *stress = getenv("GLOWLANG_GC_STRESS");
-        if (stress && strcmp(stress, "1") == 0) { gc_stress = 1; gc_threshold = 64 * 1024; }
+        if (stress && strcmp(stress, "1") == 0) { gc_stress = 1; glow_heap->threshold = 64 * 1024; }
         gc_nogc = getenv("GLOW_NOGC") != NULL;
         gc_forcefull = getenv("GLOW_FORCEFULL") != NULL;
         gc_stats = getenv("GLOW_GC_STATS") != NULL;
@@ -1093,40 +1045,42 @@ void* gc_alloc(size_t sz, ObjType type) {
         if (gen && strcmp(gen, "0") == 0) gc_generational = 0;
         gc_verify = getenv("GLOW_GC_VERIFY") != NULL;
     }
-    if (!gc_nogc && !gc_in_collection) {
+    GlowHeap *h = glow_heap;
+    if (!gc_nogc && !h->in_collection) {
         if (gc_forcefull) gc_full_collect();
-        else if (gc_allocated > gc_threshold) gc_collect_auto();
+        else if (h->allocated > h->threshold) gc_collect_auto();
     }
 
     sz = (sz + (GC_GRANULE - 1)) & ~(size_t)(GC_GRANULE - 1);
     GCObject *obj = NULL;
     if (sz < GC_BLOCK_DATA_SIZE / 4) {
-        if (!gc_current_block || gc_current_block->used + sz > gc_current_block->size) {
+        GCBlock *b = h->current_block;
+        if (!b || b->used + sz > b->size) {
             /* Reuse a block that still has free tail space before allocating a
                new one, so the arena does not grow unbounded. */
             GCBlock *fit = gc_block_find_fit(sz);
-            gc_current_block = fit ? fit : gc_block_new();
+            b = h->current_block = fit ? fit : gc_block_new();
         }
-        obj = (GCObject*)(gc_current_block->data + gc_current_block->used);
-        gc_current_block->used += sz;
-        gc_current_block->live_count++;
+        obj = (GCObject*)(b->data + b->used);
+        b->used += sz;
+        b->live_count++;
         memset(obj, 0, sz);
         obj->is_block_allocated = 1;
-        obj->block_ptr = gc_current_block;
-        gc_block_set_start(gc_current_block, obj);
-        if (gc_type_always_final(type)) gc_block_set_final(gc_current_block, obj);
+        obj->block_ptr = b;
+        gc_block_set_start(b, obj);
+        if (gc_type_always_final(type)) gc_block_set_final(b, obj);
     } else {
         obj = calloc(1, sz);
         if (!obj) { fprintf(stderr, "Fatal: out of memory (%zu bytes)\n", sz); abort(); }
         obj->is_block_allocated = 0;
         obj->block_ptr = NULL;
         obj->sz = sz;
-        obj->next = gc_large_objects;
-        gc_large_objects = obj;
-        addr_index_insert(&gc_large_index, (uintptr_t)obj);
+        obj->next = h->large_objects;
+        h->large_objects = obj;
+        addr_index_insert(&h->large_index, (uintptr_t)obj);
         gc_update_heap_bounds();
     }
-    obj->type = type; obj->sz = sz; gc_allocated += sz;
+    obj->type = type; obj->sz = sz; h->allocated += sz;
     return obj;
 }
 
@@ -1152,7 +1106,7 @@ static void gc_verify_one(GCObject *curr);
 Value native_verify_gc(int argc, Value *args) {
     (void)argc; (void)args;
     pthread_mutex_lock(&gc_mutex);
-    for (GCBlock *b = gc_block_list; b; b = b->next) {
+    for (GCBlock *b = glow_heap->block_list; b; b = b->next) {
         size_t words = (b->used / GC_GRANULE + 63) / 64;
         for (size_t w = 0; w < words; w++) {
             uint64_t bits = b->starts[w];
@@ -1163,7 +1117,7 @@ Value native_verify_gc(int argc, Value *args) {
             }
         }
     }
-    for (GCObject *o = gc_large_objects; o; o = o->next) gc_verify_one(o);
+    for (GCObject *o = glow_heap->large_objects; o; o = o->next) gc_verify_one(o);
     pthread_mutex_unlock(&gc_mutex);
     return value_bool(1);
 }
