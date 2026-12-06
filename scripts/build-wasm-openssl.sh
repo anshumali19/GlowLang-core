@@ -12,8 +12,9 @@ SRC="$PREFIX/src"
 cd "$SRC"
 # No threads, assembly, engines or shared objects: none of them exist in a browser.
 # Randomness comes from getentropy(), which Emscripten maps to crypto.getRandomValues.
-emconfigure ./Configure linux-x32 no-asm no-threads no-shared no-dso no-engine no-afalgeng \
+# Not emconfigure: it sets CROSS_COMPILE to emcc's path, which turns CC=emcc into "ememcc".
+./Configure linux-x32 no-asm no-threads no-shared no-dso no-engine no-afalgeng \
     no-tests no-apps no-docs no-ui-console --prefix="$PREFIX" --libdir=lib \
-    CC=emcc AR=emar RANLIB=emranlib CROSS_COMPILE=
-emmake make -j"$(nproc)" build_libs
+    CC=emcc AR=emar RANLIB=emranlib
+make -j"$(nproc)" build_libs
 make install_dev
