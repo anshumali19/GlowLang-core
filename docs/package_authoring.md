@@ -32,10 +32,21 @@ directly, never through a shell.
 
 | Prefix | Meaning | Example |
 |--------|---------|---------|
-| `^` | Compatible (same major) | `^1.2.0` matches `1.2.0` through `1.99.99` |
+| `^` | Compatible (same major) | `^1.2.0` matches `1.2.0` through `1.99.99`; `^0.2.0` matches `0.2.x` only |
 | `~` | Approximate (same minor) | `~1.2.0` matches `1.2.0` through `1.2.99` |
 | `>=` | Minimum version | `>=1.0.0` |
 | `latest` | Latest available | Always resolves |
+
+The registry keeps one version of each package. When a package comes from
+the registry, gdu checks that version, listed in `index.txt`, against the
+one you asked for, and stops with an error when they do not match:
+
+```
+Error: the registry has web 1.2.0, which does not match ^2.0.0.
+```
+
+`gdu install web` with no version takes the registry's version and adds
+`web@latest` to `Glow.deps`.
 
 ## Publishing
 
