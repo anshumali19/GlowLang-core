@@ -1988,7 +1988,7 @@ static void ds_value(DStr *d, Value v, int depth) {
        as "none" made `show 0.0` and tensor.dot of zeros print none. */
     if (IS_FLOAT_BITS(v)) { format_double(nb, sizeof(nb), AS_FLOAT(v)); ds_puts(d, nb); return; }
     uint64_t type = (v & MASK_TYPE) >> 48;
-    if (type == VAL_INT) { snprintf(nb, sizeof(nb), "%lld", (long long)AS_INT(v)); ds_puts(d, nb); }
+    if (type == VAL_INT) { ds_putn(d, nb, (size_t)glow_int_to_text(AS_INT(v), nb)); }
     else if (type == VAL_BOOL) ds_puts(d, AS_BOOL(v) ? "true" : "false");
     else if (type == VAL_STRING) {
         if (depth == 0) { if (v & MASK_PAYLOAD) ds_puts(d, AS_STRING(v)); }
@@ -2045,7 +2045,7 @@ static void ds_value(DStr *d, Value v, int depth) {
             PackedArray *pa = AS_PACKED_ARRAY(v);
             ds_puts(d, "[");
             for (int i = 0; i < pa->size; i++) {
-                if (pa->type == PACKED_INT64) snprintf(nb, sizeof(nb), "%lld", (long long)((int64_t*)pa->data)[i]);
+                if (pa->type == PACKED_INT64) glow_int_to_text(((int64_t*)pa->data)[i], nb);
                 else format_double(nb, sizeof(nb), ((double*)pa->data)[i]);
                 ds_puts(d, nb);
                 if (i < pa->size - 1) ds_puts(d, ", ");
@@ -2090,12 +2090,8 @@ Value value_to_string_value(Value v) {
     if (GET_TYPE(v) == VAL_INT) {
         /* str(i) is common enough (keys, labels, f-strings) to skip the
            general formatter and its two allocations. */
-        char buf[24], *p = buf + sizeof(buf);
-        int64_t i = AS_INT(v);
-        uint64_t u = i < 0 ? 0 - (uint64_t)i : (uint64_t)i;
-        do { *--p = (char)('0' + u % 10); u /= 10; } while (u);
-        if (i < 0) *--p = '-';
-        return value_string_copy_len(p, (size_t)(buf + sizeof(buf) - p));
+        char buf[GLOW_INT_TEXT];
+        return value_string_copy_len(buf, (size_t)glow_int_to_text(AS_INT(v), buf));
     }
     char *s = value_to_new_cstring(v);
     Value r = value_string_copy(s);
@@ -3156,7 +3152,7 @@ static void json_write(Value v, JsonBuf *b, int depth) {
     if (is_bigint(v)) { char *s = bigint_to_new_string(AS_BIGINT(v)); jb_str(b, s); free(s); return; }
     uint64_t type = (v & MASK_TYPE) >> 48;
     if (type == VAL_INT) {
-        char tmp[64]; snprintf(tmp, sizeof(tmp), "%lld", (long long)AS_INT(v)); jb_str(b, tmp);
+        char tmp[GLOW_INT_TEXT]; jb_add(b, tmp, (size_t)glow_int_to_text(AS_INT(v), tmp));
     } else if (type == VAL_BOOL) {
         jb_str(b, AS_BOOL(v) ? "true" : "false");
     } else if (type == VAL_STRING && (v & MASK_PAYLOAD)) {
@@ -7410,11 +7406,21 @@ static int cache_key_part(DStr *d, Value v) {
     ValueType t = GET_TYPE(v);
     if (t == VAL_NONE) { ds_puts(d, "n;"); return 1; }
     if (t == VAL_BOOL) { ds_puts(d, AS_BOOL(v) ? "b1;" : "b0;"); return 1; }
-    if (t == VAL_INT) { snprintf(nb, sizeof nb, "d%lld;", (long long)AS_INT(v)); ds_puts(d, nb); return 1; }
+    if (t == VAL_INT) {
+        nb[0] = 'd';
+        int n = 1 + glow_int_to_text(AS_INT(v), nb + 1);
+        nb[n] = ';';
+        ds_putn(d, nb, (size_t)n + 1);
+        return 1;
+    }
     if (t == VAL_FLOAT) {
         double x = AS_FLOAT(v);
-        if (x == floor(x) && fabs(x) < 9.2e18) snprintf(nb, sizeof nb, "d%lld;", (long long)x);
-        else snprintf(nb, sizeof nb, "f%.17g;", x);
+        if (x == floor(x) && fabs(x) < 9.2e18) {
+            nb[0] = 'd';
+            int n = 1 + glow_int_to_text((int64_t)x, nb + 1);
+            nb[n] = ';';
+            nb[n + 1] = '\0';
+        } else snprintf(nb, sizeof nb, "f%.17g;", x);
         ds_puts(d, nb);
         return 1;
     }

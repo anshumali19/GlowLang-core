@@ -1,0 +1,39 @@
+# Integers turned into text: show, str, string building, JSON, set and
+# @cache keys, integer tensors and process environments all use one
+# conversion, so each is checked at the edges.
+import "functools"
+let edges = [0, 7, -7, 10, -10, 99, 100, 123456789, -123456789, 140737488355327, -140737488355328]
+for each n in edges:
+    show n, str(n), "[" + n + "]", f"{n}"
+end
+show json.stringify(edges)
+show json.parse(json.stringify(edges)) == edges
+
+# 1, 1.0 and -0 share a set key; 10 and 1 do not.
+let s = {1, 1.0, 10, -1, 0, -0}
+show len(s), s.has(1), s.has(1.0), s.has(10), s.has(-1), s.has(0)
+
+# @cache keys: equal integers hit, different ones do not.
+let calls = [0]
+@cache
+func twice(x):
+    calls[0] = calls[0] + 1
+    return x * 2
+end
+show twice(21), twice(21), twice(-21), twice(21.0), calls[0]
+
+let t = packed_int(3)
+t[0] = -5
+t[1] = 0
+t[2] = 140737488355327
+show t
+
+# An integer given as an environment variable to a child process.
+let child = fs.join(os.temp_dir(), "glow_int_text_" + str(os.pid()) + ".glow")
+try:
+    fs.write(child, "show os.getenv(\"GLOW_N\")\n")
+    let r = process.run([process.executable, "run", child], {"env": {"GLOW_N": -42}})
+    show "env:", r["stdout"].trim()
+finally:
+    fs.remove(child)
+end
