@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Time GlowLang against CPython on the cross-language benchmarks (Linux and
-# macOS; benchmarks/run-benchmarks.ps1 is the Windows version).
+# Time GlowLang against CPython and Node.js on the cross-language benchmarks
+# (Linux and macOS; benchmarks/run-benchmarks.ps1 is the Windows version).
 #
-# Runs each benchmark RUNS times with GlowLang and with Python and reports the
-# median wall time of the whole process (startup + compile + run). Both
-# programs must print the same output, otherwise the row says MISMATCH: a fast
-# wrong answer is not a result. Writes a Markdown table to REPORT, so the
-# numbers in the docs always come from this script, never from hand edits.
+# Runs each benchmark RUNS times with GlowLang, Python and Node and reports the
+# median wall time of the whole process (startup + compile + run). Each
+# program must print the same output as GlowLang, otherwise its row says
+# MISMATCH: a fast wrong answer is not a result. Writes a Markdown table to
+# REPORT, so the numbers in the docs always come from this script, never from
+# hand edits. Without Node, its columns say "-".
 #
-#   benchmarks/run-benchmarks.sh [glowlang binary] [python] [runs] [report]
-#   benchmarks/run-benchmarks.sh bin/glowlang python3 7 benchmarks/RESULTS-linux.md
+#   benchmarks/run-benchmarks.sh [glowlang binary] [python] [runs] [report] [node]
+#   benchmarks/run-benchmarks.sh bin/glowlang python3 7 benchmarks/RESULTS-linux.md node
 #
 # GLOW_COMMIT names the commit in the report when the tree is not a git
 # checkout (an exported archive, for example).
@@ -19,6 +20,8 @@ BIN=${1:-bin/glowlang}
 PY=${2:-python3}
 RUNS=${3:-7}
 REPORT=${4:-benchmarks/RESULTS-linux.md}
+NODE=${5:-node}
+command -v "$NODE" > /dev/null || NODE=
 
 cases=(
   "Fibonacci (sum fib 0..29)|benchmarks/cross/fib"
@@ -49,21 +52,39 @@ median_ms() {
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# ratio OUTFILE MS GLOW_MS: MS / GLOW_MS when OUTFILE matches GlowLang's output.
+ratio() {
+  if diff -q <(tr -d '\r' < "$tmp/g.txt") <(tr -d '\r' < "$1") > /dev/null; then
+    awk -v o="$2" -v g="$3" 'BEGIN { printf "%.2fx", o / g }'
+  else
+    echo MISMATCH
+  fi
+}
+
 rows=()
 for c in "${cases[@]}"; do
   name=${c%%|*}; base=${c##*|}
   [ -f "$base.glow" ] && [ -f "$base.py" ] || continue
   g=$(median_ms "$tmp/g.txt" "$BIN" run "$base.glow")
   p=$(median_ms "$tmp/p.txt" "$PY" "$base.py")
-  if diff -q <(tr -d '\r' < "$tmp/g.txt") <(tr -d '\r' < "$tmp/p.txt") > /dev/null; then
-    ratio=$(awk -v g="$g" -v p="$p" 'BEGIN { printf "%.2fx", p / g }')
-  else
-    ratio=MISMATCH
+  pr=$(ratio "$tmp/p.txt" "$p" "$g")
+  n=-; nr=-
+  if [ -n "$NODE" ] && [ -f "$base.js" ]; then
+    n=$(median_ms "$tmp/n.txt" "$NODE" "$base.js")
+    nr=$(ratio "$tmp/n.txt" "$n" "$g")
+    n=$(awk -v n="$n" 'BEGIN { printf "%.0f ms", n }')
   fi
-  row=$(awk -v n="$name" -v g="$g" -v p="$p" -v r="$ratio" 'BEGIN { printf "| %s | %.0f ms | %.0f ms | %s |", n, g, p, r }')
+  row=$(awk -v name="$name" -v g="$g" -v p="$p" -v pr="$pr" -v n="$n" -v nr="$nr" \
+    'BEGIN { printf "| %s | %.0f ms | %.0f ms | %s | %s | %s |", name, g, p, n, pr, nr }')
   echo "$row"
   rows+=("$row")
 done
+
+# Start-up alone: on programs this short it is a large part of each time.
+printf 'show 1\n' > "$tmp/e.glow"; printf 'print(1)\n' > "$tmp/e.py"; printf 'console.log(1)\n' > "$tmp/e.js"
+start="GlowLang $(median_ms "$tmp/o.txt" "$BIN" run "$tmp/e.glow" | awk '{ printf "%.0f", $1 }') ms"
+start="$start, Python $(median_ms "$tmp/o.txt" "$PY" "$tmp/e.py" | awk '{ printf "%.0f", $1 }') ms"
+[ -n "$NODE" ] && start="$start, Node.js $(median_ms "$tmp/o.txt" "$NODE" "$tmp/e.js" | awk '{ printf "%.0f", $1 }') ms"
 
 cpu=$(awk -F': ' '/model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)
 {
@@ -74,11 +95,13 @@ cpu=$(awk -F': ' '/model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || 
   echo "- Machine: $cpu, $(uname -sr)"
   echo "- GlowLang: \`$BIN\` ($("$BIN" --version 2>/dev/null | head -1), commit ${GLOW_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo unknown)})"
   echo "- Python: $("$PY" --version 2>&1)"
+  echo "- Node.js: $([ -n "$NODE" ] && "$NODE" --version 2>&1 || echo not found)"
+  echo "- Start-up alone (a program that prints 1): $start. These programs run for well under a second, so start-up is a large part of each time below, most of all for Node.js."
   echo
-  echo "| Benchmark | GlowLang | Python | Python time / GlowLang time |"
-  echo "|---|---:|---:|---:|"
+  echo "| Benchmark | GlowLang | Python | Node.js | Python time / GlowLang time | Node.js time / GlowLang time |"
+  echo "|---|---:|---:|---:|---:|---:|"
   printf '%s\n' "${rows[@]}"
   echo
-  echo "A value above 1 means GlowLang finished faster. Both languages must print identical output for a row to count."
+  echo "A value above 1 means GlowLang finished faster. A program must print the same output as GlowLang for its row to count."
 } > "$REPORT"
 echo "Wrote $REPORT"
