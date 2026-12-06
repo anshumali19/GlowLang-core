@@ -3993,8 +3993,8 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         }
         if (GET_TYPE(v) == VAL_INT) { int64_t x = AS_INT(v); if (x == INT48_MIN) R(pc->r0) = value_float(-(double)x); else R(pc->r0) = value_int(-x); } else if (is_bigint(v)) R(pc->r0) = value_bigint(bigint_negate(AS_BIGINT(v)));  /* exact, not through a double */ else R(pc->r0) = num_from_double(-val_to_double(v)); pc++; goto l_DISPATCH; }
     l_OP_STOP: {
-        if (pc->arg > 0) {
-            if (pc->arg < 0 || pc->arg >= bc->count) { pending_exception = value_string_copy("STOP out of bounds"); has_exception = 1; goto l_OP_THROW; }
+        if (pc->arg >= 0) {
+            if (pc->arg >= bc->count) { pending_exception = value_string_copy("STOP out of bounds"); has_exception = 1; goto l_OP_THROW; }
             pc = bc->code + pc->arg;
         } else {
             goto l_FINISH;
@@ -4002,8 +4002,8 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         DISPATCH();
     }
     l_OP_SKIP: {
-        if (pc->arg > 0) {
-            if (pc->arg < 0 || pc->arg >= bc->count) { pending_exception = value_string_copy("SKIP out of bounds"); has_exception = 1; goto l_OP_THROW; }
+        if (pc->arg >= 0) {
+            if (pc->arg >= bc->count) { pending_exception = value_string_copy("SKIP out of bounds"); has_exception = 1; goto l_OP_THROW; }
             pc = bc->code + pc->arg;
         } else {
             pc++;

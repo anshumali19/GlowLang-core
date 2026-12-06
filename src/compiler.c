@@ -1600,7 +1600,7 @@ static void compile_stmt(Node *n) {
         case NODE_EXPR_STMT: compile_expr(n->left, -1); break;
         case NODE_STOP: {
             try_unwind(try_loop_floor());
-            int idx = bc_emit(compiling_bc, OP_STOP, 0, 0);
+            int idx = bc_emit(compiling_bc, OP_STOP, -1, 0);
             if (loop_stack_ptr > 0) {
                 LoopScope *loop = &loop_stack[loop_stack_ptr - 1];
                 if (loop->end_patch_count < 256) {
@@ -1614,7 +1614,7 @@ static void compile_stmt(Node *n) {
         }
         case NODE_SKIP: {
             try_unwind(try_loop_floor());
-            int idx = bc_emit(compiling_bc, OP_SKIP, 0, 0);
+            int idx = bc_emit(compiling_bc, OP_SKIP, -1, 0);   /* -1 until patched: 0 is a real target */
             if (loop_stack_ptr > 0) {
                 LoopScope *loop = &loop_stack[loop_stack_ptr - 1];
                 if (loop->skip_patch_count < 256) {
