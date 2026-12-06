@@ -1,0 +1,76 @@
+# self is the first local of every method: a constructor, a method, a lambda
+# or nested function made inside a method, super calls and a method run by
+# spawn all see their own instance, and threads running methods of different
+# instances never see each other's. Outside a method self is not defined.
+
+blueprint Counter:
+    action init(name):
+        self.name = name
+        self.n = 0
+    end
+    action bump():
+        self.n = self.n + 1
+        return self.n
+    end
+    action getter():
+        let f = lambda():
+            return self.name
+        end
+        return f
+    end
+    action nested():
+        func inner(other):
+            return other.name + "/" + self.name
+        end
+        return inner(Counter("b"))
+    end
+    action spin(rounds, out):
+        for i in range(rounds):
+            when self.n != i:
+                out.push("wrong self in " + self.name)
+            end
+            self.bump()
+        end
+        out.push(self.name + " " + str(self.n))
+    end
+end
+
+blueprint Loud extends Counter:
+    action bump():
+        return super.bump() * 10
+    end
+end
+
+let a = Counter("a")
+a.bump()
+show a.bump()
+let g = a.getter()
+show g()
+show a.nested()
+let l = Loud("l")
+show l.bump(), l.n
+
+# Two threads call methods of different instances at the same time.
+let out = []
+let x = Counter("x")
+let y = Counter("y")
+spawn x.spin(20000, out)
+spawn y.spin(20000, out)
+threads.join_all()
+out.sort()
+show out
+
+# A method made by one call keeps its instance after another call ran.
+let first = Counter("first").getter()
+Counter("second")
+show first()
+
+# Outside a method there is no self, even after methods have run.
+func outside():
+    return self
+end
+try:
+    show outside()
+catch e:
+    show str(e)
+end
