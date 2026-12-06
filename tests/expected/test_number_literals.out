@@ -1,4 +1,5 @@
 == separators
 == hex, binary, octal
 == names that look like numbers are unchanged
-passed: 27   failed: 0
+== floats print as the shortest text that reads back the same
+passed: 38   failed: 0
