@@ -128,13 +128,15 @@ void gc_remember(GCObject *o) {
 
 extern void gc_mark_pending_spawn_roots(void (*mark)(Value));
 
-/* GLOW_GC_STATS=1: at exit, print how many collections ran and where their
-   time went, on stderr. */
+/* GLOW_GC_STATS=1: at exit, print how many collections ran, where their
+   time went and the longest single pause, on stderr. */
 static int gc_stats = 0;
 static void gc_print_stats(void) {
     fprintf(stderr, "[gc] %ld collections (%ld minor): roots %.3fs, mark %.3fs, sweep %.3fs; "
-            "%lld objects freed, %lld kept (summed over collections); %zu bytes live\n",
-            glow_heap->stats.full + glow_heap->stats.minor, glow_heap->stats.minor, glow_heap->stats.roots, glow_heap->stats.mark, glow_heap->stats.sweep, glow_heap->stats.freed, glow_heap->stats.kept, glow_heap->allocated);
+            "%lld objects freed, %lld kept (summed over collections); %zu bytes live\n"
+            "[gc] longest pause: minor %.2f ms, full %.2f ms\n",
+            glow_heap->stats.full + glow_heap->stats.minor, glow_heap->stats.minor, glow_heap->stats.roots, glow_heap->stats.mark, glow_heap->stats.sweep, glow_heap->stats.freed, glow_heap->stats.kept, glow_heap->allocated,
+            glow_heap->stats.longest_minor * 1000, glow_heap->stats.longest_full * 1000);
 }
 
 /* ---- Heap blocks -------------------------------------------------------
@@ -999,6 +1001,8 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     glow_heap->collections++;
     if (gc_stats) {
         double t3 = glow_monotonic_s();
+        double *longest = major ? &glow_heap->stats.longest_full : &glow_heap->stats.longest_minor;
+        if (t3 - t0 > *longest) *longest = t3 - t0;
         if (major) glow_heap->stats.full++; else glow_heap->stats.minor++;
         glow_heap->stats.roots += t1 - t0; glow_heap->stats.mark += t2 - t1; glow_heap->stats.sweep += t3 - t2;
     }

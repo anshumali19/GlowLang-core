@@ -273,8 +273,10 @@ raised exception also leaves compiled code this way.
 - **Marking** sets block objects' bits in the marks bitmap; large objects store the collection's
   number in their `marked` byte. Blocks left with nothing live are kept (up to 32) and reused;
   others go back to the system.
-- `GLOW_GC_STATS=1` prints, at exit, the number of collections (and how many were minor) and the
-  time spent marking and sweeping.
+- `GLOW_GC_STATS=1` prints, at exit, the number of collections (and how many were minor), the
+  time spent marking and sweeping, and the longest single pause of each kind:
+  `[gc] longest pause: minor 3.87 ms, full 0.24 ms`. A pause is the time one collection takes;
+  no GlowLang code of that heap runs during it.
 - `GLOW_GC_VERIFY=1` walks everything reachable after each minor collection and stops, naming the
   objects, if a reachable object was not marked or an old object pointing to a young one is not
   remembered: a store that skipped the barrier.
