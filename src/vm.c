@@ -195,7 +195,7 @@ THREAD_LOCAL int call_stack_ptr = 0;
    A lock any thread may take while it is free (so a thread whose blocking
    call just returned goes on at once, instead of queueing behind threads
    that are still asleep), plus a switch interval for fairness: a thread
-   that has waited GIL_SWITCH_MS sets glow_gil_waiters, and the holder hands
+   that has waited GIL_SWITCH_MS sets gil.waiters, and the holder hands
    the lock over at its next poll (a call or a loop back-edge: GLOW_GIL_POLL
    and the JIT's gil poll) and does not take it back until another thread
    has had it. This is CPython's design since 3.2. The FIFO ticket lock used
@@ -204,18 +204,9 @@ THREAD_LOCAL int call_stack_ptr = 0;
    than with one.
    Before releasing, a thread records its stack pointer and callee-saved
    registers so the GC (which only ever runs on the thread holding the lock)
-   can scan the parked thread's C stack. */
-static pthread_mutex_t gil_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t gil_cond = PTHREAD_COND_INITIALIZER;          /* the lock became free */
-static pthread_cond_t gil_switch_cond = PTHREAD_COND_INITIALIZER;   /* someone took the lock */
-static int gil_locked = 0;
-static int gil_waiting = 0;
-static unsigned long gil_switches = 0;   /* how many times the lock was taken */
+   can scan the parked thread's C stack.
+   Each interpreter (GlowVM) has its own lock; its fields are in GlowVM.gil. */
 #define GIL_SWITCH_MS 1
-/* Read at every poll without gil_mutex, so C code reads and writes it with
-   GLOW_LOAD_RELAXED / GLOW_STORE_RELAXED (the JIT's poll is one aligned
-   load, which is atomic too). */
-int glow_gil_waiters = 0;
 THREAD_LOCAL GlowThreadCtx glow_thread_ctx;
 
 void glow_thread_ctx_init(void) {
@@ -277,21 +268,21 @@ int glow_cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms) {
     return pthread_cond_timedwait(c, m, &ts) != 0;
 #endif
 }
-#define gil_timed_wait(c, ms) glow_cond_timed_wait((c), &gil_mutex, (ms))
 
 void glow_gil_acquire(void) {
-    pthread_mutex_lock(&gil_mutex);
-    gil_waiting++;
-    while (gil_locked)
-        if (gil_timed_wait(&gil_cond, GIL_SWITCH_MS) && gil_locked)
-            GLOW_STORE_RELAXED(&glow_gil_waiters, 1);
-    gil_waiting--;
-    gil_locked = 1;
-    gil_switches++;
+    GlowVM *vm = glow_vm;
+    pthread_mutex_lock(&vm->gil.mutex);
+    vm->gil.waiting++;
+    while (vm->gil.locked)
+        if (glow_cond_timed_wait(&vm->gil.freed, &vm->gil.mutex, GIL_SWITCH_MS) && vm->gil.locked)
+            GLOW_STORE_RELAXED(&vm->gil.waiters, 1);
+    vm->gil.waiting--;
+    vm->gil.locked = 1;
+    vm->gil.switches++;
     /* The new holder gets a full interval before anyone asks again. */
-    GLOW_STORE_RELAXED(&glow_gil_waiters, 0);
-    pthread_cond_broadcast(&gil_switch_cond);
-    pthread_mutex_unlock(&gil_mutex);
+    GLOW_STORE_RELAXED(&vm->gil.waiters, 0);
+    pthread_cond_broadcast(&vm->gil.taken);
+    pthread_mutex_unlock(&vm->gil.mutex);
 }
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -303,66 +294,64 @@ void glow_gil_release(void) {
     char *here = GLOW_STACK_POS();
     setjmp(glow_thread_ctx.regs);
     glow_thread_ctx.stack_lo = here;
-    pthread_mutex_lock(&gil_mutex);
-    gil_locked = 0;
-    pthread_cond_signal(&gil_cond);
-    pthread_mutex_unlock(&gil_mutex);
+    GlowVM *vm = glow_vm;
+    pthread_mutex_lock(&vm->gil.mutex);
+    vm->gil.locked = 0;
+    pthread_cond_signal(&vm->gil.freed);
+    pthread_mutex_unlock(&vm->gil.mutex);
 }
 
 /* At a poll, after another thread asked for the lock: hand it over, and
    take it back only once another thread has had it. */
 void glow_gil_yield(void) {
-    pthread_mutex_lock(&gil_mutex);
-    unsigned long seen = gil_switches;
-    pthread_mutex_unlock(&gil_mutex);
+    GlowVM *vm = glow_vm;
+    pthread_mutex_lock(&vm->gil.mutex);
+    unsigned long seen = vm->gil.switches;
+    pthread_mutex_unlock(&vm->gil.mutex);
     glow_gil_release();
-    pthread_mutex_lock(&gil_mutex);
-    while (gil_switches == seen && gil_waiting > 0) gil_timed_wait(&gil_switch_cond, GIL_SWITCH_MS);
-    pthread_mutex_unlock(&gil_mutex);
+    pthread_mutex_lock(&vm->gil.mutex);
+    while (vm->gil.switches == seen && vm->gil.waiting > 0)
+        glow_cond_timed_wait(&vm->gil.taken, &vm->gil.mutex, GIL_SWITCH_MS);
+    pthread_mutex_unlock(&vm->gil.mutex);
     glow_gil_acquire();
 }
 
 /* Spawned-thread bookkeeping so the program (and `threads.join_all()`) can
-   wait for every thread to finish. Guarded by the GIL. */
-static int threads_alive = 0;
-static pthread_mutex_t threads_done_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t threads_done_cond = PTHREAD_COND_INITIALIZER;
-
-int glow_threads_alive(void) { return threads_alive; }
+   wait for every thread of this interpreter to finish. */
+int glow_threads_alive(void) { return glow_vm->threads.alive; }
 
 void glow_threads_join_all(void) {
-    /* Called with the GIL held; drop it while waiting so workers can run. */
+    /* Called with the GIL held; drop it while waiting so the threads can run. */
+    GlowVM *vm = glow_vm;
     while (1) {
-        pthread_mutex_lock(&threads_done_mutex);
-        int alive = threads_alive;
-        pthread_mutex_unlock(&threads_done_mutex);
+        pthread_mutex_lock(&vm->threads.done_mutex);
+        int alive = vm->threads.alive;
+        pthread_mutex_unlock(&vm->threads.done_mutex);
         if (alive == 0) return;
         glow_gil_release();
-        pthread_mutex_lock(&threads_done_mutex);
-        while (threads_alive == alive) pthread_cond_wait(&threads_done_cond, &threads_done_mutex);
-        pthread_mutex_unlock(&threads_done_mutex);
+        pthread_mutex_lock(&vm->threads.done_mutex);
+        while (vm->threads.alive == alive) pthread_cond_wait(&vm->threads.done, &vm->threads.done_mutex);
+        pthread_mutex_unlock(&vm->threads.done_mutex);
         glow_gil_acquire();
     }
 }
 
 /* Values handed to a thread that has not started yet live only in malloc'd
-   ThreadData, so they are registered here as GC roots until the thread has
+   ThreadData, so they are GC roots (threads.pending) until the thread has
    copied them onto its own VM stack. */
-#define MAX_PENDING_SPAWNS 1024
-static ThreadData *pending_spawns[MAX_PENDING_SPAWNS];
-static int pending_spawn_count = 0;
-
 void gc_mark_pending_spawn_roots(void (*mark)(Value)) {
-    for (int i = 0; i < pending_spawn_count; i++) {
-        ThreadData *td = pending_spawns[i];
+    GlowVM *vm = glow_vm;
+    for (int i = 0; i < vm->threads.pending_count; i++) {
+        ThreadData *td = vm->threads.pending[i];
         mark(td->callee);
         for (int j = 0; j < td->argc; j++) mark(td->args[j]);
     }
 }
 
 static void pending_spawn_remove(ThreadData *td) {
-    for (int i = 0; i < pending_spawn_count; i++) {
-        if (pending_spawns[i] == td) { pending_spawns[i] = pending_spawns[--pending_spawn_count]; return; }
+    GlowVM *vm = td->vm;
+    for (int i = 0; i < vm->threads.pending_count; i++) {
+        if (vm->threads.pending[i] == td) { vm->threads.pending[i] = vm->threads.pending[--vm->threads.pending_count]; return; }
     }
 }
 
@@ -1035,10 +1024,6 @@ Value jit_val_neq(Value a, Value b) { return value_bool(!val_eq(a, b)); }
 
 
 pthread_mutex_t gc_mutex = PTHREAD_MUTEX_INITIALIZER;
-pthread_mutex_t threads_mutex = PTHREAD_MUTEX_INITIALIZER;
-ThreadStack active_stacks[128];
-int active_stack_count = 0;
-volatile int threads_ever_spawned = 0;
 
 void print_error_trace(Value exception);
 void vm_stack_init(void) {
@@ -1052,29 +1037,29 @@ void vm_stack_init(void) {
     vm_stack = calloc(vm_stack_size, sizeof(Value));
     sp = 0;
     vm_stack_top = 0;
-    pthread_mutex_lock(&threads_mutex);
-    if (active_stack_count > 0) threads_ever_spawned = 1;
-    if (active_stack_count < 128) {
-        active_stacks[active_stack_count].vm_stack_ptr = &vm_stack;
-        active_stacks[active_stack_count].sp_ptr = &sp;
-        active_stacks[active_stack_count].top_ptr = &vm_stack_top;
-        active_stacks[active_stack_count].pending_exc_ptr = &pending_exception;
-        active_stacks[active_stack_count].ctx = &glow_thread_ctx;
-        active_stack_count++;
+    GlowVM *vm = glow_vm;
+    pthread_mutex_lock(&vm->threads.mutex);
+    if (vm->threads.count < GLOW_MAX_THREADS) {
+        ThreadStack *s = &vm->threads.stacks[vm->threads.count++];
+        s->vm_stack_ptr = &vm_stack;
+        s->sp_ptr = &sp;
+        s->top_ptr = &vm_stack_top;
+        s->pending_exc_ptr = &pending_exception;
+        s->ctx = &glow_thread_ctx;
     }
-    pthread_mutex_unlock(&threads_mutex);
+    pthread_mutex_unlock(&vm->threads.mutex);
 }
 
 void vm_stack_cleanup(void) {
-    pthread_mutex_lock(&threads_mutex);
-    for (int i = 0; i < active_stack_count; i++) {
-        if (active_stacks[i].vm_stack_ptr == &vm_stack) {
-            active_stacks[i] = active_stacks[active_stack_count - 1];
-            active_stack_count--;
+    GlowVM *vm = glow_vm;
+    pthread_mutex_lock(&vm->threads.mutex);
+    for (int i = 0; i < vm->threads.count; i++) {
+        if (vm->threads.stacks[i].vm_stack_ptr == &vm_stack) {
+            vm->threads.stacks[i] = vm->threads.stacks[--vm->threads.count];
             break;
         }
     }
-    pthread_mutex_unlock(&threads_mutex);
+    pthread_mutex_unlock(&vm->threads.mutex);
     free(vm_stack);
     vm_stack = NULL;
 }
@@ -1114,37 +1099,34 @@ static Bytecode *spawn_target(Value callee, const char *name, int *params, const
    connection), handing a task to a waiting thread a few microseconds. A
    thread that has waited SPAWN_IDLE_MS with nothing to do ends. */
 #define SPAWN_IDLE_MS 10000
-static pthread_mutex_t spawn_pool_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t spawn_pool_cond = PTHREAD_COND_INITIALIZER;
-static ThreadData *spawn_queue[MAX_PENDING_SPAWNS];
-static int spawn_queue_len = 0;
-static int spawn_idle = 0;
 
-/* Gives td to a waiting thread; false when none is free. */
+/* Gives td to a waiting thread of its interpreter; false when none is free. */
 static int spawn_reuse(ThreadData *td) {
-    pthread_mutex_lock(&spawn_pool_mutex);
-    int ok = spawn_idle > spawn_queue_len && spawn_queue_len < MAX_PENDING_SPAWNS;
+    GlowVM *vm = td->vm;
+    pthread_mutex_lock(&vm->pool.mutex);
+    int ok = vm->pool.idle > vm->pool.queue_len && vm->pool.queue_len < MAX_PENDING_SPAWNS;
     if (ok) {
-        spawn_queue[spawn_queue_len++] = td;
-        pthread_cond_signal(&spawn_pool_cond);
+        vm->pool.queue[vm->pool.queue_len++] = td;
+        pthread_cond_signal(&vm->pool.ready);
     }
-    pthread_mutex_unlock(&spawn_pool_mutex);
+    pthread_mutex_unlock(&vm->pool.mutex);
     return ok;
 }
 
 /* Called without the GIL: the next task, or NULL after SPAWN_IDLE_MS. */
 static ThreadData *spawn_next_task(void) {
-    pthread_mutex_lock(&spawn_pool_mutex);
-    spawn_idle++;
-    while (spawn_queue_len == 0)
-        if (glow_cond_timed_wait(&spawn_pool_cond, &spawn_pool_mutex, SPAWN_IDLE_MS) && spawn_queue_len == 0) break;
+    GlowVM *vm = glow_vm;
+    pthread_mutex_lock(&vm->pool.mutex);
+    vm->pool.idle++;
+    while (vm->pool.queue_len == 0)
+        if (glow_cond_timed_wait(&vm->pool.ready, &vm->pool.mutex, SPAWN_IDLE_MS) && vm->pool.queue_len == 0) break;
     ThreadData *td = NULL;
-    if (spawn_queue_len > 0) {
-        td = spawn_queue[0];
-        memmove(spawn_queue, spawn_queue + 1, sizeof(spawn_queue[0]) * (size_t)--spawn_queue_len);
+    if (vm->pool.queue_len > 0) {
+        td = vm->pool.queue[0];
+        memmove(vm->pool.queue, vm->pool.queue + 1, sizeof(vm->pool.queue[0]) * (size_t)--vm->pool.queue_len);
     }
-    spawn_idle--;
-    pthread_mutex_unlock(&spawn_pool_mutex);
+    vm->pool.idle--;
+    pthread_mutex_unlock(&vm->pool.mutex);
     return td;
 }
 
@@ -1152,8 +1134,10 @@ static void run_spawned(ThreadData *td);
 
 static void* thread_wrapper(void *arg) {
     ThreadData *td = (ThreadData*)arg;
-    /* All VM and heap state is shared, so a spawned thread runs only while it
-       holds the GIL, exactly like the main thread. */
+    /* The thread runs in the interpreter and heap that spawned it, and only
+       while it holds their GIL, exactly like the thread that spawned it. */
+    glow_vm = td->vm;
+    glow_heap = td->heap;
     glow_gil_acquire();
     vm_stack_init();
     while (td) {
@@ -1241,10 +1225,11 @@ static void run_spawned(ThreadData *td) {
 
     int counted = !td->daemon;
     free(td->args); free(td);
-    pthread_mutex_lock(&threads_done_mutex);
-    threads_alive -= counted;
-    pthread_cond_broadcast(&threads_done_cond);
-    pthread_mutex_unlock(&threads_done_mutex);
+    GlowVM *vm = glow_vm;
+    pthread_mutex_lock(&vm->threads.done_mutex);
+    vm->threads.alive -= counted;
+    pthread_cond_broadcast(&vm->threads.done);
+    pthread_mutex_unlock(&vm->threads.done_mutex);
 }
 
 
@@ -2324,7 +2309,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                          frame_base + internal_depth >= GLOW_MAX_VM_FRAMES - 1 || \
                          _eval_new_base + (target_bc)->local_count + VM_STACK_HEADROOM >= vm_stack_size, 0)) { \
         pending_exception = value_string_copy("Maximum recursion depth exceeded"); has_exception = 1; goto l_OP_THROW; } \
-    GLOW_GIL_POLL(); \
+    GLOW_GIL_POLL(vm); \
     tail_depth = 0; \
     frames[internal_depth].bc = bc; \
     frames[internal_depth].pc = pc; \
@@ -2371,7 +2356,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
    replacement). Closures with captured variables stay interpreted because
    compiled LOAD_VAR/STORE_VAR address globals directly. */
 #define BACKEDGE(target_idx) do { \
-    GLOW_GIL_POLL(); \
+    GLOW_GIL_POLL(vm); \
     if (__builtin_expect(++bc->loop_iterations > GLOW_OSR_THRESHOLD, 0) && !bc->osr_failed && !glow_nojitexec && \
         !(trace_mode | debug_mode | profiling_active) && \
         !(current_closure && current_closure->captured_count > 0)) { \
@@ -3862,14 +3847,13 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         pc++; goto l_DISPATCH;
     }
     l_OP_SPAWN: {
-        threads_ever_spawned = 1;
         int ac = pc->arg; Value callee = R(pc->r0);
         if (ac < 0 || ac > 1024) {
             pending_exception = value_string_copy("Runtime Error: Invalid number of arguments for OP_SPAWN");
             has_exception = 1;
             goto l_OP_THROW;
         }
-        if (pending_spawn_count >= MAX_PENDING_SPAWNS) {
+        if (vm->threads.pending_count >= MAX_PENDING_SPAWNS) {
             pending_exception = value_string_copy("Runtime Error: too many threads");
             has_exception = 1;
             goto l_OP_THROW;
@@ -3886,20 +3870,22 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         td->daemon = pc->r2 == 1;
         CLAMP_REG_COUNT(pc->r1, ac);
         td->args = malloc(sizeof(Value)*(ac > 0 ? ac : 1)); for(int i=0; i<ac; i++) td->args[i] = R(pc->r1 + i);
-        pending_spawns[pending_spawn_count++] = td;
+        td->vm = vm; td->heap = glow_heap;
+        vm->threads.pending[vm->threads.pending_count++] = td;
         int counted = !td->daemon;
-        pthread_mutex_lock(&threads_done_mutex);
-        threads_alive += counted;
-        pthread_mutex_unlock(&threads_done_mutex);
+        pthread_mutex_lock(&vm->threads.done_mutex);
+        vm->threads.alive += counted;
+        pthread_mutex_unlock(&vm->threads.done_mutex);
         if (spawn_reuse(td)) { pc++; goto l_DISPATCH; }
         pthread_t t;
-        if (active_stack_count >= 120 || pthread_create(&t, NULL, thread_wrapper, td) != 0) {
+        int full = vm->threads.count >= GLOW_MAX_THREADS - 8;
+        if (full || pthread_create(&t, NULL, thread_wrapper, td) != 0) {
             pending_spawn_remove(td);
             free(td->args); free(td);
-            pthread_mutex_lock(&threads_done_mutex);
-            threads_alive -= counted;
-            pthread_mutex_unlock(&threads_done_mutex);
-            pending_exception = value_string_copy(active_stack_count >= 120 ? "Runtime Error: too many threads" : "Runtime Error: could not start thread");
+            pthread_mutex_lock(&vm->threads.done_mutex);
+            vm->threads.alive -= counted;
+            pthread_mutex_unlock(&vm->threads.done_mutex);
+            pending_exception = value_string_copy(full ? "Runtime Error: too many threads" : "Runtime Error: could not start thread");
             has_exception = 1;
             goto l_OP_THROW;
         }

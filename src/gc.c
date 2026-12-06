@@ -743,8 +743,9 @@ GC_NO_SANITIZE static void gc_scan_words(const void *lo, const void *hi, void (*
 }
 
 static void gc_scan_native_stacks(void *current_lo, void (*mark_obj)(GCObject*)) {
-    for (int i = 0; i < active_stack_count; i++) {
-        GlowThreadCtx *ctx = active_stacks[i].ctx;
+    GlowVM *vm = glow_vm;
+    for (int i = 0; i < vm->threads.count; i++) {
+        GlowThreadCtx *ctx = vm->threads.stacks[i].ctx;
         if (!ctx || !ctx->stack_hi) continue;
         if (ctx == &glow_thread_ctx) {
             if ((char*)current_lo < (char*)ctx->stack_hi) gc_scan_words(current_lo, ctx->stack_hi, mark_obj);
@@ -763,15 +764,16 @@ static void gc_mark_precise_roots(void (*mark_root)(Value)) {
     for (int i = 0; i < glow_heap->const_roots_len; i++) mark_root(glow_heap->const_roots[i]);
     for (int i = 0; i < glow_heap->gen_pending_count; i++) mark_root(make_value(VAL_OBJECT, (uintptr_t)glow_heap->gen_pending[i]));
     gc_mark_pending_spawn_roots(mark_root);
-    for (int i=0; i<active_stack_count; i++) {
-        Value *stk = *(active_stacks[i].vm_stack_ptr);
-        int stk_sp = *(active_stacks[i].top_ptr);
+    for (int i = 0; i < glow_vm->threads.count; i++) {
+        ThreadStack *s = &glow_vm->threads.stacks[i];
+        Value *stk = *s->vm_stack_ptr;
+        int stk_sp = *s->top_ptr;
         if (stk) {
             int lim = stk_sp + 65536;
             if (lim > vm_stack_size) lim = vm_stack_size;
             for (int j=0; j<lim; j++) mark_root(stk[j]);
         }
-        mark_root(*(active_stacks[i].pending_exc_ptr));
+        mark_root(*s->pending_exc_ptr);
     }
 }
 
