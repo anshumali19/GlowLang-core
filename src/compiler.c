@@ -823,7 +823,7 @@ static Node *named_slow_call = NULL;   /* the call being compiled as the fallbac
 
 static void set_global_bool(const char *name, int v) {
     int slot = global_get_slot(name);
-    global_table.values[slot] = value_bool(v);
+    glow_vm->globals.values[slot] = value_bool(v);
 }
 /* Method names compiled so far, in any program (see collect_named_defs). */
 static const char **methods_compiled = NULL;
@@ -975,8 +975,8 @@ static Node *resolve_named_call(Node *n, const char **flag) {
         /* A list's sort, a string's split...: they take no name = value
            arguments, and o may be a list or a string. */
         if (glow_is_builtin_method_name(callee->name)) return NULL;
-        for (int g = 0; g < global_table.count; g++) {
-            Value gv = global_table.values[g];
+        for (int g = 0; g < glow_vm->globals.count; g++) {
+            Value gv = glow_vm->globals.values[g];
             if (GET_TYPE(gv) == VAL_DICT && dict_get_idx(AS_DICT(gv), callee->name) >= 0) return NULL;
         }
         key = keyed(".", callee->name);

@@ -374,7 +374,6 @@ typedef struct GlobalTable {
     int index_cap;   // power-of-two size of index (0 = not yet built)
 } GlobalTable;
 
-extern GlobalTable global_table;
 int global_get_slot(const char *name);
 
 typedef struct CallFrame {
@@ -854,7 +853,7 @@ struct Class {
     Shape *stable_shape;
     int instances_created;
     int field_hint;     /* most fields an instance has had: new ones start that big */
-    Value init_method;  /* class_init_method's cache, valid while init_epoch == glow_method_epoch */
+    Value init_method;  /* class_init_method's cache, valid while init_epoch == glow_vm->method_epoch */
     unsigned init_epoch;
 };
 
@@ -1275,9 +1274,6 @@ Value glow_string_concat(Value a, Value b);
 const char* rope_flatten(Value v);
 Class* class_new(const char *name, Class *parent);
 Value class_get_method(Class *c, const char *name);
-/* Bumped whenever a class or trait gains a method, which invalidates every
-   class's cached init method. */
-extern unsigned glow_method_epoch;
 Value class_init_method(Class *k);
 Instance* instance_new(Class *c);
 Value instance_get(Instance *inst, const char *name);
@@ -1336,13 +1332,33 @@ void glow_embed_module(const char *name, const char *data, size_t len);
 FILE *glow_find_module(const char *path, const char *importer, const char **found);
 void format_double(char *buf, size_t n, double d);
 double val_to_double(Value v);
-extern Class *vm_last_class;
-extern Trait *vm_last_trait;
-extern FuncEntry *func_table;
-extern int func_table_size;
-extern int func_table_capacity;
-extern FuncEntry main_fe;
 extern const char *compiling_file;
+
+/* Slots in GlowVM.funcs, a fixed-size open-addressed table. */
+#define FUNC_TABLE_SIZE 1024
+
+/* What one interpreter owns: its global names, functions and classes, and
+   the caches that hold its heap's values. Threads made by spawn share their
+   parent's; each reaches it through the thread-local glow_vm. */
+typedef struct GlowVM {
+    GlobalTable globals;
+    unsigned char *declared;     /* declared[slot]: the global was assigned or defined */
+    int declared_cap;
+    FuncEntry *funcs;            /* FUNC_TABLE_SIZE entries, by name hash */
+    FuncEntry main_fe;           /* the program's top level */
+    Class *last_class;           /* the class or trait being defined */
+    Trait *last_trait;
+    /* Bumped whenever a class or trait gains a method, which invalidates
+       every class's cached init method. */
+    unsigned method_epoch;
+    /* OP_CONST_STRING's frozen strings, by the interned char* of the
+       literal: open addressing, const_cap a power of two. */
+    const char **const_keys;
+    Value *const_vals;
+    uint32_t const_cap, const_len;
+    Value gen_exit;              /* what a closed generator raises inside */
+} GlowVM;
+extern THREAD_LOCAL GlowVM *glow_vm;
 
 /* Method Specialization Helpers */
 TypeSignature compute_signature(Value *regs, int count);

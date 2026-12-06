@@ -1019,8 +1019,8 @@ static int emit_len_fast(JITBuffer *buf, Instruction *pc, int i, const unsigned 
     if (pc->op != OP_CALL_VALUE || pc->arg != 1 || pc->is_method) return 0;
     if (i < 1 || !targets || targets[i]) return 0;
     if (pc[-1].op != OP_LOAD_VAR || pc[-1].r0 != pc->r1) return 0;
-    if (pc[-1].arg < 0 || pc[-1].arg >= global_table.count) return 0;
-    Value fn = global_table.values[pc[-1].arg];
+    if (pc[-1].arg < 0 || pc[-1].arg >= glow_vm->globals.count) return 0;
+    Value fn = glow_vm->globals.values[pc[-1].arg];
     if (GET_TYPE(fn) != VAL_OBJECT || !(fn & MASK_PAYLOAD) || GET_OBJ_TYPE(fn) != OBJ_NATIVE_FUNC) return 0;
     if (AS_NATIVE_FUNC(fn)->func != native_len) return 0;
     /* The code compares against this object's address, so it must never be
@@ -1728,7 +1728,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
             case OP_CONST_FLOAT: emit_mov_rax_imm64(&buf, *(uint64_t*)pc->ptr); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_CONST_BOOL: emit_mov_rax_imm64(&buf, value_bool(pc->arg)); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_LOAD_VAR: {
-                emit_mov_rcx_imm64(&buf, (uintptr_t)&global_table.values);
+                emit_mov_rcx_imm64(&buf, (uintptr_t)&glow_vm->globals.values);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x09);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x81);
                 jit_emit_u32(&buf, pc->arg * 8);
@@ -1742,7 +1742,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
             case OP_STORE_VAR:
             case OP_STORE_LET: {
                 emit_mov_rax_reg(&buf, pc->r0);
-                emit_mov_rcx_imm64(&buf, (uintptr_t)&global_table.values);
+                emit_mov_rcx_imm64(&buf, (uintptr_t)&glow_vm->globals.values);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x09);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0x81);
                 jit_emit_u32(&buf, pc->arg * 8);
@@ -2209,7 +2209,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_CONST_FLOAT: emit_mov_rax_imm64(&buf, *(uint64_t*)pc->ptr); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_CONST_BOOL: emit_mov_rax_imm64(&buf, value_bool(pc->arg)); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_LOAD_VAR: {
-                emit_mov_rcx_imm64(&buf, (uintptr_t)&global_table.values);
+                emit_mov_rcx_imm64(&buf, (uintptr_t)&glow_vm->globals.values);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x09);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x81);
                 jit_emit_u32(&buf, pc->arg * 8);
@@ -2223,7 +2223,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_STORE_VAR:
             case OP_STORE_LET: {
                 emit_mov_rax_reg(&buf, pc->r0);
-                emit_mov_rcx_imm64(&buf, (uintptr_t)&global_table.values);
+                emit_mov_rcx_imm64(&buf, (uintptr_t)&glow_vm->globals.values);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x09);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0x81);
                 jit_emit_u32(&buf, pc->arg * 8);
@@ -3258,7 +3258,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             case OP_CONST_FLOAT: a64_mov_imm(A, 0, *(uint64_t*)pc->ptr); a64_store_reg(A, 0, pc->r0); break;
             case OP_CONST_BOOL: a64_mov_imm(A, 0, value_bool(pc->arg)); a64_store_reg(A, 0, pc->r0); break;
             case OP_LOAD_VAR: {
-                a64_mov_imm(A, 9, (uintptr_t)&global_table.values);
+                a64_mov_imm(A, 9, (uintptr_t)&glow_vm->globals.values);
                 a64_emit(A, a64_ldr(9, 9, 0));
                 a64_mov_imm(A, 10, (uint64_t)pc->arg * 8);
                 a64_emit(A, a64_ldr_reg(0, 9, 10));
@@ -3270,7 +3270,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             }
             case OP_STORE_VAR: case OP_STORE_LET: {
                 a64_load_reg(A, 0, pc->r0);
-                a64_mov_imm(A, 9, (uintptr_t)&global_table.values);
+                a64_mov_imm(A, 9, (uintptr_t)&glow_vm->globals.values);
                 a64_emit(A, a64_ldr(9, 9, 0));
                 a64_mov_imm(A, 10, (uint64_t)pc->arg * 8);
                 a64_emit(A, a64_str_reg(0, 9, 10));

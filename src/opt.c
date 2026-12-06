@@ -276,7 +276,7 @@ void optimize_bytecode(Bytecode *bc) {
         Instruction *load = &bc->code[i];
         Instruction *call = &bc->code[i+1];
         if (load->op == OP_LOAD_VAR && call->op == OP_CALL_VALUE && load->r0 == call->r1) {
-            const char *name = global_table.names[load->arg];
+            const char *name = glow_vm->globals.names[load->arg];
             FuncEntry *fe = func_get(name);
             /* Not for a name the program assigns to: the variable may hold
                something else than the function by the time this runs. */

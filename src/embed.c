@@ -139,8 +139,8 @@ int glow_embed_eval(const char *source, const char *filename, GlowValue *out) {
         return 0;
     }
 
-    if (!main_fe.body) main_fe.body = bc_new(&main_fe);
-    Bytecode *main_bc = main_fe.body;
+    if (!glow_vm->main_fe.body) glow_vm->main_fe.body = bc_new(&glow_vm->main_fe);
+    Bytecode *main_bc = glow_vm->main_fe.body;
     compiling_bc = main_bc;
     int old_count = main_bc->count;
     int value_reg = compile_embed_chunk(root);
@@ -187,8 +187,8 @@ void glow_embed_set_global(const char *name, GlowValue val) {
 GlowValue glow_embed_get_global(const char *name) {
     if (!name) return value_none();
     int slot = global_find_slot(name);
-    if (slot >= 0 && GET_TYPE(global_table.values[slot]) != VAL_NONE)
-        return (GlowValue)global_table.values[slot];
+    if (slot >= 0 && GET_TYPE(glow_vm->globals.values[slot]) != VAL_NONE)
+        return (GlowValue)glow_vm->globals.values[slot];
     FuncEntry *fe = func_get(intern_string(name));
     if (fe) return (GlowValue)bound_method_new(value_none(), fe);
     return value_none();
