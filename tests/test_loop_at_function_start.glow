@@ -1,0 +1,57 @@
+# A loop that is the first statement of a function starts at instruction 0.
+# `skip` there must still go back to the top of the loop, not fall through.
+
+let items = ["a", "skip me", "b", "end"]
+let state = {"i": 0}
+func next_item():
+    state["i"] = state["i"] + 1
+    return items[state["i"] - 1]
+end
+func first_statement():
+    while true:
+        let item = next_item()
+        when item == "end":
+            return "done"
+        end
+        when item == "skip me":
+            show "skipped"
+            continue
+        end
+        show "kept " + item
+    end
+end
+show first_statement()
+
+func first_for(list):
+    for each x in list:
+        when x % 2 == 0:
+            skip
+        end
+        when x > 7:
+            stop
+        end
+        show x
+    end
+    return "for done"
+end
+show first_for([1, 2, 3, 4, 5, 6, 9, 11])
+
+# Many calls, so the function is compiled to machine code.
+let counter = {"n": 0}
+func count_odd(n):
+    while true:
+        counter["n"] = counter["n"] + 1
+        when counter["n"] > n:
+            return none
+        end
+        when counter["n"] % 2 == 0:
+            skip
+        end
+        counter["odd"] = (counter["odd"] ?? 0) + 1
+    end
+end
+for each r in range(300):
+    counter["n"] = 0
+    count_odd(20)
+end
+show counter["odd"]

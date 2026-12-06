@@ -191,7 +191,7 @@ static unsigned char *jit_jump_targets(const Bytecode *bc) {
     for (int k = 0; k < bc->count; k++) {
         OpCode op = bc->code[k].op;
         if (op == OP_JUMP || op == OP_JUMP_IF_FALSE || op == OP_JUMP_IF_TRUE || op == OP_ITER_NEXT || op == OP_ITER_NEXT2 ||
-            ((op == OP_SKIP || op == OP_STOP) && bc->code[k].arg > 0)) {
+            ((op == OP_SKIP || op == OP_STOP) && bc->code[k].arg >= 0)) {
             int a = bc->code[k].arg;
             if (a >= 0 && a <= bc->count) t[a] = 1;
         }
@@ -1826,7 +1826,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_SKIP: case OP_STOP:
-                if (pc->arg > 0) { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; }
+                if (pc->arg >= 0) { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; }
                 else if (pc->op == OP_STOP) emit_side_exit(&buf, i);
                 break;
             case OP_JUMP: { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
@@ -2307,7 +2307,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_SKIP: case OP_STOP:
-                if (pc->arg > 0) { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; }
+                if (pc->arg >= 0) { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; }
                 else if (pc->op == OP_STOP) emit_side_exit(&buf, i);
                 break;
             case OP_JUMP: { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
@@ -3324,7 +3324,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_store_reg(A, 0, pc->r0);
                 break;
             case OP_SKIP: case OP_STOP:
-                if (pc->arg > 0) { if (pc->arg <= i) a64_gil_poll(A); jumps[njumps].target = pc->arg; jumps[njumps].at = a64_b_fwd(A); njumps++; }
+                if (pc->arg >= 0) { if (pc->arg <= i) a64_gil_poll(A); jumps[njumps].target = pc->arg; jumps[njumps].at = a64_b_fwd(A); njumps++; }
                 else if (pc->op == OP_STOP) a64_side_exit(A, i);
                 break;
             case OP_JUMP:
