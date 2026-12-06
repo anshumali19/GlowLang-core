@@ -257,7 +257,12 @@ static int simd_dot_f64(const double *a, const double *b, int n, double *sum) { 
 static int simd_matmul_cell(const double *row_a, const double *db, int cA, int cB, int j, double *sum) { (void)row_a; (void)db; (void)cA; (void)cB; (void)j; *sum = 0; return 0; }
 #endif
 
-static GlowVM glow_main_vm = { .method_epoch = 1 };
+static GlowVM glow_main_vm = {
+    .method_epoch = 1,
+    .gil = { .mutex = PTHREAD_MUTEX_INITIALIZER, .freed = PTHREAD_COND_INITIALIZER, .taken = PTHREAD_COND_INITIALIZER },
+    .threads = { .mutex = PTHREAD_MUTEX_INITIALIZER, .done_mutex = PTHREAD_MUTEX_INITIALIZER, .done = PTHREAD_COND_INITIALIZER },
+    .pool = { .mutex = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER },
+};
 THREAD_LOCAL GlowVM *glow_vm = &glow_main_vm;
 
 const char *compiling_file = NULL;

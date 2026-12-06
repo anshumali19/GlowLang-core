@@ -488,7 +488,7 @@ extern Value jit_call_helper_name(const char *name, int argc, Value *args, Instr
 
 /* At loop back-edges: hand the GIL to a waiting thread, if any. */
 static void emit_gil_poll(JITBuffer *buf) {
-    emit_mov_rax_imm64(buf, (uintptr_t)&glow_gil_waiters);
+    emit_mov_rax_imm64(buf, (uintptr_t)&glow_vm->gil.waiters);
     jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0x38); jit_emit_byte(buf, 0x00); // cmp dword [rax], 0
     jit_emit_byte(buf, 0x74);                                                     // je skip
     uint32_t pos = buf->size; jit_emit_byte(buf, 0);
@@ -2833,7 +2833,7 @@ static void a64_exception_check(A64 *a, int i) {
 
 /* At loop back-edges: hand the GIL to a waiting thread, if any. */
 static void a64_gil_poll(A64 *a) {
-    a64_mov_imm(a, 9, (uintptr_t)&glow_gil_waiters);
+    a64_mov_imm(a, 9, (uintptr_t)&glow_vm->gil.waiters);
     a64_emit(a, a64_ldr_w(9, 9, 0));
     uint32_t skip = a64_here(a);
     a64_emit(a, a64_cbz_w(9, 0));

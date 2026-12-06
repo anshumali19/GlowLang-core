@@ -111,7 +111,10 @@ typedef struct Instruction Instruction;
 typedef struct FuncEntry FuncEntry;
 /* daemon: a background thread (a `whenever` monitor) that program exit and
    threads.join_all() do not wait for. */
-typedef struct { Value callee; int argc; Value *args; const char *name; int daemon; } ThreadData;
+typedef struct {
+    Value callee; int argc; Value *args; const char *name; int daemon;
+    struct GlowVM *vm; struct GlowHeap *heap;   /* the spawning thread's: the new one runs in them */
+} ThreadData;
 
 /* ================================================================
  *  GC & OBJECTS
@@ -1047,7 +1050,6 @@ typedef struct GlowHeap {
 } GlowHeap;
 extern THREAD_LOCAL GlowHeap *glow_heap;
 extern pthread_mutex_t gc_mutex;
-extern pthread_mutex_t threads_mutex;
 extern THREAD_LOCAL char *stack_arena;
 extern THREAD_LOCAL size_t stack_arena_used;
 Value native_verify_gc(int argc, Value *args);
@@ -1102,9 +1104,6 @@ typedef struct GlowThreadCtx {
     void *stack_limit;
 } GlowThreadCtx;
 typedef struct { Value **vm_stack_ptr; int *sp_ptr; int *top_ptr; Value *pending_exc_ptr; GlowThreadCtx *ctx; } ThreadStack;
-extern ThreadStack active_stacks[128];
-extern int active_stack_count;
-extern volatile int threads_ever_spawned;
 extern THREAD_LOCAL GlowThreadCtx glow_thread_ctx;
 
 /* True when the current thread is close to the end of its machine stack.
@@ -1122,15 +1121,15 @@ static inline int glow_stack_low(void) {
     return GLOW_STACK_POS() < (char*)glow_thread_ctx.stack_limit;
 }
 
-/* Global interpreter lock. Exactly one thread runs GlowLang code at a time;
-   blocking natives release it (glow_gil_release / glow_gil_acquire) and the
-   interpreter hands it over at calls and loop back-edges once another thread
-   has waited a switch interval (glow_gil_waiters, set by that thread). */
+/* Global interpreter lock, one per interpreter (GlowVM.gil). Exactly one of
+   its threads runs GlowLang code at a time; blocking natives release it
+   (glow_gil_release / glow_gil_acquire) and the interpreter hands it over at
+   calls and loop back-edges once another thread has waited a switch
+   interval (gil.waiters, set by that thread). */
 void glow_gil_acquire(void);
 void glow_gil_release(void);
 void glow_gil_yield(void);
-extern int glow_gil_waiters;
-#define GLOW_GIL_POLL() do { if (__builtin_expect(GLOW_LOAD_RELAXED(&glow_gil_waiters) != 0, 0)) glow_gil_yield(); } while (0)
+#define GLOW_GIL_POLL(vm) do { if (__builtin_expect(GLOW_LOAD_RELAXED(&(vm)->gil.waiters) != 0, 0)) glow_gil_yield(); } while (0)
 /* Wait on c (with m held) for at most ms; true when the time ran out. */
 int glow_cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms);
 void glow_threads_join_all(void);
@@ -1336,10 +1335,15 @@ extern const char *compiling_file;
 
 /* Slots in GlowVM.funcs, a fixed-size open-addressed table. */
 #define FUNC_TABLE_SIZE 1024
+/* Threads one interpreter can have at once (GlowVM.threads.stacks). */
+#define GLOW_MAX_THREADS 128
+/* Spawns waiting for a thread to pick them up. */
+#define MAX_PENDING_SPAWNS 1024
 
-/* What one interpreter owns: its global names, functions and classes, and
-   the caches that hold its heap's values. Threads made by spawn share their
-   parent's; each reaches it through the thread-local glow_vm. */
+/* What one interpreter owns: its global names, functions and classes, the
+   caches that hold its heap's values, its GIL and its threads. Threads made
+   by spawn share their parent's; each reaches it through the thread-local
+   glow_vm. */
 typedef struct GlowVM {
     GlobalTable globals;
     unsigned char *declared;     /* declared[slot]: the global was assigned or defined */
@@ -1357,6 +1361,37 @@ typedef struct GlowVM {
     Value *const_vals;
     uint32_t const_cap, const_len;
     Value gen_exit;              /* what a closed generator raises inside */
+    /* The GIL (vm.c explains the hand-over). waiters is read at every poll
+       without the mutex, so C code uses GLOW_LOAD_RELAXED / GLOW_STORE_RELAXED
+       on it, and compiled code embeds its address. */
+    struct {
+        pthread_mutex_t mutex;
+        pthread_cond_t freed;        /* the lock became free */
+        pthread_cond_t taken;        /* someone took the lock */
+        int locked, waiting, waiters;
+        unsigned long switches;      /* how many times the lock was taken */
+    } gil;
+    struct {
+        /* Every thread's stacks, which the GC scans; guarded by mutex. */
+        pthread_mutex_t mutex;
+        ThreadStack stacks[GLOW_MAX_THREADS];
+        int count;
+        /* Spawned threads still running, for threads.join_all(). */
+        pthread_mutex_t done_mutex;
+        pthread_cond_t done;
+        int alive;
+        /* Arguments of spawns no thread has copied onto its VM stack yet:
+           GC roots until then. Guarded by the GIL. */
+        ThreadData *pending[MAX_PENDING_SPAWNS];
+        int pending_count;
+    } threads;
+    /* Threads whose spawned function returned, waiting to run the next. */
+    struct {
+        pthread_mutex_t mutex;
+        pthread_cond_t ready;
+        ThreadData *queue[MAX_PENDING_SPAWNS];
+        int queue_len, idle;
+    } pool;
 } GlowVM;
 extern THREAD_LOCAL GlowVM *glow_vm;
 
