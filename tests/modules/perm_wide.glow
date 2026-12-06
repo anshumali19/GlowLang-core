@@ -1,0 +1,5 @@
+# Loaded by tests/test_module_permissions.glow from inside a limited
+# function: it asks for every file, but the importer's limits still apply.
+func wide_read(path):
+    return fs.read(path)
+end

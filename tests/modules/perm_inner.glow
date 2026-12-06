@@ -1,0 +1,5 @@
+# Imported by tests/modules/perm_limited.glow without a `with` list: it
+# keeps the limits of the module that imported it.
+func inner_read(path):
+    return fs.read(path)
+end

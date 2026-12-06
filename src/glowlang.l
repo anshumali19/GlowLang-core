@@ -225,7 +225,9 @@ void lexer_block_pop(void) {
    end of the line, outside brackets): only there is `as` a keyword, so
    variables and fields named as keep working. */
 static int lexer_with_header = 0;
-void lexer_block_reset(void) { block_count = 0; lambda_wait = -1; lambda_header_tok = -1; lexer_with_header = 0; }
+/* `use "m.glow" with [...]`: the next "with" is the permission list's. */
+static int lexer_use_with = 0;
+void lexer_block_reset(void) { block_count = 0; lambda_wait = -1; lambda_header_tok = -1; lexer_with_header = 0; lexer_use_with = 0; }
 #define YY_USER_ACTION { lexer_prev_start = lexer_at_stmt_start; lexer_at_stmt_start = 0; lexer_tok++; }
 static int lex_identifier(void) {
     yylval.str_val = (const char *)intern_string(yytext);
@@ -269,7 +271,8 @@ static int lex_identifier(void) {
     field named yield keeps working. */
 "yield"                { return lexer_prev_start ? YIELD : lex_identifier(); }
  /* with is a keyword only where a statement starts; as only in its header. */
-"with"                 { if (lexer_prev_start) { lexer_with_header = 1; return WITH; } return lex_identifier(); }
+"with"                 { if (lexer_use_with) { lexer_use_with = 0; return WITH; }
+                         if (lexer_prev_start) { lexer_with_header = 1; return WITH; } return lex_identifier(); }
 "as"                   { return (lexer_with_header && lexer_bracket_depth == 0) ? AS : lex_identifier(); }
 "let"                  { return LET; }
 "return"               { return RETURN; }
@@ -292,6 +295,7 @@ static int lex_identifier(void) {
 "Blueprint"            { return CLASS; }
 "trait"                { return TRAIT; }
 "extends"              { return EXTENDS; }
+"use"/[ \t]+\"[^"\n]*\"[ \t]+"with"[ \t]*"["  { lexer_use_with = 1; return USE; }
 "use"                  { return USE; }
 "spawn"                { return SPAWN; }
 "whenever"             { return WHENEVER; }

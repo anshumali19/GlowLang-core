@@ -1,0 +1,38 @@
+[GlowWeb] Starting server on port {{ANY}}
+--- files
+inside
+denied
+denied
+denied
+written
+denied false
+denied
+denied
+inside
+denied
+--- environment, network, processes, C code
+yes
+permission denied: tests/modules/perm_limited.glow may not read the environment variable GLOW_PERM_NO
+denied
+200
+denied
+denied
+denied
+denied
+denied
+denied
+denied
+allowed
+--- no way around the limits
+denied
+true
+denied
+denied
+3000
+0
+--- the program itself is not limited
+secret
+no
+--- a bad list
+use "tests/modules/perm_inner.glow" with: 'fly' is not a permission (read:PATH, write:PATH, net:HOST, env:NAME, listen, run or ffi)
+use "tests/modules/perm_inner.glow" with: 'read' is not a permission (read:PATH, write:PATH, net:HOST, env:NAME, listen, run or ffi)

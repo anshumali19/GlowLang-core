@@ -1864,7 +1864,7 @@ THREAD_LOCAL NativeFunc *glow_current_native = NULL;
 Value native_func_new(const char *name, NativeFuncPtr ptr) { return native_func_new_data(name, ptr, NULL, NULL); }
 Value native_func_new_data(const char *name, NativeFuncPtr ptr, void *data, void (*finalize)(void *data)) {
     NativeFunc *nf = gc_alloc(sizeof(NativeFunc), OBJ_NATIVE_FUNC);
-    nf->name = name; nf->func = ptr; nf->data = data; nf->finalize = finalize;
+    nf->name = name; nf->func = ptr; nf->data = data; nf->finalize = finalize; nf->perm = NULL;
     return value_native_func(nf);
 }
 
@@ -8035,6 +8035,7 @@ void std_init(void) {
 
     glow_corelib_init();
     glow_datetime_init();
+    glow_perms_tag_builtins();
 }
 
 Value glow_native_pairs(int argc, Value *args) { return native_pairs(argc, args); }
