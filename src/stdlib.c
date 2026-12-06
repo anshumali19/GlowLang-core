@@ -3550,11 +3550,6 @@ Value native_str_split(int argc, Value *args) {
     }
 
     List *l = list_new(0);
-
-    // Pause GC during split to protect the unrooted list 'l' and its items
-    size_t old_gc_thresh = gc_threshold;
-    gc_threshold = (size_t)-1;
-
     size_t delim_len = strlen(delim);
     if (delim_len == 0) {
         size_t len = strlen(s);
@@ -3563,7 +3558,6 @@ Value native_str_split(int argc, Value *args) {
             list_push(l, value_string_copy_len(s + i, next - i));
             i = next;
         }
-        gc_threshold = old_gc_thresh;
         return value_list(l);
     }
 
@@ -3582,8 +3576,6 @@ Value native_str_split(int argc, Value *args) {
     Value last = value_string_copy(current);
     if (ascii) glow_str_mark_ascii(last);
     list_push(l, last);
-
-    gc_threshold = old_gc_thresh;
     return value_list(l);
 }
 
@@ -4675,10 +4667,7 @@ static Value pg_finish(PgConn *c, HttpBuf *req, int ok_build) {
         pg_shutdown(c);
         return pg_fail(err);
     }
-    size_t old_gc_thresh = gc_threshold;
-    gc_threshold = (size_t)-1;   /* no collection while the result is half built */
     Value r = pg_build_result(c, &raw);
-    gc_threshold = old_gc_thresh;
     free(raw.p);
     return r;
 }
