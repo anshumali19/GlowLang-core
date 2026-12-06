@@ -62,6 +62,7 @@ static void glow_init_debug_flags(void) {
     glow_calldbg = (getenv("GLOW_CALLDBG") != NULL);
     glow_noarenafree = (getenv("GLOW_NOARENAFREE") != NULL);
     glow_base_only = getenv("GLOW_BASE_ONLY");
+    glow_jit_init();
 }
 
 #ifdef _WIN32
@@ -188,7 +189,11 @@ THREAD_LOCAL int vm_stack_top = 0;
 volatile int in_fuzz_timeout = 0;
 #endif
 
-THREAD_LOCAL CallFrame call_stack[65536];
+/* MAX_CALL_STACK frames, allocated by vm_stack_init. Large per-thread arrays
+   live on the heap, not in thread-local storage: a new thread's thread-local
+   block is zeroed whole by the thread that creates it, so 4 MB there made
+   every pthread_create cost about 1 ms. */
+THREAD_LOCAL CallFrame *call_stack;
 THREAD_LOCAL int call_stack_ptr = 0;
 
 /* ---- Global interpreter lock -------------------------------------------
@@ -1026,6 +1031,28 @@ Value jit_val_neq(Value a, Value b) { return value_bool(!val_eq(a, b)); }
 pthread_mutex_t gc_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void print_error_trace(Value exception);
+/* One frame of a call that run_bytecode makes without recursing in C. */
+typedef struct {
+    Bytecode *bc;
+    Instruction *pc;
+    Closure *closure;
+    int base_reg;
+    int ret_reg;
+    size_t old_arena_used;
+    int my_frame_idx;
+    int old_top;
+} VMFrame;
+
+#define GLOW_MAX_VM_FRAMES 65536
+
+/* Frames of the calls run_bytecode makes without recursing in C. All
+   run_bytecode activations on a thread share one pool; each uses the slice
+   that starts where the activations below it stopped, so a nested activation
+   (native code calling back, a runtime helper finishing a deopt) never
+   overwrites its caller's frames. */
+static THREAD_LOCAL VMFrame *frame_pool;
+static THREAD_LOCAL int frame_pool_used = 0;
+
 void vm_stack_init(void) {
     glow_init_debug_flags();
     glow_thread_ctx_init();
@@ -1035,6 +1062,8 @@ void vm_stack_init(void) {
     vm_stack_size = vs ? atoi(vs) : (1024 * 1024);
     if (vm_stack_size < 65536) vm_stack_size = 65536;
     vm_stack = calloc(vm_stack_size, sizeof(Value));
+    call_stack = calloc(MAX_CALL_STACK, sizeof(CallFrame));
+    frame_pool = calloc(GLOW_MAX_VM_FRAMES, sizeof(VMFrame));
     sp = 0;
     vm_stack_top = 0;
     GlowVM *vm = glow_vm;
@@ -1062,6 +1091,10 @@ void vm_stack_cleanup(void) {
     pthread_mutex_unlock(&vm->threads.mutex);
     free(vm_stack);
     vm_stack = NULL;
+    free(call_stack);
+    call_stack = NULL;
+    free(frame_pool);
+    frame_pool = NULL;
 }
 
 
@@ -1355,8 +1388,6 @@ void print_bytecode(Bytecode *bc) {
 
 #define VM_STACK_HEADROOM_ENTRY 512
 #define GLOW_MAX_BYTECODE (1 << 26)   /* instructions in one function or script */
-#define GLOW_MAX_VM_FRAMES 65536
-
 /* Run a callee's compiled code from the interpreter. The callee gets a fresh
    frame above vm_stack_top (compiled code may use slots past the caller's
    argument window) and *frame_base reports where it ran, so a deopt can be
@@ -2241,23 +2272,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     // static THREAD_LOCAL Trace *recording_trace = NULL;
 
 
-    typedef struct {
-        Bytecode *bc;
-        Instruction *pc;
-        Closure *closure;
-        int base_reg;
-        int ret_reg;
-        size_t old_arena_used;
-        int my_frame_idx;
-        int old_top;
-    } VMFrame;
-    /* Frames of the calls this activation makes without recursing in C. All
-       run_bytecode activations on a thread share one pool; each uses the
-       slice that starts where the activations below it stopped, so a nested
-       activation (native code calling back, a runtime helper finishing a
-       deopt) never overwrites its caller's frames. */
-    static THREAD_LOCAL VMFrame frame_pool[GLOW_MAX_VM_FRAMES];
-    static THREAD_LOCAL int frame_pool_used = 0;
     int frame_base = frame_pool_used;
     VMFrame *frames = &frame_pool[frame_base];
     int internal_depth = 0;
@@ -4183,6 +4197,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             size_t nread = fread(buf, 1, sz, f); buf[nread] = '\0'; fclose(f);
         }
 
+        glow_compile_begin();
         Node *old_root = root;
         const char *old_file = compiling_file;
         Bytecode *old_bc = compiling_bc;
@@ -4204,6 +4219,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             last_compiling_class = old_class; last_compiling_trait = old_trait;
             char err[512]; snprintf(err, sizeof(err), "Failed to load module: %s (syntax error)", path);
             pending_exception = value_string_copy(err); has_exception = 1;
+            glow_compile_end();
             free(buf); goto l_OP_THROW;
         }
         if (root) {
@@ -4218,14 +4234,17 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             compile(root); bc_emit(use_bc, OP_RETURN, 0, 0);
             use_bc->local_count = compiler_reg_peak();
             compiler_set_reg_peak(old_peak);
+            glow_compile_end();
             import_depth++;
             run_bytecode(use_bc, NULL, NULL, vm_stack_top);
             import_depth--;
             bc_free(use_bc);
+            glow_compile_begin();
         }
         root = old_root; compiling_file = old_file; compiling_bc = old_bc;
         next_free_reg = old_reg; compiling_func = old_func;
         last_compiling_class = old_class; last_compiling_trait = old_trait;
+        glow_compile_end();
         free(buf);
         if (__builtin_expect(has_exception, 0)) goto l_OP_THROW;
         pc++; goto l_DISPATCH;

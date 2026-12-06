@@ -8,7 +8,10 @@ true
 error: parallel.map: picky(7) failed: seven is not allowed
 error: parallel.map: the function name must be a plain name, not no such
 error: parallel.map: no module file tests/modules/missing.glow
-error: parallel.map: worker 1 of 1 failed (exit code 1)
+error: parallel.map: loading {{ANY}}/tests/modules/parallel_recursive.glow failed: parallel.map: a worker's module calls parallel.map itself; keep the function in a module of its own
+[{"type": "int", "value": 1000000000000000000000}, {"type": "float", "value": 2}, {"type": "string", "value": "say \"hi\""}, {"type": "list", "value": []}, {"type": "dict", "value": {}}, {"type": "none", "value": none}]
+error: parallel.map: the module defines no function cube
+error: parallel.map: an item nests more than 1000 levels deep (or contains itself)
 true
 [49, 64, 81] []
 true
@@ -18,3 +21,5 @@ working on 1
 working on 2
 [10, 20]
 error: parallel.map: the function name must be a plain name, not no such
+[1, 2, 3]
+[4, 5]

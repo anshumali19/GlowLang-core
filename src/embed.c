@@ -110,6 +110,7 @@ int glow_embed_eval(const char *source, const char *filename, GlowValue *out) {
     int prev_quiet = glow_quiet_errors;
     glow_quiet_errors = 1;
 
+    glow_compile_begin();
     const char *file_tag = filename ? intern_string(filename) : "<embed>";
     compiling_file = file_tag;
     glow_clear_errors();
@@ -131,15 +132,22 @@ int glow_embed_eval(const char *source, const char *filename, GlowValue *out) {
             embed_set_err("syntax error");
         }
         glow_clear_errors();
+        glow_compile_end();
         glow_quiet_errors = prev_quiet;
         return 1;
     }
     if (!root) {
+        glow_compile_end();
         glow_quiet_errors = prev_quiet;
         return 0;
     }
 
-    if (!glow_vm->main_fe.body) glow_vm->main_fe.body = bc_new(&glow_vm->main_fe);
+    if (!glow_vm->main_fe.body) {
+        /* A new interpreter: no registers are in use (the last compile may
+           have been another interpreter's). */
+        glow_vm->main_fe.body = bc_new(&glow_vm->main_fe);
+        next_free_reg = 0;
+    }
     Bytecode *main_bc = glow_vm->main_fe.body;
     compiling_bc = main_bc;
     int old_count = main_bc->count;
@@ -148,6 +156,7 @@ int glow_embed_eval(const char *source, const char *filename, GlowValue *out) {
         main_bc->local_count = compiler_reg_peak();
         int ret_idx = bc_emit(main_bc, OP_RETURN, 0, 0);
         if (value_reg >= 0) main_bc->code[ret_idx].r0 = value_reg;
+        glow_compile_end();
         Instruction *start_pc = &main_bc->code[old_count];
         has_exception = 0;
         runtime_error_thrown = 0;
@@ -159,6 +168,8 @@ int glow_embed_eval(const char *source, const char *filename, GlowValue *out) {
             return 1;
         }
         if (out && value_reg >= 0) *out = (GlowValue)res;
+    } else {
+        glow_compile_end();
     }
     glow_quiet_errors = prev_quiet;
     return 0;

@@ -1,36 +1,39 @@
-# parallel.glow: use several CPU cores, one GlowLang process per worker.
+# parallel.glow: use several CPU cores, one worker per core.
 #
 #   parallel.map(module, name, items, workers = 0)
 #   let pool = parallel.Pool(module, name, workers = 0)
-#   pool.map(items)          as often as needed: the workers keep running
-#   pool.close()             stop them
+#   pool.map(items)          as often as needed
+#   pool.close()             give the workers back
 #
 # Calls name(item) for every item and returns the results in the order of
-# items. module is the path of a .glow file that defines the function name;
-# each worker loads it once. workers = 0 means one per CPU core
-# (os.cpu_count()); map never uses more workers than there are items.
+# items. module is the path of a .glow file that defines the function name.
+# workers = 0 means one per CPU core (os.cpu_count()); map never uses more
+# workers than there are items.
 #
-# parallel.map starts the workers, gives worker k items k, k + n, k + 2n,
-# ... (so slow items that sit together are spread out) and stops them. A Pool
-# keeps its workers between calls of pool.map, which saves starting them
-# again (about 20 ms on Linux, more on Windows), and gives a worker the next
-# few items whenever it is free, so slow items anywhere in the list do not
-# keep the others waiting; the batches get smaller as the list runs out.
+# A worker is a thread with an interpreter and a heap of its own, so the
+# workers run GlowLang at the same time as each other and as the program
+# (threads made with spawn take turns instead). Each worker loads the module
+# once: its top level runs once per worker, and its globals stay the
+# worker's own. A worker that is given back (when parallel.map returns, or
+# by pool.close) keeps the module loaded and waits for the next
+# parallel.map or Pool on the same module, which then starts at once.
 #
-# Items and results travel between processes as JSON: none, true/false,
-# numbers, strings, and lists and dicts of those. The first error raised by
-# the function, in the order of items, is raised here with the item it was
-# called on. What the function shows is printed as usual.
+# A worker takes the next few items whenever it is free, so slow items
+# anywhere in the list do not keep the others waiting; the batches get
+# smaller as the list runs out.
 #
-# Keep the function in a module of its own: a module that calls
-# parallel.map itself (at its top level) is refused, since every worker
-# would start workers of its own. The function must not read standard input.
+# Items and results are copied between the interpreters: none, true/false,
+# numbers, strings, and lists and dicts of those; other values arrive as
+# none. The first error raised by the function, in the order of items, is
+# raised here with the item it was called on. What the function shows is
+# printed as usual.
+#
+# Keep the function in a module of its own: a worker that calls
+# parallel.map is refused, since every worker would start workers of its
+# own. The workers are part of this program: the function must not read
+# standard input, and os.exit in it ends the whole program.
 #
 # After import "parallel", call it as parallel.map(...) or parallel_map(...).
-
-# What starts a worker's reply line, so that lines the function shows are
-# told apart from replies.
-let __PARALLEL_TAG = chr(1) + "glow-parallel "
 
 func __parallel_identifier(name):
     let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
@@ -47,20 +50,13 @@ end
 
 # The checks map and Pool make; gives the module's full path.
 func __parallel_check(module, name):
-    when os.getenv("GLOW_PARALLEL_WORKER"):
-        throw "parallel.map: a worker's module calls parallel.map itself; keep the function in a module of its own"
-    end
     when not __parallel_identifier(name):
         throw "parallel.map: the function name must be a plain name, not " + str(name)
     end
     when type(module) != "string" or not fs.is_file(module):
         throw "parallel.map: no module file " + str(module)
     end
-    let path = fs.abspath(module).replace("\\", "/")
-    when path.contains("\""):
-        throw "parallel.map: the module's path must not contain a double quote"
-    end
-    return path
+    return fs.abspath(module).replace("\\", "/")
 end
 
 # The thread for worker k: whatever happens, it says it has finished and
@@ -69,7 +65,7 @@ func __parallel_feed(job, k):
     try:
         __parallel_feed_loop(job, k)
     catch e:
-        job["failed"].push("worker " + str(k + 1) + ": " + str(e))
+        job["failed"].push(str(e))
         job["stop"] = true
     finally:
         with job["lock"]:
@@ -79,11 +75,11 @@ func __parallel_feed(job, k):
     end
 end
 
-# Takes the next batch of item numbers, sends the items, and reads the
-# replies (other lines are what the function showed).
+# Takes the next batch of item numbers and runs it in the worker, which
+# lets the other threads run while it waits.
 func __parallel_feed_loop(job, k):
-    let p = job["procs"][k]
-    let n = len(job["procs"])
+    let worker = job["workers"][k]
+    let n = len(job["workers"])
     while not job["stop"]:
         # pop is one step that no other thread can split.
         let size = len(job["queue"]) // (n * 4)
@@ -105,24 +101,7 @@ func __parallel_feed_loop(job, k):
         for each i in batch:
             items.push(job["items"][i])
         end
-        process.send(p, json.stringify(items) + "\n")
-        let replies = none
-        while replies is none:
-            let line = process.read_line(p)
-            when line is none:
-                let code = process.wait(p, 5)
-                job["failed"].push("worker " + str(k + 1) + " of " + str(n) + " failed (exit code " + str(code) + ")")
-                job["stop"] = true
-                stop
-            eif line.starts_with(__PARALLEL_TAG):
-                replies = json.parse(line.slice(len(__PARALLEL_TAG)))
-            otherwise:
-                show line
-            end
-        end
-        when replies is none:
-            stop
-        end
+        let replies = __glow_worker_call(worker, job["name"], items)
         # A worker stops a batch at the first error, so replies may be short.
         let j = 0
         while j < len(replies):
@@ -140,40 +119,19 @@ end
 
 blueprint Pool:
     func init(module, name, workers = 0):
-        let path = __parallel_check(module, name)
+        self.path = __parallel_check(module, name)
         self.name = name
         self.workers = workers
         when self.workers <= 0:
             self.workers = os.cpu_count()
         end
-        self.procs = []
-        # input("") writes out the reply before waiting for the next batch.
-        self.script = fs.join(os.temp_dir(), "glow_parallel_" + str(os.pid()) + "_" + str(int(os.time() * 1000000)) + "_worker.glow")
-        fs.write(self.script, "use \"" + path + "\"\n" +
-            "let __tag = chr(1) + \"glow-parallel \"\n" +
-            "while true:\n" +
-            "    let __line = input(\"\")\n" +
-            "    when __line is none:\n" +
-            "        stop\n" +
-            "    end\n" +
-            "    let __out = []\n" +
-            "    for each __item in json.parse(__line):\n" +
-            "        try:\n" +
-            "            __out.push([true, " + name + "(__item)])\n" +
-            "        catch __e:\n" +
-            "            __out.push([false, str(__e)])\n" +
-            "            stop\n" +
-            "        end\n" +
-            "    end\n" +
-            "    show __tag + json.stringify(__out)\n" +
-            "end\n")
+        self.taken = []
     end
 
-    # Start workers until there are n of them.
-    func _start(n):
-        while len(self.procs) < n:
-            self.procs.push(process.start([process.executable, "run", self.script],
-                {"env": {"GLOW_PARALLEL_WORKER": "1"}, "stderr": "inherit"}))
+    # Take workers until there are n of them.
+    func _take(n):
+        when len(self.taken) < n:
+            self.taken = self.taken + __glow_worker_take(self.path, n - len(self.taken))
         end
     end
 
@@ -186,15 +144,16 @@ blueprint Pool:
         when n > count:
             n = count
         end
-        self._start(n)
+        self._take(n)
         let queue = []
         let i = count - 1
         while i >= 0:
             queue.push(i)
             i = i - 1
         end
-        let job = {"procs": self.procs[:n], "items": items, "queue": queue, "results": [none] * count,
-            "errors": [], "failed": [], "finished": [], "stop": false, "lock": threads.lock()}
+        let job = {"workers": self.taken[:n], "name": self.name, "items": items, "queue": queue,
+            "results": [none] * count, "errors": [], "failed": [], "finished": [], "stop": false,
+            "lock": threads.lock()}
         every k from 0 to n - 1:
             spawn __parallel_feed(job, k)
         end
@@ -213,111 +172,23 @@ blueprint Pool:
             throw "parallel.map: " + self.name + "(" + json.stringify(items[first[0]]) + ") failed: " + first[1]
         end
         when len(job["failed"]) > 0:
-            self.close()
-            throw "parallel.map: " + job["failed"][0]
+            throw job["failed"][0]
         end
         return job["results"]
     end
 
     func close():
-        # Every worker is told to stop before waiting for any, so they end
-        # at the same time.
-        for each p in self.procs:
-            process.close_input(p)
-        end
-        for each p in self.procs:
-            when process.wait(p, 5) is none:
-                process.kill(p)
-            end
-            process.close(p)
-        end
-        self.procs = []
-        when fs.exists(self.script):
-            fs.remove(self.script)
-        end
+        __glow_worker_give(self.taken)
+        self.taken = []
     end
 end
 
-# One call: each worker is given all of its items at the start, in a file,
-# which costs less than a Pool's round trips when the workers run once.
-# Worker k takes items k, k + n, k + 2n, ..., so slow items that sit
-# together in the list are spread over all the workers.
 func parallel_map(module, name, items, workers = 0):
-    let path = __parallel_check(module, name)
-    let count = len(items)
-    when count == 0:
-        return []
-    end
-    let n = workers
-    when n <= 0:
-        n = os.cpu_count()
-    end
-    when n > count:
-        n = count
-    end
-    let base = fs.join(os.temp_dir(), "glow_parallel_" + str(os.pid()) + "_" + str(int(os.time() * 1000000)))
-    let script = base + "_worker.glow"
-    fs.write(script, "use \"" + path + "\"\n" +
-        "let __out = []\n" +
-        "for each __item in json.parse(fs.read(os.args[0])):\n" +
-        "    try:\n" +
-        "        __out.push([true, " + name + "(__item)])\n" +
-        "    catch __e:\n" +
-        "        __out.push([false, str(__e)])\n" +
-        "        fs.write(os.args[1], json.stringify(__out))\n" +
-        "        os.exit(0)\n" +
-        "    end\n" +
-        "end\n" +
-        "fs.write(os.args[1], json.stringify(__out))\n")
-    let procs = []
-    let files = []
+    let pool = Pool(module, name, workers)
     try:
-        for k from 0 to n - 1:
-            let input = base + "_" + str(k) + "_in.json"
-            let output = base + "_" + str(k) + "_out.json"
-            fs.write(input, json.stringify(items[k::n]))
-            files.push([input, output])
-            procs.push(process.start([process.executable, "run", script, input, output],
-                {"env": {"GLOW_PARALLEL_WORKER": "1"}, "stdout": "inherit", "stderr": "inherit"}))
-        end
-        let results = [none] * count
-        let first_error = none
-        for k from 0 to n - 1:
-            let code = process.wait(procs[k])
-            when code != 0 or not fs.is_file(files[k][1]):
-                throw "parallel.map: worker " + str(k + 1) + " of " + str(n) + " failed (exit code " + str(code) + ")"
-            end
-            let i = k
-            for each r in json.parse(fs.read(files[k][1])):
-                when r[0]:
-                    results[i] = r[1]
-                eif first_error is none or i < first_error[0]:
-                    first_error = [i, r[1]]
-                end
-                i = i + n
-            end
-        end
-        when first_error is not none:
-            throw "parallel.map: " + name + "(" + json.stringify(items[first_error[0]]) + ") failed: " + first_error[1]
-        end
-        return results
+        return pool.map(items)
     finally:
-        for each p in procs:
-            when process.alive(p):
-                process.kill(p)
-            end
-            process.close(p)
-        end
-        for each f in files:
-            for each fp in f:
-                when fs.exists(fp):
-                    fs.remove(fp)
-                end
-            end
-        end
-        when fs.exists(script):
-            fs.remove(script)
-        end
+        pool.close()
     end
 end
 

@@ -257,13 +257,21 @@ static int simd_dot_f64(const double *a, const double *b, int n, double *sum) { 
 static int simd_matmul_cell(const double *row_a, const double *db, int cA, int cB, int j, double *sum) { (void)row_a; (void)db; (void)cA; (void)cB; (void)j; *sum = 0; return 0; }
 #endif
 
-static GlowVM glow_main_vm = {
-    .method_epoch = 1,
-    .gil = { .mutex = PTHREAD_MUTEX_INITIALIZER, .freed = PTHREAD_COND_INITIALIZER, .taken = PTHREAD_COND_INITIALIZER },
-    .threads = { .mutex = PTHREAD_MUTEX_INITIALIZER, .done_mutex = PTHREAD_MUTEX_INITIALIZER, .done = PTHREAD_COND_INITIALIZER },
-    .pool = { .mutex = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER },
-};
+#define GLOW_VM_INIT { \
+    .method_epoch = 1, \
+    .gil = { .mutex = PTHREAD_MUTEX_INITIALIZER, .freed = PTHREAD_COND_INITIALIZER, .taken = PTHREAD_COND_INITIALIZER }, \
+    .threads = { .mutex = PTHREAD_MUTEX_INITIALIZER, .done_mutex = PTHREAD_MUTEX_INITIALIZER, .done = PTHREAD_COND_INITIALIZER }, \
+    .pool = { .mutex = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER }, \
+}
+static GlowVM glow_main_vm = GLOW_VM_INIT;
 THREAD_LOCAL GlowVM *glow_vm = &glow_main_vm;
+
+GlowVM *glow_vm_new(void) {
+    static const GlowVM fresh = GLOW_VM_INIT;
+    GlowVM *vm = malloc(sizeof *vm);
+    if (vm) *vm = fresh;
+    return vm;
+}
 
 const char *compiling_file = NULL;
 
@@ -902,10 +910,6 @@ size_t glow_utf8_count(const char *s, size_t n) {
     return count;
 }
 
-/* The last non-ASCII position looked up (see glow_str_byte_offset).
-   One for all threads: only the GIL holder runs, and the collector resets it. */
-static struct { GCString *g; int64_t ch; size_t byte; } str_cursor;
-
 /* The flat GCString holding v's bytes (ropes are flattened once). */
 static GCString *str_flat_object(Value v) {
     GCObject *o = (GCObject*)(uintptr_t)(v & MASK_PAYLOAD);
@@ -950,15 +954,11 @@ size_t glow_str_byte_offset(Value v, int64_t char_index) {
        not past this one, so walking a string with s[i] is not quadratic. */
     int64_t k = 0;
     size_t i = 0;
-    if (str_cursor.g == g && str_cursor.ch <= char_index) { k = str_cursor.ch; i = str_cursor.byte; }
+    if (glow_heap->str_cursor.g == g && glow_heap->str_cursor.ch <= char_index) { k = glow_heap->str_cursor.ch; i = glow_heap->str_cursor.byte; }
     for (; k < char_index && i < n; k++) i = glow_utf8_step(g->chars, i, n);
-    str_cursor.g = g; str_cursor.ch = k; str_cursor.byte = i;
+    glow_heap->str_cursor.g = g; glow_heap->str_cursor.ch = k; glow_heap->str_cursor.byte = i;
     return i;
 }
-
-/* The collector frees strings; forget the cursor so it never refers to a
-   string reallocated at the same address. */
-void glow_str_cursor_reset(void) { str_cursor.g = NULL; }
 
 /* The character index of byte offset byte_offset. */
 int64_t glow_str_char_index(Value v, size_t byte_offset) {
@@ -1918,7 +1918,7 @@ FuncEntry *glow_class_method(Class *k, const char *name) {
     return NULL;
 }
 
-static int to_string_depth = 0;
+static THREAD_LOCAL int to_string_depth = 0;
 
 /* Growable output buffer used to render values as text. */
 typedef struct { char *p; size_t n; size_t cap; } DStr;
@@ -3738,8 +3738,16 @@ static http_sock_t http_connect(const char *host, int port, double seconds, char
 /* One client TLS context for the whole program, trusting the system's
    root certificates. */
 static SSL_CTX *http_ssl_ctx = NULL;
+static pthread_mutex_t tls_ctx_mutex = PTHREAD_MUTEX_INITIALIZER;   /* workers may ask at the same time */
+static SSL_CTX *http_make_ssl_ctx(void);
 static SSL_CTX *http_get_ssl_ctx(void) {
-    if (http_ssl_ctx) return http_ssl_ctx;
+    pthread_mutex_lock(&tls_ctx_mutex);
+    if (!http_ssl_ctx) http_ssl_ctx = http_make_ssl_ctx();
+    SSL_CTX *ctx = http_ssl_ctx;
+    pthread_mutex_unlock(&tls_ctx_mutex);
+    return ctx;
+}
+static SSL_CTX *http_make_ssl_ctx(void) {
     SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
     if (!ctx) return NULL;
     SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
@@ -3769,7 +3777,6 @@ static SSL_CTX *http_get_ssl_ctx(void) {
         if (f) { fclose(f); SSL_CTX_load_verify_locations(ctx, bundles[k], NULL); }
     }
 #endif
-    http_ssl_ctx = ctx;
     return ctx;
 }
 
@@ -4052,6 +4059,7 @@ typedef struct {
 } PgConn;
 
 static PgConn *pg_conns[PG_MAX_CONNS];
+static pthread_mutex_t pg_conns_mutex = PTHREAD_MUTEX_INITIALIZER;   /* taking and freeing slots */
 
 static Value pg_fail(const char *msg) {
     char buf[1200];
@@ -4372,12 +4380,14 @@ static Value pg_connect_native(int argc, Value *args) {
     Value result = value_none();
     if (o.sslmode < 0) { result = pg_fail("sslmode must be disable, prefer, require or verify-full"); goto done; }
     int slot = -1;
-    for (int i = 1; i < PG_MAX_CONNS; i++) if (!pg_conns[i]) { slot = i; break; }
-    if (slot < 0) { result = pg_fail("too many open connections"); goto done; }
     PgConn *c = calloc(1, sizeof(PgConn));
     c->s = HTTP_BAD_SOCK;
     c->busy = 1;
-    pg_conns[slot] = c;   /* reserve the slot before letting other threads run */
+    pthread_mutex_lock(&pg_conns_mutex);
+    for (int i = 1; i < PG_MAX_CONNS; i++) if (!pg_conns[i]) { slot = i; break; }
+    if (slot >= 0) pg_conns[slot] = c;   /* reserve the slot before letting other threads run */
+    pthread_mutex_unlock(&pg_conns_mutex);
+    if (slot < 0) { free(c); result = pg_fail("too many open connections"); goto done; }
     char err[1024] = "";
     glow_gil_release();
     int ok = pg_open(c, &o, err, sizeof(err));
@@ -4385,7 +4395,9 @@ static Value pg_connect_native(int argc, Value *args) {
     if (!ok) {
         pg_shutdown(c);
         free(c);
+        pthread_mutex_lock(&pg_conns_mutex);
         pg_conns[slot] = NULL;
+        pthread_mutex_unlock(&pg_conns_mutex);
         char msg[1200];
         if (strncmp(err, "cannot connect", 14) == 0 || strncmp(err, "cannot resolve", 14) == 0) snprintf(msg, sizeof(msg), "%s", err);
         else snprintf(msg, sizeof(msg), "cannot connect to %s:%d: %s", o.host, o.port, err);
@@ -4721,7 +4733,9 @@ static Value pg_close_native(int argc, Value *args) {
     PgConn *c = pg_conns[h];
     if (!c) return value_none();
     if (c->busy) return pg_fail("the connection is in use by another thread");
+    pthread_mutex_lock(&pg_conns_mutex);
     pg_conns[h] = NULL;
+    pthread_mutex_unlock(&pg_conns_mutex);
     if (!c->broken) {
         HttpBuf req = { NULL, 0, 0 };
         size_t a = pg_begin(&req, 'X'); pg_end(&req, a);
@@ -5526,7 +5540,9 @@ static void ssl_init_native() { SSL_library_init(); OpenSSL_add_all_algorithms()
 static Value ssl_listen(int argc, Value *args) {
     if (argc < 3) return value_int(-1);
     int port = AS_INT(args[0]); const char *cert = AS_STRING(args[1]), *key = AS_STRING(args[2]);
+    pthread_mutex_lock(&tls_ctx_mutex);
     if (!ssl_ctx) ssl_init_native();
+    pthread_mutex_unlock(&tls_ctx_mutex);
     if (SSL_CTX_use_certificate_file(ssl_ctx, cert, SSL_FILETYPE_PEM) <= 0) return value_int(-2);
     if (SSL_CTX_use_PrivateKey_file(ssl_ctx, key, SSL_FILETYPE_PEM) <= 0) return value_int(-3);
     int sockfd = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in addr; memset(&addr, 0, sizeof(addr));
@@ -7738,6 +7754,9 @@ void std_init(void) {
     static int winsock_started = 0;
     if (!winsock_started) { WSADATA wsa; winsock_started = WSAStartup(MAKEWORD(2, 2), &wsa) == 0; }
 #endif
+    /* Detected now, while the program's interpreter is the only one: workers
+       only read the answer. */
+    glow_cpu_has_avx2_fma();
     var_set("assert", native_func_new("assert", native_assert));
     var_set("dict", native_func_new("dict", native_dict));
     var_set("len", native_func_new("len", native_len));
@@ -7947,6 +7966,7 @@ void std_init(void) {
     dict_set(pg, "close", native_func_new("close", pg_close_native));
     var_set("pg", value_dict(pg));
     glow_websocket_init();
+    glow_worker_init();
     Dict *net = dict_new(4); dict_set(net, "listen", native_func_new("listen", net_listen)); dict_set(net, "close", native_func_new("close", net_close)); var_set("net", value_dict(net));
     Dict *http = dict_new(4);
     dict_set(http, "listen", native_func_new("listen", http_listen));

@@ -114,9 +114,9 @@ GlowLang threads run while they wait.
 
 ## Using every core: `import "parallel"`
 
-GlowLang code runs on one core at a time, even with several threads.
-`parallel.map` spreads work over several cores by running it in GlowLang
-worker processes:
+GlowLang code in one program runs on one core at a time, even with several
+threads (they take turns holding the GIL). `parallel.map` spreads work over
+several cores by running it in workers:
 
 ```glow
 import "parallel"
@@ -124,24 +124,27 @@ let sizes = parallel.map("work.glow", "count_words", files)
 ```
 
 It calls `count_words(f)` for every item of `files` and returns the results
-in the same order. `work.glow` is a module that defines `count_words`; each
-worker loads it and runs its share of the items: worker k takes items k,
-k + n, k + 2n, ..., so slow items that sit together in the list are spread
-over all the workers. By default there is one worker per CPU core
-(`os.cpu_count()`); `workers = 4` sets the number.
+in the same order. `work.glow` is a module that defines `count_words`. A
+worker is a thread with an interpreter and a heap of its own, so the
+workers run at the same time as each other and as the program. Each worker
+loads the module once (its top level runs once per worker, and its globals
+are the worker's own) and takes the next few items whenever it is free. By
+default there is one worker per CPU core (`os.cpu_count()`); `workers = 4`
+sets the number.
 
-- Items and results travel as JSON: `none`, booleans, numbers, strings, and
-  lists and dicts of those.
+- Items and results are copied between the interpreters: `none`, booleans,
+  numbers, strings, and lists and dicts of those. Other values (functions,
+  objects) arrive as `none`.
 - The first error the function raises is raised by `parallel.map`, naming the
   item: `parallel.map: count_words("a.txt") failed: ...`.
-- Each worker is a new process, which takes a few milliseconds to start, so
-  it pays off when the whole job takes more than a few tens of milliseconds.
-  In [benchmarks/libs](../benchmarks/libs/README.md), 24 calls of a function
-  taking 9 ms finish in 44 ms with 8 workers, against 207 ms on one core.
-- Keep the function in a module of its own: a module that calls
-  `parallel.map` at its top level is refused inside a worker.
+- When `parallel.map` returns, its workers wait, with the module loaded, for
+  the next `parallel.map` on the same module, which then starts at once.
+- Keep the function in a module of its own: a worker that calls
+  `parallel.map` is refused.
+- The workers are part of the program: the function must not read standard
+  input, and `os.exit` in it ends the whole program.
 
-A program that calls `map` many times can keep its workers with a `Pool`:
+A program can also hold on to its workers with a `Pool`:
 
 ```glow
 import "parallel"
@@ -152,12 +155,11 @@ end
 pool.close()
 ```
 
-The workers start once and stay until `pool.close()`. Each one is given the
-next few items as soon as it is free, so slow items anywhere in the list
-do not keep the others waiting; the batches get smaller as the list runs
-out. Twenty calls on 8 small items take 41 ms with one Pool and 133 ms with
-`parallel.map`, which starts and stops the workers each time. The function
-must not read standard input, which carries the items to the worker.
+The workers are taken once and given back by `pool.close()`.
+
+Starting 8 workers took 1.5 ms on Linux; after that, each `map` call on 8
+tiny items took under 1 ms. Timings against one core are in
+[benchmarks/libs/README.md](../benchmarks/libs/README.md#parallel).
 
 ## Working with other languages
 

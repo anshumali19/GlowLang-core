@@ -3,6 +3,8 @@
 
 #include "glowlang.h"
 
+/* Reads the CPU features and GLOW_JIT_DUMP once, at startup. */
+void glow_jit_init(void);
 void jit_compile(Bytecode *bc);
 void jit_compile_specialized(FuncEntry *fe, TypeSignature sig);
 void jit_compile_ext(Bytecode *bc, FuncEntry *fe, TypeSignature sig);

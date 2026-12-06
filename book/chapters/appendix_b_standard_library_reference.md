@@ -135,7 +135,7 @@ Verified against `src/glowlang.y`, `src/corelib.c`, `src/stdlib.c`, `src/process
 | `markdown` | `markdown.to_html(text)` |
 | `middleware` | `MiddlewarePipeline`, `CORS`, `RateLimiter`, `Auth`, `Logger` |
 | `oauth` | `oauth.provider`, `oauth.google_service_token`, `OAuthClient` (PKCE + JWKS) |
-| `parallel` | `parallel.map`, `parallel.Pool` (multi-process CPU worker pool) |
+| `parallel` | `parallel.map`, `parallel.Pool` (workers on every CPU core) |
 | `postgres` | `postgres.connect`, `postgres.ident`, `postgres.error_code`, `PgConnection` |
 | `razorpay` / `sheets` / `sms` / `whatsapp` | Service clients (Razorpay orders/webhooks, Google Sheets, Twilio/MSG91 SMS, WhatsApp Cloud API) |
 | `re` | `re.find`, `fullmatch`, `findall`, `finditer`, `replace`, `split`, `escape`, `compile`, `RegexMatch` |

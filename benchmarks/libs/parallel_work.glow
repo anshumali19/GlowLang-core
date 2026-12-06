@@ -6,3 +6,12 @@ func spin(n):
     end
     return t
 end
+
+# Little work on a lot of data: what sending the items costs.
+func total(xs):
+    let t = 0
+    for each x in xs:
+        t = t + x
+    end
+    return t
+end

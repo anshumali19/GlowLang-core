@@ -27,7 +27,8 @@ spawn worker("B")
   once if it is free
 - A thread whose spawned function has returned waits up to 10 seconds for the next `spawn`, which
   reuses it, so spawning per request or connection is cheap (a few microseconds instead of about 0.5 ms)
-- CPU-bound parallelism is NOT achieved — use spawn for I/O-bound concurrency
+- Spawned threads do not run GlowLang code at the same time — use spawn for I/O-bound concurrency,
+  and [`parallel.map`](process_guide.md#using-every-core-import-parallel) to run GlowLang on every core
 
 ### Waiting for threads
 ```
@@ -167,5 +168,5 @@ spawn delayed_action(5000, "cleanup")
 
 - No per-thread join handle (`threads.join_all()` waits for all of them)
 - No thread cancellation (threads must check for stop flags)
-- CPU-bound parallelism limited by GIL
+- Spawned threads take turns on one core (the GIL); `parallel.map` runs on every core
 - Thread-local storage not available

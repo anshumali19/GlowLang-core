@@ -1,9 +1,9 @@
-# Chapter 9: Concurrency, Synchronization, and Multi-Process Pools
+# Chapter 9: Concurrency, Synchronization, and Worker Pools
 
 GlowLang offers two complementary concurrency models, and picking the right one depends on a single question: **is your workload waiting on I/O, or saturating CPU cores with GlowLang bytecode?**
 
 1. **`spawn` threads (`src/vm.c` + `lib/sync.glow` / `lib/async.glow`):** Lightweight OS threads sharing memory inside one process under a 1 ms preemptive Global Interpreter Lock (GIL). Ideal for concurrent network requests, HTTP/WebSocket servers, timers, subprocess orchestration, and background tasks where blocking C operations release the GIL.
-2. **`parallel` worker pools (`lib/parallel.glow`):** Independent OS child processes communicating over pipes with dynamic work-stealing batches. Ideal when pure-GlowLang CPU computation must run across all CPU cores simultaneously without sharing a GIL.
+2. **`parallel` worker pools (`lib/parallel.glow`):** Workers that are threads with an interpreter, a heap and a GIL of their own; items and results are copied between them, and each worker takes the next batch when it is free. Ideal when pure-GlowLang CPU computation must run across all CPU cores simultaneously.
 
 ---
 
@@ -137,8 +137,8 @@ Because pure-GlowLang arithmetic and object manipulation execute under the GIL w
 
 To saturate **all CPU cores** on pure-GlowLang CPU work, use `lib/parallel.glow`:
 
-- `parallel.map(module_path, func_name, items, workers = 0)` — spawns `workers` child `glowlang` processes (`0` defaults to `os.cpu_count()`), distributes `items` in strided batches, serializes inputs/outputs as JSON over pipes, and returns results in exact input order.
-- `parallel.Pool(module_path, func_name, workers = 0)` — starts a persistent pool of worker processes that pull work dynamically as earlier chunks finish, amortizing process startup across many `.map(items)` calls until `.close()`.
+- `parallel.map(module_path, func_name, items, workers = 0)` — runs `func_name(item)` in `workers` workers (`0` defaults to `os.cpu_count()`), each of which loads the module once; items and results are copied between the interpreters (`none`, booleans, numbers, strings, lists and dicts), and the results come back in input order. When it returns, the workers wait with the module loaded for the next call on the same module.
+- `parallel.Pool(module_path, func_name, workers = 0)` — holds on to its workers across many `.map(items)` calls until `.close()` gives them back.
 
 ```glow
 import "parallel"
