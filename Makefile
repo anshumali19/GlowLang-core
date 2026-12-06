@@ -167,10 +167,23 @@ clean:
 	rm -f bin/fuzz_* bin/glow_profiler bin/glow_inspector bin/glow_debugger
 	rm -f bin/glowlang_asan bin/glowlang_tsan
 
+# WebAssembly build: bin/glowlang.js + bin/glowlang.wasm. The script defines a
+# factory, `GlowLang()`, whose instance runs the CLI with `callMain(["run", file])`.
+# lib/ is embedded at /lib. One instance per run: callMain exits the runtime.
+# OpenSSL comes from scripts/build-wasm-openssl.sh; SQLite from Emscripten's port.
+# ffi.c is left out (no dlopen, and it needs 64-bit pointers).
+WASM_OPENSSL ?= build/wasm-openssl
+WASM_FLAGS = -O3 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=8MB -sUSE_SQLITE3=1 \
+             -sMODULARIZE=1 -sEXPORT_NAME=GlowLang -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 \
+             -sEXPORTED_RUNTIME_METHODS=callMain,FS -sENVIRONMENT=web,worker,node \
+             --embed-file lib@/lib -I$(WASM_OPENSSL)/include \
+             $(WASM_OPENSSL)/lib/libssl.a $(WASM_OPENSSL)/lib/libcrypto.a -lm
+
 wasm: $(DEPS)
 	mkdir -p $(BIN_DIR)
+	test -f $(WASM_OPENSSL)/lib/libcrypto.a || scripts/build-wasm-openssl.sh $(WASM_OPENSSL)
 	$(generate)
-	emcc $(ALL_SRC) -o $(BIN_DIR)/glowlang.js -O3 -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 -s EXPORTED_RUNTIME_METHODS='["cwrap"]' -lm
+	emcc $(filter-out $(SRC_DIR)/ffi.c,$(ALL_SRC)) -o $(BIN_DIR)/glowlang.js $(WASM_FLAGS)
 	$(clean-generated)
 
 .PHONY: all lib test test-embed test-sanitized fuzz-parser fuzz-bytecode fuzz-runtime fuzz-gc fuzz-string fuzz-module fuzz-inputs fuzz-all tools verify clean wasm

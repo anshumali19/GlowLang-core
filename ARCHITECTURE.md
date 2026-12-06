@@ -142,7 +142,7 @@ scalar code. The binary itself does not require AVX2.
 | Any | `CMakeLists.txt` | Used by CI on Linux, macOS and Windows. |
 
 Other make targets: `make test`, `make test-sanitized` (ASan + TSan), `make fuzz-all`, `make tools`,
-`make wasm` (Emscripten; not verified recently).
+`make wasm` (Emscripten, interpreter only; see docs/wasm_deployment.md).
 
 ---
 

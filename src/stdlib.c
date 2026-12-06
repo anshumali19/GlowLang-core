@@ -515,7 +515,7 @@ GLOW_PLAIN_LOOPS Value jit_call_helper_val(Value callee, int argc, Value *args, 
              BoundMethod *bm = AS_BOUND_METHOD(callee);
              if (glow_calldbg) { fprintf(stderr, "[CALLVAL] bm=%p bm->method=%p bm->native=%p argc=%d args=%p callee=%lx ot=%d\n", (void*)bm, (void*)bm->method, (void*)bm->native_method, argc, (void*)args, (unsigned long)callee, (int)ot); fflush(stderr); }
              if (((uintptr_t)bm & 7) || (uintptr_t)bm < 0x1000 || (uintptr_t)bm > 0x7fffffffffffUL) { fprintf(stderr, "[CALLVAL-BAD] callee=%lx bm=%p\n", (unsigned long)callee, (void*)bm); fflush(stderr); }
-             if (bm->method == NULL || ((uintptr_t)bm->method & 7)) { fprintf(stderr, "[CALLVAL-BADMETHOD] callee=%lx bm=%p bm->method=%p\n", (unsigned long)callee, (void*)bm, (void*)bm->method); fflush(stderr); }
+             if (bm->method == NULL || ((uintptr_t)bm->method % sizeof(void *))) { fprintf(stderr, "[CALLVAL-BADMETHOD] callee=%lx bm=%p bm->method=%p\n", (unsigned long)callee, (void*)bm, (void*)bm->method); fflush(stderr); }
             if (bm->native_method) {
                 Value temp_args[256];
                 temp_args[0] = bm->instance;
@@ -7921,7 +7921,10 @@ void std_init(void) {
     dict_set(os, "system", native_func_new("system", os_system));
     var_set("os", value_dict(os));
     glow_process_init();
+#ifndef __EMSCRIPTEN__
+    /* The FFI needs dlopen and 64-bit pointers, so the WebAssembly build leaves out ffi.c. */
     glow_ffi_init();
+#endif
 #endif
 
     Dict *threads = dict_new(4);
