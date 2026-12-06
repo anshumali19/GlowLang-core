@@ -1,69 +1,88 @@
-# GlowLang WASM Deployment Guide
+# GlowLang in WebAssembly
 
-> **Experimental.** CI does not build or test the WebAssembly target, so it
-> may not compile or may lack features (the native runtime links OpenSSL and
-> SQLite, which must also be compiled for WebAssembly). Use the native
-> releases for anything that matters.
+> **Experimental.** CI does not build the WebAssembly target. It was last
+> checked by hand on 2026-12-06 by running the test suite against it under
+> Node (see [What works](#what-works)).
 
-## Building the WASM Target
+`make wasm` compiles the GlowLang interpreter, its C built-ins and the
+standard library in `lib/` to WebAssembly with Emscripten. The result runs
+GlowLang programs in a browser or in Node, with no server.
 
-GlowLang compiles to WebAssembly using Emscripten:
+## Building
+
+You need [Emscripten](https://emscripten.org/docs/getting_started/downloads.html)
+on `PATH`, plus `git`, `flex` and `bison`:
 
 ```bash
-# Install Emscripten
-# See: https://emscripten.org/docs/getting_started/downloads.html
-
-# Build WASM
+source ~/emsdk/emsdk_env.sh
 make wasm
-
-# Output files:
-# bin/glowlang.js    - JavaScript loader
-# bin/glowlang.wasm  - WebAssembly binary
 ```
 
-## Running the Playground
+The first build also runs `scripts/build-wasm-openssl.sh`, which clones
+OpenSSL 3.5.9 into `build/wasm-openssl/` and builds it for WebAssembly (a few
+minutes). SQLite comes from Emscripten's own port. The output is:
 
-The GlowLang Playground Studio is written in GlowLang and runs natively on the VM:
+| File | What it is |
+|---|---|
+| `bin/glowlang.js` | Loader. Defines `GlowLang()`, which returns a promise of a runtime instance. |
+| `bin/glowlang.wasm` | The runtime, about 5 MB, with `lib/` embedded at `/lib`. |
 
-```bash
-./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/playground.glow
-# Open http://127.0.0.1:8090
-```
+## Running a program
 
-To stage the experimental WebAssembly runtime artifacts separately:
-
-```bash
-bash scripts/deploy_wasm.sh
-python3 -m http.server 8080 -d build/wasm_demo
-```
-
-## Embedding in Web Apps
+An instance runs the same command line as the native `glowlang` binary
+(`run`, `check`, `profile`, `--dump-bc`). Files live in an in-memory file
+system, `FS`. `callMain` exits the runtime when the program ends, so make a
+new instance for each program; the browser keeps the compiled module, so this
+is quick.
 
 ```html
 <script src="glowlang.js"></script>
 <script>
-Module.onRuntimeInitialized = function() {
-    // Execute GlowLang code
-    Module.ccall('glow_main', 'number', ['number', 'number'], [0, 0]);
-};
+async function runGlow(source) {
+  let out = '', err = '';
+  const glow = await GlowLang({
+    print: line => out += line + '\n',
+    printErr: line => err += line + '\n',
+  });
+  glow.FS.writeFile('/main.glow', source);
+  let code;
+  try { code = glow.callMain(['run', '/main.glow']); }
+  catch (e) { code = e.status ?? 1; }   // a program that calls os.exit throws ExitStatus
+  return { code, out, err };
+}
+runGlow('show "hello from wasm"').then(r => console.log(r.out));
 </script>
 ```
 
-## WASM Limitations
+In Node, `const GlowLang = require('./bin/glowlang.js')` works the same way.
 
-- **No filesystem access**: `fs.read/write` are not available in WASM
-- **No threading**: `spawn` is not supported (SharedArrayBuffer required)
-- **No native HTTP**: `http.get/post` use browser `fetch()` instead of sockets
-- **No SQLite**: ORM operations are not available
-- **Memory limit**: Default 256MB heap, configurable via Emscripten flags
-- **No JIT**: The JIT compiler is disabled in WASM builds
+A program that never ends blocks the thread it runs on. In a page, run it in
+a Web Worker and call `worker.terminate()` after a time limit.
 
-## Static Hosting of WASM Artifacts
+## What works
 
-`build/wasm_demo/` holds `glowlang.js` and `glowlang.wasm` when built with Emscripten:
+On 2026-12-06, the test suite was run against this build under Node: 242
+of 301 tests passed. Of the 59 that failed, 58 need threads (21), child processes (25),
+sockets (10) or the FFI (2). The last, `test_profiler`, compares timings: under
+WebAssembly slightly more than 1% of the time fell outside any function, which
+adds a line the expected output does not have.
 
-```bash
-cp -r build/wasm_demo/ docs/wasm_demo/
-git add docs/wasm_demo/ && git commit -m "Stage WASM demo"
-git push
-```
+Works: the language, the modules in `lib/`, `json`, `re`, `math`,
+`datetime`, `crypto` (OpenSSL), `sqlite` (`:memory:` and files in `FS`), and
+`fs` on the in-memory file system. `input()` returns `none`, because there is
+no standard input.
+
+Does not work:
+
+- **Threads**: `spawn`, `parallel` and anything else that starts a thread
+  raise "could not start thread".
+- **Child processes**: `process.run` and `process.start` raise "fork:
+  Function not implemented".
+- **Network**: HTTP clients and servers, `net`, WebSockets and PostgreSQL
+  need sockets.
+- **FFI**: the `ffi` module is left out (no `dlopen`, and it needs 64-bit
+  pointers).
+- **JIT**: the WebAssembly build is interpreter only.
+
+The `formatter` module checks its output with `process.run`, so
+`formatter.format_checked` fails; `formatter.format` works.

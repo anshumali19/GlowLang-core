@@ -22,6 +22,9 @@
 #include <math.h>
 #include <sqlite3.h>
 #include "jit.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten/stack.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <limits.h>
@@ -229,6 +232,8 @@ void glow_thread_ctx_init(void) {
         if (pthread_attr_getstack(&attr, &addr, &size) == 0) hi = (char*)addr + size;
         pthread_attr_destroy(&attr);
     }
+#elif defined(__EMSCRIPTEN__)
+    hi = (void*)emscripten_stack_get_base();
 #endif
     /* Fallback: everything above this frame is the thread's live stack. Give
        it some headroom so caller frames of the entry point are included. */
@@ -251,6 +256,8 @@ void glow_thread_ctx_init(void) {
         if (pthread_attr_getstack(&attr, &addr, &size) == 0) lo = (char*)addr;
         pthread_attr_destroy(&attr);
     }
+#elif defined(__EMSCRIPTEN__)
+    lo = (char*)emscripten_stack_get_end();
 #endif
     if (!lo || lo >= here) lo = here - 512 * 1024;
     size_t margin = (size_t)((char*)hi - lo) / 4;
