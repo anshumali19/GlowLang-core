@@ -767,10 +767,12 @@ A few things keep a function GlowLang:
 - comparing an int with a float;
 - reading a variable outside the block of its `let`.
 
-It needs a C compiler (`cc`, or the one `CC` names) and `libglowlang.a`
-next to `glowlang`, which `make lib` builds in a source checkout. It runs
-on Linux; on Windows it says it is not available yet, and macOS has not
-been tried.
+It needs a C compiler (`cc`, or the one `CC` names), the OpenSSL and
+SQLite development libraries (`libssl-dev` and `libsqlite3-dev` on Debian
+and Ubuntu), and `libglowlang.a` with `glowlang_embed.h` next to
+`glowlang`. The Linux download includes both; in a source checkout
+`make lib` puts them in `bin/`. It runs on Linux; on Windows it says it is
+not available yet, and macOS has not been tried.
 
 ### Named Arguments
 An argument can be passed by its parameter's name, after the positional

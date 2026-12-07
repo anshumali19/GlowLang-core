@@ -115,7 +115,12 @@ if(CUDAToolkit_FOUND)
 endif()
 if(NOT MSVC)
     target_link_libraries(glowlang_embed PUBLIC m)
-    set_target_properties(glowlang_embed PROPERTIES OUTPUT_NAME glowlang)
+    # bin/libglowlang.a with glowlang_embed.h beside it, as `make lib` leaves
+    # them: `glowlang build --c` looks there, and the Linux release ships them.
+    set_target_properties(glowlang_embed PROPERTIES OUTPUT_NAME glowlang
+        ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
+    add_custom_command(TARGET glowlang_embed POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/glowlang_embed.h ${CMAKE_SOURCE_DIR}/bin/)
     if(APPLE)
         # fs.watch uses FSEvents.
         target_link_libraries(glowlang_embed PUBLIC "-framework CoreServices")
