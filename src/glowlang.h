@@ -19,6 +19,7 @@
 #include <pthread.h>
 #endif
 #include "arena.h"
+#include "glowlang_embed.h"
 
 /* Nanoseconds on a clock that never goes back (unlike the time of day),
    for timeouts and for timing. */
@@ -594,9 +595,12 @@ typedef enum {
     OP_SHR,         /* r0 = r1 >> r2 */
     OP_BITNOT,      /* r0 = ~r1 */
     OP_YIELD,       /* hand r0 to whoever resumed this generator and pause */
-    OP_CHECK_TYPE   /* r0 = r1 when it has type arg (a GlowType), else raise;
+    OP_CHECK_TYPE,  /* r0 = r1 when it has type arg (a GlowType), else raise;
                        ptr is the interned name of what was checked ("fib: n"
                        in "fib: n must be int, not string") */
+    OP_C_BODY       /* return the result of C body ptr (a GlowCBody) on the
+                       r1 parameters, whose GlowTypes are 2 bits each in arg,
+                       as GlowType r2; carry on when it declines */
 } OpCode;
 
 /* The types a parameter or return value can be declared with (`n: int`,
@@ -609,6 +613,7 @@ const char *glow_type_label(GlowType t);
 Value glow_type_check(Value v, GlowType t);
 typedef Value (*JitUnaryHelper)(Value v);
 JitUnaryHelper jit_type_check_helper(GlowType t);   /* the JIT's OP_CHECK_TYPE */
+GlowCBody glow_c_body_find(const char *name);       /* see glow_embed_set_c_body */
 
 typedef struct {
     void *key;

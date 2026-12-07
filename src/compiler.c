@@ -758,6 +758,24 @@ static void enter_return_type(const Node *n, const char *name, GlowType *saved_t
     }
 }
 
+/* A top-level function the embedding host gave a C body starts with
+   OP_C_BODY. Each parameter's type takes 2 bits of arg, hence at most 15;
+   a function that does not fit keeps only its GlowLang body. */
+static int c_body_type(GlowType t) { return t == GT_INT || t == GT_FLOAT || t == GT_BOOL; }
+static void emit_c_body(const Node *n, const char *name) {
+    GlowCBody fn = glow_c_body_find(name);
+    if (!fn || n->has_rest || n->func_param_count > 15 || !c_body_type(n->decl_type)) return;
+    unsigned types = 0;
+    for (int i = 0; i < n->func_param_count; i++) {
+        GlowType t = n->param_types ? n->param_types[i] : 0;
+        if (!c_body_type(t)) return;
+        types |= (unsigned)t << (2 * i);
+    }
+    int idx = bc_emit(compiling_bc, OP_C_BODY, (int)types, (intptr_t)fn);
+    compiling_bc->code[idx].r1 = (unsigned short)n->func_param_count;
+    compiling_bc->code[idx].r2 = (unsigned short)n->decl_type;
+}
+
 static void emit_return(int r) {
     if (compiling_return_type) emit_type_check(r, compiling_return_type, compiling_return_what);
     int idx = bc_emit(compiling_bc, OP_RETURN, 0, 0);
@@ -1615,7 +1633,8 @@ static void compile_stmt(Node *n) {
             fe->local_names = NULL; fe->local_regs = NULL; fe->local_types = NULL;
             fe->local_count = 0; fe->local_capacity = 0; fe->reg_floor = 0;
 
-            if (contains_yield(n->left)) n->left = make_generator(n, func_name);
+            int is_generator = contains_yield(n->left);
+            if (is_generator) n->left = make_generator(n, func_name);
             fe->param_count = n->func_param_count; fe->params = n->func_params; fe->body = bc_new(fe);
             fe->rest_param = n->has_rest;
             Bytecode *p = compiling_bc; compiling_bc = fe->body;
@@ -1649,6 +1668,7 @@ static void compile_stmt(Node *n) {
             method_parent_name = in_method_body ? compiling_parent_name : NULL;
             GlowType saved_return_type; const char *saved_return_what;
             enter_return_type(n, n->name, &saved_return_type, &saved_return_what);
+            if (!is_method && !pf && !is_generator) emit_c_body(n, func_name);
             compile_stmt(n->left);
             method_parent_name = saved_method_parent;
             in_method_body = saved_in_method;

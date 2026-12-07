@@ -25,6 +25,20 @@ static GlowValue host_scale(int argc, const GlowValue *argv) {
     return glow_val_string(buf);
 }
 
+/* C bodies for typed functions. Each GlowLang body below answers
+   differently, so a check can tell which one ran. */
+static int twice_calls = 0, plain_calls = 0;
+static int c_twice(const GlowCValue *a, GlowCValue *r) {
+    twice_calls++;
+    if (a[0].i > 1000) return 1;   /* declined: the GlowLang body answers */
+    r->i = a[0].i * 2;
+    return 0;
+}
+static int c_half(const GlowCValue *a, GlowCValue *r) { r->f = a[0].f / 2; return 0; }
+static int c_huge(const GlowCValue *a, GlowCValue *r) { (void)a; r->i = (int64_t)1 << 50; return 0; }
+static int c_both(const GlowCValue *a, GlowCValue *r) { r->b = a[0].b && a[1].i > 0; return 0; }
+static int c_plain(const GlowCValue *a, GlowCValue *r) { (void)a; (void)r; plain_calls++; return 0; }
+
 int main(void) {
     glow_embed_init();
 
@@ -89,6 +103,33 @@ int main(void) {
     /* VM still works cleanly after errors. */
     CHECK(glow_embed_eval("compute(10)", "<recover>", &out) == 0, "recovery eval");
     CHECK(glow_to_int(out) == 30, "compute(10) == 30 after recovery");
+
+    /* 7. C bodies for typed functions, set before the definitions. */
+    glow_embed_set_c_body("twice", c_twice);
+    glow_embed_set_c_body("half", c_half);
+    glow_embed_set_c_body("huge", c_huge);
+    glow_embed_set_c_body("both", c_both);
+    glow_embed_set_c_body("plain", c_plain);
+    CHECK(glow_embed_eval(
+        "func twice(n: int) -> int:\n    when n > 1000:\n        return n * 2 + 1\n    end\n    return n * 2\nend\n"
+        "func half(x: float) -> float:\n    return x\nend\n"
+        "func huge() -> int:\n    return 0\nend\n"
+        "func both(b: bool, n: int) -> bool:\n    return false\nend\n"
+        "func plain(n):\n    return n\nend\n", "<c-bodies>", &out) == 0, "define typed functions");
+    CHECK(glow_embed_eval("twice(21)", "<c>", &out) == 0 && glow_to_int(out) == 42, "C body answers");
+    CHECK(twice_calls == 1, "C body ran once");
+    CHECK(glow_embed_eval("twice(5000)", "<c>", &out) == 0 && glow_to_int(out) == 10001, "declined call runs the GlowLang body");
+    CHECK(glow_embed_eval("twice(\"x\")", "<c>", &out) != 0, "wrong argument type raises");
+    CHECK(strstr(glow_embed_last_error(), "twice: n must be int, not string") != NULL, "GlowLang body's check message");
+    CHECK(twice_calls == 2, "C body not called for a string");
+    CHECK(glow_embed_eval("let f = twice\nf(3)", "<c>", &out) == 0 && glow_to_int(out) == 6 && twice_calls == 3, "call through a value");
+    CHECK(glow_embed_eval("let t = 0\nfor i from 1 to 2000:\n    t = t + twice(i)\nend\nt", "<c>", &out) == 0 && glow_to_int(out) == 4003000,
+          "hot loop mixes C and GlowLang answers");
+    CHECK(twice_calls == 2003, "every call in the loop tried the C body");
+    CHECK(glow_embed_eval("half(3)", "<c>", &out) == 0 && glow_to_double(out) == 1.5, "an int passes for a float");
+    CHECK(glow_embed_eval("huge() == 2 ** 50", "<c>", &out) == 0 && glow_to_bool(out), "int result past 47 bits");
+    CHECK(glow_embed_eval("both(true, 1) and not both(true, 0)", "<c>", &out) == 0 && glow_to_bool(out), "bool arguments and result");
+    CHECK(glow_embed_eval("plain(4)", "<c>", &out) == 0 && glow_to_int(out) == 4 && plain_calls == 0, "untyped function keeps its GlowLang body");
 
     glow_embed_cleanup();
     printf("embed_test: all checks passed\n");

@@ -35,6 +35,21 @@ void glow_embed_register_fn(const char *name, GlowHostFn fn);
    Returns 0 on success (result in *out when out != NULL), non-zero on error. */
 int glow_embed_call(GlowValue callable, int argc, const GlowValue *argv, GlowValue *out);
 
+/* A C body for a typed GlowLang function. Each argument arrives unboxed by
+   its declared type (.i for int, .f for float, .b for bool) and the result
+   goes back the same way. Return 0 with *ret set, or non-zero to run the
+   function's GlowLang body instead: for an overflow, a division by zero, or
+   anything else the C code does not handle. A call that returns non-zero
+   must have had no effect, since the GlowLang body then does the work. */
+typedef union { int64_t i; double f; int b; } GlowCValue;
+typedef int (*GlowCBody)(const GlowCValue *args, GlowCValue *ret);
+/* Give the top-level function name a C body, before the code that defines
+   the function is evaluated. Every parameter (at most 15) and the return
+   value must be declared int, float or bool; any other function keeps only
+   its GlowLang body. Calls run the C body whenever each argument has its
+   declared type (an int passes for a float). */
+void glow_embed_set_c_body(const char *name, GlowCBody fn);
+
 /* Raise a runtime error from inside a GlowHostFn and return none. */
 GlowValue glow_embed_raise(const char *message);
 /* Message of the most recent eval/call failure, or NULL if the last call succeeded. */

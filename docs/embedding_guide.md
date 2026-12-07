@@ -70,6 +70,41 @@ int main(void) {
 }
 ```
 
+## C bodies for typed functions
+
+A function whose parameters and return value are all declared `int`,
+`float` or `bool` can get a body written in C. Set it before the code that
+defines the function is evaluated:
+
+```c
+/* fib(n: int) -> int; returning non-zero hands the call to the GlowLang body */
+static int c_fib(const GlowCValue *args, GlowCValue *ret) {
+    int64_t a = 0, b = 1;
+    if (args[0].i < 0 || args[0].i > 92) return 1;   /* past int64: let GlowLang do it */
+    for (int64_t i = 0; i < args[0].i; i++) { int64_t t = a + b; a = b; b = t; }
+    ret->i = a;
+    return 0;
+}
+
+glow_embed_set_c_body("fib", c_fib);
+glow_embed_eval("func fib(n: int) -> int:\n"
+                "    when n < 2:\n        return n\n    end\n"
+                "    return fib(n - 1) + fib(n - 2)\n"
+                "end\n"
+                "show fib(90)\n", "<fib>", NULL);
+```
+
+Arguments arrive unboxed by their declared type (`.i`, `.f`, `.b`), and an
+int passes for a float. Every call goes to the C body first, from GlowLang
+code, from the JIT and from `glow_embed_call`. When an argument has another
+type, or a default must be filled in, or the C body returns non-zero, the
+GlowLang body runs instead, with its usual checks and errors. So a C body
+must return non-zero only before it has done anything the GlowLang body
+would do again. An int result too large for a small int becomes a big
+integer. A top-level function with a rest parameter, more than 15
+parameters, a `yield`, or a parameter or return value of another type keeps
+only its GlowLang body.
+
 ## Rules and limits
 
 - **One runtime per process.** GlowLang stores its globals, function table and
