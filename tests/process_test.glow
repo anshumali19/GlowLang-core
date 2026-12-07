@@ -46,6 +46,15 @@ let t0 = os.time()
 r = run_child("sleep", {"timeout": 1})
 show "timed out:", r["timed_out"], "ok:", r["ok"], "fast:", os.time() - t0 < 10
 
+# With no output piped, the timeout still applies while waiting for the
+# exit, and a quick exit is seen at once.
+t0 = os.time()
+r = run_child("sleep", {"timeout": 1, "stdout": "null", "stderr": "null"})
+show "timed out, nothing piped:", r["timed_out"], "fast:", os.time() - t0 < 10
+t0 = os.time()
+r = run_child("code", {"timeout": 30, "stdout": "null"})
+show "exit, nothing piped:", r["code"], "fast:", os.time() - t0 < 10
+
 # An argument with spaces arrives as one argument (no shell).
 fs.mkdir("process test tmp")
 fs.write("process test tmp/say it.glow", "show \"spaces ok\"\n")
