@@ -1,0 +1,17 @@
+# Run by tests/test_high_fd_sockets.glow. Opens listeners until one has a
+# descriptor past 1100, then waits on it and connects to it, so the
+# connecting socket is high too.
+let held = []
+let sock = http.listen(0)
+while sock >= 0 and sock < 1100:
+    held.push(sock)
+    sock = http.listen(0)
+end
+show "high descriptor:", sock >= 1100
+show "nothing waiting:", net_fast.poll_fast(sock, 10)
+try:
+    http.request("GET", "http://127.0.0.1:" + str(http.port(sock)) + "/", {"timeout": 1})
+    show "request: answered"
+catch e:
+    show "request:", e
+end
