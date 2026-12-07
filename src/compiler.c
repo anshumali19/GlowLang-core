@@ -687,11 +687,40 @@ static int error_at_eof = 0;
 /* Falling off the end of a function returns none. (It used to return
    register 0: the first parameter, self, or the first local.) */
 static int compile_expr(Node *n, int target_reg);
+/* The declared return type of the function being compiled (0 for none),
+   and what a failed check calls it ("fib: the return value"). */
+static GlowType compiling_return_type = 0;
+static const char *compiling_return_what = NULL;
+
+static void emit_type_check(int reg, GlowType t, const char *what) {
+    int idx = bc_emit(compiling_bc, OP_CHECK_TYPE, t, (intptr_t)what);
+    compiling_bc->code[idx].r0 = reg;
+    compiling_bc->code[idx].r1 = reg;
+}
+
+/* Sets the return type for the body of function n (named name in errors);
+   the caller puts back what *saved_type and *saved_what get. */
+static void enter_return_type(const Node *n, const char *name, GlowType *saved_type, const char **saved_what) {
+    *saved_type = compiling_return_type; *saved_what = compiling_return_what;
+    compiling_return_type = n->decl_type;
+    compiling_return_what = NULL;
+    if (n->decl_type) {
+        char what[256];
+        snprintf(what, sizeof what, "%s: the return value", name);
+        compiling_return_what = intern_string(what);
+    }
+}
+
+static void emit_return(int r) {
+    if (compiling_return_type) emit_type_check(r, compiling_return_type, compiling_return_what);
+    int idx = bc_emit(compiling_bc, OP_RETURN, 0, 0);
+    compiling_bc->code[idx].r0 = r;
+}
+
 static void emit_implicit_return(void) {
     int r = next_free_reg++;
     compile_expr(newVarNode(intern_string("none")), r);
-    int idx = bc_emit(compiling_bc, OP_RETURN, 0, 0);
-    compiling_bc->code[idx].r0 = r;
+    emit_return(r);
 }
 
 static Node *parse_fstring_expr(const char *src) {
@@ -1523,8 +1552,13 @@ static void compile_stmt(Node *n) {
         case NODE_RETURN: {
             int r = compile_expr(n->left, -1);
             try_unwind(0);
-            int idx = bc_emit(compiling_bc, OP_RETURN, 0, 0);
-            compiling_bc->code[idx].r0 = r;
+            emit_return(r);
+            break;
+        }
+        case NODE_CHECK_TYPE: {
+            /* A typed parameter, checked after its default is applied. */
+            int r = get_local_reg(n->name);
+            if (r >= 0) emit_type_check(r, n->decl_type, n->second_name);
             break;
         }
         case NODE_FUNC_DEF: {
@@ -1586,6 +1620,8 @@ static void compile_stmt(Node *n) {
                in it is an ordinary function without self. */
             in_method_body = is_method && saved_class != NULL;
             method_parent_name = in_method_body ? compiling_parent_name : NULL;
+            GlowType saved_return_type; const char *saved_return_what;
+            enter_return_type(n, n->name, &saved_return_type, &saved_return_what);
             compile_stmt(n->left);
             method_parent_name = saved_method_parent;
             in_method_body = saved_in_method;
@@ -1593,6 +1629,7 @@ static void compile_stmt(Node *n) {
             compiling_class_name = saved_class_name; compiling_trait_name = saved_trait_name;
             last_compiling_class = saved_class; last_compiling_trait = saved_trait;
             emit_implicit_return();
+            compiling_return_type = saved_return_type; compiling_return_what = saved_return_what;
             note_reg_peak();
             fe->body->local_count = reg_peak > fe->reg_floor ? reg_peak : fe->reg_floor;
             optimize_bytecode(compiling_bc);
@@ -2579,9 +2616,12 @@ static int compile_expr(Node *n, int target_reg) {
             int saved_peak = reg_peak; reg_peak = next_free_reg;
             int saved_try_depth_l = try_depth;
             try_depth = 0;   /* a return in a lambda does not run the caller's finally */
+            GlowType saved_return_type; const char *saved_return_what;
+            enter_return_type(n, "lambda", &saved_return_type, &saved_return_what);
             compile_stmt(n->left);
             try_depth = saved_try_depth_l;
             emit_implicit_return();
+            compiling_return_type = saved_return_type; compiling_return_what = saved_return_what;
             note_reg_peak();
             compiling_bc->local_count = reg_peak > fe->reg_floor ? reg_peak : fe->reg_floor;
             compiling_bc = p; compiling_func = pf; next_free_reg = old_free; reg_peak = saved_peak;

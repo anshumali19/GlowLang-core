@@ -45,6 +45,33 @@ static Node *with_param_defaults(int count, char **names, struct Node **defaults
     if (!prologue) return body;
     return body ? newSeqNode(prologue, body) : prologue;
 }
+/* Checks for the parameters declared with a type, ahead of body. They run
+   after the defaults (with_param_defaults goes around this), so a typed
+   parameter with a default is checked with its default. */
+static Node *with_param_checks(const char *func, int count, char **names, GlowType *types, Node *body) {
+    Node *checks = NULL;
+    for (int i = 0; i < count; i++) {
+        if (!types || !types[i]) continue;
+        Node *c = node_new(NODE_CHECK_TYPE);
+        c->name = names[i];
+        c->decl_type = types[i];
+        char what[256];
+        snprintf(what, sizeof what, "%s: %s", func, names[i]);
+        c->second_name = intern_string(what);
+        checks = checks ? newSeqNode(checks, c) : c;
+    }
+    if (!checks) return body;
+    return body ? newSeqNode(checks, body) : checks;
+}
+/* The body of a function with parameters: defaults first, then checks. */
+#define PARAM_BODY(func, params, body) \
+    with_param_defaults((params).count, (params).names, (params).defaults, \
+                        with_param_checks((func), (params).count, (params).names, (params).types, (body)))
+#define ONE_PARAM(out, name, dflt, rest_bits, type) do { \
+    (out).count = 1; (out).rest = (rest_bits); \
+    (out).names = arena_alloc(sizeof(char*)); (out).names[0] = (char*)intern_string(name); \
+    (out).defaults = arena_alloc(sizeof(Node*)); (out).defaults[0] = (dflt); \
+    (out).types = arena_alloc(sizeof(GlowType)); (out).types[0] = (type); } while (0)
 /* A syntax error about a statement that starts on `line`. By the time a
    rule is reduced the lexer has read past the statement's newline, so
    yyerror alone would name the next line. */
@@ -627,14 +654,15 @@ static void list_push_node(Node ***nodes, int *count, Node *n) {
     struct Node *node;
     struct { struct Node **nodes; int count; } node_list;
     struct { struct Node **keys; struct Node **values; int count; } dict_list;
-    struct { char **names; struct Node **defaults; int count; int rest; } str_list;
+    struct { char **names; struct Node **defaults; GlowType *types; int count; int rest; } str_list;
+    GlowType type_val;
 }
 
 %token <str_val> INT_LIT
 %token BAD_NUMBER
 %token <float_val> FLOAT_LIT
 %token <str_val> ID STRING FSTRING
-%token YIELD WITH AS AT
+%token YIELD WITH AS AT GIVES ARROW
 %token SHOW WRITE WHEN WHENEVER EIF OTHERWISE WHILE UNTIL REPEAT FOR EACH IN_KW FUNC LAMBDA RETURN STOP SKIP END LET TRY CATCH FINALLY THROW IMPORT CLASS TRAIT EXTENDS USE SPAWN TRUE_KW FALSE_KW TIMES_KW INPUT_KW IS IS_NOT FROM TO NEWLINE COMMA ASSIGN PLUS_ASSIGN MINUS_ASSIGN MUL_ASSIGN DIV_ASSIGN FLOORDIV_ASSIGN MOD_ASSIGN EQ NEQ LT GT LTE GTE PLUS MINUS MUL DIV FLOORDIV MOD POW COLON AND_OP OR_OP NOT_OP
 %token ELLIPSIS NULLISH NULLISH_ASSIGN QDOT QDOT_INDEX MATCH CASE ENUM
 %token BITAND BITOR BITXOR BITNOT SHL SHR BITAND_ASSIGN BITOR_ASSIGN BITXOR_ASSIGN SHL_ASSIGN SHR_ASSIGN
@@ -644,6 +672,7 @@ static void list_push_node(Node ***nodes, int *count, Node *n) {
 %type <node> item target name_item match_cases case_clause enum_members enum_member case_pat enum_inline with_item
 %type <dict_list> dict_elements
 %type <str_list> param_list param
+%type <type_val> type_name return_type
 %type <str_val> member_name
 
 %right WHEN OTHERWISE
@@ -688,8 +717,8 @@ stmt: postfix ASSIGN expr { $$ = assign_node($1, $3); if (!$$) YYERROR; }
     | FOR ID FROM expr TO expr COLON NEWLINE lines END { $$ = node_new(NODE_FOR_RANGE); $$->name = $2; $$->left = $4; $$->right = $6; $$->third = $9; }
     | FOR ID IN_KW FROM expr TO expr COLON NEWLINE lines END { $$ = node_new(NODE_FOR_RANGE); $$->name = $2; $$->left = $5; $$->right = $7; $$->third = $10; }
     | FOR EACH ID IN_KW FROM expr TO expr COLON NEWLINE lines END { $$ = node_new(NODE_FOR_RANGE); $$->name = $3; $$->left = $6; $$->right = $8; $$->third = $11; }
-    | FUNC member_name '(' param_list ')' COLON NEWLINE lines END { $$ = newFuncNode($2, $4.count, $4.names, with_param_defaults($4.count, $4.names, $4.defaults, $8)); $$->has_rest = $4.rest; }
-    | FUNC member_name '(' ')' COLON NEWLINE lines END { $$ = newFuncNode($2, 0, NULL, $7); }
+    | FUNC member_name '(' param_list ')' return_type COLON NEWLINE lines END { $$ = newFuncNode($2, $4.count, $4.names, PARAM_BODY($2, $4, $9)); $$->has_rest = $4.rest; $$->param_types = $4.types; $$->decl_type = $6; }
+    | FUNC member_name '(' ')' return_type COLON NEWLINE lines END { $$ = newFuncNode($2, 0, NULL, $8); $$->decl_type = $5; }
     | CLASS ID COLON NEWLINE lines END { $$ = node_new(NODE_CLASS); $$->name = $2; $$->left = $5; }
     | CLASS ID EXTENDS ID COLON NEWLINE lines END { $$ = node_new(NODE_CLASS); $$->name = $2; $$->parent_name = $4; $$->left = $7; }
     | TRAIT ID COLON NEWLINE lines END { $$ = node_new(NODE_TRAIT); $$->name = $2; $$->left = $5; }
@@ -760,17 +789,33 @@ param_list: param { $$ = $1; }
         int n = $1.count;
         $$.names = arena_realloc($1.names, sizeof(char*)*n, sizeof(char*)*(n+1)); $$.names[n] = $3.names[0];
         $$.defaults = arena_realloc($1.defaults, sizeof(Node*)*n, sizeof(Node*)*(n+1)); $$.defaults[n] = $3.defaults[0];
+        $$.types = arena_realloc($1.types, sizeof(GlowType)*n, sizeof(GlowType)*(n+1)); $$.types[n] = $3.types[0];
         $$.count = n + 1;
         $$.rest = $1.rest | $3.rest;
     };
-param: ID { $$.count = 1; $$.rest = 0; $$.names = arena_alloc(sizeof(char*)); $$.names[0] = (char*)intern_string($1); $$.defaults = arena_alloc(sizeof(Node*)); $$.defaults[0] = NULL; }
-    | ID ASSIGN expr { $$.count = 1; $$.rest = 0; $$.names = arena_alloc(sizeof(char*)); $$.names[0] = (char*)intern_string($1); $$.defaults = arena_alloc(sizeof(Node*)); $$.defaults[0] = $3; }
+param: ID { ONE_PARAM($$, $1, NULL, 0, 0); }
+    | ID ASSIGN expr { ONE_PARAM($$, $1, $3, 0, 0); }
+    /* n: int, or n as int */
+    | ID COLON type_name { ONE_PARAM($$, $1, NULL, 0, $3); }
+    | ID AS type_name { ONE_PARAM($$, $1, NULL, 0, $3); }
+    | ID COLON type_name ASSIGN expr { ONE_PARAM($$, $1, $5, 0, $3); }
+    | ID AS type_name ASSIGN expr { ONE_PARAM($$, $1, $5, 0, $3); }
     /* ...rest: the extra arguments, as a list (empty when there are none,
        which the default gives: a call with no extras leaves it none). */
-    | ELLIPSIS ID { $$.count = 1; $$.rest = REST_LIST; $$.names = arena_alloc(sizeof(char*)); $$.names[0] = (char*)intern_string($2); $$.defaults = arena_alloc(sizeof(Node*)); $$.defaults[0] = node_new(NODE_LIST_LITERAL); }
+    | ELLIPSIS ID { ONE_PARAM($$, $2, node_new(NODE_LIST_LITERAL), REST_LIST, 0); }
     /* **opts: the name = value arguments no other parameter takes, as a
        dict (a fresh empty one when there are none). */
-    | POW ID { $$.count = 1; $$.rest = REST_KW; $$.names = arena_alloc(sizeof(char*)); $$.names[0] = (char*)intern_string($2); $$.defaults = arena_alloc(sizeof(Node*)); $$.defaults[0] = node_new(NODE_DICT_LITERAL); };
+    | POW ID { ONE_PARAM($$, $2, node_new(NODE_DICT_LITERAL), REST_KW, 0); };
+type_name: ID {
+        $$ = glow_type_by_name($1);
+        if (!$$) {
+            char msg[160];
+            snprintf(msg, sizeof msg, "Unknown type '%.60s' (the types are int, float, bool, string, list, dict and set)", $1);
+            error_at(line_num, msg); YYERROR;
+        }
+    };
+/* -> int, or gives int */
+return_type: { $$ = 0; } | ARROW type_name { $$ = $2; } | GIVES type_name { $$ = $2; };
 condition: expr;
 opt_newlines: opt_newlines NEWLINE | ;
 match_cases: case_clause { $$ = $1; } | match_cases case_clause { $$ = add_case($1, $2); };
@@ -861,7 +906,7 @@ primary: ID { $$ = newVarNode($1); } | INT_LIT { $$ = newIntNodeStr($1); } | STR
     | '{' expr FOR EACH ID IN_KW expr WHEN expr '}' { $$ = set_of(comp_node($2, intern_string($5), $7, $9), line_num); }
     | '{' expr FOR ID IN_KW expr '}' { $$ = set_of(comp_node($2, intern_string($4), $6, NULL), line_num); }
     | '{' expr FOR ID IN_KW expr WHEN expr '}' { $$ = set_of(comp_node($2, intern_string($4), $6, $8), line_num); }
-    | '{' dict_elements '}' { $$ = node_new(NODE_DICT_LITERAL); $$->dict_keys = $2.keys; $$->dict_values = $2.values; $$->dict_count = $2.count; } | '{' '}' { $$ = node_new(NODE_DICT_LITERAL); $$->dict_keys = NULL; $$->dict_values = NULL; $$->dict_count = 0; } | LAMBDA '(' param_list ')' COLON expr { char buf[32]; snprintf(buf, 32, "lambda_%d", global_lambda_count++); Node *n = newFuncNode(intern_string(buf), $3.count, $3.names, with_param_defaults($3.count, $3.names, $3.defaults, newReturnNode($6))); n->type = NODE_LAMBDA; n->has_rest = $3.rest; $$ = n; } | LAMBDA '(' ')' COLON expr { char buf[32]; snprintf(buf, 32, "lambda_%d", global_lambda_count++); Node *n = newFuncNode(intern_string(buf), 0, NULL, newReturnNode($5)); n->type = NODE_LAMBDA; $$ = n; } | LAMBDA '(' param_list ')' COLON NEWLINE lines block_end END { char buf[32]; snprintf(buf, 32, "lambda_%d", global_lambda_count++); Node *n = newFuncNode(intern_string(buf), $3.count, $3.names, with_param_defaults($3.count, $3.names, $3.defaults, $7)); n->type = NODE_LAMBDA; n->has_rest = $3.rest; $$ = n; } | LAMBDA '(' ')' COLON NEWLINE lines block_end END { char buf[32]; snprintf(buf, 32, "lambda_%d", global_lambda_count++); Node *n = newFuncNode(intern_string(buf), 0, NULL, $6); n->type = NODE_LAMBDA; $$ = n; };
+    | '{' dict_elements '}' { $$ = node_new(NODE_DICT_LITERAL); $$->dict_keys = $2.keys; $$->dict_values = $2.values; $$->dict_count = $2.count; } | '{' '}' { $$ = node_new(NODE_DICT_LITERAL); $$->dict_keys = NULL; $$->dict_values = NULL; $$->dict_count = 0; } | LAMBDA '(' param_list ')' return_type COLON expr { char buf[32]; snprintf(buf, 32, "lambda_%d", global_lambda_count++); Node *n = newFuncNode(intern_string(buf), $3.count, $3.names, PARAM_BODY("lambda", $3, newReturnNode($7))); n->type = NODE_LAMBDA; n->has_rest = $3.rest; n->param_types = $3.types; n->decl_type = $5; $$ = n; } | LAMBDA '(' ')' return_type COLON expr { char buf[32]; snprintf(buf, 32, "lambda_%d", global_lambda_count++); Node *n = newFuncNode(intern_string(buf), 0, NULL, newReturnNode($6)); n->type = NODE_LAMBDA; n->decl_type = $4; $$ = n; } | LAMBDA '(' param_list ')' return_type COLON NEWLINE lines block_end END { char buf[32]; snprintf(buf, 32, "lambda_%d", global_lambda_count++); Node *n = newFuncNode(intern_string(buf), $3.count, $3.names, PARAM_BODY("lambda", $3, $8)); n->type = NODE_LAMBDA; n->has_rest = $3.rest; n->param_types = $3.types; n->decl_type = $5; $$ = n; } | LAMBDA '(' ')' return_type COLON NEWLINE lines block_end END { char buf[32]; snprintf(buf, 32, "lambda_%d", global_lambda_count++); Node *n = newFuncNode(intern_string(buf), 0, NULL, $7); n->type = NODE_LAMBDA; n->decl_type = $4; $$ = n; };
 /* Just before a block lambda's `end`: give the lexer back the bracket depth
    it set aside at the lambda's `:` (see lexer_block_pop in glowlang.l), so
    xs.map(lambda(x): ... end) keeps counting its `(`. */

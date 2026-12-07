@@ -1,0 +1,153 @@
+# Parameters and return values declared with a type, written either way:
+# `n: int` and `-> int`, or `n as int` and `gives int`. A value of another
+# type raises, in the interpreter and in compiled code alike.
+
+func fib(n: int) -> int:
+    when n < 2:
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+
+func half(x as float) gives float:
+    return x / 2
+end
+
+func describe(name: string, count: int = 1, tags: list = [], extra: dict = {}, on: bool = true) -> string:
+    return f"{name} x{count} {len(tags)} {len(extra)} {on}"
+end
+
+func mixed(a, b: int, c as string):
+    return [a, b, c]
+end
+
+show "--- both ways"
+show fib(20)
+show half(3), type(half(3))
+show half(2.5)
+show describe("box")
+show describe("box", 3, ["a"], {"k": 1}, false)
+show mixed("anything", 2, "three")
+
+func error_of(f, ...args):
+    try:
+        f(...args)
+    catch e:
+        return e
+    end
+    return "no error"
+end
+
+show "--- wrong arguments"
+show error_of(fib, "20")
+show error_of(fib, 2.5)
+show error_of(half, "2")
+show error_of(mixed, 1, 2, 3)
+show error_of(describe, "box", "3")
+show error_of(describe, none)
+
+show "--- wrong return values"
+func says_int() -> int:
+    return "a"
+end
+func forgets() gives int:
+    show "no return"
+end
+func float_from_int() -> float:
+    return 7
+end
+show error_of(says_int)
+show error_of(forgets)
+show float_from_int(), type(float_from_int())
+
+show "--- big integers stay exact"
+func square(n: int) -> int:
+    return n * n
+end
+show square(2 ** 70)
+
+show "--- sets"
+func size(s: set) -> int:
+    return len(s)
+end
+show size({1, 2, 3})
+show error_of(size, [1, 2, 3])
+
+show "--- lambdas"
+let sq = lambda(x: int) -> int: x * x
+let cube = lambda(x as int) gives int: x * x * x
+let named = lambda(x: int) -> string:
+    return str(x)
+end
+show sq(7), cube(3), named(5)
+show error_of(sq, "7")
+let wrong = lambda() -> int: "nope"
+show error_of(wrong)
+
+show "--- methods"
+blueprint Counter:
+    action init(start: int):
+        self.n = start
+    end
+    action add(k as int) gives int:
+        self.n += k
+        return self.n
+    end
+end
+let c = Counter(1)
+show c.add(2)
+show error_of(c.add, "2")
+
+show "--- compiled code checks too"
+# Enough calls for the function to be compiled first.
+let total = 0
+for each i in range(20000):
+    total += fib(5)
+end
+show total
+show error_of(fib, "late")
+
+show "--- a typed self tail call does not use up the stack"
+func count_down(n: int, acc: int) -> int:
+    when n == 0:
+        return acc
+    end
+    return count_down(n - 1, acc + 1)
+end
+show count_down(200000, 0)
+
+show "--- a generator checks when the first value is asked for"
+func evens(limit: int):
+    let i = 0
+    while i < limit:
+        yield i
+        i += 2
+    end
+end
+let got = []
+for each v in evens(5):
+    got.push(v)
+end
+show got
+let g = evens("5")
+show "made"
+try:
+    for each v in g:
+        show v
+    end
+catch e:
+    show e
+end
+
+show "--- as and gives stay usable as names"
+let as = 1
+let gives = 2
+show as + gives
+func keep(as, gives):
+    return as + gives
+end
+show keep(3, 4)
+
+show "--- a type the language does not have"
+let r = process.run([process.executable, "tests/modules/typed_unknown_type.glow"], {"timeout": 60})
+show r["code"] != 0, r["stderr"].contains("Unknown type 'number'")

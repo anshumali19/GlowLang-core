@@ -1,0 +1,45 @@
+--- both ways
+6765
+1.5 float
+1.25
+box x1 0 0 true
+box x3 1 1 false
+["anything", 2, "three"]
+--- wrong arguments
+fib: n must be int, not string
+fib: n must be int, not float
+half: x must be float, not string
+mixed: c must be string, not int
+describe: count must be int, not string
+describe: name must be string, not none
+--- wrong return values
+says_int: the return value must be int, not string
+no return
+forgets: the return value must be int, not none
+7 float
+--- big integers stay exact
+1393796574908163946345982392040522594123776
+--- sets
+3
+size: s must be set, not list
+--- lambdas
+49 27 5
+lambda: x must be int, not string
+lambda: the return value must be int, not string
+--- methods
+3
+add: k must be int, not string
+--- compiled code checks too
+100000
+fib: n must be int, not string
+--- a typed self tail call does not use up the stack
+200000
+--- a generator checks when the first value is asked for
+[0, 2, 4]
+made
+evens: limit must be int, not string
+--- as and gives stay usable as names
+3
+7
+--- a type the language does not have
+true true

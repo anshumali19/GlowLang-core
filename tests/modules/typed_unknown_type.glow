@@ -1,0 +1,5 @@
+# Run by test_typed_functions.glow: a type the language does not have is a
+# syntax error.
+func area(r: number) -> float:
+    return 3.14 * r * r
+end

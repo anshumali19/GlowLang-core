@@ -1676,7 +1676,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
             case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
             case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
             case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
-            case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING:
+            case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING: case OP_CHECK_TYPE:
             case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_BITNOT:
@@ -1997,6 +1997,13 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
+            case OP_CHECK_TYPE:   /* a mismatch: the interpreter raises */
+                emit_mov_arg1_reg(&buf, pc->r1);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_type_check_helper((GlowType)pc->arg));
+                emit_call_rax(&buf);
+                emit_deopt_check(&buf, i);
+                emit_mov_reg_rax(&buf, pc->r0);
+                break;
             case OP_CONST_STRING:
                 /* A literal's string is created once and kept for good, so
                    its value goes straight into the code. */
@@ -2158,7 +2165,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
             case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
             case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
-            case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING:
+            case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING: case OP_CHECK_TYPE:
             case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_BITNOT:
@@ -2469,6 +2476,13 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_NEG:
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_neg_helper);
+                emit_call_rax(&buf);
+                emit_deopt_check(&buf, i);
+                emit_mov_reg_rax(&buf, pc->r0);
+                break;
+            case OP_CHECK_TYPE:   /* a mismatch: the interpreter raises */
+                emit_mov_arg1_reg(&buf, pc->r1);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_type_check_helper((GlowType)pc->arg));
                 emit_call_rax(&buf);
                 emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
@@ -3183,7 +3197,7 @@ static int a64_supported(OpCode op) {
         case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
         case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
         case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
-        case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING:
+        case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING: case OP_CHECK_TYPE:
         case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
         case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_BITNOT:
@@ -3431,6 +3445,12 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             case OP_NEG:
                 a64_load_reg(A, 0, pc->r1);
                 a64_call(A, (const void*)jit_neg_helper);
+                a64_deopt_check(A, i);
+                a64_store_reg(A, 0, pc->r0);
+                break;
+            case OP_CHECK_TYPE:   /* a mismatch: the interpreter raises */
+                a64_load_reg(A, 0, pc->r1);
+                a64_call(A, (const void*)jit_type_check_helper((GlowType)pc->arg));
                 a64_deopt_check(A, i);
                 a64_store_reg(A, 0, pc->r0);
                 break;

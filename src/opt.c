@@ -12,6 +12,21 @@ static int opt_in_try(const Bytecode *bc, int i) {
     return 0;
 }
 
+/* The RETURN that returns what call i returns, or -1; NOPs between are
+   skipped. So is the return type check when the call is to this function
+   itself, which checked its own return value already: *check gets that
+   check's index (or -1), so a tail call can drop it too. */
+static int opt_return_after(const Bytecode *bc, int i, int self_call, int *check) {
+    int r = bc->code[i].r0, j = i + 1;
+    *check = -1;
+    while (j < bc->count && bc->code[j].op == OP_NOP) j++;
+    if (self_call && j < bc->count && bc->code[j].op == OP_CHECK_TYPE && bc->code[j].r0 == r && bc->code[j].r1 == r) {
+        *check = j++;
+        while (j < bc->count && bc->code[j].op == OP_NOP) j++;
+    }
+    return j < bc->count && bc->code[j].op == OP_RETURN && bc->code[j].r0 == r ? j : -1;
+}
+
 void optimize_bytecode(Bytecode *bc) {
     if (!bc || bc->count == 0) return;
 
@@ -164,6 +179,15 @@ void optimize_bytecode(Bytecode *bc) {
                 reg_types[inst->r0] = reg_types[inst->r1];
                 inst->type = reg_types[inst->r1];
             }
+        }
+        else if (inst->op == OP_CHECK_TYPE) {
+            /* Past the check the register holds the declared type (a float
+               check may have turned an int constant into a float). */
+            static const unsigned char known[GT_COUNT] = { 0, 1, 2, 4, 3, 0, 0, 0 };
+            if (inst->r0 < nregs) {
+                is_const[inst->r0] = 0;
+                reg_types[inst->r0] = inst->arg > 0 && inst->arg < GT_COUNT ? known[inst->arg] : 0;
+            }
         } else {
             if (inst->r0 < nregs) {
                 is_const[inst->r0] = 0;
@@ -252,11 +276,9 @@ void optimize_bytecode(Bytecode *bc) {
         Instruction *pc = &bc->code[i];
 
         if (pc->op == OP_CALL || pc->op == OP_CALL_VALUE || pc->op == OP_CALL_SELF_FAST) {
-            // Look ahead for RETURN, skipping NOPs
-            int next_idx = i + 1;
-            while (next_idx < bc->count && bc->code[next_idx].op == OP_NOP) next_idx++;
-            
-            if (next_idx < bc->count && bc->code[next_idx].op == OP_RETURN && pc->r0 == bc->code[next_idx].r0) {
+            int check;
+            int next_idx = opt_return_after(bc, i, pc->op == OP_CALL_SELF_FAST, &check);
+            if (next_idx >= 0) {
                 // Only tail-call when the target is a plain function. A class
                 // constructor compiles to OP_CALL_VALUE loading the class, and
                 // its result is the freshly-built instance, not the callee's
@@ -279,6 +301,7 @@ void optimize_bytecode(Bytecode *bc) {
                 if (tco_safe && !opt_in_try(bc, i)) {
                     pc->op = OP_TAIL_CALL;
                     bc->code[next_idx].op = OP_NOP;
+                    if (check >= 0) bc->code[check].op = OP_NOP;
                     continue;
                 }
             }
@@ -291,11 +314,12 @@ void optimize_bytecode(Bytecode *bc) {
                  pc->op = OP_CALL_SELF_FAST;
                  
                  // Re-check for TCO after patching to SELF_FAST
-                 int next_idx = i + 1;
-                 while (next_idx < bc->count && bc->code[next_idx].op == OP_NOP) next_idx++;
-                 if (next_idx < bc->count && bc->code[next_idx].op == OP_RETURN && pc->r0 == bc->code[next_idx].r0 && !opt_in_try(bc, i)) {
+                 int check;
+                 int next_idx = opt_return_after(bc, i, 1, &check);
+                 if (next_idx >= 0 && !opt_in_try(bc, i)) {
                      pc->op = OP_TAIL_CALL;
                      bc->code[next_idx].op = OP_NOP;
+                     if (check >= 0) bc->code[check].op = OP_NOP;
                  }
              }
         }
