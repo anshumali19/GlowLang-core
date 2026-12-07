@@ -619,6 +619,18 @@ struct Instruction {
     void *trace;
 };
 
+/* The instruction a jump of i lands on, or -1 when i does not jump. Code
+   that tracks register contents must forget them at every such target. */
+static inline int glow_jump_target(const Instruction *i) {
+    switch (i->op) {
+        case OP_JUMP: case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
+        case OP_ITER_NEXT: case OP_ITER_NEXT2: case OP_SKIP: case OP_STOP:
+            return i->arg;   /* -1 for a SKIP or STOP outside a loop */
+        default:
+            return -1;
+    }
+}
+
 typedef struct Trace {
     Instruction *instructions;
     int *original_offsets;

@@ -1,0 +1,88 @@
+# The optimizer must forget what it knows about registers wherever
+# control can arrive from somewhere else: after a for-each loop, after
+# stop and skip, and at the start of a catch block.
+
+func after_for(list):
+    let x = 1
+    for each v in list:
+        x = 2
+    end
+    return x + 0
+end
+show after_for([])
+show after_for([5])
+
+func after_stop(list):
+    let x = 1
+    for each v in list:
+        when v == 0:
+            x = 3
+            stop
+        end
+        x = 2
+    end
+    return x + 0
+end
+show after_stop([0])
+show after_stop([7])
+show after_stop([])
+
+func after_skip(n):
+    let x = 0
+    let i = 0
+    while i < n:
+        i = i + 1
+        x = 5
+        when i > 0:
+            skip
+        end
+        x = 9
+    end
+    return x * 1
+end
+show after_skip(0)
+show after_skip(3)
+
+func after_iter2(d):
+    let x = 1
+    for each k, v in d:
+        x = 2
+    end
+    return x + 0
+end
+show after_iter2({})
+show after_iter2({"a": 1})
+
+func boom():
+    throw "x"
+end
+func ok():
+    return 0
+end
+func in_catch(f):
+    let x = 1
+    try:
+        x = 2
+        f()
+        x = 3
+    catch e:
+        return x + 0
+    end
+    return x + 0
+end
+show in_catch(boom)
+show in_catch(ok)
+
+# Run each one enough times for the JIT to compile it.
+let i = 0
+let bad = 0
+while i < 2000:
+    when after_stop([0]) != 3 or after_stop([]) != 1:
+        bad = bad + 1
+    end
+    when in_catch(boom) != 2 or after_iter2({}) != 1:
+        bad = bad + 1
+    end
+    i = i + 1
+end
+show "wrong after warm-up: " + str(bad)
