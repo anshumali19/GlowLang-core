@@ -1538,7 +1538,8 @@ and `stats()`. Keys are text, as in every dict. Threads may share a cache.
 
 ### HTTP (`http.`)
 Server: `listen(port)`, `port(server)`, `accept(server)`, `read(client)`, `send(client, data)`, `close(handle)`.
-`listen` returns -1 when it cannot listen. `listen(0)` lets the system pick a free port, and
+`listen` returns -1 when it cannot listen: the port is taken (on Windows too) or is not
+between 0 and 65535. `listen(0)` lets the system pick a free port, and
 `port(server)` gives the port a listener is bound to.
 `read(client)` returns one request (headers and the `Content-Length` body), or `none` when the
 client has closed; `read(client, seconds)` also gives `none` when nothing arrives in that time.

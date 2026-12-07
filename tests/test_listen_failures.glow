@@ -1,0 +1,15 @@
+# Listening on a port that is taken fails, on Windows too, and the failed
+# attempt does not keep its socket.
+let child = "tests/modules/listen_failures.glow"
+let r = none
+when os.platform == "windows":
+    # Windows has no descriptor limit to lower.
+    r = process.run([process.executable, child], {"timeout": 60})
+otherwise:
+    r = process.run(["sh", "-c", "ulimit -n 64 && exec \"$0\" \"$1\"", process.executable, child], {"timeout": 60})
+end
+# lines() also drops the carriage return of Windows line ends.
+for each line in r["stdout"].lines():
+    show line
+end
+show "exit code:", r["code"]

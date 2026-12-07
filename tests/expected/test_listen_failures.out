@@ -1,0 +1,4 @@
+taken port: -1 -1
+bad port: -1 -1
+listen after failures: true
+exit code: 0

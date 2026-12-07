@@ -5573,21 +5573,34 @@ static Value native_re_search(int argc, Value *args) {
     return value_string_copy_len(text + ms, (size_t)ml);
 }
 
+/* A socket listening on every address at port (0: one the system picks),
+   or -1. A port another socket listens on fails everywhere: on Windows
+   SO_REUSEADDR would let this socket take that port over, so it is set only
+   where it just allows binding a port whose old connections are closing. */
+static int listen_socket(int64_t port, int backlog) {
+    if (port < 0 || port > 65535) return -1;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+#ifndef _WIN32
+    int opt = 1; setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+#endif
+    struct sockaddr_in addr; memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET; addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons((uint16_t)port);
+    if (bind(s, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(s, backlog) < 0) { close(s); return -1; }
+    return s;
+}
 static SSL_CTX *ssl_ctx = NULL;
 static void ssl_init_native() { SSL_library_init(); OpenSSL_add_all_algorithms(); SSL_load_error_strings(); ssl_ctx = SSL_CTX_new(TLS_server_method()); }
 static Value ssl_listen(int argc, Value *args) {
     if (argc < 3) return value_int(-1);
-    int port = AS_INT(args[0]); const char *cert = AS_STRING(args[1]), *key = AS_STRING(args[2]);
+    int64_t port = AS_INT(args[0]); const char *cert = AS_STRING(args[1]), *key = AS_STRING(args[2]);
     pthread_mutex_lock(&tls_ctx_mutex);
     if (!ssl_ctx) ssl_init_native();
     pthread_mutex_unlock(&tls_ctx_mutex);
     if (SSL_CTX_use_certificate_file(ssl_ctx, cert, SSL_FILETYPE_PEM) <= 0) return value_int(-2);
     if (SSL_CTX_use_PrivateKey_file(ssl_ctx, key, SSL_FILETYPE_PEM) <= 0) return value_int(-3);
-    int sockfd = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in addr; memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET; addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons(port);
-    int opt = 1; setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
-    if (bind(sockfd, (struct sockaddr *)&addr, sizeof(addr)) < 0) return value_int(-4);
-    listen(sockfd, 10); return value_int(sockfd);
+    int sockfd = listen_socket(port, 10);
+    return value_int(sockfd < 0 ? -4 : sockfd);
 }
 static Value ssl_accept(int argc, Value *args) {
     if (argc < 1) return value_none();
@@ -5605,22 +5618,12 @@ static Value ssl_accept(int argc, Value *args) {
 }
 static Value net_listen(int argc, Value *args) {
     if (argc < 1) return value_int(-1);
-    int port = AS_INT(args[0]), sockfd = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in addr; memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET; addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons(port);
-    int opt = 1; setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
-    if (bind(sockfd, (struct sockaddr *)&addr, sizeof(addr)) < 0) return value_int(-1);
-    listen(sockfd, 10); return value_int(sockfd);
+    return value_int(listen_socket(AS_INT(args[0]), 10));
 }
 static Value net_close(int argc, Value *args) { if (argc < 1) return value_int(-1); close(AS_INT(args[0])); return value_none(); }
 static Value http_listen(int argc, Value *args) {
     if (argc < 1) return value_int(-1);
-    int port = AS_INT(args[0]), sockfd = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in addr; memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET; addr.sin_addr.s_addr = INADDR_ANY; addr.sin_port = htons(port);
-    int opt = 1; setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
-    if (bind(sockfd, (struct sockaddr *)&addr, sizeof(addr)) < 0) return value_int(-1);
-    listen(sockfd, 1024); return value_int(sockfd);
+    return value_int(listen_socket(AS_INT(args[0]), 1024));
 }
 /* The port a listener is bound to: the one the system picked for listen(0). */
 static Value http_port(int argc, Value *args) {

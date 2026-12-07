@@ -1,0 +1,11 @@
+# Run by tests/test_listen_failures.glow with at most 64 descriptors open.
+let first = http.listen(0)
+let port = http.port(first)
+show "taken port:", http.listen(port), net.listen(port)
+show "bad port:", http.listen(70000), http.listen(-1)
+# A failed listen kept its socket open, so 500 of them used up every
+# descriptor and nothing could listen afterwards.
+for i in range(500):
+    http.listen(port)
+end
+show "listen after failures:", http.listen(0) >= 0
