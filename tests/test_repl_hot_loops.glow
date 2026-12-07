@@ -1,0 +1,19 @@
+# Two hot loops typed one after the other. The first is compiled while
+# it runs; the second is added to the same main body, past the end of the
+# tables the compiled code was made with: the REPL crashed.
+let i = 0
+while i < 100000:
+    i = i + 1
+end
+let s = 0
+let j = 0
+while j < 100000:
+    s = s + j
+    j = j + 1
+end
+show i, s
+let k = 0
+while k < 50000:
+    k = k + 2
+end
+show k

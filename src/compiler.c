@@ -159,8 +159,29 @@ static inline void note_reg_peak(void) { if (next_free_reg > reg_peak) reg_peak 
 int compiler_reg_peak(void) { note_reg_peak(); return reg_peak; }
 void compiler_set_reg_peak(int peak) { reg_peak = peak; }
 
+/* Frees bc's compiled code and lets the JIT start over on it. */
+static void bc_drop_jit(Bytecode *bc) {
+    if (bc->jit_code) munmap(bc->jit_code, bc->jit_size);
+    if (bc->baseline_jit_code) munmap(bc->baseline_jit_code, bc->baseline_jit_size);
+    if (bc->osr_code) munmap(bc->osr_code, bc->osr_code_size);
+    free(bc->jit_offsets);
+    free(bc->baseline_jit_offsets);
+    free(bc->osr_entries);
+    bc->jit_code = bc->baseline_jit_code = bc->osr_code = bc->direct_entry = NULL;
+    bc->jit_size = bc->baseline_jit_size = bc->osr_code_size = 0;
+    bc->jit_offsets = bc->baseline_jit_offsets = NULL;
+    bc->osr_entries = NULL;
+    bc->jit_tier = JIT_TIER_INTERP;
+    bc->exec_count = bc->loop_iterations = 0;
+}
+
 int bc_emit(Bytecode *bc, OpCode op, int arg, intptr_t ptr) {
     note_reg_peak();
+    /* Compiled code has tables sized for the instructions it was made from,
+       and pointers into them that the realloc below can move. The REPL and
+       glow_embed_eval add each new chunk to the main body, which may have
+       been compiled while an earlier chunk ran. */
+    if (bc->jit_code || bc->baseline_jit_code || bc->osr_code) bc_drop_jit(bc);
     if (bc->count >= bc->capacity) { bc->capacity = (bc->capacity == 0) ? 1024 : bc->capacity * 2; bc->code = realloc(bc->code, sizeof(Instruction)*bc->capacity); }
     int idx = bc->count;
     bc->code[idx].op = op;
@@ -200,12 +221,7 @@ void bc_free(Bytecode *bc) {
     if (!bc) return;
     if (bc->code) free(bc->code);
     if (bc->exception_table) free(bc->exception_table);
-    if (bc->jit_code) munmap(bc->jit_code, bc->jit_size);
-    if (bc->baseline_jit_code) munmap(bc->baseline_jit_code, bc->baseline_jit_size);
-    if (bc->jit_offsets) free(bc->jit_offsets);
-    if (bc->baseline_jit_offsets) free(bc->baseline_jit_offsets);
-    if (bc->osr_entries) free(bc->osr_entries);
-    if (bc->osr_code) munmap(bc->osr_code, bc->osr_code_size);
+    bc_drop_jit(bc);
     free(bc);
 }
 
