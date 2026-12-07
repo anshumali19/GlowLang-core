@@ -981,27 +981,41 @@ Value rope_new(Value left, Value right) {
     return make_value(VAL_STRING, (uint64_t)(uintptr_t)rn);
 }
 
-static void rope_flatten_recursive(RopeNode *rn, char *dest, size_t *offset) {
-    if (rn->obj.type == OBJ_STRING) {
-        GCString *gs = (GCString*)rn;
-        /* Use the stored size (O(1)) instead of strlen (O(n)); memcpy the exact
-           span rather than strcpy scanning for the NUL. The final terminator is
-           written once by rope_flatten. */
-        memcpy(dest + *offset, gs->chars, (size_t)gs->size);
-        *offset += (size_t)gs->size;
-    } else if (rn->obj.type == OBJ_ROPE) {
-        if (rn->is_leaf) {
-            GCString *gs = (GCString*)(uintptr_t)(rn->leaf.flat_string & MASK_PAYLOAD);
-            /* Copy exactly rn->length bytes of the view. strcpy would run to the
-               source NUL, which for a substring view can exceed rn->length and
-               overflow the destination buffer. */
-            memcpy(dest + *offset, gs->chars + rn->leaf.offset, rn->length);
-            *offset += rn->length;
-        } else {
-            rope_flatten_recursive(rn->internal.left, dest, offset);
-            rope_flatten_recursive(rn->internal.right, dest, offset);
+/* Copies the bytes of root into dest. A loop with its own stack, not
+   recursion: a string grown by appends in a loop is a rope as deep as the
+   number of appends, which would overflow the C stack. */
+static void rope_copy_bytes(RopeNode *root, char *dest) {
+    size_t cap = 0, n = 0, off = 0;
+    RopeNode **stack = NULL;
+    RopeNode *rn = root;
+    for (;;) {
+        if (rn->obj.type == OBJ_ROPE && !rn->is_leaf) {
+            /* Copy the left side now and the right side after it. */
+            if (n == cap) {
+                cap = cap ? cap * 2 : 64;
+                RopeNode **grown = realloc(stack, cap * sizeof *stack);
+                if (!grown) { fputs("Fatal: out of memory\n", stderr); abort(); }
+                stack = grown;
+            }
+            stack[n++] = rn->internal.right;
+            rn = rn->internal.left;
+            continue;
         }
+        if (rn->obj.type == OBJ_STRING) {
+            GCString *gs = (GCString*)rn;
+            memcpy(dest + off, gs->chars, (size_t)gs->size);
+            off += (size_t)gs->size;
+        } else {
+            /* A view: exactly rn->length bytes, which can end before the
+               source string does. */
+            GCString *gs = (GCString*)(uintptr_t)(rn->leaf.flat_string & MASK_PAYLOAD);
+            memcpy(dest + off, gs->chars + rn->leaf.offset, rn->length);
+            off += rn->length;
+        }
+        if (!n) break;
+        rn = stack[--n];
     }
+    free(stack);
 }
 
 const char* rope_flatten(Value v) {
@@ -1017,8 +1031,7 @@ const char* rope_flatten(Value v) {
            the rope is copied once however often it is read. */
         GCString *gs = gc_alloc(sizeof(GCString) + rn->length + 1, OBJ_STRING);
         gs->size = (int)rn->length;
-        size_t offset = 0;
-        rope_flatten_recursive(rn, gs->chars, &offset);
+        rope_copy_bytes(rn, gs->chars);
         gs->chars[rn->length] = '\0';
         rn->is_leaf = true;
         rn->leaf.flat_string = make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);

@@ -1,0 +1,11 @@
+# A string grown by appends in a loop is a rope as deep as the number of
+# appends. Reading it copied the rope recursively, one C stack frame per
+# level, so enough appends crashed the program.
+let s = ""
+let i = 0
+while i < 300000:
+    s = s + "ab"
+    i = i + 1
+end
+show len(s)
+show s[0:4], s[len(s) - 4:]
