@@ -1,0 +1,42 @@
+# close() while another thread is receiving, when the other side never
+# answers: close waits 5 seconds for the answer, then ends the connection,
+# which wakes the receiving thread with the close.
+use "websocket"
+use "tests/modules/ports.glow"
+
+let port = free_port()
+func silent(ws):
+    # Never reads, so never answers a close.
+    os.sleep(30000)
+end
+spawn websocket.serve(port, silent)
+let ws = none
+let tries = 0
+while ws == none and tries < 50:
+    try:
+        ws = websocket.connect("ws://127.0.0.1:" + str(port))
+    catch e:
+        os.sleep(100)
+        tries = tries + 1
+    end
+end
+
+let got = {"m": none}
+func receiver(conn):
+    got["m"] = conn.receive()
+end
+spawn receiver(ws)
+os.sleep(200)
+
+let start = os.time()
+ws.close(1000, "bye")
+let took = os.time() - start
+let waited = 0
+while got["m"] == none and waited < 40:
+    os.sleep(50)
+    waited = waited + 1
+end
+show "close waited for the answer:", took >= 4.5 and took < 7
+show "receiver woken with the close:", got["m"]
+# The server runs forever, so leave without waiting for its threads.
+os.exit(0)

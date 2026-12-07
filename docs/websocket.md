@@ -45,7 +45,7 @@ end
 | `ws.receive(seconds)` | The next message, or `none` if nothing arrived in time |
 | `ws.receive_json(seconds)` | The next message parsed as JSON |
 | `ws.ping(data)` | Checks the connection; the pong is handled by `receive` |
-| `ws.close(code = 1000, reason = "")` | Closes, waiting briefly for the other side to agree |
+| `ws.close(code = 1000, reason = "")` | Closes, waiting up to 5 seconds for the other side to agree |
 | `ws.is_open()`, `ws.protocol` | |
 
 A message is a dict:

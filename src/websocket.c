@@ -96,7 +96,7 @@ typedef struct WsConn {
     int write_broken;              /* a send failed: no more sending */
     int close_received;
     int close_code;                /* 0 until closed */
-    double close_deadline;         /* after our close: give up waiting then */
+    pthread_cond_t closed;         /* broadcast when state becomes WS_CLOSED */
     char close_reason[128];
     unsigned char *rbuf; size_t rlen, rcap;      /* read, not yet parsed */
     unsigned char *msg; size_t mlen, mcap;       /* message being assembled */
@@ -154,6 +154,11 @@ static WsConn *ws_conn_new(ws_sock_t s, SSL *ssl, int is_client) {
     if (!c) return NULL;
     c->sock = s; c->ssl = ssl; c->is_client = is_client;
     ws_mutex_init(&c->wlock); ws_mutex_init(&c->io); ws_mutex_init(&c->rlock); ws_mutex_init(&c->state_lock);
+#ifdef _WIN32
+    InitializeConditionVariable(&c->closed);
+#else
+    pthread_cond_init(&c->closed, NULL);
+#endif
     c->max_message = WS_DEFAULT_MAX;
     c->send_timeout = 30;
     c->refs = 1;                   /* the table's */
@@ -165,6 +170,9 @@ static void ws_conn_free(WsConn *c) {
     if (c->sock != WS_BAD_SOCK) ws_closesock(c->sock);
     free(c->rbuf); free(c->msg);
     ws_mutex_destroy(&c->wlock); ws_mutex_destroy(&c->io); ws_mutex_destroy(&c->rlock); ws_mutex_destroy(&c->state_lock);
+#ifndef _WIN32
+    pthread_cond_destroy(&c->closed);
+#endif
     free(c);
 }
 
@@ -209,6 +217,10 @@ static void ws_release(WsConn *c) {
     if (last) ws_conn_free(c);
 }
 
+/* Threads read the state without the lock: it only ever changes to
+   WS_CLOSED, and ws_teardown's shutdown() is what wakes a waiting thread. */
+static int ws_is_closed(WsConn *c) { return GLOW_LOAD_RELAXED(&c->state) == WS_CLOSED; }
+
 /* Closes the connection for good: wakes any thread waiting on the socket,
    takes it out of the table and drops the table's reference. The socket
    itself is closed when the last user lets go, so its number cannot be
@@ -216,7 +228,8 @@ static void ws_release(WsConn *c) {
 static void ws_teardown(WsConn *c) {
     pthread_mutex_lock(&c->state_lock);
     int was_open = c->state != WS_CLOSED;
-    c->state = WS_CLOSED;
+    GLOW_STORE_RELAXED(&c->state, WS_CLOSED);
+    pthread_cond_broadcast(&c->closed);
     pthread_mutex_unlock(&c->state_lock);
     if (!was_open) return;
     shutdown(c->sock, WS_SHUT_BOTH);
@@ -251,19 +264,23 @@ static void ws_nonblocking(ws_sock_t s) {
 }
 
 /* Waits until the socket can be read (or written). 1 ready, 0 timed out,
-   -1 error. deadline < 0 waits forever. */
+   -1 error. deadline < 0 waits forever. ws_teardown in another thread
+   ends the wait: its shutdown() makes the socket readable. */
 static int ws_wait(WsConn *c, int for_write, double deadline) {
     ws_sock_t s = c->sock;
     for (;;) {
-        if (c->state == WS_CLOSED) return -1;
-        if (c->close_deadline > 0 && glow_monotonic_s() > c->close_deadline) return -1;
+        if (ws_is_closed(c)) return -1;
         int ms = -1;
         if (deadline >= 0) {
             double left = deadline - glow_monotonic_s();
             if (left <= 0) return 0;
-            ms = (int)(left * 1000) + 1;
-            if (ms > 1000) ms = 1000;      /* wake up now and then: the socket may be shut down */
-        } else ms = 1000;
+            ms = left >= INT_MAX / 1000 ? INT_MAX : (int)(left * 1000) + 1;
+        }
+#ifdef _WIN32
+        /* shortcut: shutdown() does not wake WSAPoll, so look at the state
+           each second; waiting on WSAEventSelect events would end this. */
+        if (ms < 0 || ms > 1000) ms = 1000;
+#endif
         struct pollfd p;
         p.fd = s; p.events = for_write ? POLLOUT : POLLIN; p.revents = 0;
         int r = ws_poll(&p, 1, ms);
@@ -275,7 +292,7 @@ static int ws_wait(WsConn *c, int for_write, double deadline) {
 /* Reads up to n bytes. >0 bytes, 0 the peer closed, -1 error, -2 timed out. */
 static int ws_read_some(WsConn *c, unsigned char *buf, int n, double deadline) {
     for (;;) {
-        if (c->state == WS_CLOSED) return -1;
+        if (ws_is_closed(c)) return -1;
         if (c->ssl) {
             pthread_mutex_lock(&c->io);
             ERR_clear_error();
@@ -311,7 +328,7 @@ static int ws_read_some(WsConn *c, unsigned char *buf, int n, double deadline) {
 static int ws_write_all(WsConn *c, const unsigned char *buf, size_t n, double deadline) {
     size_t done = 0;
     while (done < n) {
-        if (c->state == WS_CLOSED) return -1;
+        if (ws_is_closed(c)) return -1;
         int chunk = n - done > (1u << 30) ? (1 << 30) : (int)(n - done);
         if (c->ssl) {
             pthread_mutex_lock(&c->io);
@@ -1003,7 +1020,7 @@ static Value ws_send_native(int argc, Value *args) {
     size_t n = rope_length(args[1]);
     const unsigned char *data = (const unsigned char*)AS_STRING(args[1]);
     if (!binary && !ws_utf8_whole(data, n)) { ws_release(c); return ws_fail("websocket.send: the text is not valid UTF-8 (send bytes with binary = true)%s", ""); }
-    if (c->state == WS_CLOSED || c->close_sent) { ws_release(c); return ws_fail("websocket.send: the connection is closed%s", ""); }
+    if (ws_is_closed(c) || c->close_sent) { ws_release(c); return ws_fail("websocket.send: the connection is closed%s", ""); }
     if (c->write_broken) { ws_release(c); return ws_fail("websocket.send: the connection was lost%s", ""); }
     unsigned char *copy = malloc(n ? n : 1);
     if (!copy) { ws_release(c); return ws_fail("websocket.send: out of memory%s", ""); }
@@ -1052,7 +1069,7 @@ static Value ws_recv_native(int argc, Value *args) {
         WsMsg m;
         glow_gil_release();
         pthread_mutex_lock(&c->rlock);
-        if (c->state == WS_CLOSED) {
+        if (ws_is_closed(c)) {
             memset(&m, 0, sizeof(m));
             m.kind = 8; m.code = c->close_code ? c->close_code : 1006;
             snprintf(m.reason, sizeof(m.reason), "%s", c->close_reason);
@@ -1075,7 +1092,7 @@ static Value ws_ping_native(int argc, Value *args) {
     const char *data = argc > 1 && GET_TYPE(args[1]) == VAL_STRING ? AS_STRING(args[1]) : "";
     size_t n = argc > 1 && GET_TYPE(args[1]) == VAL_STRING ? rope_length(args[1]) : 0;
     if (n > 125) { ws_release(c); return ws_fail("websocket.ping: at most 125 bytes%s", ""); }
-    if (c->state == WS_CLOSED || c->close_sent) { ws_release(c); return ws_fail("websocket.ping: the connection is closed%s", ""); }
+    if (ws_is_closed(c) || c->close_sent) { ws_release(c); return ws_fail("websocket.ping: the connection is closed%s", ""); }
     unsigned char buf[125];
     memcpy(buf, data, n);
     glow_gil_release();
@@ -1087,8 +1104,8 @@ static Value ws_ping_native(int argc, Value *args) {
 }
 
 /* ws_native.close(id, code, reason): starts the closing handshake and waits
-   (up to 5 seconds) for the other side's answer, unless another thread is
-   receiving, in which case that thread sees it. Closing twice is fine. */
+   (up to 5 seconds) for the other side's answer, which a thread that is
+   receiving reads instead. Closing twice is fine. */
 static Value ws_close_native(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_INT) return ws_fail("websocket.close: not a WebSocket connection%s", "");
     WsConn *c = ws_get(AS_INT(args[0]));
@@ -1109,11 +1126,10 @@ static Value ws_close_native(int argc, Value *args) {
     pthread_mutex_lock(&c->state_lock);
     if (!c->close_code) { c->close_code = code; snprintf(c->close_reason, sizeof(c->close_reason), "%s", reason); }
     pthread_mutex_unlock(&c->state_lock);
-    c->close_deadline = glow_monotonic_s() + 5;   /* a receiving thread gives up then too */
     ws_send_close(c, code, reason);
     if (ws_mutex_trylock(&c->rlock) == 0) {
         double deadline = glow_monotonic_s() + 5;
-        while (c->state != WS_CLOSED) {
+        while (!ws_is_closed(c)) {
             WsMsg m;
             ws_next(c, deadline, &m);
             free(m.data);
@@ -1121,6 +1137,18 @@ static Value ws_close_native(int argc, Value *args) {
         }
         ws_teardown(c);
         pthread_mutex_unlock(&c->rlock);
+    } else {
+        /* Another thread is receiving and sees the answer. If none comes in
+           time, end the connection here, which wakes that thread. */
+        double deadline = glow_monotonic_s() + 5;
+        pthread_mutex_lock(&c->state_lock);
+        while (c->state != WS_CLOSED) {
+            double left = deadline - glow_monotonic_s();
+            if (left <= 0) break;
+            glow_cond_timed_wait(&c->closed, &c->state_lock, (long)(left * 1000) + 1);
+        }
+        pthread_mutex_unlock(&c->state_lock);
+        ws_teardown(c);
     }
     glow_gil_acquire();
     ws_release(c);
@@ -1136,7 +1164,7 @@ static Value ws_info_native(int argc, Value *args) {
         return value_dict(d);
     }
     pthread_mutex_lock(&c->state_lock);
-    int open = c->state != WS_CLOSED && !c->close_sent;
+    int open = !ws_is_closed(c) && !c->close_sent;
     int code = c->close_code;
     char reason[128]; snprintf(reason, sizeof(reason), "%s", c->close_reason);
     pthread_mutex_unlock(&c->state_lock);
