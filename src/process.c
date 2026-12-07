@@ -44,6 +44,12 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+#include <sys/event.h>
+#define GLOW_KQUEUE 1
+#endif
 extern char **environ;
 #endif
 
@@ -871,6 +877,50 @@ static int exit_code(int st) {
     return -1;
 }
 
+/* Waits for the child to exit until `deadline` (glow_monotonic_s time).
+   1: reaped, status in *st; 0: still running at the deadline; -1: waitpid
+   failed. It sleeps until the exit itself, so a long wait costs no
+   wake-ups: on Linux 5.3 and later a pidfd turns readable when the child
+   exits, on macOS and the BSDs kqueue reports it. Where neither is there
+   it looks every few milliseconds, at most 20 apart. */
+static int wait_until(pid_t pid, double deadline, int *st) {
+    int fd = -1;
+#if defined(__linux__) && defined(SYS_pidfd_open)
+    fd = (int)syscall(SYS_pidfd_open, pid, 0);
+#elif defined(GLOW_KQUEUE)
+    fd = kqueue();
+    if (fd >= 0) {
+        struct kevent ev;
+        EV_SET(&ev, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+        if (kevent(fd, &ev, 1, NULL, 0, NULL) < 0) { close(fd); fd = -1; }
+    }
+#endif
+    int sleep_us = 500, res;
+    for (;;) {
+        pid_t r = waitpid(pid, st, WNOHANG);
+        if (r == pid) { res = 1; break; }
+        if (r < 0 && errno != EINTR) { res = -1; break; }
+        double left = deadline - glow_monotonic_s();
+        if (left <= 0) { res = 0; break; }
+        if (fd >= 0) {
+#ifdef GLOW_KQUEUE
+            struct kevent out;
+            struct timespec ts = { (time_t)left, (long)((left - (double)(time_t)left) * 1e9) };
+            kevent(fd, NULL, 0, &out, 1, &ts);
+#else
+            struct pollfd pf = { fd, POLLIN, 0 };
+            poll(&pf, 1, left > 86400 ? 86400000 : (int)(left * 1000.0) + 1);
+#endif
+        } else {
+            struct timespec ts = { 0, (long)sleep_us * 1000 };
+            nanosleep(&ts, NULL);
+            if (sleep_us < 20000) sleep_us *= 2;
+        }
+    }
+    if (fd >= 0) close(fd);
+    return res;
+}
+
 static Value process_run(int argc, Value *args) {
     Opts o;
     if (!parse_args("process.run", argc, args, 0, &o)) return value_none();
@@ -935,15 +985,8 @@ static Value process_run(int argc, Value *args) {
     /* The program may still be running after closing its output (or have
        none piped): the timeout still applies while waiting for it. */
     if (!timed_out && o.timeout >= 0) {
-        int sleep_us = 500;
-        for (;;) {
-            pid_t r = waitpid(c.pid, &st, WNOHANG);
-            if (r == c.pid || (r < 0 && errno != EINTR)) goto reaped;
-            if (glow_monotonic_s() >= deadline) { timed_out = 1; break; }
-            struct timespec ts = { 0, (long)sleep_us * 1000 };
-            nanosleep(&ts, NULL);
-            if (sleep_us < 20000) sleep_us *= 2;
-        }
+        if (wait_until(c.pid, deadline, &st) != 0) goto reaped;
+        timed_out = 1;
     }
     if (timed_out) kill_tree(c.pid);
     while (waitpid(c.pid, &st, 0) < 0 && errno == EINTR) {}
@@ -1178,20 +1221,18 @@ static int wait_c(Proc *p, double timeout, int *code) {
     return 1;
 #else
     if (p->exited) { *code = p->code; return 1; }
-    double deadline = timeout >= 0 ? glow_monotonic_s() + timeout : 0;
-    int sleep_us = 500;
-    for (;;) {
-        int st;
-        pid_t r = waitpid(p->c.pid, &st, timeout >= 0 ? WNOHANG : 0);
-        if (r == p->c.pid) { p->exited = 1; p->code = exit_code(st); *code = p->code; return 1; }
-        if (r < 0 && errno != EINTR) { p->exited = 1; p->code = -1; *code = -1; return 1; }
-        if (r == 0) {
-            if (glow_monotonic_s() >= deadline) return 0;
-            struct timespec ts = { 0, (long)sleep_us * 1000 };
-            nanosleep(&ts, NULL);
-            if (sleep_us < 20000) sleep_us *= 2;
-        }
+    int st = 0, r;
+    if (timeout >= 0) r = wait_until(p->c.pid, glow_monotonic_s() + timeout, &st);
+    else {
+        pid_t w;
+        while ((w = waitpid(p->c.pid, &st, 0)) < 0 && errno == EINTR) {}
+        r = w == p->c.pid ? 1 : -1;
     }
+    if (r == 0) return 0;
+    p->exited = 1;
+    p->code = r > 0 ? exit_code(st) : -1;
+    *code = p->code;
+    return 1;
 #endif
 }
 

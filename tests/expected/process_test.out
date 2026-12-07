@@ -10,6 +10,8 @@ fail code: 1 stdout: before
 stderr mentions error: true
 merged: true stderr empty: true
 timed out: true ok: false fast: true
+timed out, nothing piped: true fast: true
+exit, nothing piped: 7 fast: true
 spaces: spaces ok
 cwd: 7
 shell: shell-ok
