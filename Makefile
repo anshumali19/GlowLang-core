@@ -125,8 +125,15 @@ fuzz-program: $(DEPS)
 	clang tests/c_harness/fuzz_program.c $(LIB_SRC) -o $(BIN_DIR)/fuzz_program -O1 -g -fsanitize=fuzzer,address -fno-omit-frame-pointer -pthread -lm -lssl -lcrypto $(LDFLAGS)
 	$(clean-generated)
 	cp tests/*.glow fuzz-corpus/
+	rm -f crash-*
+	# Fork mode exits with the code of the last program it skipped: 70 for
+	# a timeout, 71 for running out of memory. What fails the run is a
+	# crash-* file, or any other code (the fuzzer itself did not work).
 	ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 ./$(BIN_DIR)/fuzz_program fuzz-corpus \
-		-fork=2 -ignore_timeouts=1 -ignore_ooms=1 -timeout=5 -timeout_exitcode=0 -max_len=8192 -close_fd_mask=1 -max_total_time=$(FUZZ_SECONDS)
+		-fork=2 -ignore_timeouts=1 -ignore_ooms=1 -timeout=5 -max_len=8192 -close_fd_mask=1 -max_total_time=$(FUZZ_SECONDS); \
+	code=$$?; \
+	if ls crash-* >/dev/null 2>&1; then echo "fuzz-program: found a crash, saved as $$(ls crash-*)"; exit 1; fi; \
+	case $$code in 0|70|71) ;; *) echo "fuzz-program: the fuzzer exited with $$code"; exit $$code;; esac
 
 fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-program
 	@echo "All fuzzers completed successfully."
