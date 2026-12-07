@@ -8016,6 +8016,7 @@ void std_init(void) {
     dict_set(fs, "write", native_func_new("write", native_fs_write));
     dict_set(fs, "read", native_func_new("read", native_fs_read));
     dict_set(fs, "list", native_func_new("list", native_fs_readdir));
+    glow_fswatch_register(fs);
     var_set("fs", value_dict(fs));
     glow_scripting_init();   /* os.args, os.env, fs.glob, ... (process.c) */
 

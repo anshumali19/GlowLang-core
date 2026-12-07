@@ -1,0 +1,11 @@
+nothing changed: []
+waited for the timeout: true
+new file: true
+changed file: true
+file in a folder below: true
+file in a folder made after watching began: true
+removed file: true
+removed folder: true
+unwatch twice: fine
+fs.changes: the watcher is closed
+true

@@ -15,6 +15,10 @@ func lim_copy(src, dst):
     fs.copy(src, dst)
 end
 
+func lim_watch(path):
+    fs.unwatch(fs.watch(path))
+end
+
 func lim_env(name):
     return os.getenv(name)
 end

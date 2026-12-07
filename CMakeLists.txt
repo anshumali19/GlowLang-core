@@ -88,6 +88,7 @@ set(GLOW_SOURCES
     src/embed.c
     src/worker.c
     src/perms.c
+    src/fswatch.c
 )
 
 if(CUDAToolkit_FOUND)
@@ -114,6 +115,10 @@ endif()
 if(NOT MSVC)
     target_link_libraries(glowlang_embed PUBLIC m)
     set_target_properties(glowlang_embed PROPERTIES OUTPUT_NAME glowlang)
+    if(APPLE)
+        # fs.watch uses FSEvents.
+        target_link_libraries(glowlang_embed PUBLIC "-framework CoreServices")
+    endif()
 else()
     # Static OpenSSL on Windows requires crypt32 (and ws2_32 for our sockets);
     # dbghelp symbolizes native backtraces in crash reports.

@@ -336,7 +336,7 @@ static const PermTag perm_tags[] = {
     {"fs", "read", &r_read0}, {"fs", "readdir", &r_read0}, {"fs", "list", &r_read0},
     {"fs", "exists", &r_read0}, {"fs", "is_dir", &r_read0}, {"fs", "is_file", &r_read0},
     {"fs", "size", &r_read0}, {"fs", "stat", &r_read0}, {"fs", "glob", &r_read0},
-    {"fs", "walk", &r_read0},
+    {"fs", "walk", &r_read0}, {"fs", "watch", &r_read0},
     {"fs", "write", &r_write0}, {"fs", "append", &r_write0}, {"fs", "mkdir", &r_write0},
     {"fs", "mkdirs", &r_write0}, {"fs", "remove", &r_write0}, {"fs", "remove_all", &r_write0},
     {"fs", "copy", &r_copy}, {"fs", "move", &r_move},

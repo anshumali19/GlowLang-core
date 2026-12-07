@@ -1352,6 +1352,7 @@ void glow_websocket_init(void);
 void glow_worker_init(void);
 /* process module (process.c): run and talk to other programs. */
 void glow_process_init(void);
+void glow_fswatch_register(Dict *fs);   /* fs.watch, fs.changes, fs.unwatch (fswatch.c) */
 /* ffi module (ffi.c): call functions in C libraries. */
 void glow_ffi_init(void);
 Value native_func_new(const char *name, NativeFuncPtr ptr);
