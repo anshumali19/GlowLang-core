@@ -1087,6 +1087,12 @@ Value glow_string_concat(Value a, Value b) {
 rope:
     a = value_to_string_value(a);
     b = value_to_string_value(b);
+    /* A rope costs nothing however long it claims to be, but a string holds
+       at most INT_MAX bytes, so reading one past that could not work. */
+    if (rope_length(a) + rope_length(b) > INT_MAX) {
+        pending_exception = value_string_copy("Joined string is too long"); has_exception = 1;
+        return value_none();
+    }
     return rope_new(a, b);
 }
 

@@ -984,7 +984,7 @@ static Value num_mod(Value a, Value b) {
 
 /* JIT helpers (defined here, called from jit.c). */
 Value jit_int_add(Value a, Value b) {
-    if (GET_TYPE(a) == VAL_STRING || GET_TYPE(b) == VAL_STRING) return glow_string_concat(a, b);
+    if (GET_TYPE(a) == VAL_STRING || GET_TYPE(b) == VAL_STRING) return jit_bit_result(glow_string_concat(a, b));
     if (GET_TYPE(a) == VAL_LIST && GET_TYPE(b) == VAL_LIST) {
         List *la = AS_LIST(a), *lb = AS_LIST(b);
         List *rl = list_new(la->size + lb->size);
@@ -2807,7 +2807,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             pc++;
             goto l_DISPATCH;
         } else if (GET_TYPE(a) == VAL_STRING || GET_TYPE(b) == VAL_STRING) {
-            R(pc->r0) = glow_string_concat(a, b);
+            Value r = glow_string_concat(a, b);
+            if (has_exception) goto l_OP_THROW;
+            R(pc->r0) = r;
             pc++;
             goto l_DISPATCH;
         } else if (GET_TYPE(a) == VAL_LIST && GET_TYPE(b) == VAL_LIST) {

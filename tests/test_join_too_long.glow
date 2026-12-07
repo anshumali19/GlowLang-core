@@ -1,0 +1,38 @@
+# Joining strings is cheap however long the result (it is a rope), but a
+# string holds at most 2^31 - 1 bytes. A join past that raises, as `text * n`
+# does, instead of aborting when the result is later read.
+
+func join(a, b):
+    return a + b
+end
+
+# Make join hot so the last joins run in compiled code.
+let warm = ""
+for i in range(5000):
+    warm = join("x", "y")
+end
+
+func grow(start):
+    let s = start
+    let n = 0
+    try:
+        while n < 40:
+            s = join(s, s)
+            n = n + 1
+        end
+    catch e:
+        show "stopped after", n, "joins:", e
+    end
+    return s
+end
+
+let s = grow("ab")
+show len(s)
+
+# The same limit in `+` outside any function.
+try:
+    s = s + s
+catch e:
+    show "plus:", e
+end
+show len(s)
