@@ -878,12 +878,12 @@ static int exit_code(int st) {
 }
 
 /* Waits for the child to exit until `deadline` (glow_monotonic_s time).
-   1: reaped, status in *st; 0: still running at the deadline; -1: waitpid
-   failed. It sleeps until the exit itself, so a long wait costs no
+   1: exited (not reaped: the caller does that); 0: still running at the
+   deadline; -1: waitid failed. It sleeps until the exit itself, so a long wait costs no
    wake-ups: on Linux 5.3 and later a pidfd turns readable when the child
    exits, on macOS and the BSDs kqueue reports it. Where neither is there
    it looks every few milliseconds, at most 20 apart. */
-static int wait_until(pid_t pid, double deadline, int *st) {
+static int wait_until(pid_t pid, double deadline) {
     int fd = -1;
 #if defined(__linux__) && defined(SYS_pidfd_open)
     fd = (int)syscall(SYS_pidfd_open, pid, 0);
@@ -897,8 +897,10 @@ static int wait_until(pid_t pid, double deadline, int *st) {
 #endif
     int sleep_us = 500, res;
     for (;;) {
-        pid_t r = waitpid(pid, st, WNOHANG);
-        if (r == pid) { res = 1; break; }
+        siginfo_t si;
+        si.si_pid = 0;
+        int r = waitid(P_PID, (id_t)pid, &si, WEXITED | WNOHANG | WNOWAIT);
+        if (r == 0 && si.si_pid == pid) { res = 1; break; }
         if (r < 0 && errno != EINTR) { res = -1; break; }
         double left = deadline - glow_monotonic_s();
         if (left <= 0) { res = 0; break; }
@@ -984,13 +986,9 @@ static Value process_run(int argc, Value *args) {
     int st = 0;
     /* The program may still be running after closing its output (or have
        none piped): the timeout still applies while waiting for it. */
-    if (!timed_out && o.timeout >= 0) {
-        if (wait_until(c.pid, deadline, &st) != 0) goto reaped;
-        timed_out = 1;
-    }
+    if (!timed_out && o.timeout >= 0 && wait_until(c.pid, deadline) == 0) timed_out = 1;
     if (timed_out) kill_tree(c.pid);
     while (waitpid(c.pid, &st, 0) < 0 && errno == EINTR) {}
-reaped:
     glow_gil_acquire();
 
     int code = exit_code(st);
@@ -1011,6 +1009,10 @@ typedef struct {
     Buf buf;
     size_t pos;
     int eof;
+    /* One thread may wait for the program while another kills it. The
+       program is reaped only with lock held, so a kill never signals a pid
+       that was freed and given to another program. */
+    pthread_mutex_t lock;
     int exited, code;
 } Proc;
 
@@ -1077,6 +1079,8 @@ static Value process_start(int argc, Value *args) {
     InitializeCriticalSection(&p->cs);
     InitializeConditionVariable(&p->cv);
     if (piped) p->reader = CreateThread(NULL, 0, start_reader, p, 0, NULL);
+#else
+    pthread_mutex_init(&p->lock, NULL);
 #endif
     p->used = 1;
     pthread_mutex_unlock(&procs_mutex);
@@ -1220,18 +1224,28 @@ static int wait_c(Proc *p, double timeout, int *code) {
     *code = (int)(int32_t)c;
     return 1;
 #else
-    if (p->exited) { *code = p->code; return 1; }
-    int st = 0, r;
-    if (timeout >= 0) r = wait_until(p->c.pid, glow_monotonic_s() + timeout, &st);
-    else {
+    pthread_mutex_lock(&p->lock);
+    int done = p->exited;
+    pthread_mutex_unlock(&p->lock);
+    if (!done) {
+        /* Wait without the lock, and without reaping. */
+        if (timeout >= 0) {
+            if (wait_until(p->c.pid, glow_monotonic_s() + timeout) == 0) return 0;
+        } else {
+            siginfo_t si;
+            while (waitid(P_PID, (id_t)p->c.pid, &si, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
+        }
+    }
+    pthread_mutex_lock(&p->lock);
+    if (!p->exited) {
+        int st = 0;
         pid_t w;
         while ((w = waitpid(p->c.pid, &st, 0)) < 0 && errno == EINTR) {}
-        r = w == p->c.pid ? 1 : -1;
+        p->exited = 1;
+        p->code = w == p->c.pid ? exit_code(st) : -1;
     }
-    if (r == 0) return 0;
-    p->exited = 1;
-    p->code = r > 0 ? exit_code(st) : -1;
     *code = p->code;
+    pthread_mutex_unlock(&p->lock);
     return 1;
 #endif
 }
@@ -1266,8 +1280,9 @@ static void kill_proc(Proc *p) {
     if (p->c.job) TerminateJobObject(p->c.job, 1);
     else if (p->c.proc) TerminateProcess(p->c.proc, 1);
 #else
-    int code;
-    if (!wait_c(p, 0, &code)) kill_tree(p->c.pid);
+    pthread_mutex_lock(&p->lock);
+    if (!p->exited) kill_tree(p->c.pid);
+    pthread_mutex_unlock(&p->lock);
 #endif
 }
 
@@ -1294,6 +1309,7 @@ static void close_proc(Proc *p) {
     close_fd(&p->c.in_w);
     close_fd(&p->c.out_r);
     wait_c(p, -1, &code);
+    pthread_mutex_destroy(&p->lock);
 #endif
     buf_free(&p->buf);
     pthread_mutex_lock(&procs_mutex);

@@ -1,0 +1,2 @@
+# Started by tests/test_process_wait_kill.glow, which kills it.
+os.sleep(60000)
