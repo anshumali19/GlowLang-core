@@ -1039,7 +1039,7 @@ void gc_note_external_storage(GCObject *o);
    collector uses each part. */
 struct GCBlock;
 typedef struct { uintptr_t *addr; int count; int cap; } GCAddrIndex;
-typedef struct { long full, minor; double roots, mark, sweep; long long freed, kept; } GCStats;
+typedef struct { long full, minor; double roots, mark, sweep, longest_minor, longest_full; long long freed, kept; } GCStats;
 typedef struct GlowHeap {
     struct GCBlock *block_list;
     struct GCBlock *current_block;      /* small objects are bump-allocated here */

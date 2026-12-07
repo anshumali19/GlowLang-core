@@ -1,0 +1,21 @@
+# GLOW_GC_STATS=1 prints, at exit, the longest single collection pause of
+# each kind next to the totals.
+let child = fs.join(os.temp_dir(), "glow_gc_pause_" + str(os.pid()) + ".glow")
+try:
+    fs.write(child, "let keep = []\nfor each i in range(300000):\n    keep.append([i, str(i)])\nend\nshow len(keep)\n")
+    let r = process.run([process.executable, child], {"env": {"GLOW_GC_STATS": "1"}, "timeout": 60})
+    show r["code"], r["stdout"].trim()
+    let line = ""
+    for each l in r["stderr"].split("\n"):
+        when l.starts_with("[gc] longest pause:"):
+            line = l.trim()
+        end
+    end
+    show line != ""
+    # "[gc] longest pause: minor 1.23 ms, full 4.56 ms"
+    let words = line.split(" ")
+    show words[3], words[5], words[6], words[8]
+    show max(float(words[4]), float(words[7])) > 0
+finally:
+    fs.remove(child)
+end
