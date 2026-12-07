@@ -108,25 +108,27 @@ define build-fuzz
 	$(clean-generated)
 endef
 
-fuzz-bytecode:
-	$(call build-fuzz,fuzz_bytecode)
-
-fuzz-runtime:
-	$(call build-fuzz,fuzz_runtime)
-
-fuzz-gc:
-	$(call build-fuzz,fuzz_gc)
-
 fuzz-string:
 	$(call build-fuzz,fuzz_string)
-
-fuzz-module:
-	$(call build-fuzz,fuzz_module)
 
 fuzz-inputs:
 	$(call build-fuzz,fuzz_inputs)
 
-fuzz-all: fuzz-parser fuzz-bytecode fuzz-runtime fuzz-gc fuzz-string fuzz-module fuzz-inputs
+# Coverage-guided fuzzing of whole programs (clang's libFuzzer), seeded with
+# the tests, for FUZZ_SECONDS. New inputs that reach new code are kept in
+# fuzz-corpus/; a crash is saved as crash-<hash> and fails the run. Programs
+# that loop or allocate without end are counted but do not fail it.
+FUZZ_SECONDS ?= 300
+fuzz-program: $(DEPS)
+	mkdir -p $(BIN_DIR) fuzz-corpus
+	$(generate)
+	clang tests/c_harness/fuzz_program.c $(LIB_SRC) -o $(BIN_DIR)/fuzz_program -O1 -g -fsanitize=fuzzer,address -fno-omit-frame-pointer -pthread -lm -lssl -lcrypto $(LDFLAGS)
+	$(clean-generated)
+	cp tests/*.glow fuzz-corpus/
+	ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 ./$(BIN_DIR)/fuzz_program fuzz-corpus \
+		-fork=2 -ignore_timeouts=1 -ignore_ooms=1 -timeout=5 -timeout_exitcode=0 -max_len=8192 -close_fd_mask=1 -max_total_time=$(FUZZ_SECONDS)
+
+fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-program
 	@echo "All fuzzers completed successfully."
 
 # Standalone tools
@@ -186,4 +188,4 @@ wasm: $(DEPS)
 	emcc $(filter-out $(SRC_DIR)/ffi.c,$(ALL_SRC)) -o $(BIN_DIR)/glowlang.js $(WASM_FLAGS)
 	$(clean-generated)
 
-.PHONY: all lib test test-embed test-sanitized fuzz-parser fuzz-bytecode fuzz-runtime fuzz-gc fuzz-string fuzz-module fuzz-inputs fuzz-all tools verify clean wasm
+.PHONY: all lib test test-embed test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-program fuzz-all tools verify clean wasm
