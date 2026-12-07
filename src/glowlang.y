@@ -1258,10 +1258,10 @@ void dump_all_bc() {
     if (glow_vm->main_fe.body) {
         print_bytecode(glow_vm->main_fe.body);
     }
-    for (int i = 0; i < FUNC_TABLE_SIZE; i++) {
-        if (glow_vm->funcs && glow_vm->funcs[i].used && glow_vm->funcs[i].body) {
-            printf("\nFunction '%s':\n", glow_vm->funcs[i].name);
-            print_bytecode(glow_vm->funcs[i].body);
+    for (int i = 0; glow_vm->funcs && i < glow_vm->func_cap; i++) {
+        if (glow_vm->funcs[i] && glow_vm->funcs[i]->body) {
+            printf("\nFunction '%s':\n", glow_vm->funcs[i]->name);
+            print_bytecode(glow_vm->funcs[i]->body);
         }
     }
 }
@@ -1404,10 +1404,10 @@ int glow_main(int argc, char **argv) {
                     glow_compile_end();
 
                     if (dump_bc) {
-                        for (int i=0; i<FUNC_TABLE_SIZE; i++) {
-                            if (glow_vm->funcs[i].used && glow_vm->funcs[i].body) {
-                                printf("Function: %s\n", glow_vm->funcs[i].name);
-                                print_bytecode(glow_vm->funcs[i].body);
+                        for (int i=0; i<glow_vm->func_cap; i++) {
+                            if (glow_vm->funcs[i] && glow_vm->funcs[i]->body) {
+                                printf("Function: %s\n", glow_vm->funcs[i]->name);
+                                print_bytecode(glow_vm->funcs[i]->body);
                             }
                         }
                         printf("Main:\n");

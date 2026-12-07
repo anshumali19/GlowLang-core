@@ -1,0 +1,29 @@
+# More than 1024 functions, methods and lambdas in one program. The table
+# that holds them had 1024 slots and gave back nothing once full, and the
+# compiler crashed on that. Here one function also holds 700 nested ones,
+# so the table grows while the outer one is being compiled.
+let dir = fs.join(os.temp_dir(), "glow_many_functions_" + str(os.pid()))
+fs.mkdirs(dir)
+let file = fs.join(dir, "many.glow")
+try:
+    let src = ""
+    let i = 0
+    while i < 1500:
+        src = src + "func f" + str(i) + "():\n    return " + str(i) + "\nend\n"
+        i = i + 1
+    end
+    src = src + "func outer():\n    let total = 0\n"
+    i = 0
+    while i < 700:
+        src = src + "    func g" + str(i) + "():\n        return " + str(i) + "\n    end\n    total = total + g" + str(i) + "()\n"
+        i = i + 1
+    end
+    src = src + "    return total\nend\n"
+    src = src + "show f0() + f1023() + f1499()\nshow outer()\n"
+    fs.write(file, src)
+    let r = process.run([process.executable, file], {"timeout": 60})
+    show r["stdout"].replace("\r\n", "\n").strip()
+    show "exit code:", r["code"]
+finally:
+    fs.remove_all(dir)
+end

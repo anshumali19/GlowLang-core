@@ -1395,8 +1395,8 @@ void format_double(char *buf, size_t n, double d);
 double val_to_double(Value v);
 extern const char *compiling_file;
 
-/* Slots in GlowVM.funcs, a fixed-size open-addressed table. */
-#define FUNC_TABLE_SIZE 1024
+/* Slots GlowVM.funcs starts with; it doubles when half full. */
+#define FUNC_TABLE_INITIAL 1024
 /* Threads one interpreter can have at once (GlowVM.threads.stacks). */
 #define GLOW_MAX_THREADS 128
 /* Spawns waiting for a thread to pick them up. */
@@ -1426,7 +1426,11 @@ typedef struct GlowVM {
     GlobalTable globals;
     unsigned char *declared;     /* declared[slot]: the global was assigned or defined */
     int declared_cap;
-    FuncEntry *funcs;            /* FUNC_TABLE_SIZE entries, by name hash */
+    /* Functions, methods and lambdas by name hash (open addressing, func_cap
+       slots, a power of two). Each entry is its own allocation, so pointers to
+       it in frames, bound methods and compiled code stay valid as it grows. */
+    FuncEntry **funcs;
+    int func_cap, func_count;
     FuncEntry main_fe;           /* the program's top level */
     Class *last_class;           /* the class or trait being defined */
     Trait *last_trait;
