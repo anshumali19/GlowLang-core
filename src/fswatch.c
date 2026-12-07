@@ -34,6 +34,8 @@
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
 #include <limits.h>
+#include <sys/stat.h>
+#include <time.h>
 #define FSW_SEP '/'
 #endif
 
@@ -107,6 +109,7 @@ typedef struct Watcher {
     PathList pending;      /* filled by the FSEvents queue */
     int gone;              /* the folder was removed or moved */
     char real[PATH_MAX];   /* root with symlinks resolved, as FSEvents reports it */
+    struct timespec began; /* when watching began, on the clock file times use */
 #endif
 } Watcher;
 
@@ -316,6 +319,21 @@ static int watcher_wait(Watcher *w, double ms, PathList *out) {
 /* ---- macOS: an FSEvents stream on a queue of its own ---- */
 #elif defined(__APPLE__)
 
+/* FSEvents numbers a change when its daemon gets to it, so a change made
+   just before the stream started can still be delivered. The kernel sets a
+   file's ctime on every change and nothing can set it back, so a created or
+   modified path whose ctime is older than the watcher changed before it.
+   Renames and removals are kept: a moved file keeps its old ctime, and a
+   removed one has none. */
+static int changed_before(Watcher *w, const char *path, FSEventStreamEventFlags f) {
+    if (f & (kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemRemoved |
+             kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMustScanSubDirs)) return 0;
+    struct stat st;
+    if (lstat(path, &st) != 0) return 0;
+    return st.st_ctimespec.tv_sec < w->began.tv_sec ||
+           (st.st_ctimespec.tv_sec == w->began.tv_sec && st.st_ctimespec.tv_nsec < w->began.tv_nsec);
+}
+
 static void fsevents_cb(ConstFSEventStreamRef s, void *info, size_t n, void *paths,
                         const FSEventStreamEventFlags flags[], const FSEventStreamEventId ids[]) {
     (void)s; (void)ids;
@@ -325,6 +343,7 @@ static void fsevents_cb(ConstFSEventStreamRef s, void *info, size_t n, void *pat
     pthread_mutex_lock(&w->lock);
     for (size_t i = 0; i < n; i++) {
         if (flags[i] & kFSEventStreamEventFlagRootChanged) w->gone = 1;
+        if (changed_before(w, p[i], flags[i])) continue;
         /* Report it under the folder name the program gave. */
         if (!strncmp(p[i], w->real, rl) && (p[i][rl] == '/' || !p[i][rl])) {
             const char *rest = p[i][rl] ? p[i] + rl + 1 : "";
@@ -337,6 +356,7 @@ static void fsevents_cb(ConstFSEventStreamRef s, void *info, size_t n, void *pat
 
 static int watcher_open(Watcher *w, char *err, size_t errlen) {
     if (!realpath(w->root, w->real)) { snprintf(err, errlen, "%s", strerror(errno)); return 0; }
+    clock_gettime(CLOCK_REALTIME, &w->began);
     pthread_mutex_init(&w->lock, NULL);
     pthread_cond_init(&w->arrived, NULL);
     CFStringRef dir = CFStringCreateWithCString(NULL, w->real, kCFStringEncodingUTF8);
@@ -357,14 +377,6 @@ static int watcher_open(Watcher *w, char *err, size_t errlen) {
         snprintf(err, errlen, "FSEvents could not start");
         return 0;
     }
-    /* Changes made just before the stream started can still be delivered:
-       FSEvents numbers them when its daemon gets to them. Take them now and
-       drop them, so a watcher reports only what happened after it began. */
-    FSEventStreamFlushSync(w->stream);
-    pthread_mutex_lock(&w->lock);
-    paths_free(&w->pending);
-    w->gone = 0;
-    pthread_mutex_unlock(&w->lock);
     return 1;
 }
 
