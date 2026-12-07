@@ -139,6 +139,11 @@
                     "captures": { "1": { "name": "keyword.control.flow.glow" } }
                 },
                 {
+                    "comment": "`let x as int = 0`",
+                    "match": "(?<=\\w)\\s+(as)\\b(?=\\s+\\w+\\s*=[^=])",
+                    "captures": { "1": { "name": "keyword.control.flow.glow" } }
+                },
+                {
                     "match": "(?<=\\))\\s*(gives)\\b(?=\\s+\\w+\\s*:)",
                     "captures": { "1": { "name": "keyword.control.flow.glow" } }
                 },

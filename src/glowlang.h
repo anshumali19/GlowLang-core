@@ -881,6 +881,7 @@ struct FuncEntry {
     int uses_let;
     char **local_names;
     int *local_regs;  /* register assigned to each local (not its index) */
+    unsigned char *local_types;  /* each local's declared GlowType, 0 for none */
     int reg_floor;    /* first register above every local; temps start here */
     int local_count;
     int local_capacity;
@@ -1316,6 +1317,8 @@ Value native_tensor_shape(int argc, Value *args);
 Value glow_get_property(Value o, const char *n, Instruction *pc, int *missing);
 Value glow_property_error(Value o, const char *n);
 int global_slot_declared(int slot);
+void global_declare_type(int slot, GlowType t);
+GlowType global_declared_type(int slot);
 /* For "did you mean ...?" in error messages: the candidate closest to word,
    or NULL when none is close enough. */
 const char *glow_closest(const char *word, const char *const *cands, int n);
@@ -1445,6 +1448,7 @@ typedef struct {
 typedef struct GlowVM {
     GlobalTable globals;
     unsigned char *declared;     /* declared[slot]: the global was assigned or defined */
+    unsigned char *declared_type;  /* declared_type[slot]: its GlowType from `let x: int`, 0 for none */
     int declared_cap;
     /* Functions, methods and lambdas by name hash (open addressing, func_cap
        slots, a power of two). Each entry is its own allocation, so pointers to

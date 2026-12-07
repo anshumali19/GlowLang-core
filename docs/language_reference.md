@@ -715,8 +715,25 @@ or return value takes an int and turns it into a float (`half(3)` is
 function with a return type that ends without `return` raises, because it
 returned `none`. A generator function (one that uses `yield`) checks its
 parameters when the first value is asked for, which is also when their
-defaults are applied. `as` and `gives` are keywords only in a function's
-first line, so variables named `as` or `gives` keep working.
+defaults are applied.
+
+A variable gets a type in its `let`, the same two ways. The value is
+checked there and at every later assignment to the name: `=`, `+=` and the
+other compound assignments, unpacking, and a `for` loop that uses the name.
+A typed parameter keeps its type the same way:
+```glow
+let count: int = 0
+let ratio as float = 1      # a float
+count += 1
+count = "two"               # count must be int, not string
+```
+A failed check leaves the variable as it was. A `let` without a type makes
+the name untyped again; the type holds from the `let` on, in the order of
+the source. A closure that changes a typed variable of the function around
+it is checked too.
+
+`as` and `gives` are keywords only in a function's first line and right
+after `let name`, so variables named `as` or `gives` keep working.
 
 ### Named Arguments
 An argument can be passed by its parameter's name, after the positional

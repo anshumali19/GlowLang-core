@@ -274,6 +274,8 @@ void func_entry_cleanup(FuncEntry *fe) {
         free(fe->local_regs);
         fe->local_regs = NULL;
     }
+    free(fe->local_types);
+    fe->local_types = NULL;
     if (fe->body) {
         bc_free(fe->body);
         fe->body = NULL;
@@ -396,11 +398,13 @@ static void func_add_local(FuncEntry *fe, const char *name) {
         fe->local_capacity = (fe->local_capacity == 0) ? 8 : fe->local_capacity * 2;
         fe->local_names = realloc(fe->local_names, sizeof(char*) * fe->local_capacity);
         fe->local_regs = realloc(fe->local_regs, sizeof(int) * fe->local_capacity);
+        fe->local_types = realloc(fe->local_types, fe->local_capacity);
     }
     if (next_free_reg < fe->reg_floor) next_free_reg = fe->reg_floor;
     int reg = next_free_reg++;
     fe->local_names[fe->local_count] = (char*)name;
     fe->local_regs[fe->local_count] = reg;
+    fe->local_types[fe->local_count] = 0;
     fe->local_count++;
     if (reg + 1 > fe->reg_floor) fe->reg_floor = reg + 1;
 }
@@ -696,6 +700,49 @@ static void emit_type_check(int reg, GlowType t, const char *what) {
     int idx = bc_emit(compiling_bc, OP_CHECK_TYPE, t, (intptr_t)what);
     compiling_bc->code[idx].r0 = reg;
     compiling_bc->code[idx].r1 = reg;
+}
+
+/* Where the declared type of local name is kept in fe (NULL when name is
+   not one of fe's locals). */
+static unsigned char *local_type_of(FuncEntry *fe, const char *name) {
+    for (int i = 0; fe && i < fe->local_count; i++)
+        if (strcmp(fe->local_names[i], name) == 0) return &fe->local_types[i];
+    return NULL;
+}
+
+/* The declared type of variable name (0 for none): a local of the function
+   being compiled, else a local of an enclosing function that a closure
+   assigns, else a global. */
+static GlowType name_type(const char *name) {
+    unsigned char *t = local_type_of(compiling_func, name);
+    if (t) return *t;
+    if (compiling_func) {
+        int top = outer_func_count < 64 ? outer_func_count : 64;
+        for (int k = top - 1; k >= 0 && outer_funcs[k]; k--)
+            if ((t = local_type_of(outer_funcs[k], name))) return *t;
+    }
+    return global_declared_type(global_find_slot(name));
+}
+
+/* Store register src in variable name: a local's register, or the global
+   slot with op (OP_STORE_VAR, or OP_STORE_LET for a let). A variable with a
+   declared type is checked first, on a copy, so a failed check leaves the
+   variable as it was and a float check does not turn src into a float. */
+static void emit_store_name(const char *name, int src, OpCode op) {
+    GlowType t = name_type(name);
+    if (t) {
+        int tmp = next_free_reg++;
+        bc_emit_reg(compiling_bc, OP_MOVE, tmp, src, 0);
+        emit_type_check(tmp, t, name);
+        src = tmp;
+    }
+    int dst = get_local_reg(name);
+    if (dst != -1) {
+        if (dst != src) bc_emit_reg(compiling_bc, OP_MOVE, dst, src, 0);
+        return;
+    }
+    int idx = bc_emit(compiling_bc, op, global_get_slot(name), 0);
+    compiling_bc->code[idx].r0 = (unsigned short)src;
 }
 
 /* Sets the return type for the body of function n (named name in errors);
@@ -1160,15 +1207,8 @@ static void compile_stmt(Node *n) {
         }
         case NODE_ASSIGN: {
             int src = compile_expr(n->left, -1);
-            int dst = get_local_reg(n->name);
             if (src == -1) src = 0; // Fallback for invalid expression
-            if (dst != -1) {
-                bc_emit_reg(compiling_bc, OP_MOVE, dst, src, 0);
-            } else {
-                int slot = global_get_slot(n->name);
-                int idx = bc_emit(compiling_bc, OP_STORE_VAR, slot, 0);
-                compiling_bc->code[idx].r0 = (unsigned short)src;
-            }
+            emit_store_name(n->name, src, OP_STORE_VAR);
             break;
         }
         case NODE_COMPOUND_ADD:
@@ -1188,17 +1228,18 @@ static void compile_stmt(Node *n) {
             int src = compile_expr(n->left, -1);
             if (src == -1) src = 0;
             int dst = get_local_reg(n->name);
-            if (dst != -1) {
+            if (dst != -1 && !name_type(n->name)) {
                 bc_emit_reg(compiling_bc, op, dst, dst, src);
             } else {
-                int slot = global_get_slot(n->name);
-                int val_reg = next_free_reg++;
-                int idx = bc_emit(compiling_bc, OP_LOAD_VAR, slot, 0);
-                compiling_bc->code[idx].r0 = val_reg;
+                int val_reg = dst;
+                if (dst == -1) {
+                    val_reg = next_free_reg++;
+                    int idx = bc_emit(compiling_bc, OP_LOAD_VAR, global_get_slot(n->name), 0);
+                    compiling_bc->code[idx].r0 = val_reg;
+                }
                 int res_reg = next_free_reg++;
                 bc_emit_reg(compiling_bc, op, res_reg, val_reg, src);
-                idx = bc_emit(compiling_bc, OP_STORE_VAR, slot, 0);
-                compiling_bc->code[idx].r0 = res_reg;
+                emit_store_name(n->name, res_reg, OP_STORE_VAR);
             }
             break;
         }
@@ -1209,15 +1250,13 @@ static void compile_stmt(Node *n) {
                 }
             }
             int src = compile_expr(n->left, -1);
-            int dst = get_local_reg(n->name);
             if (src == -1) src = 0;
-            if (dst != -1) {
-                bc_emit_reg(compiling_bc, OP_MOVE, dst, src, 0);
-            } else {
-                int slot = global_get_slot(n->name);
-                int idx = bc_emit(compiling_bc, OP_STORE_LET, slot, 0);
-                compiling_bc->code[idx].r0 = (unsigned short)src;
-            }
+            /* A let declares the variable's type (none without one) from
+               here on in the source. */
+            unsigned char *t = local_type_of(compiling_func, n->name);
+            if (t) *t = (unsigned char)n->decl_type;
+            else global_declare_type(global_get_slot(n->name), n->decl_type);
+            emit_store_name(n->name, src, OP_STORE_LET);
             break;
         }
         case NODE_IF: {
@@ -1387,13 +1426,7 @@ static void compile_stmt(Node *n) {
                     int val_reg = next_free_reg++;
                     compiling_bc->code[i_val].r0 = val_reg;
 
-                    if (var_reg != -1) {
-                        bc_emit_reg(compiling_bc, OP_MOVE, var_reg, val_reg, 0);
-                    } else {
-                        int slot = global_get_slot(n->name);
-                        int idx = bc_emit(compiling_bc, OP_STORE_VAR, slot, 0);
-                        compiling_bc->code[idx].r0 = val_reg;
-                    }
+                    emit_store_name(n->name, val_reg, OP_STORE_VAR);
 
                     compile_stmt(n->third);
 
@@ -1410,13 +1443,8 @@ static void compile_stmt(Node *n) {
             } else {
                 int start_val = compile_expr(n->left, -1);
                 int end_val = compile_expr(n->right, -1);
-                if (var_reg != -1) {
-                    bc_emit_reg(compiling_bc, OP_MOVE, var_reg, start_val, 0);
-                } else {
-                    int slot = global_get_slot(n->name);
-                    int idx = bc_emit(compiling_bc, OP_STORE_VAR, slot, 0);
-                    compiling_bc->code[idx].r0 = start_val;
-                }
+                /* Only the start is checked: adding 1 keeps its type. */
+                emit_store_name(n->name, start_val, OP_STORE_VAR);
                 int loop_start = compiling_bc->count;
 
                 if (loop_stack_ptr >= MAX_LOOP_DEPTH) { fprintf(stderr, "Loop nesting too deep\n"); exit(1); }
@@ -1500,20 +1528,14 @@ static void compile_stmt(Node *n) {
             loop->skip_patch_count = 0;
 
             // 3. Directly load the next value into the loop variable's register
-            int val_reg = var_reg != -1 ? var_reg : next_free_reg++;
-            int val2_reg = !n->second_name ? 0 : var2_reg != -1 ? var2_reg : next_free_reg++;
+            /* A global or typed variable gets each item through a register
+               of its own. */
+            int val_reg = var_reg != -1 && !name_type(n->name) ? var_reg : next_free_reg++;
+            int val2_reg = !n->second_name ? 0 : var2_reg != -1 && !name_type(n->second_name) ? var2_reg : next_free_reg++;
             int jf_idx = bc_emit_reg(compiling_bc, n->second_name ? OP_ITER_NEXT2 : OP_ITER_NEXT, val_reg, iter_reg, val2_reg);
 
-            if (var_reg == -1) {
-                int g_slot = global_get_slot(n->name);
-                int s_idx = bc_emit(compiling_bc, OP_STORE_VAR, g_slot, 0);
-                compiling_bc->code[s_idx].r0 = val_reg;
-            }
-            if (n->second_name && var2_reg == -1) {
-                int g_slot = global_get_slot(n->second_name);
-                int s_idx = bc_emit(compiling_bc, OP_STORE_VAR, g_slot, 0);
-                compiling_bc->code[s_idx].r0 = val2_reg;
-            }
+            if (val_reg != var_reg) emit_store_name(n->name, val_reg, OP_STORE_VAR);
+            if (n->second_name && val2_reg != var2_reg) emit_store_name(n->second_name, val2_reg, OP_STORE_VAR);
 
             compile_stmt(n->right);
             bc_emit(compiling_bc, OP_JUMP, loop_start, 0);
@@ -1556,9 +1578,12 @@ static void compile_stmt(Node *n) {
             break;
         }
         case NODE_CHECK_TYPE: {
-            /* A typed parameter, checked after its default is applied. */
+            /* A typed parameter, checked after its default is applied; it
+               keeps its type for later assignments. */
             int r = get_local_reg(n->name);
             if (r >= 0) emit_type_check(r, n->decl_type, n->second_name);
+            unsigned char *t = local_type_of(compiling_func, n->name);
+            if (t) *t = (unsigned char)n->decl_type;
             break;
         }
         case NODE_FUNC_DEF: {
@@ -1586,7 +1611,9 @@ static void compile_stmt(Node *n) {
             func_retire_code(fe);
             if (fe->local_names) free(fe->local_names);
             if (fe->local_regs) free(fe->local_regs);
-            fe->local_names = NULL; fe->local_regs = NULL; fe->local_count = 0; fe->local_capacity = 0; fe->reg_floor = 0;
+            free(fe->local_types);
+            fe->local_names = NULL; fe->local_regs = NULL; fe->local_types = NULL;
+            fe->local_count = 0; fe->local_capacity = 0; fe->reg_floor = 0;
 
             if (contains_yield(n->left)) n->left = make_generator(n, func_name);
             fe->param_count = n->func_param_count; fe->params = n->func_params; fe->body = bc_new(fe);
@@ -1783,14 +1810,8 @@ static void compile_stmt(Node *n) {
                         func_add_local(compiling_func, n->name);
                         var_reg = get_local_reg(n->name);
                     }
-                    if (var_reg != -1) {
-                        bc_emit_reg(compiling_bc, OP_MOVE, var_reg, exc_reg, 0);
-                    } else {
-                        int slot = global_get_slot(n->name);
-                        if (!compiling_func) global_mark_declared(slot);
-                        int idx = bc_emit(compiling_bc, OP_STORE_VAR, slot, 0);
-                        compiling_bc->code[idx].r0 = exc_reg;
-                    }
+                    if (var_reg == -1 && !compiling_func) global_mark_declared(global_get_slot(n->name));
+                    emit_store_name(n->name, exc_reg, OP_STORE_VAR);
                 }
                 /* In a generator's body, close() raises a signal at the
                    paused yield so finally blocks run; a catch passes it on
@@ -2526,7 +2547,7 @@ static int compile_expr(Node *n, int target_reg) {
 
             // 4. Allocate iterator register and value register
             int iter_reg = next_free_reg++;
-            int val_reg = var_reg != -1 ? var_reg : next_free_reg++;
+            int val_reg = var_reg != -1 && !name_type(n->comp_var) ? var_reg : next_free_reg++;
 
             // 5. Emit iterator start
             bc_emit_reg(compiling_bc, OP_ITER_START, iter_reg, coll_reg, 0);
@@ -2535,12 +2556,8 @@ static int compile_expr(Node *n, int target_reg) {
             // 6. Emit iterator next
             int jf_idx = bc_emit_reg(compiling_bc, OP_ITER_NEXT, val_reg, iter_reg, 0);
 
-            // 7. Store in global variable if it is global
-            if (var_reg == -1) {
-                int g_slot = global_get_slot(n->comp_var);
-                int s_idx = bc_emit(compiling_bc, OP_STORE_VAR, g_slot, 0);
-                compiling_bc->code[s_idx].r0 = val_reg;
-            }
+            // 7. Store in the variable if it is global or typed
+            if (val_reg != var_reg) emit_store_name(n->comp_var, val_reg, OP_STORE_VAR);
 
             // 8. Compile filter condition if present
             int filter_jump_idx = -1;
@@ -2589,7 +2606,9 @@ static int compile_expr(Node *n, int target_reg) {
             func_retire_code(fe);
             if (fe->local_names) free(fe->local_names);
             if (fe->local_regs) free(fe->local_regs);
-            fe->local_names = NULL; fe->local_regs = NULL; fe->local_count = 0; fe->local_capacity = 0; fe->reg_floor = 0;
+            free(fe->local_types);
+            fe->local_names = NULL; fe->local_regs = NULL; fe->local_types = NULL;
+            fe->local_count = 0; fe->local_capacity = 0; fe->reg_floor = 0;
             if (!n->generator && contains_yield(n->left)) n->left = make_generator(n, "lambda");
             fe->param_count = n->func_param_count;
             fe->rest_param = n->has_rest;

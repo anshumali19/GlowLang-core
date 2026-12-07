@@ -1,0 +1,172 @@
+# Typed variables: let x: int = 0 and let x as int = 0. The type is checked
+# at the let and at every later store to the name.
+
+func try_it(label, f):
+    try:
+        f()
+        show label + ": ok"
+    catch e:
+        show label + ": " + str(e)
+    end
+end
+
+# A global.
+let count: int = 1
+count = 2
+show count
+try_it("global gets a string", lambda():
+    count = "three"
+end)
+show count
+count += 5
+show count
+try_it("global += float", lambda():
+    count += 0.5
+end)
+show count
+
+# A function changing a typed global.
+func bump():
+    count = count + 1
+end
+bump()
+show count
+func spoil():
+    count = none
+end
+try_it("function sets none", spoil)
+show count
+
+# as, and a float takes an int and keeps it a float.
+let ratio as float = 1
+show ratio, type(ratio)
+ratio += 1
+show ratio, type(ratio)
+let n = 3
+let f: float = n
+show f, type(f)
+show n, type(n)
+
+# Locals.
+func locals():
+    let total: int = 0
+    for each x in [1, 2, 3]:
+        total += x
+    end
+    show total
+    total = total * 2
+    show total
+    total = "six"
+end
+try_it("local gets a string", locals)
+
+func local_compound():
+    let s: string = "a"
+    s += "b"
+    show s
+    s += 1
+    show s
+    s = 1
+end
+try_it("string += int", local_compound)
+
+# A loop variable that has a type.
+func loop_var():
+    let item: int = 0
+    for each item in [1, 2, "three"]:
+        show item
+    end
+end
+try_it("for each item", loop_var)
+
+func range_var():
+    let i: float = 0
+    for i from 1 to 3:
+        show i, type(i)
+    end
+end
+try_it("for range float", range_var)
+
+func catch_var():
+    let problem: string = ""
+    try:
+        throw "bad"
+    catch problem:
+        show problem
+    end
+    try:
+        throw 5
+    catch problem:
+        show "not reached"
+    end
+end
+try_it("catch", catch_var)
+
+func comprehension():
+    let k: int = 0
+    show [k * 2 for each k in [1, 2]]
+    show [k for each k in [1, "two"]]
+end
+try_it("comprehension", comprehension)
+
+# Unpacking.
+func unpack():
+    let a: int = 0
+    let b = 0
+    a, b = 1, 2
+    show a, b
+    a, b = "x", 3
+end
+try_it("unpack", unpack)
+
+# A closure changing a typed variable of the function around it.
+func counter():
+    let c: int = 0
+    let up = lambda():
+        c += 1
+        return c
+    end
+    up()
+    show up()
+    let spoil = lambda():
+        c = "x"
+    end
+    spoil()
+end
+try_it("closure", counter)
+
+# A typed parameter keeps its type.
+func param(k: int):
+    k = k + 1
+    show k
+    k = 1.5
+end
+try_it("parameter", lambda():
+    param(1)
+end)
+
+# A let without a type makes the variable untyped again.
+let label: string = "a"
+let label = 5
+label = [1]
+show label
+
+# Names as and gives still work as variables.
+let as = 1
+let gives = 2
+show as + gives
+
+# A typed variable in a hot loop (the JIT compiles it).
+func hot(limit):
+    let sum: int = 0
+    let i = 0
+    while i < limit:
+        sum += i
+        i += 1
+    end
+    return sum
+end
+show hot(100000)
+try_it("set at the let", lambda():
+    let bad: list = {}
+end)
