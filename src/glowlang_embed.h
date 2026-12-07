@@ -44,7 +44,9 @@ int glow_embed_call(GlowValue callable, int argc, const GlowValue *argv, GlowVal
 typedef union { int64_t i; double f; int b; } GlowCValue;
 typedef int (*GlowCBody)(const GlowCValue *args, GlowCValue *ret);
 /* Give the top-level function name a C body, before the code that defines
-   the function is evaluated. Every parameter (at most 15) and the return
+   the function is evaluated (it may be called before glow_embed_init). It
+   applies to the program's own functions, not to those of a module the
+   program loads with `use`. Every parameter (at most 15) and the return
    value must be declared int, float or bool; any other function keeps only
    its GlowLang body. Calls run the C body whenever each argument has its
    declared type (an int passes for a float). */

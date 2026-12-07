@@ -23,7 +23,7 @@ RUNTIME_SRC = $(SRC_DIR)/lsp.c $(SRC_DIR)/arena.c $(SRC_DIR)/jit.c $(SRC_DIR)/op
               $(SRC_DIR)/vm.c $(SRC_DIR)/gc.c $(SRC_DIR)/stdlib.c $(SRC_DIR)/bigint.c $(SRC_DIR)/regex.c \
               $(SRC_DIR)/corelib.c $(SRC_DIR)/process.c $(SRC_DIR)/ffi.c $(SRC_DIR)/datetime.c \
               $(SRC_DIR)/blake3.c $(SRC_DIR)/websocket.c $(SRC_DIR)/embed.c $(SRC_DIR)/worker.c $(SRC_DIR)/perms.c \
-              $(SRC_DIR)/fswatch.c
+              $(SRC_DIR)/fswatch.c $(SRC_DIR)/cgen.c
 GENERATED_SRC = $(SRC_DIR)/lex.yy.c $(SRC_DIR)/glowlang.tab.c
 LIB_SRC = $(GENERATED_SRC) $(RUNTIME_SRC)
 ALL_SRC = $(SRC_DIR)/main.c $(LIB_SRC)
@@ -171,6 +171,10 @@ test-embed: lib tests/embed/embed_test.c
 	if [ -s $(BIN_DIR)/embed_test.err ]; then cat $(BIN_DIR)/embed_test.err >&2; rm -f $(BIN_DIR)/embed_test.err; exit 1; fi; \
 	rm -f $(BIN_DIR)/embed_test.err; exit $$rc
 
+# glowlang build --c against the library (tests/compile_c/run.sh)
+test-build-c: all lib
+	tests/compile_c/run.sh
+
 # Full verification pipeline
 verify: all test test-embed
 	@echo "All tests passed."
@@ -199,4 +203,4 @@ wasm: $(DEPS)
 	emcc $(filter-out $(SRC_DIR)/ffi.c,$(ALL_SRC)) -o $(BIN_DIR)/glowlang.js $(WASM_FLAGS)
 	$(clean-generated)
 
-.PHONY: all lib test test-embed test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-program fuzz-all tools verify clean wasm
+.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-program fuzz-all tools verify clean wasm

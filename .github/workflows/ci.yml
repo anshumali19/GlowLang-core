@@ -51,7 +51,7 @@ jobs:
           flex -o src/lex.yy.c src/glowlang.l
           bison -Wnone -d -o src/glowlang.tab.c src/glowlang.y
           gcc src/main.c src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c \
-              src/opt.c src/compiler.c src/vm.c src/gc.c src/stdlib.c src/bigint.c src/regex.c src/corelib.c src/process.c src/ffi.c src/datetime.c src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c src/fswatch.c \
+              src/opt.c src/compiler.c src/vm.c src/gc.c src/stdlib.c src/bigint.c src/regex.c src/corelib.c src/process.c src/ffi.c src/datetime.c src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c src/fswatch.c src/cgen.c \
               -o bin/glowlang_asan \
               -O1 -g -lm -pthread -lssl -lcrypto \
               -fsanitize=address -fno-omit-frame-pointer \
@@ -84,6 +84,9 @@ jobs:
 
       - name: Run C embedding test
         run: make test-embed
+
+      - name: Run glowlang build --c test
+        run: make test-build-c
 
       - name: Cleanup
         run: rm -f src/lex.yy.c src/glowlang.tab.c src/glowlang.tab.h

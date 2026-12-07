@@ -1,0 +1,19 @@
+  fib goes to C
+  gcd goes to C
+  sum_to goes to C
+  mean goes to C
+  power goes to C
+  is_even goes to C
+  collatz goes to C
+  sign goes to C
+  either goes to C
+  modulo goes to C
+  floor_div goes to C
+  depth goes to C
+  scale goes to C
+  half stays GlowLang: / on two ints
+  greet stays GlowLang: its return value is not declared int, float or bool
+  shout stays GlowLang: a statement that has no C form yet
+  no_return goes to C
+  calls_shout stays GlowLang: a call of a function that stays GlowLang
+  with_default stays GlowLang: none (a parameter default, or a bare return)

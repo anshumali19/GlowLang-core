@@ -799,6 +799,8 @@ static Value bigint_result(BigInt *b) {
 
 /* a // b: the largest whole number not above a / b (-7 // 2 is -4).
    Exact for integers of any size; for floats, floor(a / b). */
+int glow_compiling_module = 0;
+
 Value glow_floordiv(Value a, Value b) {
     if (!is_numeric(a) || !is_numeric(b)) {
         char msg[160];
@@ -4324,7 +4326,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                its functions (and the importer) can see. */
             compiling_func = NULL;
             int old_peak = compiler_reg_peak(); compiler_set_reg_peak(0);
+            glow_compiling_module++;
             compile(root); bc_emit(use_bc, OP_RETURN, 0, 0);
+            glow_compiling_module--;
             glow_compiling_perms = old_perms;
             use_bc->local_count = compiler_reg_peak();
             compiler_set_reg_peak(old_peak);

@@ -205,18 +205,19 @@ GlowValue glow_embed_get_global(const char *name) {
     return value_none();
 }
 
-/* C bodies by function name. The compiler looks a top-level function up
-   here when it compiles its definition (OP_C_BODY). */
-static struct { const char *name; GlowCBody fn; } *c_bodies;
+/* C bodies by function name, for the whole process (every VM compiles
+   with them), so they can be set before glow_embed_init or glow_main. The
+   compiler looks a top-level function up here when it compiles its
+   definition (OP_C_BODY). */
+static struct { char *name; GlowCBody fn; } *c_bodies;
 static int c_body_count;
 
 void glow_embed_set_c_body(const char *name, GlowCBody fn) {
     if (!name || !fn) return;
-    const char *iname = intern_string(name);
     for (int i = 0; i < c_body_count; i++)
-        if (c_bodies[i].name == iname) { c_bodies[i].fn = fn; return; }
+        if (strcmp(c_bodies[i].name, name) == 0) { c_bodies[i].fn = fn; return; }
     c_bodies = realloc(c_bodies, sizeof(*c_bodies) * (size_t)(c_body_count + 1));
-    c_bodies[c_body_count].name = iname;
+    c_bodies[c_body_count].name = strdup(name);
     c_bodies[c_body_count].fn = fn;
     c_body_count++;
 }

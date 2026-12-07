@@ -50,7 +50,7 @@ flex -o src/lex.yy.c src/glowlang.l
 bison -Wnone -d -o src/glowlang.tab.c src/glowlang.y
 gcc src/main.c src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c src/opt.c \
     src/compiler.c src/vm.c src/gc.c src/stdlib.c src/bigint.c src/regex.c \
-    src/corelib.c src/process.c src/ffi.c src/datetime.c src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c src/fswatch.c \
+    src/corelib.c src/process.c src/ffi.c src/datetime.c src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c src/fswatch.c src/cgen.c \
     -o bin/glowlang_asan \
     -O1 -g -lm -pthread -lssl -lcrypto -mavx2 -msse4.2 \
     -fsanitize=address -fno-omit-frame-pointer \
@@ -73,7 +73,7 @@ fi
 log "Step 4: Building with ThreadSanitizer..."
 gcc src/main.c src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c src/opt.c \
     src/compiler.c src/vm.c src/gc.c src/stdlib.c src/bigint.c src/regex.c \
-    src/corelib.c src/process.c src/ffi.c src/datetime.c src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c src/fswatch.c \
+    src/corelib.c src/process.c src/ffi.c src/datetime.c src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c src/fswatch.c src/cgen.c \
     -o bin/glowlang_tsan \
     -O1 -g -lm -pthread -lssl -lcrypto -mavx2 -msse4.2 \
     -fsanitize=thread -fno-omit-frame-pointer \

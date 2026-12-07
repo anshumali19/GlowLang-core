@@ -614,6 +614,9 @@ Value glow_type_check(Value v, GlowType t);
 typedef Value (*JitUnaryHelper)(Value v);
 JitUnaryHelper jit_type_check_helper(GlowType t);   /* the JIT's OP_CHECK_TYPE */
 GlowCBody glow_c_body_find(const char *name);       /* see glow_embed_set_c_body */
+extern int glow_compiling_module;   /* > 0 while a module loaded by `use` is compiled */
+int glow_cgen_write(Node *root, const char *c_path);   /* cgen.c: glowlang build --c */
+int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path);
 
 typedef struct {
     void *key;
