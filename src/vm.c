@@ -1647,14 +1647,14 @@ const char *glow_closest(const char *word, const char *const *cands, int n) {
 
 /* The defined global or function nearest to an undefined name. */
 static const char *glow_suggest_name(const char *word) {
-    int cap = glow_vm->globals.count + FUNC_TABLE_SIZE + 1, n = 0;
+    int cap = glow_vm->globals.count + glow_vm->func_count + 1, n = 0;
     const char **cands = malloc(sizeof(char *) * (size_t)cap);
     if (!cands) return NULL;
     for (int i = 0; i < glow_vm->globals.count; i++)
         if (glow_vm->globals.names[i] && (global_slot_declared(i) || GET_TYPE(glow_vm->globals.values[i]) != VAL_NONE))
             cands[n++] = glow_vm->globals.names[i];
-    for (int i = 0; i < FUNC_TABLE_SIZE; i++)
-        if (glow_vm->funcs && glow_vm->funcs[i].used && glow_vm->funcs[i].name) cands[n++] = glow_vm->funcs[i].name;
+    for (int i = 0; glow_vm->funcs && i < glow_vm->func_cap; i++)
+        if (glow_vm->funcs[i] && glow_vm->funcs[i]->name) cands[n++] = glow_vm->funcs[i]->name;
     const char *pick = glow_closest(word, cands, n);
     free(cands);
     return pick;

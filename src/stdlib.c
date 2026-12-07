@@ -1222,42 +1222,53 @@ static unsigned int hash_str(const char *s) {
 }
 
  void func_table_init(void) {
-     glow_vm->funcs = calloc(FUNC_TABLE_SIZE, sizeof(FuncEntry));
+     glow_vm->func_cap = FUNC_TABLE_INITIAL;
+     glow_vm->func_count = 0;
+     glow_vm->funcs = calloc(FUNC_TABLE_INITIAL, sizeof(FuncEntry *));
      glow_vm->main_fe.name = "<main>";
      glow_vm->main_fe.param_count = 0;
      glow_vm->main_fe.body = NULL;
  }
+/* The slot holding name, or the empty slot where it would go. */
+static unsigned int func_slot(FuncEntry **table, int cap, const char *name) {
+    unsigned int idx = hash_str(name) & (unsigned)(cap - 1);
+    while (table[idx] && strcmp(table[idx]->name, name) != 0) idx = (idx + 1) & (unsigned)(cap - 1);
+    return idx;
+}
+
 FuncEntry* func_table_add(const char *name) {
-    unsigned int h = hash_str(name) % FUNC_TABLE_SIZE;
-    unsigned int idx = h;
-    do {
-        if (!glow_vm->funcs[idx].used || strcmp(glow_vm->funcs[idx].name, name) == 0) {
-            if (!glow_vm->funcs[idx].used) {
-                glow_vm->funcs[idx].used = 1;
-            }
-            glow_vm->funcs[idx].name = name;
-            /* Use the O(1) hashed global index instead of linear scan. */
-            int gslot = global_get_slot(name);
-            if (gslot >= 0) {
-                glow_vm->globals.values[gslot] = bound_method_new(value_none(), &glow_vm->funcs[idx]);
-                global_mark_declared(gslot);
-            }
-            return &glow_vm->funcs[idx];
-        }
-        idx = (idx + 1) % FUNC_TABLE_SIZE;
-    } while (idx != h);
-    return NULL;
+    GlowVM *vm = glow_vm;
+    if ((vm->func_count + 1) * 2 > vm->func_cap) {
+        int cap = vm->func_cap * 2;
+        FuncEntry **table = calloc((size_t)cap, sizeof(FuncEntry *));
+        if (!table) { fprintf(stderr, "out of memory for the function table\n"); exit(1); }
+        for (int i = 0; i < vm->func_cap; i++)
+            if (vm->funcs[i]) table[func_slot(table, cap, vm->funcs[i]->name)] = vm->funcs[i];
+        free(vm->funcs);
+        vm->funcs = table;
+        vm->func_cap = cap;
+    }
+    unsigned int idx = func_slot(vm->funcs, vm->func_cap, name);
+    FuncEntry *fe = vm->funcs[idx];
+    if (!fe) {
+        fe = calloc(1, sizeof(FuncEntry));
+        if (!fe) { fprintf(stderr, "out of memory for a function\n"); exit(1); }
+        fe->used = 1;
+        vm->funcs[idx] = fe;
+        vm->func_count++;
+    }
+    fe->name = name;
+    /* Use the O(1) hashed global index instead of linear scan. */
+    int gslot = global_get_slot(name);
+    if (gslot >= 0) {
+        vm->globals.values[gslot] = bound_method_new(value_none(), fe);
+        global_mark_declared(gslot);
+    }
+    return fe;
 }
 FuncEntry* func_get(const char *name) {
     if (!name || !glow_vm->funcs) return NULL;
-    unsigned int h = hash_str(name) % FUNC_TABLE_SIZE;
-    unsigned int idx = h;
-    do {
-        if (!glow_vm->funcs[idx].used) break;
-        if (strcmp(glow_vm->funcs[idx].name, name) == 0) return &glow_vm->funcs[idx];
-        idx = (idx + 1) % FUNC_TABLE_SIZE;
-    } while (idx != h);
-    return NULL;
+    return glow_vm->funcs[func_slot(glow_vm->funcs, glow_vm->func_cap, name)];
 }
 
 TypeSignature compute_signature(Value *regs, int count) {
@@ -6293,9 +6304,9 @@ static Value native_profile_stop(int argc, Value *args) {
     int count = 0;
 
     // Collect from glow_vm->funcs
-    for (int i=0; i<FUNC_TABLE_SIZE; i++) {
-        if (glow_vm->funcs[i].used && glow_vm->funcs[i].body) {
-            Bytecode *bc = glow_vm->funcs[i].body;
+    for (int i=0; i<glow_vm->func_cap; i++) {
+        if (glow_vm->funcs[i] && glow_vm->funcs[i]->body) {
+            Bytecode *bc = glow_vm->funcs[i]->body;
             for (int j=0; j<bc->count; j++) {
                 Instruction *pc = &bc->code[j];
                 if (pc->exec_count > 0 && pc->line > 0 && pc->file) {
@@ -8040,9 +8051,10 @@ Value glow_native_pairs(int argc, Value *args) { return native_pairs(argc, args)
 
 static void func_table_cleanup(void) {
     if (glow_vm->funcs) {
-        for (int i = 0; i < FUNC_TABLE_SIZE; i++) {
-            if (glow_vm->funcs[i].used) {
-                func_entry_cleanup(&glow_vm->funcs[i]);
+        for (int i = 0; i < glow_vm->func_cap; i++) {
+            if (glow_vm->funcs[i]) {
+                func_entry_cleanup(glow_vm->funcs[i]);
+                free(glow_vm->funcs[i]);
             }
         }
         free(glow_vm->funcs);
