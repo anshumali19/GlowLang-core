@@ -593,8 +593,22 @@ typedef enum {
     OP_SHL,         /* r0 = r1 << r2 */
     OP_SHR,         /* r0 = r1 >> r2 */
     OP_BITNOT,      /* r0 = ~r1 */
-    OP_YIELD        /* hand r0 to whoever resumed this generator and pause */
+    OP_YIELD,       /* hand r0 to whoever resumed this generator and pause */
+    OP_CHECK_TYPE   /* r0 = r1 when it has type arg (a GlowType), else raise;
+                       ptr is the interned name of what was checked ("fib: n"
+                       in "fib: n must be int, not string") */
 } OpCode;
+
+/* The types a parameter or return value can be declared with (`n: int`,
+   `n as int`). Their names are the ones type() gives. */
+typedef enum { GT_INT = 1, GT_FLOAT, GT_BOOL, GT_STRING, GT_LIST, GT_DICT, GT_SET, GT_COUNT } GlowType;
+GlowType glow_type_by_name(const char *name);   /* 0 when it is not a type */
+const char *glow_type_label(GlowType t);
+/* The value if it has type t (an int made a float for GT_FLOAT), else
+   VAL_DEOPT_SENTINEL. */
+Value glow_type_check(Value v, GlowType t);
+typedef Value (*JitUnaryHelper)(Value v);
+JitUnaryHelper jit_type_check_helper(GlowType t);   /* the JIT's OP_CHECK_TYPE */
 
 typedef struct {
     void *key;
@@ -774,8 +788,10 @@ typedef enum {
                           for a field), third the store, written with the
                           NODE_REGs in comp_expr (x) and comp_filter (i) */
     NODE_YIELD,        /* yield left (none when left is NULL) */
-    NODE_DECORATED     /* @decorator ... func: left is what it becomes (see
+    NODE_DECORATED,    /* @decorator ... func: left is what it becomes (see
                           decorate in glowlang.y); name is the function's */
+    NODE_CHECK_TYPE    /* raise unless variable name has type decl_type;
+                          second_name says what it is ("fib: n") */
 } NodeType;
 
 struct Node {
@@ -806,6 +822,9 @@ struct Node {
                                 NODE_UNPACK: 1 + the index of the ...rest name */
     int generator;           /* NODE_LAMBDA: the hidden body of a generator
                                 function (see make_generator in compiler.c) */
+    GlowType *param_types;   /* function: each parameter's declared type, 0 for none */
+    GlowType decl_type;      /* function: the declared return type, 0 for none;
+                                NODE_CHECK_TYPE: the type to check */
 };
 
 typedef Value (*NativeFuncPtr)(int argc, Value *args);

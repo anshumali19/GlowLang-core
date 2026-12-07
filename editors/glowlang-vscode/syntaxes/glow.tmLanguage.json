@@ -134,6 +134,15 @@
                     }
                 },
                 {
+                    "comment": "Declared types: `n as int` in a parameter list, `gives int` after it",
+                    "match": "(?<=[(,])\\s*\\w+\\s+(as)\\b(?=\\s+\\w+\\s*[,)=])",
+                    "captures": { "1": { "name": "keyword.control.flow.glow" } }
+                },
+                {
+                    "match": "(?<=\\))\\s*(gives)\\b(?=\\s+\\w+\\s*:)",
+                    "captures": { "1": { "name": "keyword.control.flow.glow" } }
+                },
+                {
                     "name": "keyword.declaration.enum.glow",
                     "match": "^\\s*(enum)\\b(?=\\s+\\w+\\s*:)"
                 },

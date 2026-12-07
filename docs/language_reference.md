@@ -680,6 +680,44 @@ add(1)                    # 11
 The default is evaluated each time the function is called, so `items = []`
 gives every call its own new list.
 
+### Declared Types
+A parameter and a function's return value can be given a type, in either of
+two ways: `name: type` and `-> type`, or `name as type` and `gives type`.
+The two can be mixed, and parameters without a type take anything:
+```glow
+func fib(n: int) -> int:
+    when n < 2:
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+
+func half(x as float) gives float:
+    return x / 2
+end
+
+func label(item, count: int = 1) -> string:
+    return f"{count} x {item}"
+end
+
+let square = lambda(x: int) -> int: x * x
+```
+The types are the names `type()` gives: `int`, `float`, `bool`, `string`,
+`list`, `dict` and `set`. A value of another type raises an error when the
+function is called or returns, in the interpreter and in compiled code
+alike:
+```glow
+fib("5")      # fib: n must be int, not string
+```
+A parameter is checked after its default is applied. A `float` parameter
+or return value takes an int and turns it into a float (`half(3)` is
+`1.5`); nothing else is converted. An `int` stays exact at any size. A
+function with a return type that ends without `return` raises, because it
+returned `none`. A generator function (one that uses `yield`) checks its
+parameters when the first value is asked for, which is also when their
+defaults are applied. `as` and `gives` are keywords only in a function's
+first line, so variables named `as` or `gives` keep working.
+
 ### Named Arguments
 An argument can be passed by its parameter's name, after the positional
 ones. Parameters left out in between get their defaults:

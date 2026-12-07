@@ -57,6 +57,9 @@ vim.api.nvim_create_autocmd("FileType", {
             " with, and as in a with header
             syntax match glowKeyword /^\s*\zswith\>/
             syntax match glowKeyword /^\s*with\>.*\<\zsas\ze\s\+\w\+\s*[,:]/
+            " declared types: as after a parameter name, gives after the )
+            syntax match glowKeyword /[(,]\s*\w\+\s\+\zsas\ze\s\+\w\+\s*[,)=]/
+            syntax match glowKeyword /)\s*\zsgives\ze\s\+\w\+\s*:/
 
             " Built-in functions
             syntax keyword glowBuiltin len type range append push pop sort reverse

@@ -1397,7 +1397,7 @@ const char *op_names[] = {
     "PACKED_FUSED_MUL_ADD", "MATRIX_MUL", "USE_FILE", "ITER_START", "ITER_NEXT",
     "IN", "ADD_INT", "SUB_INT", "MUL_INT", "LT_INT", "GT_INT", "LTE_INT", "GTE_INT", "EQ_INT",
     "CALL_METHOD", "ITER_NEXT2", "BITAND", "BITOR", "BITXOR", "SHL", "SHR", "BITNOT",
-    "YIELD"
+    "YIELD", "CHECK_TYPE"
 };
 
 void print_bytecode(Bytecode *bc) {
@@ -1789,6 +1789,21 @@ Value jit_mod_helper(Value a, Value b) {
 Value jit_pow_helper(Value a, Value b) {
     if (!is_numeric(a) || !is_numeric(b)) return VAL_DEOPT_SENTINEL;
     return num_pow(a, b);
+}
+
+/* OP_CHECK_TYPE in compiled code: one helper per type, so the call takes
+   just the value. A mismatch deoptimizes; the interpreter then raises. */
+static Value jit_check_int(Value v)    { return glow_type_check(v, GT_INT); }
+static Value jit_check_float(Value v)  { return glow_type_check(v, GT_FLOAT); }
+static Value jit_check_bool(Value v)   { return glow_type_check(v, GT_BOOL); }
+static Value jit_check_string(Value v) { return glow_type_check(v, GT_STRING); }
+static Value jit_check_list(Value v)   { return glow_type_check(v, GT_LIST); }
+static Value jit_check_dict(Value v)   { return glow_type_check(v, GT_DICT); }
+static Value jit_check_set(Value v)    { return glow_type_check(v, GT_SET); }
+JitUnaryHelper jit_type_check_helper(GlowType t) {
+    static const JitUnaryHelper helpers[GT_COUNT] = { NULL, jit_check_int, jit_check_float, jit_check_bool,
+                                                      jit_check_string, jit_check_list, jit_check_dict, jit_check_set };
+    return t > 0 && t < GT_COUNT ? helpers[t] : NULL;
 }
 
 Value jit_neg_helper(Value v) {
@@ -2531,7 +2546,8 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         &&l_OP_CALL_METHOD,
         &&l_OP_ITER_NEXT2,
         &&l_OP_BITAND, &&l_OP_BITOR, &&l_OP_BITXOR, &&l_OP_SHL, &&l_OP_SHR, &&l_OP_BITNOT,
-        &&l_OP_YIELD
+        &&l_OP_YIELD,
+        &&l_OP_CHECK_TYPE
     };
 #endif
 
@@ -2694,6 +2710,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         case OP_SHR: goto l_OP_SHR; \
         case OP_BITNOT: goto l_OP_BITNOT; \
         case OP_YIELD: goto l_OP_YIELD; \
+        case OP_CHECK_TYPE: goto l_OP_CHECK_TYPE; \
     }
 
 #define DISPATCH() { \
@@ -3974,6 +3991,17 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         Value r = glow_shr_value(R(pc->r1), R(pc->r2));
         if (has_exception) goto l_OP_THROW;
         R(pc->r0) = r; pc++; goto l_DISPATCH;
+    }
+    l_OP_CHECK_TYPE: {
+        Value v = glow_type_check(R(pc->r1), (GlowType)pc->arg);
+        if (IS_DEOPT(v)) {
+            char msg[384];
+            snprintf(msg, sizeof msg, "%s must be %s, not %s", (const char *)pc->ptr,
+                     glow_type_label((GlowType)pc->arg), glow_type_name(R(pc->r1)));
+            pending_exception = value_string_copy(msg); has_exception = 1;
+            goto l_OP_THROW;
+        }
+        R(pc->r0) = v; pc++; goto l_DISPATCH;
     }
     l_OP_YIELD: {
         if (__builtin_expect(gen_throw_now, 0)) {

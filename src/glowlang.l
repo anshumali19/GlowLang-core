@@ -227,10 +227,34 @@ void lexer_block_pop(void) {
 static int lexer_with_header = 0;
 /* `use "m.glow" with [...]`: the next "with" is the permission list's. */
 static int lexer_use_with = 0;
-void lexer_block_reset(void) { block_count = 0; lambda_wait = -1; lambda_header_tok = -1; lexer_with_header = 0; lexer_use_with = 0; }
+/* Declared types: `func f(n as int) gives int:`.
+   func_header_depth is the bracket depth of the latest `func` whose header
+   has not reached its `:` (-1 when none); id_tok and rparen_tok are the
+   numbers of the latest name and `)`. `as` is a keyword right after a
+   parameter name and `gives` right after a function's `)`, so variables
+   named as or gives keep working. */
+static int func_header_depth = -1;
+static long id_tok = -1, rparen_tok = -1;
+/* A lambda's `gives type` sits between its `)` and `:`: the type's name
+   takes the place of the `)` there (see lambda_header_tok). */
+static int lambda_gives = 0;
+void lexer_block_reset(void) { block_count = 0; lambda_wait = -1; lambda_header_tok = -1; lexer_with_header = 0; lexer_use_with = 0;
+                               func_header_depth = -1; lambda_gives = 0; }
+static int lex_as(void) {
+    if (lexer_with_header && lexer_bracket_depth == 0) return 1;
+    if (id_tok != lexer_tok - 1) return 0;
+    return (func_header_depth >= 0 && lexer_bracket_depth == func_header_depth + 1) ||
+           (lambda_wait >= 0 && lexer_bracket_depth == lambda_wait + 1);
+}
+static int lex_gives(void) {
+    return rparen_tok == lexer_tok - 1 &&
+           ((func_header_depth >= 0 && lexer_bracket_depth == func_header_depth) || lambda_header_tok == lexer_tok - 1);
+}
 #define YY_USER_ACTION { lexer_prev_start = lexer_at_stmt_start; lexer_at_stmt_start = 0; lexer_tok++; }
 static int lex_identifier(void) {
     yylval.str_val = (const char *)intern_string(yytext);
+    id_tok = lexer_tok;
+    if (lambda_gives) { lambda_header_tok = lexer_tok; lambda_gives = 0; }
     return ID;
 }
 %}
@@ -263,9 +287,9 @@ static int lex_identifier(void) {
 "is not"               { return IS_NOT; }
 "from"                 { return FROM; }
 "to"                   { return TO; }
-"func"                 { return FUNC; }
-"action"               { return FUNC; }
-"can"                  { return FUNC; }
+"func"                 { func_header_depth = lexer_bracket_depth; return FUNC; }
+"action"               { func_header_depth = lexer_bracket_depth; return FUNC; }
+"can"                  { func_header_depth = lexer_bracket_depth; return FUNC; }
 "lambda"               { lambda_wait = lexer_bracket_depth; return LAMBDA; }
  /* yield is a keyword only where a statement starts, so a variable or
     field named yield keeps working. */
@@ -273,7 +297,10 @@ static int lex_identifier(void) {
  /* with is a keyword only where a statement starts; as only in its header. */
 "with"                 { if (lexer_use_with) { lexer_use_with = 0; return WITH; }
                          if (lexer_prev_start) { lexer_with_header = 1; return WITH; } return lex_identifier(); }
-"as"                   { return (lexer_with_header && lexer_bracket_depth == 0) ? AS : lex_identifier(); }
+"as"                   { return lex_as() ? AS : lex_identifier(); }
+"gives"                { if (!lex_gives()) return lex_identifier();
+                         if (lambda_header_tok == lexer_tok - 1) lambda_gives = 1;
+                         return GIVES; }
 "let"                  { return LET; }
 "return"               { return RETURN; }
 "true"                 { return TRUE_KW; }
@@ -334,8 +361,12 @@ static int lex_identifier(void) {
                          }
                          lambda_header_tok = -1;
                          if (lexer_bracket_depth == 0) lexer_with_header = 0;
+                         if (func_header_depth == lexer_bracket_depth) func_header_depth = -1;
                          return COLON; }
-":"                    { if (lexer_bracket_depth == 0) lexer_with_header = 0; return COLON; }
+":"                    { if (lexer_bracket_depth == 0) lexer_with_header = 0;
+                         if (func_header_depth == lexer_bracket_depth) func_header_depth = -1;
+                         return COLON; }
+"->"                   { if (lambda_header_tok == lexer_tok - 1) lambda_gives = 1; return ARROW; }
 "..."                  { return ELLIPSIS; }
 "@"                    { return AT; }
 "??="                  { return NULLISH_ASSIGN; }
@@ -360,6 +391,7 @@ static int lex_identifier(void) {
 "("                    { lexer_bracket_depth++; return '('; }
 ")"                    { if (lexer_bracket_depth > 0) lexer_bracket_depth--;
                          if (lambda_wait == lexer_bracket_depth) { lambda_header_tok = lexer_tok; lambda_wait = -1; }
+                         rparen_tok = lexer_tok;
                          return ')'; }
 
 0[xX][0-9a-fA-F]+(_[0-9a-fA-F]+)* {
@@ -460,12 +492,9 @@ f\"([^"\\]|\\.)*\" {
     return STRING;
 }
 
-[a-zA-Z_][a-zA-Z0-9_]* {
-    yylval.str_val = (const char *)intern_string(yytext);
-    return ID;
-}
+[a-zA-Z_][a-zA-Z0-9_]* { return lex_identifier(); }
 
-\n                     { line_num++; if (lexer_bracket_depth == 0) { lexer_at_stmt_start = 1; lexer_with_header = 0; return NEWLINE; } }
+\n                     { line_num++; if (lexer_bracket_depth == 0) { lexer_at_stmt_start = 1; lexer_with_header = 0; func_header_depth = -1; return NEWLINE; } }
 [ \t\r]+               { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; }
  /* The UTF-8 byte order mark that Notepad and PowerShell 5 put at the start
     of files: skip it like whitespace (outside strings) wherever it appears,

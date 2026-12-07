@@ -7161,6 +7161,29 @@ const char *glow_type_name(Value v) {
     return "none";
 }
 
+/* ---- Declared types (`n: int`, `n as int`), checked by OP_CHECK_TYPE ---- */
+
+static const char *const type_labels[GT_COUNT] = { NULL, "int", "float", "bool", "string", "list", "dict", "set" };
+
+GlowType glow_type_by_name(const char *name) {
+    for (int t = 1; t < GT_COUNT; t++) if (!strcmp(name, type_labels[t])) return (GlowType)t;
+    return 0;
+}
+
+const char *glow_type_label(GlowType t) { return t > 0 && t < GT_COUNT ? type_labels[t] : "?"; }
+
+Value glow_type_check(Value v, GlowType t) {
+    uint64_t tag = GET_TYPE(v);
+    /* The common cases without naming the type. */
+    if ((t == GT_INT && tag == VAL_INT) || (t == GT_FLOAT && tag == VAL_FLOAT) || (t == GT_BOOL && tag == VAL_BOOL) ||
+        (t == GT_STRING && tag == VAL_STRING) || (t == GT_LIST && tag == VAL_LIST) || (t == GT_DICT && tag == VAL_DICT)) return v;
+    const char *name = glow_type_name(v);
+    if (t > 0 && t < GT_COUNT && !strcmp(name, type_labels[t])) return v;
+    /* A float parameter or variable takes an int as the same number. */
+    if (t == GT_FLOAT && !strcmp(name, "int")) return value_float(val_to_double(v));
+    return VAL_DEOPT_SENTINEL;
+}
+
 /* ---- Classes: super, class_name, is_a ---- */
 
 static int is_obj_type(Value v, ObjType t) {
