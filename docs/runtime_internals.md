@@ -91,8 +91,10 @@ The full instruction set is the `OpCode` enum in `src/glowlang.h` (for example `
 
 Before execution, bytecode passes through these optimizer passes (`optimize_bytecode`):
 
-### Pass 1: Block Boundary Analysis
-Identifies basic blocks and constructs a control flow graph (CFG). This enables subsequent passes to reason about data flow within and across blocks.
+### Pass 1: Jump Targets
+Marks every instruction a jump lands on. Later passes forget what they know about registers at
+these points, since the code can arrive there from more than one place. No control flow graph is
+built.
 
 ### Pass 2: Constant Folding
 Evaluates constant expressions at compile time:
@@ -105,7 +107,8 @@ let x = 11             # Emits: CONST 11
 ```
 
 ### Pass 3: Scalar Replacement
-Replaces redundant load/store pairs for local variables with direct register references. Eliminates unnecessary memory traffic.
+A list literal of up to 4 items that the compiler found does not escape is never built: its items
+stay in registers, `xs[1]` with a constant index becomes a register move, and `len(xs)` a constant.
 
 ### Pass 4: SIMD Auto-Vectorization
 Detects loops iterating over PackedArrays (tensors) performing element-wise operations and collapses them into single SIMD instructions:
@@ -134,8 +137,9 @@ computed `goto`, so the MSVC build (the default on Windows) uses a `switch`. Eac
 combined flag for the slow paths (pending exception, profiler, tracing, debugger).
 
 ### Tiering
-A function is compiled by the baseline JIT after 5 executions and by the optimizing JIT after 50; a
-type-specialized version is built after 10 calls with the same argument types. A loop is compiled
+A function is compiled by the baseline JIT after more than 10 calls and by the optimizing JIT after
+more than 50. After more than 10 calls, each new combination of argument types also gets its own
+compiled version, up to 8 per function (see Type Specialization). A loop is compiled
 mid-execution (on-stack replacement) after 1,000 back-edge iterations.
 
 ### Call Frame Management
@@ -195,13 +199,17 @@ Hot Function Detected
 ```
 
 ### Type Specialization
-The JIT records the types of function arguments across invocations. It then generates code specialized for the most common type combinations:
+On each call the JIT records, for each of the first 16 arguments, whether it is an int, a float
+or anything else. A function gets one compiled version per combination it sees, up to 8, with the
+argument types filled in before compiling:
 
 | Type Signature | Generated Code |
 |----------------|----------------|
 | `(int, int)` | Native integer ADD instruction |
 | `(float, float)` | SSE/AVX floating-point ADD |
-| `(string, string)` | Rope concatenation call |
+
+Strings, lists and objects all count as "anything else", so they share one version and take the
+same paths as in the interpreter.
 
 ### Polymorphic Inline Caches (PICs)
 Property access and method calls use PICs to cache resolved shapes:

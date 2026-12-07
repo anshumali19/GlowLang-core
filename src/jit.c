@@ -2101,7 +2101,7 @@ void func_maybe_tier_up(FuncEntry *fe) {
         }
     }
 
-    // Tier 2: Optimizing JIT after 100 executions
+    // Tier 2: Optimizing JIT after 50 executions
     if (fe->body->jit_tier == JIT_TIER_BASELINE && !fe->body->jit_code && !fe->body->jit_failed) {
         if (fe->exec_count > 50) {
             jit_compile(fe->body);
