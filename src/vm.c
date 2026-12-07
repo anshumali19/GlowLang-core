@@ -261,15 +261,34 @@ void glow_thread_ctx_init(void) {
     glow_thread_ctx.stack_limit = lo + margin;
 }
 
-int glow_cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms) {
-#ifdef _WIN32
-    return !SleepConditionVariableSRW(c, m, (DWORD)ms, 0);
-#else
+#if !defined(_WIN32) && !defined(__APPLE__)
+static struct timespec time_after(clockid_t clock, long ms) {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    clock_gettime(clock, &ts);
     ts.tv_sec += ms / 1000;
     ts.tv_nsec += (ms % 1000) * 1000000L;
     if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+    return ts;
+}
+#endif
+
+/* Waits on c for at most ms; nonzero when it timed out. The wait is timed
+   on a clock that setting the date does not move, so a clock change can
+   neither end it early nor stretch it. */
+int glow_cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms) {
+#ifdef _WIN32
+    return !SleepConditionVariableSRW(c, m, (DWORD)ms, 0);
+#elif defined(__APPLE__)
+    struct timespec rel = { ms / 1000, (ms % 1000) * 1000000L };
+    return pthread_cond_timedwait_relative_np(c, m, &rel) != 0;
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 30)
+    struct timespec ts = time_after(CLOCK_MONOTONIC, ms);
+    return pthread_cond_clockwait(c, m, CLOCK_MONOTONIC, &ts) != 0;
+#else
+    /* shortcut: without pthread_cond_clockwait (musl, Emscripten) the wait
+       is timed on the date clock. A condition variable made with a monotonic
+       pthread_condattr would avoid that, but the VM's are static. */
+    struct timespec ts = time_after(CLOCK_REALTIME, ms);
     return pthread_cond_timedwait(c, m, &ts) != 0;
 #endif
 }

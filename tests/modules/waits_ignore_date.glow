@@ -1,0 +1,7 @@
+# Run by tests/test_waits_ignore_date.glow, on Linux with the date clock
+# an hour ahead.
+let l = threads.lock()
+l.acquire()
+let start = os.time()
+show "notified:", l.wait(200)
+show "waited about 200 ms:", os.time() - start < 2

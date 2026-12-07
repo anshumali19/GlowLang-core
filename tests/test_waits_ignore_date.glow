@@ -1,0 +1,31 @@
+# A wait with a timeout lasts that long even when the date is changed: it
+# was timed on the date clock, so moving the date an hour ahead made a
+# 200 ms wait last an hour (and moving it back ended waits at once).
+let child = "tests/modules/waits_ignore_date.glow"
+let dir = fs.join(os.temp_dir(), "glow_waits_test_" + str(os.pid()))
+let r = none
+try:
+    let shim = fs.join(dir, "date_ahead.so")
+    let built = false
+    when os.platform == "linux":
+        fs.mkdir(dir)
+        built = process.run(["cc", "-shared", "-fPIC", "-o", shim, "tests/modules/date_ahead.c", "-ldl"], {"timeout": 60})["code"] == 0
+    end
+    when built:
+        # ASan builds refuse a preloaded library unless told it is fine.
+        let cmd = "LD_PRELOAD=\"$2\" ASAN_OPTIONS=\"${ASAN_OPTIONS:+$ASAN_OPTIONS:}verify_asan_link_order=0\" exec \"$0\" \"$1\""
+        r = process.run(["sh", "-c", cmd, process.executable, child, shim], {"timeout": 60})
+    otherwise:
+        # Elsewhere the date cannot be moved for one process; the wait is
+        # still checked.
+        r = process.run([process.executable, child], {"timeout": 60})
+    end
+finally:
+    when fs.exists(dir):
+        fs.remove_all(dir)
+    end
+end
+for each line in r["stdout"].lines():
+    show line
+end
+show "exit code:", r["code"]
