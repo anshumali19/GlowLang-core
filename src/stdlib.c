@@ -1144,6 +1144,8 @@ void global_mark_declared(int slot) {
         while (ncap <= slot) ncap *= 2;
         vm->declared = realloc(vm->declared, (size_t)ncap);
         memset(vm->declared + vm->declared_cap, 0, (size_t)(ncap - vm->declared_cap));
+        vm->declared_type = realloc(vm->declared_type, (size_t)ncap);
+        memset(vm->declared_type + vm->declared_cap, 0, (size_t)(ncap - vm->declared_cap));
         vm->declared_cap = ncap;
     }
     vm->declared[slot] = 1;
@@ -1165,6 +1167,19 @@ int global_find_slot(const char *name) {
 
 int global_slot_declared(int slot) {
     return slot >= 0 && slot < glow_vm->declared_cap && glow_vm->declared[slot];
+}
+
+/* `let x: int = 0` at module level: every later store to x is checked
+   against the type (see emit_store_name in compiler.c). A `let` without a
+   type clears it. */
+void global_declare_type(int slot, GlowType t) {
+    if (slot < 0) return;
+    global_mark_declared(slot);
+    glow_vm->declared_type[slot] = (unsigned char)t;
+}
+
+GlowType global_declared_type(int slot) {
+    return global_slot_declared(slot) ? (GlowType)glow_vm->declared_type[slot] : 0;
 }
 
 int global_is_declared(const char *name) {

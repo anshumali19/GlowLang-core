@@ -231,10 +231,11 @@ static int lexer_use_with = 0;
    func_header_depth is the bracket depth of the latest `func` whose header
    has not reached its `:` (-1 when none); id_tok and rparen_tok are the
    numbers of the latest name and `)`. `as` is a keyword right after a
-   parameter name and `gives` right after a function's `)`, so variables
-   named as or gives keep working. */
+   parameter name or after `let name`, and `gives` right after a function's
+   `)`, so variables named as or gives keep working. let_tok is the number
+   of the latest `let`. */
 static int func_header_depth = -1;
-static long id_tok = -1, rparen_tok = -1;
+static long id_tok = -1, rparen_tok = -1, let_tok = -1;
 /* A lambda's `gives type` sits between its `)` and `:`: the type's name
    takes the place of the `)` there (see lambda_header_tok). */
 static int lambda_gives = 0;
@@ -243,7 +244,7 @@ void lexer_block_reset(void) { block_count = 0; lambda_wait = -1; lambda_header_
 static int lex_as(void) {
     if (lexer_with_header && lexer_bracket_depth == 0) return 1;
     if (id_tok != lexer_tok - 1) return 0;
-    return (func_header_depth >= 0 && lexer_bracket_depth == func_header_depth + 1) ||
+    return let_tok == lexer_tok - 2 || (func_header_depth >= 0 && lexer_bracket_depth == func_header_depth + 1) ||
            (lambda_wait >= 0 && lexer_bracket_depth == lambda_wait + 1);
 }
 static int lex_gives(void) {
@@ -301,7 +302,7 @@ static int lex_identifier(void) {
 "gives"                { if (!lex_gives()) return lex_identifier();
                          if (lambda_header_tok == lexer_tok - 1) lambda_gives = 1;
                          return GIVES; }
-"let"                  { return LET; }
+"let"                  { let_tok = lexer_tok; return LET; }
 "return"               { return RETURN; }
 "true"                 { return TRUE_KW; }
 "false"                { return FALSE_KW; }

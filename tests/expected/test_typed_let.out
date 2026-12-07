@@ -1,0 +1,40 @@
+2
+global gets a string: count must be int, not string
+2
+7
+global += float: count must be int, not float
+7
+8
+function sets none: count must be int, not none
+8
+1 float
+2 float
+3 float
+3 int
+6
+12
+local gets a string: total must be int, not string
+ab
+ab1
+string += int: s must be string, not int
+1
+2
+for each item: item must be int, not string
+1 float
+2 float
+3 float
+for range float: ok
+bad
+catch: problem must be string, not int
+[2, 4]
+comprehension: k must be int, not string
+1 2
+unpack: a must be int, not string
+2
+closure: c must be int, not string
+2
+parameter: k must be int, not float
+[1]
+3
+4999950000
+set at the let: bad must be list, not dict

@@ -753,6 +753,8 @@ stmt: postfix ASSIGN expr { $$ = assign_node($1, $3); if (!$$) YYERROR; }
     | THROW expr { $$ = node_new(NODE_THROW); $$->left = $2; }
     | SPAWN expr { $$ = node_new(NODE_SPAWN); $$->left = $2; }
     | LET ID ASSIGN expr { $$ = node_new(NODE_LET); $$->name = $2; $$->left = $4; }
+    | LET ID COLON type_name ASSIGN expr { $$ = node_new(NODE_LET); $$->name = $2; $$->decl_type = $4; $$->left = $6; }
+    | LET ID AS type_name ASSIGN expr { $$ = node_new(NODE_LET); $$->name = $2; $$->decl_type = $4; $$->left = $6; }
     | SHOW expr_list { $$ = newShowNode($2.nodes, $2.count); }
     | WRITE expr_list { $$ = newWriteNode($2.nodes, $2.count); }
     | expr { $$ = newExprStmtNode($1); };
