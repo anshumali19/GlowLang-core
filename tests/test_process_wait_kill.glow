@@ -1,0 +1,22 @@
+# One thread waits for a program while another kills it: the waiting thread
+# gets the exit code. Both reaped the program before, without a lock, so a
+# kill could signal a pid that had been freed and given to another program.
+let h = process.start([process.executable, "run", "tests/modules/sleep_long.glow"], {"stdout": "null"})
+let got = {"code": none}
+
+func waiter(handle):
+    got["code"] = process.wait(handle)
+end
+
+spawn waiter(h)
+os.sleep(300)
+process.kill(h)
+let waited = 0
+while got["code"] == none and waited < 200:
+    os.sleep(50)
+    waited = waited + 1
+end
+show "waiter saw the kill:", got["code"] != none and got["code"] != 0
+show "wait after the kill:", process.wait(h, 5) == got["code"]
+show "alive:", process.alive(h)
+process.close(h)
