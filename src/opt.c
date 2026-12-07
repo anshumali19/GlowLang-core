@@ -15,15 +15,16 @@ static int opt_in_try(const Bytecode *bc, int i) {
 void optimize_bytecode(Bytecode *bc) {
     if (!bc || bc->count == 0) return;
 
-    // Pass 1: Identify all jump targets to define basic block boundaries
+    // Pass 1: Identify all jump targets to define basic block boundaries.
+    // A catch block is one too: a throw anywhere in its try lands there.
     signed char *is_jump_target = calloc(bc->count, sizeof(signed char));
     for (int i = 0; i < bc->count; i++) {
-        Instruction *inst = &bc->code[i];
-        if (inst->op == OP_JUMP || inst->op == OP_JUMP_IF_FALSE || inst->op == OP_JUMP_IF_TRUE) {
-            if (inst->arg >= 0 && inst->arg < bc->count) {
-                is_jump_target[inst->arg] = 1;
-            }
-        }
+        int t = glow_jump_target(&bc->code[i]);
+        if (t >= 0 && t < bc->count) is_jump_target[t] = 1;
+    }
+    for (int k = 0; k < bc->exception_count; k++) {
+        int t = bc->exception_table[k].handler_pc;
+        if (t >= 0 && t < bc->count) is_jump_target[t] = 1;
     }
 
     // Determine the number of registers actually used so the per-register

@@ -189,12 +189,8 @@ static unsigned char *jit_jump_targets(const Bytecode *bc) {
     if (!t) return NULL;
     t[0] = 1;
     for (int k = 0; k < bc->count; k++) {
-        OpCode op = bc->code[k].op;
-        if (op == OP_JUMP || op == OP_JUMP_IF_FALSE || op == OP_JUMP_IF_TRUE || op == OP_ITER_NEXT || op == OP_ITER_NEXT2 ||
-            ((op == OP_SKIP || op == OP_STOP) && bc->code[k].arg >= 0)) {
-            int a = bc->code[k].arg;
-            if (a >= 0 && a <= bc->count) t[a] = 1;
-        }
+        int a = glow_jump_target(&bc->code[k]);
+        if (a >= 0 && a <= bc->count) t[a] = 1;
     }
     return t;
 }
