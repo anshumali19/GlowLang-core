@@ -1,0 +1,153 @@
+# tests/compile_c/run.sh builds this program with `glowlang build --c` and
+# checks that the built program prints what `glowlang run` prints.
+
+func fib(n: int) -> int:
+    when n < 2:
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+
+func gcd(a as int, b as int) gives int:
+    while b != 0:
+        let t = a % b
+        a = b
+        b = t
+    end
+    return a
+end
+
+func sum_to(n: int) -> int:
+    let total = 0
+    for i from 1 to n:
+        when i % 3 == 0:
+            skip
+        end
+        when i > 50:
+            stop
+        end
+        total += i
+    end
+    return total
+end
+
+func mean(a: float, b: float) -> float:
+    return (a + b) / 2
+end
+
+# Past 64 bits the C body declines and the GlowLang body gives a big int.
+func power(base: int, exp: int) -> int:
+    let result = 1
+    for i from 1 to exp:
+        result *= base
+    end
+    return result
+end
+
+func is_even(n: int) -> bool:
+    return n % 2 == 0
+end
+
+func collatz(n: int) -> int:
+    let steps = 0
+    while n != 1:
+        n = n // 2 when is_even(n) otherwise 3 * n + 1
+        steps += 1
+    end
+    return steps
+end
+
+func sign(x: float) -> int:
+    when x > 0.0:
+        return 1
+    eif x < 0.0:
+        return -1
+    end
+    return 0
+end
+
+func either(a: bool, b: bool) -> bool:
+    return a and not b or b and not a
+end
+
+func modulo(a: int, b: int) -> int:
+    return a % b
+end
+
+func floor_div(a: int, b: int) -> int:
+    return a // b
+end
+
+func depth(n: int) -> int:
+    when n == 0:
+        return 0
+    end
+    return 1 + depth(n - 1)
+end
+
+func scale(x: float, by: int) -> float:
+    let y: float = 1
+    y = x * by
+    return -y
+end
+
+# These stay GlowLang.
+func half(n: int) -> float:
+    return n / 2
+end
+
+func greet(name):
+    return "hi " + name
+end
+
+func shout(n: int) -> int:
+    show n
+    return n
+end
+
+func no_return(n: int) -> int:
+    let x = n
+end
+
+func calls_shout(n: int) -> int:
+    return shout(n) + 1
+end
+
+func with_default(n: int = 3) -> int:
+    return n
+end
+
+show fib(25)
+show gcd(1071, 462), gcd(-12, 18)
+show sum_to(100)
+show mean(1, 2), mean(0.1, 0.2)
+show power(3, 20), power(3, 40), power(-2, 63), power(2, 64)
+show is_even(10), is_even(-3)
+show collatz(27)
+show sign(2.5), sign(-0.5), sign(0.0)
+show either(true, false), either(true, true)
+show modulo(-7, 2), modulo(7, -2), modulo(-9, -1), modulo(9, 4)
+show floor_div(7, 2), floor_div(-7, 2), floor_div(7, -2)
+show depth(3000)
+show scale(1.5, 4)
+show half(7), greet("x"), calls_shout(3), with_default()
+try:
+    no_return(1)
+catch e:
+    show e
+end
+try:
+    fib("x")
+catch e:
+    show e
+end
+try:
+    floor_div(1, 0)
+catch e:
+    show e
+end
+try:
+    modulo(1, 0)
+catch e:
+    show e
+end

@@ -763,7 +763,7 @@ static void enter_return_type(const Node *n, const char *name, GlowType *saved_t
    a function that does not fit keeps only its GlowLang body. */
 static int c_body_type(GlowType t) { return t == GT_INT || t == GT_FLOAT || t == GT_BOOL; }
 static void emit_c_body(const Node *n, const char *name) {
-    GlowCBody fn = glow_c_body_find(name);
+    GlowCBody fn = glow_compiling_module ? NULL : glow_c_body_find(name);
     if (!fn || n->has_rest || n->func_param_count > 15 || !c_body_type(n->decl_type)) return;
     unsigned types = 0;
     for (int i = 0; i < n->func_param_count; i++) {

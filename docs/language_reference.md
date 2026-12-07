@@ -735,6 +735,43 @@ it is checked too.
 `as` and `gives` are keywords only in a function's first line and right
 after `let name`, so variables named `as` or `gives` keep working.
 
+### Compiling Typed Functions to C
+`glowlang build --c app.glow` makes the same one-file executable as
+`glowlang package`, with the program's typed functions compiled to C where
+they can be. It lists what went to C and why the rest did not:
+```
+$ glowlang build --c fib.glow -o fib
+Compiling fib.glow to C:
+  fib goes to C
+Package created: fib (1 file)
+```
+A top-level function goes to C when:
+- its parameters and return value are declared `int`, `float` or `bool`
+  (no defaults);
+- every value in it has one of those types;
+- it uses only `let`, `=`, the compound assignments, `when`/`eif`/`otherwise`,
+  `while`, `for x from a to b`, `stop`, `skip`, `return`, arithmetic,
+  comparisons, `and`/`or`/`not` and `value when c otherwise d`;
+- it calls only functions that also go to C.
+
+Such a function changes nothing but its result, so when the C code cannot
+carry on, the GlowLang body runs the same call instead and the program
+behaves exactly as under `glowlang run`. The C code gives up when:
+- an int would pass 64 bits (the GlowLang body then gives a big integer);
+- it would divide by zero (the GlowLang body raises);
+- the recursion is deeper than 5,000 calls.
+
+A few things keep a function GlowLang:
+- `/` on two ints, whose result is an int or a float depending on the
+  values;
+- comparing an int with a float;
+- reading a variable outside the block of its `let`.
+
+It needs a C compiler (`cc`, or the one `CC` names) and `libglowlang.a`
+next to `glowlang`, which `make lib` builds in a source checkout. It runs
+on Linux; on Windows it says it is not available yet, and macOS has not
+been tried.
+
 ### Named Arguments
 An argument can be passed by its parameter's name, after the positional
 ones. Parameters left out in between get their defaults:

@@ -1346,6 +1346,7 @@ int glow_main(int argc, char **argv) {
         printf("  profile <file.glow> Execute, then list the busiest lines and the time per function\n");
         printf("  debug <file.glow> Execute with interactive step-by-step debugger\n");
         printf("  package <src>     Create a standalone executable binary\n");
+        printf("  build --c <src>   Package it with its typed int/float/bool functions compiled to C\n");
         printf("  new <name>        Start a web API project (login, database, tests)\n");
         printf("  watch <file.glow> Run a program, and again each time a .glow file changes\n");
         printf("  test [paths]      Run the test_ functions in test_*.glow files\n");
@@ -1380,6 +1381,46 @@ int glow_main(int argc, char **argv) {
         for (int i = 2; i < argc; i++) nargv[i + 1] = argv[i];
         nargv[argc + 1] = NULL;
         argc = argc + 1; argv = nargv; subcommand = "run";
+    }
+
+    if (strcmp(subcommand, "build") == 0) {
+        const char *usage = "Usage: glowlang build --c <file.glow> [-o output]\n";
+        const char *src = NULL, *out_file = NULL;
+        int to_c = 0;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--c") == 0) to_c = 1;
+            else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_file = argv[++i];
+            else if (!src) src = argv[i];
+            else { fprintf(stderr, "glowlang build: unexpected '%s'\n%s", argv[i], usage); return 1; }
+        }
+        if (!src || !to_c) { fprintf(stderr, "%s", usage); return 1; }
+        yyin = fopen(src, "r");
+        if (!yyin) { fprintf(stderr, "Error: Could not open source '%s'\n", src); return 1; }
+        glow_compile_begin();
+        compiling_file = src;
+        root = NULL;
+        int parse_res = yyparse();
+        fclose(yyin); yyin = NULL;
+        if (parse_res != 0) { glow_compile_end(); return 1; }
+        /* The C file and the runtime built from it go next to the output
+           (or the program) and are removed once the package is written. */
+        char c_path[1100], runtime[1100], lib_dir[1024];
+        snprintf(c_path, sizeof c_path, "%s.c", out_file ? out_file : src);
+        snprintf(runtime, sizeof runtime, "%s.runtime", out_file ? out_file : src);
+        printf("Compiling %s to C:\n", src);
+        int n_c = glow_cgen_write(root, c_path);
+        glow_compile_end();
+        if (n_c < 0) return 1;
+        int len = get_self_exe_path(lib_dir, sizeof(lib_dir) - 1);
+        if (len == -1) { fprintf(stderr, "glowlang build: cannot find this glowlang's folder\n"); remove(c_path); return 1; }
+        lib_dir[len] = '\0';
+        char *slash = strrchr(lib_dir, '/');
+        if (slash) *slash = '\0';
+        int rc = glow_cgen_link(c_path, lib_dir, runtime);
+        remove(c_path);
+        if (rc == 0) rc = glow_package(src, out_file, runtime, 0);
+        remove(runtime);
+        return rc;
     }
 
     if (strcmp(subcommand, "package") == 0) {
