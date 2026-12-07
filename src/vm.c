@@ -1397,7 +1397,7 @@ const char *op_names[] = {
     "PACKED_FUSED_MUL_ADD", "MATRIX_MUL", "USE_FILE", "ITER_START", "ITER_NEXT",
     "IN", "ADD_INT", "SUB_INT", "MUL_INT", "LT_INT", "GT_INT", "LTE_INT", "GTE_INT", "EQ_INT",
     "CALL_METHOD", "ITER_NEXT2", "BITAND", "BITOR", "BITXOR", "SHL", "SHR", "BITNOT",
-    "YIELD", "CHECK_TYPE"
+    "YIELD", "CHECK_TYPE", "C_BODY"
 };
 
 void print_bytecode(Bytecode *bc) {
@@ -2547,7 +2547,8 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         &&l_OP_ITER_NEXT2,
         &&l_OP_BITAND, &&l_OP_BITOR, &&l_OP_BITXOR, &&l_OP_SHL, &&l_OP_SHR, &&l_OP_BITNOT,
         &&l_OP_YIELD,
-        &&l_OP_CHECK_TYPE
+        &&l_OP_CHECK_TYPE,
+        &&l_OP_C_BODY
     };
 #endif
 
@@ -2711,6 +2712,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         case OP_BITNOT: goto l_OP_BITNOT; \
         case OP_YIELD: goto l_OP_YIELD; \
         case OP_CHECK_TYPE: goto l_OP_CHECK_TYPE; \
+        case OP_C_BODY: goto l_OP_C_BODY; \
     }
 
 #define DISPATCH() { \
@@ -4002,6 +4004,30 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             goto l_OP_THROW;
         }
         R(pc->r0) = v; pc++; goto l_DISPATCH;
+    }
+    l_OP_C_BODY: {
+        /* The C body runs when every argument has its declared type and it
+           takes the call; otherwise the GlowLang body after this runs. */
+        GlowCValue args[15], res;
+        int ok = 1;
+        for (int i = 0; ok && i < pc->r1; i++) {
+            Value v = R(i);
+            switch ((pc->arg >> (2 * i)) & 3) {
+                case GT_INT: ok = IS_INT(v); if (ok) args[i].i = AS_INT(v); break;
+                case GT_FLOAT:
+                    if (IS_FLOAT_BITS(v)) args[i].f = AS_FLOAT(v);
+                    else if (IS_INT(v)) args[i].f = (double)AS_INT(v);
+                    else ok = 0;
+                    break;
+                default: ok = GET_TYPE(v) == VAL_BOOL; if (ok) args[i].b = AS_BOOL(v); break;
+            }
+        }
+        if (ok && ((GlowCBody)pc->ptr)(args, &res) == 0) {
+            vm_ret_val = pc->r2 == GT_INT ? (fits_int48(res.i) ? value_int(res.i) : value_bigint(bigint_from_int64(res.i)))
+                       : pc->r2 == GT_FLOAT ? value_float(res.f) : value_bool(res.b);
+            goto l_DO_RETURN;
+        }
+        pc++; goto l_DISPATCH;
     }
     l_OP_YIELD: {
         if (__builtin_expect(gen_throw_now, 0)) {
