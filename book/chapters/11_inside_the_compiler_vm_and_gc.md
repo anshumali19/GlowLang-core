@@ -13,7 +13,7 @@ Source (.glow)
   ──▶ Flex Lexer (src/glowlang.l)        # Two-tier FNV-1a string interning
   ──▶ Bison Parser (src/glowlang.y)      # Builds AST in 1 MB Arena chunks
   ──▶ Compiler (src/compiler.c)          # Hoists locals; 129-op register IR
-  ──▶ Optimizer (src/opt.c)              # 8 passes: types, SIMD, TCO, PICs
+  ──▶ Optimizer (src/opt.c)              # 7 passes: types, TCO, PICs
   ──▶ Register VM (src/vm.c)             # Computed-goto + int quickening
   ──⇄ Native JIT (src/jit.c, jit_a64.h)  # Tier 1/2 & OSR (x86-64, ARM64)
   ──▶ Generational GC (src/gc.c)         # 1 MB bitmap blocks + sticky marks
@@ -108,18 +108,17 @@ end
 
 ---
 
-## 11.5 The Eight Bytecode Optimization Passes (`src/opt.c`)
+## 11.5 The Seven Bytecode Optimization Passes (`src/opt.c`)
 
-Before a `Bytecode` body ever executes, `optimize_bytecode(Bytecode *bc)` runs eight linear/dataflow passes over it:
+Before a `Bytecode` body ever executes, `optimize_bytecode(Bytecode *bc)` runs seven linear/dataflow passes over it:
 
 1. **Pass 1 — Basic-Block Boundary Discovery:** Marks every place control can arrive from elsewhere (the target of a jump, a `for each` exit, `stop` or `skip`, and every catch block) so subsequent passes never propagate block-local facts illegally across control-flow merges.
 2. **Pass 2 — Multi-Pass Type Inference, Specialization & Constant Folding:** Runs 3 forward iterations tracking register types (`Int`, `Float`, `String`, `Bool`) and known `VAL_INT` constants. Rewrites generic `OP_ADD`/`SUB`/`MUL`/`LT`/`GT`/`LTE`/`GTE`/`EQ` to `*_INT` when operands are provably integers, and folds constant integer arithmetic (`24 * 60 * 60`) directly into `OP_CONST_INT`.
 3. **Pass 3 — Scalar Replacement:** Eliminates small non-escaping list literals (`<= 4` items) inside a basic block when indexed only by constants, mapping their slots straight to virtual registers.
-4. **Pass 4 — Loop Auto-Vectorization (`OP_SIMD_ADD`):** Recognizes counted elementwise addition loops (`res[i] = a[i] + b[i]`) and collapses the loop into `OP_SIMD_ADD`, executed by CPUID-gated AVX2 (`_mm256_add_pd` / `_mm256_add_epi64`).
-5. **Pass 4.5 — Call Devirtualization:** Rewrites `OP_LOAD_VAR` + `OP_CALL_VALUE` into a direct `OP_CALL` whenever the target function name is never reassigned.
-6. **Pass 5 — Tail-Call Optimization & Self-Call Fast Path:** Rewrites `OP_CALL` followed by `OP_RETURN` (outside `try` blocks and without `...rest`) into `OP_TAIL_CALL` (reusing the current frame in $O(1)$ stack space!), and rewrites non-tail self-recursion into `OP_CALL_SELF_FAST`.
-7. **Pass 6 — Method Superinstruction (`OP_CALL_METHOD`):** Fuses `OP_GET_PROPERTY` + `OP_CALL_VALUE` (`obj.method(x)`) into a single `OP_CALL_METHOD` opcode so calling a method never allocates a temporary `BoundMethod` object on the heap!
-8. **Pass 7 — Peephole Copy Propagation:** Eliminates redundant `OP_MOVE` instructions feeding binary operators when the temporary register has no other readers.
+4. **Pass 4.5 — Call Devirtualization:** Rewrites `OP_LOAD_VAR` + `OP_CALL_VALUE` into a direct `OP_CALL` whenever the target function name is never reassigned.
+5. **Pass 5 — Tail-Call Optimization & Self-Call Fast Path:** Rewrites `OP_CALL` followed by `OP_RETURN` (outside `try` blocks and without `...rest`) into `OP_TAIL_CALL` (reusing the current frame in $O(1)$ stack space!), and rewrites non-tail self-recursion into `OP_CALL_SELF_FAST`.
+6. **Pass 6 — Method Superinstruction (`OP_CALL_METHOD`):** Fuses `OP_GET_PROPERTY` + `OP_CALL_VALUE` (`obj.method(x)`) into a single `OP_CALL_METHOD` opcode so calling a method never allocates a temporary `BoundMethod` object on the heap!
+7. **Pass 7 — Peephole Copy Propagation:** Eliminates redundant `OP_MOVE` instructions feeding binary operators when the temporary register has no other readers.
 
 ---
 
@@ -161,4 +160,4 @@ show "Allocated bytes tracked:    ", after["allocated"] >= 0, len(temp_lists)
 
 - Every GlowLang value fits in 64 bits via NaN-boxing (`0x7FF8` 48-bit ints, raw IEEE-754 floats, 48-bit heap pointers).
 - Inline 4-slot lists/dicts, single-allocation instances, lazy string ropes, and pre-hashed interned dict keys keep heap churn low.
-- The register VM avoids C stack recursion via `VMFrame` windowing, optimizes bytecode in 8 passes, and reclaims memory with 1 MB bitmap-swept sticky-mark generational blocks.
+- The register VM avoids C stack recursion via `VMFrame` windowing, optimizes bytecode in 7 passes, and reclaims memory with 1 MB bitmap-swept sticky-mark generational blocks.

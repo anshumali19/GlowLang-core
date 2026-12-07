@@ -1671,7 +1671,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
             case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN:
             case OP_CALL: case OP_CALL_VALUE: case OP_CALL_SELF_FAST: case OP_CALL_METHOD:
             case OP_INDEX: case OP_STORE_INDEX:
-            case OP_SIMD_ADD: case OP_TAIL_CALL:
+            case OP_TAIL_CALL:
             case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
             case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
             case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
@@ -1941,12 +1941,6 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 } else emit_fast_store_index(&buf, pc, i);
                 break;
             }
-            case OP_SIMD_ADD: {
-                emit_mov_arg1_reg(&buf, pc->r1); emit_mov_arg2_reg(&buf, pc->r2); emit_mov_arg3_reg(&buf, pc->r0);
-                emit_mov_rax_imm64(&buf, (uintptr_t)simd_add_helper);
-                emit_call_rax(&buf);
-                break;
-            }
             case OP_LOAD_LOCAL: {
                 emit_mov_rax_reg(&buf, pc->arg);
                 emit_mov_reg_rax(&buf, pc->r0);
@@ -2159,7 +2153,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN:
             case OP_CALL: case OP_CALL_VALUE: case OP_CALL_SELF_FAST: case OP_CALL_METHOD:
             case OP_INDEX: case OP_STORE_INDEX:
-            case OP_SIMD_ADD: case OP_TAIL_CALL:
+            case OP_TAIL_CALL:
             case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
             case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
             case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
@@ -2421,12 +2415,6 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                     emit_call_rax(&buf);
                     emit_deopt_check(&buf, i);
                 } else emit_fast_store_index(&buf, pc, i);
-                break;
-            }
-            case OP_SIMD_ADD: {
-                emit_mov_arg1_reg(&buf, pc->r1); emit_mov_arg2_reg(&buf, pc->r2); emit_mov_arg3_reg(&buf, pc->r0);
-                emit_mov_rax_imm64(&buf, (uintptr_t)simd_add_helper);
-                emit_call_rax(&buf);
                 break;
             }
             case OP_LOAD_LOCAL: {
@@ -3190,7 +3178,7 @@ static int a64_supported(OpCode op) {
         case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN:
         case OP_CALL: case OP_CALL_VALUE: case OP_CALL_SELF_FAST: case OP_CALL_METHOD:
         case OP_INDEX: case OP_STORE_INDEX:
-        case OP_SIMD_ADD: case OP_TAIL_CALL:
+        case OP_TAIL_CALL:
         case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
         case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
         case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
@@ -3423,12 +3411,6 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_deopt_check(A, i);
                 break;
             }
-            case OP_SIMD_ADD:
-                a64_load_reg(A, 0, pc->r1);
-                a64_load_reg(A, 1, pc->r2);
-                a64_load_reg(A, 2, pc->r0);
-                a64_call(A, (const void*)simd_add_helper);
-                break;
             case OP_MOD: a64_int_mod(A, pc->r0, pc->r1, pc->r2, i); break;
             case OP_POW:
                 a64_call_binop(A, pc->r1, pc->r2, (const void*)jit_pow_helper);

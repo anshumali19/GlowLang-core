@@ -459,7 +459,6 @@ extern Value jit_int_gt(Value a, Value b);
 extern Value jit_int_lte(Value a, Value b);
 extern Value jit_int_gte(Value a, Value b);
 extern Value jit_int_eq(Value a, Value b);
-extern void simd_add_helper(Value v_a, Value v_b, Value v_target);
 extern Value value_from_double(double d);
 extern void* tensor_malloc(size_t size);
 extern void tensor_free(void *ptr, size_t size, const char *device);
@@ -574,7 +573,6 @@ typedef enum {
     OP_PACKED_STORE,
     OP_PACKED_FUSED_MUL_ADD,
     OP_MATRIX_MUL,
-    OP_SIMD_ADD,
     OP_USE_FILE,
     OP_ITER_START,
     OP_ITER_NEXT,
