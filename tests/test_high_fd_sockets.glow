@@ -1,0 +1,14 @@
+# Sockets numbered 1024 or higher. Waiting on one used select(), whose
+# FD_SET writes past the fd_set for such a descriptor: the program aborted
+# (or, built without _FORTIFY_SOURCE, overwrote its stack).
+let child = "tests/modules/high_fd_sockets.glow"
+let r = none
+when os.platform == "windows":
+    # Windows has no descriptor limit to raise, and its select() takes a
+    # list of sockets, not a bit mask.
+    r = process.run([process.executable, child], {"timeout": 60})
+otherwise:
+    r = process.run(["sh", "-c", "ulimit -n 4096 && exec \"$0\" \"$1\"", process.executable, child], {"timeout": 60})
+end
+show r["stdout"].trim()
+show "exit code:", r["code"]

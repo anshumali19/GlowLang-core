@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <time.h>
 #ifdef _WIN32
@@ -112,7 +113,7 @@ static void closedir(DIR *dir) {
 #define unlink _unlink
 #else
 #include <sys/time.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/wait.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -3030,24 +3031,50 @@ static Value native_fast_json_scan(int argc, Value *args) {
     return value_dict(d);
 }
 
+/* Waits up to ms for socket s to be readable, or writable when for_write.
+   1: ready (or failed: the caller reads the error), 0: timed out, -1: failed.
+   POSIX select() takes a bit mask that ends at FD_SETSIZE (1024), so FD_SET
+   on a higher descriptor writes past it: a busy server has those. Windows'
+   fd_set is a list of sockets without that limit, and its WSAPoll misses a
+   failed connect before Windows 10 2004, so Windows keeps select(). */
+#ifdef _WIN32
+static int sock_wait(SOCKET s, int for_write, double ms) {
+    fd_set ready, failed;
+    FD_ZERO(&ready); FD_SET(s, &ready);
+    FD_ZERO(&failed); FD_SET(s, &failed);
+    struct timeval tv;
+    tv.tv_sec = (long)(ms / 1000);
+    tv.tv_usec = (long)((ms - (double)tv.tv_sec * 1000) * 1000);
+    int r = select(0, for_write ? NULL : &ready, for_write ? &ready : NULL, &failed, &tv);
+    if (r <= 0) return r;
+    return FD_ISSET(s, &ready) ? 1 : -1;
+}
+#else
+static int sock_wait(int s, int for_write, double ms) {
+    struct pollfd p = { s, (short)(for_write ? POLLOUT : POLLIN), 0 };
+    int r;
+    double end = glow_monotonic_s() + ms / 1000;
+    for (;;) {
+        double left = (end - glow_monotonic_s()) * 1000;
+        r = poll(&p, 1, left <= 0 ? 0 : left >= INT_MAX ? INT_MAX : (int)ceil(left));
+        if (r >= 0 || errno != EINTR) break;
+    }
+    if (r <= 0) return r;
+    return (p.revents & POLLNVAL) ? -1 : 1;
+}
+#endif
+
 /* net_fast.poll_fast(socket, timeout_ms): true when the socket has data (or
    a connection) waiting, waiting up to timeout_ms (default 0). It used to
    return true without looking at anything. */
 static Value native_net_poll_fast(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_INT || AS_INT(args[0]) < 0) return value_bool(0);
-    int fd = (int)AS_INT(args[0]);
     double ms = argc >= 2 ? val_to_double(args[1]) : 0;
     if (!(ms > 0)) ms = 0;
-    fd_set readable;
-    FD_ZERO(&readable);
-    FD_SET(fd, &readable);
-    struct timeval tv;
-    tv.tv_sec = (long)(ms / 1000);
-    tv.tv_usec = (long)((ms - (double)tv.tv_sec * 1000) * 1000);
     glow_gil_release();
-    int r = select(fd + 1, &readable, NULL, NULL, &tv);
+    int r = sock_wait(AS_INT(args[0]), 0, ms);
     glow_gil_acquire();
-    return value_bool(r > 0 && FD_ISSET(fd, &readable));
+    return value_bool(r > 0);
 }
 
 static Value native_media_png_dims(int argc, Value *args) {
@@ -3703,15 +3730,9 @@ static http_sock_t http_connect(const char *host, int port, double seconds, char
         int c = connect(s, ai->ai_addr, (int)ai->ai_addrlen);
         int ok = c == 0;
         if (!ok) {
-            fd_set w, e;
-            FD_ZERO(&w); FD_SET(s, &w);
-            FD_ZERO(&e); FD_SET(s, &e);
-            struct timeval tv;
-            tv.tv_sec = (long)seconds;
-            tv.tv_usec = (long)((seconds - (double)tv.tv_sec) * 1e6);
-            int sel = select((int)s + 1, NULL, &w, &e, &tv);
+            int sel = sock_wait(s, 1, seconds * 1000);
             if (sel == 0) timed_out = 1;
-            if (sel > 0 && FD_ISSET(s, &w)) {
+            if (sel > 0) {
                 int soerr = 0;
                 socklen_t len = sizeof(soerr);
                 getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&soerr, &len);
