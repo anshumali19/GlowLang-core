@@ -357,6 +357,14 @@ static int watcher_open(Watcher *w, char *err, size_t errlen) {
         snprintf(err, errlen, "FSEvents could not start");
         return 0;
     }
+    /* Changes made just before the stream started can still be delivered:
+       FSEvents numbers them when its daemon gets to them. Take them now and
+       drop them, so a watcher reports only what happened after it began. */
+    FSEventStreamFlushSync(w->stream);
+    pthread_mutex_lock(&w->lock);
+    paths_free(&w->pending);
+    w->gone = 0;
+    pthread_mutex_unlock(&w->lock);
     return 1;
 }
 
