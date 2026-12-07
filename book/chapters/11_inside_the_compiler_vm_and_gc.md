@@ -112,7 +112,7 @@ end
 
 Before a `Bytecode` body ever executes, `optimize_bytecode(Bytecode *bc)` runs eight linear/dataflow passes over it:
 
-1. **Pass 1 — Basic-Block Boundary Discovery:** Marks every jump target (`OP_JUMP`, `OP_JUMP_IF_FALSE`, `OP_JUMP_IF_TRUE`) so subsequent passes never propagate block-local facts illegally across control-flow merges.
+1. **Pass 1 — Basic-Block Boundary Discovery:** Marks every place control can arrive from elsewhere (the target of a jump, a `for each` exit, `stop` or `skip`, and every catch block) so subsequent passes never propagate block-local facts illegally across control-flow merges.
 2. **Pass 2 — Multi-Pass Type Inference, Specialization & Constant Folding:** Runs 3 forward iterations tracking register types (`Int`, `Float`, `String`, `Bool`) and known `VAL_INT` constants. Rewrites generic `OP_ADD`/`SUB`/`MUL`/`LT`/`GT`/`LTE`/`GTE`/`EQ` to `*_INT` when operands are provably integers, and folds constant integer arithmetic (`24 * 60 * 60`) directly into `OP_CONST_INT`.
 3. **Pass 3 — Scalar Replacement:** Eliminates small non-escaping list literals (`<= 4` items) inside a basic block when indexed only by constants, mapping their slots straight to virtual registers.
 4. **Pass 4 — Loop Auto-Vectorization (`OP_SIMD_ADD`):** Recognizes counted elementwise addition loops (`res[i] = a[i] + b[i]`) and collapses the loop into `OP_SIMD_ADD`, executed by CPUID-gated AVX2 (`_mm256_add_pd` / `_mm256_add_epi64`).
