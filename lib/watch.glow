@@ -22,59 +22,60 @@ end
 let root = fs.dirname(fs.abspath(script))
 let cmd = [process.executable, "run", script] + os.args[1:]
 
-# When each .glow file under root was last changed, and its size.
-# shortcut: looks at every file every half second, fine for a project's
-# own folder (a folder with tens of thousands of files would want OS
-# events); times are whole seconds, so two saves in one second that keep
-# the size are seen as one.
-func snapshot():
-    let stamps = {}
-    for each path in fs.walk(root):
-        when path.ends_with(".glow"):
-            let st = fs.stat(path)
-            when st != none:
-                stamps[path] = str(st["modified"]) + ":" + str(st["size"])
-            end
-        end
-    end
-    return stamps
-end
+# The system tells fs.changes when files under root change, so nothing
+# runs while nothing is saved.
+let watcher = fs.watch(root)
 
-# The first file that is new, changed or gone between two snapshots.
-func changed(old, now):
-    for each path in now.keys():
-        when not old.has(path) or old[path] != now[path]:
-            return path
-        end
-    end
-    for each path in old.keys():
-        when not now.has(path):
+# The .glow file among changed paths, or none.
+func glow_file(paths):
+    for each path in paths:
+        when path.ends_with(".glow"):
             return path
         end
     end
     return none
 end
 
-func start():
-    return process.start(cmd, {"stdout": "inherit"})
+# The program that runs now, or none once it has ended. A thread waits for
+# each one to end and then closes its handle. The lock makes sure the main
+# loop kills only a program whose handle is still open, and that the end is
+# reported only when the program ended by itself, not by a restart.
+let running = {"child": none}
+let lock = threads.lock()
+
+func wait_for_end(child):
+    let code = process.wait(child)
+    lock.acquire()
+    when running["child"] == child:
+        running["child"] = none
+        os.eprint("[watch] the program ended with code " + str(code) + "; waiting for a change")
+    end
+    lock.release()
+    process.close(child)
 end
 
-let seen = snapshot()
-let child = start()
-let reported = false
+func start():
+    let child = process.start(cmd, {"stdout": "inherit"})
+    running["child"] = child
+    spawn wait_for_end(child)
+end
+
+start()
 while true:
-    os.sleep(500)
-    let now = snapshot()
-    let file = changed(seen, now)
+    let file = glow_file(fs.changes(watcher))
     when file != none:
-        seen = now
+        # One save is often reported as several changes: let them all arrive.
+        while len(fs.changes(watcher, 100)) > 0:
+            skip
+        end
         os.eprint("[watch] " + fs.basename(file) + " changed, restarting")
-        process.kill(child)
-        process.close(child)
-        child = start()
-        reported = false
-    eif not reported and not process.alive(child):
-        os.eprint("[watch] the program ended with code " + str(process.wait(child, 0)) + "; waiting for a change")
-        reported = true
+        lock.acquire()
+        let old = running["child"]
+        running["child"] = none
+        when old != none:
+            process.kill(old)
+        end
+        lock.release()
+        start()
     end
 end

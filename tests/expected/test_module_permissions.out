@@ -10,6 +10,7 @@ denied
 denied
 inside
 denied
+allowed denied
 --- environment, network, processes, C code
 yes
 permission denied: tests/modules/perm_limited.glow may not read the environment variable GLOW_PERM_NO

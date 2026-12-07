@@ -73,6 +73,7 @@ try:
         process.run(["ln", "-s", secret, fs.join(inside, "link.txt")])
         show denied(lim_read, fs.join(inside, "link.txt"))
     end
+    show denied(lim_watch, inside), denied(lim_watch, dir)
 
     show "--- environment, network, processes, C code"
     show lim_env("GLOW_PERM_OK")

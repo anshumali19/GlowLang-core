@@ -1855,6 +1855,24 @@ parents), `copy(src, dst)`, `move(src, dst)`, `list(dir)` / `readdir(dir)`,
 seconds since 1970), and path pieces `join(a, b, ...)`,
 `basename`, `dirname`, `extension`, `abspath`.
 
+`watch(dir)` asks the system to report changes to files in `dir` and every
+folder below it (inotify on Linux, FSEvents on macOS, ReadDirectoryChangesW
+on Windows). `changes(watcher, timeout_ms = none)` returns the paths that
+changed since the last call. It sleeps until the first change arrives, or
+until the timeout passes, and then returns `[]`. One save can show up as
+several changes, and a folder with more changes than the system kept is
+reported as the folder itself. Once the watched folder is removed, `changes`
+raises an error. `unwatch(watcher)` stops watching; doing it
+twice is fine.
+
+```glow
+let w = fs.watch("src")
+for each path in fs.changes(w, 5000):
+    show path, "changed"
+end
+fs.unwatch(w)
+```
+
 `chr(code)` and `ord(text)` convert between characters and Unicode code
 points.
 

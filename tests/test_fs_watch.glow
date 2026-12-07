@@ -1,0 +1,86 @@
+# fs.watch: the system reports changes under a folder, in the folders below
+# it too, and fs.changes sleeps until one comes instead of looking again and
+# again.
+let dir = fs.join(os.temp_dir(), "glow_watch_test_" + str(os.pid()))
+fs.mkdirs(fs.join(dir, "sub"))
+
+func write_later(path, text):
+    os.sleep(200)
+    fs.write(path, text)
+end
+
+func make_later(folder, name):
+    os.sleep(200)
+    fs.mkdir(folder)
+    fs.write(fs.join(folder, name), "x")
+end
+
+# Waits (at most 10 seconds) until a path ending in name is reported. One
+# save can be reported as several changes, so earlier ones are skipped.
+func seen(w, name):
+    let start = os.time()
+    while os.time() - start < 10:
+        for each path in fs.changes(w, 1000):
+            when path.ends_with(name):
+                return true
+            end
+        end
+    end
+    return false
+end
+
+let w = fs.watch(dir)
+try:
+    let start = os.time()
+    show "nothing changed:", fs.changes(w, 300)
+    show "waited for the timeout:", os.time() - start >= 0.25
+
+    spawn write_later(fs.join(dir, "a.glow"), "x")
+    show "new file:", seen(w, "a.glow")
+    spawn write_later(fs.join(dir, "a.glow"), "changed")
+    show "changed file:", seen(w, "a.glow")
+    spawn write_later(fs.join(dir, "sub", "b.glow"), "x")
+    show "file in a folder below:", seen(w, "b.glow")
+    spawn make_later(fs.join(dir, "new"), "c.glow")
+    show "file in a folder made after watching began:", seen(w, "c.glow")
+    fs.remove(fs.join(dir, "a.glow"))
+    show "removed file:", seen(w, "a.glow")
+finally:
+    fs.unwatch(w)
+    fs.remove_all(dir)
+end
+
+# A removed folder is reported once, then fs.changes says it is gone
+# instead of returning [] at once, again and again.
+let gone = fs.join(os.temp_dir(), "glow_watch_gone_" + str(os.pid()))
+fs.mkdir(gone)
+let g = fs.watch(gone)
+try:
+    fs.remove_all(gone)
+    let calls = 0
+    while calls < 5:
+        fs.changes(g, 2000)
+        calls += 1
+    end
+    show "removed folder: never told"
+catch e:
+    show "removed folder:", e.ends_with("is gone or can no longer be watched")
+finally:
+    fs.unwatch(g)
+    when fs.exists(gone):
+        fs.remove_all(gone)
+    end
+end
+
+fs.unwatch(w)
+show "unwatch twice: fine"
+try:
+    fs.changes(w, 10)
+catch e:
+    show e
+end
+try:
+    fs.watch(fs.join(dir, "missing"))
+catch e:
+    show e.starts_with("fs.watch: cannot watch")
+end
