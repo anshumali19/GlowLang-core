@@ -874,6 +874,9 @@ struct FuncEntry {
     void *baseline_jit_code;
     size_t baseline_jit_size;
     uint32_t *baseline_jit_offsets;
+    /* Code of earlier definitions of this name. A thread started before the
+       new definition may still be running it, so it is freed with the entry. */
+    struct RetiredCode *retired;
 };
 
 struct BoundMethod {

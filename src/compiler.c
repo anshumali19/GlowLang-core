@@ -225,8 +225,45 @@ void bc_free(Bytecode *bc) {
     free(bc);
 }
 
+static void specs_free(Specialization *specs, int count) {
+    for (int i = 0; i < count; i++)
+        if (specs[i].jit_code && specs[i].jit_code != (void*)1) munmap(specs[i].jit_code, specs[i].jit_size);
+    free(specs);
+}
+
+typedef struct RetiredCode {
+    struct RetiredCode *next;
+    Bytecode *body;
+    Specialization *specs;
+    int spec_count;
+} RetiredCode;
+
+/* Before a name is defined again (in the REPL, glow_embed_eval, or a module
+   loaded at run time): a thread started earlier may still be running the old
+   body or its specializations, so they are kept until the entry goes. */
+static void func_retire_code(FuncEntry *fe) {
+    if (!fe->body && !fe->specs) return;
+    RetiredCode *r = malloc(sizeof(RetiredCode));
+    r->next = fe->retired;
+    r->body = fe->body;
+    r->specs = fe->specs;
+    r->spec_count = fe->spec_count;
+    fe->retired = r;
+    fe->body = NULL;
+    fe->specs = NULL;
+    fe->spec_count = 0;
+    fe->spec_capacity = 0;
+}
+
 void func_entry_cleanup(FuncEntry *fe) {
     if (!fe || !fe->used) return;
+    while (fe->retired) {
+        RetiredCode *r = fe->retired;
+        fe->retired = r->next;
+        bc_free(r->body);
+        if (r->specs) specs_free(r->specs, r->spec_count);
+        free(r);
+    }
     // fe->params is arena-allocated and will be reclaimed by arena_free_all(), do not free it.
     fe->params = NULL;
     if (fe->local_names) {
@@ -242,12 +279,7 @@ void func_entry_cleanup(FuncEntry *fe) {
         fe->body = NULL;
     }
     if (fe->specs) {
-        for (int i = 0; i < fe->spec_count; i++) {
-            if (fe->specs[i].jit_code && fe->specs[i].jit_code != (void*)1) {
-                munmap(fe->specs[i].jit_code, fe->specs[i].jit_size);
-            }
-        }
-        free(fe->specs);
+        specs_free(fe->specs, fe->spec_count);
         fe->specs = NULL;
     }
     fe->used = 0;
@@ -1517,18 +1549,7 @@ static void compile_stmt(Node *n) {
                 named_def_compiled(keyed(".", n->name), n);
                 note_method_compiled(intern_string(n->name));
             }
-            if (fe->body) bc_free(fe->body);
-            if (fe->specs) {
-                for (int i=0; i<fe->spec_count; i++) {
-                    if (fe->specs[i].jit_code && fe->specs[i].jit_code != (void*)1) {
-                        munmap(fe->specs[i].jit_code, fe->specs[i].jit_size);
-                    }
-                }
-                free(fe->specs);
-                fe->specs = NULL;
-                fe->spec_count = 0;
-                fe->spec_capacity = 0;
-            }
+            func_retire_code(fe);
             if (fe->local_names) free(fe->local_names);
             if (fe->local_regs) free(fe->local_regs);
             fe->local_names = NULL; fe->local_regs = NULL; fe->local_count = 0; fe->local_capacity = 0; fe->reg_floor = 0;
@@ -2528,18 +2549,7 @@ static int compile_expr(Node *n, int target_reg) {
         }
         case NODE_LAMBDA: {
             FuncEntry *fe = func_table_add(n->name);
-            if (fe->body) bc_free(fe->body);
-            if (fe->specs) {
-                for (int i=0; i<fe->spec_count; i++) {
-                    if (fe->specs[i].jit_code && fe->specs[i].jit_code != (void*)1) {
-                        munmap(fe->specs[i].jit_code, fe->specs[i].jit_size);
-                    }
-                }
-                free(fe->specs);
-                fe->specs = NULL;
-                fe->spec_count = 0;
-                fe->spec_capacity = 0;
-            }
+            func_retire_code(fe);
             if (fe->local_names) free(fe->local_names);
             if (fe->local_regs) free(fe->local_regs);
             fe->local_names = NULL; fe->local_regs = NULL; fe->local_count = 0; fe->local_capacity = 0; fe->reg_floor = 0;

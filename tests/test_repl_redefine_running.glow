@@ -1,0 +1,22 @@
+# A function is defined again while a thread still runs the old one. The
+# old code was freed at once, and the thread went on running freed memory.
+let started = [false]
+func work():
+    started[0] = true
+    let s = 0
+    let i = 0
+    while i < 2000000:
+        s = s + i
+        i = i + 1
+    end
+    show "old work:", s
+end
+spawn work()
+while not started[0]:
+    os.sleep(1)
+end
+func work():
+    return "new work"
+end
+threads.join_all()
+show work()
