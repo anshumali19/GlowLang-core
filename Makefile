@@ -162,6 +162,7 @@ lib: $(DEPS) $(CUDA_OBJ)
 	done
 	rm -f $(GLOWLANG_LIB)
 	ar rcs $(GLOWLANG_LIB) build/embed_obj/*.o $(CUDA_OBJ)
+	cp $(SRC_DIR)/glowlang_embed.h $(BIN_DIR)/
 	rm -rf build/embed_obj
 	$(clean-generated)
 

@@ -525,8 +525,9 @@ int glow_cgen_write(Node *root, const char *c_path) {
     return n_c;
 }
 
-/* Compile c_path with libglowlang.a from lib_dir (the folder of this
-   glowlang, as `make lib` leaves it) into exe_path. */
+/* Compile c_path with libglowlang.a and glowlang_embed.h from lib_dir (the
+   folder of this glowlang, where `make lib` and the Linux download put
+   them) into exe_path. */
 int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path) {
 #ifdef _WIN32
     (void)c_path; (void)lib_dir; (void)exe_path;
@@ -535,7 +536,7 @@ int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path
 #else
     char lib[1200], inc[1200];
     snprintf(lib, sizeof lib, "%s/libglowlang.a", lib_dir);
-    snprintf(inc, sizeof inc, "-I%s/../src", lib_dir);
+    snprintf(inc, sizeof inc, "-I%s", lib_dir);
     if (access(lib, R_OK) != 0) {
         fprintf(stderr, "glowlang build --c: %s is missing; build it with `make lib` in the GlowLang source folder\n", lib);
         return 1;

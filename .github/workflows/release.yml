@@ -166,6 +166,8 @@ jobs:
           cp bin/glowlang bin/gdu dist/glowlang/
           cp -R lib dist/glowlang/lib
           cp LICENSE NOTICE dist/glowlang/
+          # `glowlang build --c` links against these; it runs on Linux only.
+          if [ "$RUNNER_OS" = Linux ]; then cp bin/libglowlang.a bin/glowlang_embed.h dist/glowlang/; fi
           printf 'GlowLang %s (%s)\n\nRun programs with: ./glowlang run app.glow\nInstall packages with: ./gdu install <name>\nThe lib/ folder holds the standard GlowLang libraries; keep it next to glowlang.\n' \
             "${GITHUB_REF_NAME}" "${{ matrix.target }}" > dist/glowlang/README.txt
           tar -czf glowlang-${{ matrix.target }}.tar.gz -C dist/glowlang .
@@ -174,6 +176,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/smoke" && cp scripts/release-smoke.glow "$RUNNER_TEMP/smoke/app.glow"
           (cd "$RUNNER_TEMP/smoke" && "$GITHUB_WORKSPACE/dist/glowlang/glowlang" run app.glow > out.txt)
           diff scripts/release-smoke.out "$RUNNER_TEMP/smoke/out.txt"
+          # The packaged glowlang compiles typed functions to C with the
+          # library shipped beside it, and the result prints what `run` prints.
+          if [ "$RUNNER_OS" = Linux ]; then
+            cp tests/compile_c/typed.glow "$RUNNER_TEMP/smoke/"
+            cd "$RUNNER_TEMP/smoke"
+            "$GITHUB_WORKSPACE/dist/glowlang/glowlang" build --c typed.glow -o typed
+            "$GITHUB_WORKSPACE/dist/glowlang/glowlang" run typed.glow > run.txt 2>&1
+            ./typed > built.txt 2>&1
+            diff run.txt built.txt
+          fi
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
