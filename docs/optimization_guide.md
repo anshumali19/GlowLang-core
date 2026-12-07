@@ -135,21 +135,6 @@ end
 let tc = tensor.add(ta, tb)   # Single SIMD operation!
 ```
 
-### SIMD Auto-Vectorization
-The AOT optimizer detects vectorizable patterns in loops over tensors:
-
-```glow
-# This loop will be auto-vectorized by the optimizer
-let size = 10000
-let a = tensor.zeros(size)
-let b = tensor.zeros(size)
-let result = tensor.zeros(size)
-
-every i from 0 to size - 1:
-    result[i] = a[i] + b[i]    # Collapsed to OP_SIMD_ADD
-end
-```
-
 ### Matrix Operations
 Use built-in matrix operations instead of nested loops:
 

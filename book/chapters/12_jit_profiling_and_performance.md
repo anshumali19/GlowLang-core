@@ -97,7 +97,7 @@ When diagnosing performance, JIT behavior, or memory usage, the runtime recogniz
 | `GLOW_NOJITEXEC=1` | Disables executing JIT/OSR machine code (runs pure interpreter; note `GLOW_NOJIT` is unused). |
 | `GLOW_JIT_DEBUG=1` | Logs every JIT-compiled or skipped function and native code size in bytes. |
 | `GLOW_JIT_DUMP=<dir>` | Writes raw compiled machine code (`<func>.<tier>.bin`) to `<dir>` for `objdump` / `llvm-objdump` inspection. |
-| `GLOW_NO_SIMD=1` | Disables AVX2+FMA SIMD kernels in `OP_SIMD_ADD` and `tensor`. |
+| `GLOW_NO_SIMD=1` | Disables the AVX2+FMA SIMD kernels in `tensor`. |
 | `GLOW_GC_STATS=1` | Prints minor/major GC counts, pause times, and reclaimed object totals on exit. |
 | `GLOWLANG_GC_STRESS=1` | Forces GC every 64 KB (every 4th major) and overwrites freed blocks with `0xDB` poison bytes. |
 | `GLOW_GC_VERIFY=1` | Verifies every reachable young object and remembered-set invariant after every minor GC. |

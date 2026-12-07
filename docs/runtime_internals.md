@@ -81,7 +81,7 @@ GlowLang uses a register-based (not stack-based) architecture:
 ### Opcode Design
 The full instruction set is the `OpCode` enum in `src/glowlang.h` (for example `OP_ADD`, `OP_LT`,
 `OP_JUMP_IF_FALSE`, `OP_CALL`, `OP_CALL_SELF_FAST`, `OP_TAIL_CALL`, `OP_RETURN`, `OP_GET_PROPERTY`,
-`OP_INDEX`, `OP_SPAWN`, `OP_THROW`, `OP_SIMD_ADD`).
+`OP_INDEX`, `OP_SPAWN`, `OP_THROW`).
 
 ---
 
@@ -109,19 +109,6 @@ let x = 11             # Emits: CONST 11
 ### Pass 3: Scalar Replacement
 A list literal of up to 4 items that the compiler found does not escape is never built: its items
 stay in registers, `xs[1]` with a constant index becomes a register move, and `len(xs)` a constant.
-
-### Pass 4: SIMD Auto-Vectorization
-Detects loops iterating over PackedArrays (tensors) performing element-wise operations and collapses them into single SIMD instructions:
-```glow
-# Before: loop with N iterations of OP_ADD
-every i from 0 to size - 1:
-    result[i] = a[i] + b[i]
-end
-
-# After: single OP_SIMD_ADD instruction
-```
-
-The pattern matcher recognizes only this `res[i] = a[i] + b[i]` shape. `OP_SIMD_ADD` uses AVX2 when the CPU has it; there is no NEON path.
 
 ---
 

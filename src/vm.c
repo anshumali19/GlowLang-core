@@ -1375,7 +1375,7 @@ const char *op_names[] = {
     "THROW", "TRY_START", "TRY_END", "LAMBDA", "CALL_VALUE", "CLASS_DEF", "METHOD_DEF",
     "TRAIT_DEF", "USE_TRAIT", "GET_PROPERTY", "SET_PROPERTY", "SPAWN", "MOVE", "NOP",
     "TRACE_ENTER", "PACKED_ADD", "PACKED_SUB", "PACKED_MUL", "PACKED_LOAD", "PACKED_STORE",
-    "PACKED_FUSED_MUL_ADD", "MATRIX_MUL", "SIMD_ADD", "USE_FILE", "ITER_START", "ITER_NEXT",
+    "PACKED_FUSED_MUL_ADD", "MATRIX_MUL", "USE_FILE", "ITER_START", "ITER_NEXT",
     "IN", "ADD_INT", "SUB_INT", "MUL_INT", "LT_INT", "GT_INT", "LTE_INT", "GTE_INT", "EQ_INT",
     "CALL_METHOD", "ITER_NEXT2", "BITAND", "BITOR", "BITXOR", "SHL", "SHR", "BITNOT",
     "YIELD"
@@ -2503,7 +2503,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         &&l_OP_PACKED_STORE,
         &&l_OP_PACKED_FUSED_MUL_ADD,
         &&l_OP_MATRIX_MUL,
-        &&l_OP_SIMD_ADD,
         &&l_OP_USE_FILE,
         &&l_OP_ITER_START,
         &&l_OP_ITER_NEXT,
@@ -2655,7 +2654,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         case OP_PACKED_STORE: goto l_OP_PACKED_STORE; \
         case OP_PACKED_FUSED_MUL_ADD: goto l_OP_PACKED_FUSED_MUL_ADD; \
         case OP_MATRIX_MUL: goto l_OP_MATRIX_MUL; \
-        case OP_SIMD_ADD: goto l_OP_SIMD_ADD; \
         case OP_USE_FILE: goto l_OP_USE_FILE; \
         case OP_ITER_START: goto l_OP_ITER_START; \
         case OP_ITER_NEXT: goto l_OP_ITER_NEXT; \
@@ -4306,11 +4304,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                 R(pc->r0) = value_packed(res);
             } else R(pc->r0) = value_none();
         } else R(pc->r0) = value_none();
-        pc++; goto l_DISPATCH;
-    }
-    l_OP_SIMD_ADD: {
-        Value a = R(pc->r1), b = R(pc->r2), target = R(pc->r0);
-        simd_add_helper(a, b, target);
         pc++; goto l_DISPATCH;
     }
     l_OP_PACKED_MUL:

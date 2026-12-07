@@ -39,7 +39,7 @@ Source (.glow)
 | `glowlang.y` | Bison grammar and the `main` entry point (subcommands `run`, `repl`, `check`, `trace`, `debug`, `package`). |
 | `glowlang.h` | `Value` representation, object layouts, opcodes. |
 | `compiler.c` | AST → register bytecode. Python-like scoping: a name assigned anywhere in a function is local to the whole function unless it is a declared global. |
-| `opt.c` | Bytecode passes: constant folding and type inference, scalar replacement, one loop pattern rewritten to `OP_SIMD_ADD`, tail-call and self-call marking. |
+| `opt.c` | Bytecode passes: constant folding and type inference, scalar replacement, tail-call and self-call marking. |
 | `vm.c` | Interpreter loop, calls and frames, exceptions, threads and the GIL, imports. |
 | `jit.c` | x86-64 template JIT, Microsoft x64 and System V ABIs. |
 | `gc.c` | Garbage collector. |

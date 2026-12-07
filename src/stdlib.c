@@ -804,29 +804,6 @@ Value glow_store_index_jit(Value coll, Value v_idx, Value v_val) {
     return value_none();
 }
 
-void simd_add_helper(Value v_a, Value v_b, Value v_target) {
-    if (GET_TYPE(v_a) != VAL_OBJECT || !(v_a & MASK_PAYLOAD) || GET_OBJ_TYPE(v_a) != OBJ_PACKED_ARRAY ||
-        GET_TYPE(v_b) != VAL_OBJECT || !(v_b & MASK_PAYLOAD) || GET_OBJ_TYPE(v_b) != OBJ_PACKED_ARRAY ||
-        GET_TYPE(v_target) != VAL_OBJECT || !(v_target & MASK_PAYLOAD) || GET_OBJ_TYPE(v_target) != OBJ_PACKED_ARRAY) {
-        return;
-    }
-    PackedArray *pa = AS_PACKED_ARRAY(v_a), *pb = AS_PACKED_ARRAY(v_b), *pt = AS_PACKED_ARRAY(v_target);
-    int size = pa->size;
-    if (pb->size < size) size = pb->size;
-    if (pt->size < size) size = pt->size;
-    if (pa->type != pb->type || pa->type != pt->type) return;
-
-    if (pa->type == PACKED_FLOAT64) {
-        double *da = (double*)pa->data, *db = (double*)pb->data, *dt = (double*)pt->data;
-        #pragma GCC ivdep
-        for (int i=0; i<size; i++) dt[i] = da[i] + db[i];
-    } else {
-        int64_t *ia = (int64_t*)pa->data, *ib = (int64_t*)pb->data, *it = (int64_t*)pt->data;
-        #pragma GCC ivdep
-        for (int i=0; i<size; i++) it[i] = ia[i] + ib[i];
-    }
-}
-
  double val_to_double(Value v) {
      if (IS_FLOAT_BITS(v)) return AS_FLOAT(v);
      uint64_t type = ((v) & MASK_TYPE) >> 48;
