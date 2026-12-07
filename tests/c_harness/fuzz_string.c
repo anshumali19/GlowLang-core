@@ -322,6 +322,7 @@ int main(void) {
 
     cleanup_runtime();
 
+    if (crashes) return 1;
     printf("--- String Fuzzing Completed Successfully ---\n");
     return 0;
 }

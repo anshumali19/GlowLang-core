@@ -101,8 +101,13 @@ benchmarks/**/bin/
 benchmarks/**/obj/
 *.dll
 
-# Crash reports written by the fuzzer
+# Crash reports written by the fuzzers
 tests/stability/crashes/
+fuzz-corpus/
+fuzz-*.log
+crash-*
+timeout-*
+oom-*
 
 # Private and working documents (kept locally, not published)
 plan.md

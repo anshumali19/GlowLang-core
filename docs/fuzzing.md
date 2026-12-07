@@ -1,8 +1,38 @@
 # Fuzzing and usage numbers
 
+## Whole programs: `make fuzz-program`
+
+`tests/c_harness/fuzz_program.c` is a coverage-guided fuzzer built with
+clang's libFuzzer and AddressSanitizer. Each input is a GlowLang program
+that is parsed, compiled, optimized and run, JIT included, through the
+embedding API (`glowlang_embed.h`). The tests in `tests/*.glow` are the
+first inputs; libFuzzer changes them and keeps every change that reaches
+code no earlier input reached.
+
+```bash
+make fuzz-program                   # 5 minutes
+make fuzz-program FUZZ_SECONDS=3600 # longer
+```
+
+New inputs are kept in `fuzz-corpus/`, so the next run starts from them.
+A crash or a sanitizer report stops the run and saves the input as
+`crash-<hash>`; to replay it, run `bin/fuzz_program crash-<hash>`. A program
+that loops forever only times out (after 5 seconds), and runs go on. Before
+each program the harness sets `fs`, `os`, `process`, `http`, `net`,
+`net_fast`, `ssl`, `sqlite`, `pg`, `redis`, `ffi`, `gui`, `media` and
+`ws_native` to `none`, so a changed test cannot delete files, start
+programs or end the fuzzer with `os.exit`. CI runs it for 5 minutes on
+every push.
+
+## Other C harnesses
+
+`make fuzz-all` also runs `make fuzz-parser`, `make fuzz-string` (the
+string engine) and `make fuzz-inputs` (JSON, URL and regular-expression
+inputs), all under AddressSanitizer. CI runs all three.
+
 ## Differential fuzzer: `tools/fuzz/difffuzz.py`
 
-The C harnesses (`make fuzz-all`, including `make fuzz-parser` and `make fuzz-inputs` for JSON, URL and regular-expression inputs under AddressSanitizer) look for crashes and memory errors. `fuzz_inputs` accepts `FUZZ_SEED` and `FUZZ_ITERS` environment variables to replay or lengthen runs, and compiles as a libFuzzer target when built with `clang -fsanitize=fuzzer,address -DGLOW_LIBFUZZER`. Most of GlowLang's
+The C harnesses look for crashes and memory errors. `fuzz_inputs` accepts `FUZZ_SEED` and `FUZZ_ITERS` environment variables to replay or lengthen runs, and compiles as a libFuzzer target when built with `clang -fsanitize=fuzzer,address -DGLOW_LIBFUZZER`. Most of GlowLang's
 serious bugs, though, gave a wrong answer without crashing: a stale constant
 in the optimizer, leftover values in missing arguments, a tail call that
 corrupted the stack. `difffuzz.py` is built to catch that kind of bug.

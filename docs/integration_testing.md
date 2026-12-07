@@ -71,12 +71,10 @@ GLOWLANG_BIN=./bin/glowlang_tsan setarch $(uname -m) -R ./run_all_tests.sh
 ## Fuzzing
 
 ```bash
+make fuzz-program   # coverage-guided, whole programs, 5 minutes (clang)
 make fuzz-parser    # 1000 random-string iterations
+make fuzz-string    # string engine, 300 iterations
+make fuzz-inputs    # JSON, URL and regular-expression inputs
 ```
 
-Additional fuzzers in `tests/c_harness/`:
-- `fuzz_bytecode.c` — Random bytecode sequences (500 iterations)
-- `fuzz_runtime.c` — Random valid programs (200 iterations)
-- `fuzz_gc.c` — GC torture test (100 iterations)
-- `fuzz_string.c` — String engine stress (300 iterations)
-- `fuzz_module.c` — Module loader edge cases (100 iterations)
+See [fuzzing.md](fuzzing.md).

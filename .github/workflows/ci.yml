@@ -19,7 +19,7 @@ jobs:
           APT="sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15"
           install_deps() {
             $APT update &&
-            $APT install -y flex bison libfl-dev libsqlite3-dev libssl-dev gcc
+            $APT install -y flex bison libfl-dev libsqlite3-dev libssl-dev gcc clang
           }
           if ! install_deps; then
             echo "::warning::Default Ubuntu mirrors failed; retrying from mirrors.edge.kernel.org"
@@ -67,6 +67,20 @@ jobs:
 
       - name: Run untrusted-input fuzzer
         run: make fuzz-inputs
+
+      - name: Run string fuzzer
+        run: make fuzz-string
+
+      - name: Fuzz whole programs for 5 minutes
+        run: make fuzz-program FUZZ_SECONDS=300
+
+      - name: Keep the inputs that crashed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes
+          path: crash-*
+          if-no-files-found: ignore
 
       - name: Run C embedding test
         run: make test-embed
