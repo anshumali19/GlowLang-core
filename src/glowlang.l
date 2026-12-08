@@ -65,6 +65,7 @@ static char *intern_new_string(GlowInterns *t, const char *s, uint32_t h, int dy
     InternHeader *hdr = dynamic ? intern_pool_alloc(t, sizeof(InternHeader) + len)
                                 : arena_alloc(sizeof(InternHeader) + len);
     if (!hdr) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    if (dynamic) t->dynamic_bytes += intern_pool_size(sizeof(InternHeader) + len);
     hdr->hash = h; hdr->dynamic = (uint8_t)dynamic; hdr->marked = 0; hdr->pad = 0;
     char *str = (char*)(hdr + 1);
     memcpy(str, s, len);
@@ -108,7 +109,11 @@ static const char *intern_lookup(const char *s, uint32_t h, int mode) {
     uint32_t i = h & mask;
     while (t->slots[i].str) {
         if (t->slots[i].hash == h && strcmp(t->slots[i].str, s) == 0) {
-            if (mode == 1) INTERN_HEADER(t->slots[i].str)->dynamic = 0;
+            InternHeader *hdr = INTERN_HEADER(t->slots[i].str);
+            if (mode == 1 && hdr->dynamic) {
+                hdr->dynamic = 0;
+                t->dynamic_bytes -= intern_pool_size(sizeof(InternHeader) + strlen(t->slots[i].str) + 1);
+            }
             return t->slots[i].str;
         }
         i = (i + 1) & mask;
@@ -163,6 +168,12 @@ const char *intern_key_place(void *mem, const char *s) {
     return str;
 }
 
+/* Counted by the collector: only a full collection frees these keys, so
+   they decide when one is due, like the heap's own footprint. */
+size_t intern_dynamic_bytes(void) {
+    return glow_vm->interns.dynamic_bytes;
+}
+
 /* A live dict still uses this key (called during a full collection). */
 void intern_mark(const char *interned) {
     INTERN_HEADER(interned)->marked = 1;
@@ -179,6 +190,7 @@ void intern_sweep(void) {
         if (!str) continue;
         InternHeader *hdr = INTERN_HEADER(str);
         if (hdr->dynamic && !hdr->marked) {
+            t->dynamic_bytes -= intern_pool_size(sizeof(InternHeader) + strlen(str) + 1);
             intern_pool_release(t, hdr, sizeof(InternHeader) + strlen(str) + 1);
             t->slots[i].str = NULL;
             freed++;
