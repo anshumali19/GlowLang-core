@@ -1,0 +1,22 @@
+# A loop with constant bounds is compiled as copies of its body. Each copy
+# must reuse the same temporary registers, as a real loop's iterations do:
+# otherwise every copy's values stay reachable until the function returns.
+# Measured as the objects the collector keeps, summed over collections,
+# with a collection every 64 KB: the unrolled loop must keep about as many
+# as the same loop written with while.
+func kept(loop):
+    let r = process.run([process.executable, "run", "tests/modules/unroll_rounds.glow"],
+        {"env": {"LOOP": loop, "GLOWLANG_GC_STRESS": "1", "GLOW_GC_STATS": "1"}, "timeout": 240})
+    for each line in r["stderr"].split("\n"):
+        when line.contains(" kept "):
+            return int(line.split(" objects freed, ")[1].split(" kept")[0])
+        end
+    end
+    show "no stats:", r["stderr"]
+    return 0
+end
+
+let unrolled = kept("every")
+let looped = kept("while")
+show "both ran:", unrolled > 0 and looped > 0
+show "unrolled keeps no more than the while loop:", unrolled < looped * 3 // 2

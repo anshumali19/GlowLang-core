@@ -1,0 +1,30 @@
+# Used by tests/test_unroll_frees.glow: six rounds that each build a list
+# and drop it, in a loop the compiler unrolls (constant bounds) or, with
+# LOOP=while, in one it does not.
+func unrolled():
+    every k from 1 to 6:
+        let kept = []
+        every i from 1 to 20000:
+            kept.push([i, i])
+        end
+        kept = none
+    end
+end
+
+func looped():
+    let k = 0
+    while k < 6:
+        let kept = []
+        every i from 1 to 20000:
+            kept.push([i, i])
+        end
+        kept = none
+        k = k + 1
+    end
+end
+
+when os.getenv("LOOP") == "while":
+    looped()
+otherwise:
+    unrolled()
+end
