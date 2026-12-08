@@ -134,6 +134,16 @@ endif()
 # Target: glowlang CLI
 add_executable(glowlang src/main.c)
 target_link_libraries(glowlang PRIVATE glowlang_embed)
+if(MSVC)
+    # `glowlang build --c` links libglowlang.lib, found next to glowlang.exe
+    # with glowlang_embed.h. It holds OpenSSL and SQLite as well, so the
+    # Windows download can build programs without vcpkg.
+    add_custom_command(TARGET glowlang POST_BUILD
+        COMMAND ${CMAKE_AR} /NOLOGO /OUT:$<TARGET_FILE_DIR:glowlang>/libglowlang.lib
+                $<TARGET_FILE:glowlang_embed> $<TARGET_FILE:OpenSSL::SSL>
+                $<TARGET_FILE:OpenSSL::Crypto> $<TARGET_FILE:SQLite::SQLite3>
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/glowlang_embed.h $<TARGET_FILE_DIR:glowlang>)
+endif()
 
 # A small C library tests/ffi_abi_test.glow calls through the FFI, built next
 # to glowlang (ffi_testlib.dll / libffi_testlib.so / libffi_testlib.dylib).

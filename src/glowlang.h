@@ -617,6 +617,10 @@ GlowCBody glow_c_body_find(const char *name);       /* see glow_embed_set_c_body
 extern int glow_compiling_module;   /* > 0 while a module loaded by `use` is compiled */
 int glow_cgen_write(Node *root, const char *c_path);   /* cgen.c: glowlang build --c */
 int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path);
+/* process.c: runs argv (argv[0] looked up on PATH) with this program's stdin,
+   stdout and stderr and waits for it. Its exit code, or -1 with err set when
+   it could not be started. */
+int glow_run_program(char **argv, char *err, size_t errsz);
 
 typedef struct {
     void *key;

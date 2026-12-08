@@ -166,7 +166,7 @@ jobs:
           cp bin/glowlang bin/gdu dist/glowlang/
           cp -R lib dist/glowlang/lib
           cp LICENSE NOTICE dist/glowlang/
-          # `glowlang build --c` links against these; it runs on Linux only.
+          # `glowlang build --c` links against these (not tried on macOS yet).
           if [ "$RUNNER_OS" = Linux ]; then cp bin/libglowlang.a bin/glowlang_embed.h dist/glowlang/; fi
           printf 'GlowLang %s (%s)\n\nRun programs with: ./glowlang run app.glow\nInstall packages with: ./gdu install <name>\nThe lib/ folder holds the standard GlowLang libraries; keep it next to glowlang.\n' \
             "${GITHUB_REF_NAME}" "${{ matrix.target }}" > dist/glowlang/README.txt
@@ -194,6 +194,8 @@ jobs:
           Copy-Item bin\Release\glowlang.exe, bin\Release\gdu.exe dist\glowlang\
           Copy-Item -Recurse lib dist\glowlang\lib
           Copy-Item LICENSE, NOTICE dist\glowlang\
+          # `glowlang build --c` links against these.
+          Copy-Item bin\Release\libglowlang.lib, bin\Release\glowlang_embed.h dist\glowlang\
           "GlowLang $env:GITHUB_REF_NAME (${{ matrix.target }})`r`n`r`nRun programs with: glowlang run app.glow`r`nInstall packages with: gdu install <name>`r`nThe lib\ folder holds the standard GlowLang libraries; keep it next to glowlang.exe.`r`n" | Set-Content dist\glowlang\README.txt
           Compress-Archive -Path dist\glowlang\* -DestinationPath glowlang-${{ matrix.target }}.zip
           # Run the packaged copy from outside the repository, so imports must
@@ -207,6 +209,16 @@ jobs:
           $out
           $want = Get-Content scripts\release-smoke.out
           if (($out -join "|") -ne ($want -join "|")) { throw "packaged glowlang gave unexpected output" }
+          # The packaged glowlang compiles typed functions to C with the
+          # library shipped beside it, and the result prints what `run` prints.
+          Copy-Item tests\compile_c\typed.glow $smoke
+          Push-Location $smoke
+          & "$env:GITHUB_WORKSPACE\dist\glowlang\glowlang.exe" build --c typed.glow
+          if ($LASTEXITCODE -ne 0) { throw "packaged glowlang build --c failed" }
+          $run = & "$env:GITHUB_WORKSPACE\dist\glowlang\glowlang.exe" run typed.glow
+          $built = & .\typed.exe
+          Pop-Location
+          if (($run -join "|") -ne ($built -join "|")) { $built; throw "the program built with build --c prints something else" }
 
       - uses: actions/upload-artifact@v7
         with:
