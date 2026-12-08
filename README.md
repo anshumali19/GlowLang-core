@@ -263,6 +263,40 @@ The report with the machine details is [benchmarks/RESULTS-linux.md](benchmarks/
 (`benchmarks/run-benchmarks.ps1`). GlowLang is far slower than compiled languages such as C, Go
 or Rust. The loop takes 7 or 8 ms from run to run, which moves its row between 7.6× and 8.8×.
 
+### Why Windows is slower to start
+
+The table above was measured on Linux, not Windows. On Windows, the Microsoft Store build of
+GlowLang 1.16.0 takes much longer to start. On the same PC as the Linux numbers (Windows 11,
+median of 9 to 11 runs):
+
+| Program | Time |
+|---|---:|
+| `glowlang run` of a one-line program (Microsoft Store build) | 131 ms |
+| `winget --version` (another Microsoft Store app) | 131 ms |
+| Python 3.13 running a one-line program (python.org installer) | 22 ms |
+| `cmd /c exit` | 10 ms |
+
+About 98 ms of the 131 pass between Windows creating the process and GlowLang running the
+program's first line. Once that line runs, the program ends in about 2 ms, as Python's does. The
+benchmarks above run for well under a second, so on Windows that start-up time decides most of
+each row. The same benchmarks with the Store build and Python 3.13.15, median of 7 runs:
+
+| Benchmark | GlowLang 1.16.0 (Store) | CPython 3.13 |
+|---|---:|---:|
+| Fibonacci (sum fib 0..29) | 170 ms | 129 ms |
+| Loop (1M additions) | 67 ms | 84 ms |
+| Ackermann(3, 8) | 196 ms | 197 ms |
+| N-Queens (N=10, objects) | 193 ms | 117 ms |
+| Dijkstra (1000 nodes) | 231 ms | 192 ms |
+| Lists + dict (1M push, 200k keys) | 244 ms | 256 ms |
+| Strings (200k concat + split) | 191 ms | 84 ms |
+
+A likely cause, not yet confirmed: Windows starts apps installed from the Microsoft Store through
+extra setup that plain programs skip, and winget, which is installed the same way, is just as slow
+to start. The other possibility is GlowLang's own start-up on Windows; on Linux it takes 4 ms. Telling
+the two apart needs `glowlang.exe` run outside the Store package, which Smart App Control blocks on
+the test PC because that copy is not signed.
+
 In 1.15.0, flat text `<` and `==` run in 7.6 ns in compiled loops (from 18.0 and 13.8 ns; sorting
 200,000 strings drops from 67 to 48 ms), `url.parse` reaches 352,284 calls/s (ahead of Python's
 `urllib.parse` at 330,629), `semver` sorts 1,000 versions at 980 calls/s (Python `packaging`: 580),
