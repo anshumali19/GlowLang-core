@@ -1042,6 +1042,17 @@ const char* rope_flatten(Value v) {
     return "";
 }
 
+Value value_string_copy_of(Value s) {
+    GCObject *obj = (GCObject*)(uintptr_t)(s & MASK_PAYLOAD);
+    if (obj->type != OBJ_ROPE) return value_string_copy_len(((GCString*)obj)->chars, (size_t)((GCString*)obj)->size);
+    RopeNode *rn = (RopeNode*)obj;
+    GCString *gs = gc_alloc(sizeof(GCString) + rn->length + 1, OBJ_STRING);
+    gs->size = (int)rn->length;
+    rope_copy_bytes(rn, gs->chars);
+    gs->chars[rn->length] = '\0';
+    return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
+}
+
 /* The bytes of a string value without copying, or of a small int formatted
    into buf. Returns 0 for anything else (including unflattened ropes). */
 static int concat_piece(Value v, char *buf, const char **p, size_t *len) {
@@ -1473,6 +1484,21 @@ static void dict_set_interned(Dict *d, const char *interned, uint32_t h, Value v
     d->values[e] = val;
     d->size++;
     dict_index_insert(d, e, h);
+}
+
+void dict_set_key(Dict *d, const char *key, Value val) {
+    dict_set_interned(d, key, intern_cached_hash(key), val);
+}
+
+/* Replaces each key with the same text interned in this interpreter's
+   table. The hash is the same, so the index stays as it is. */
+void dict_intern_keys(Dict *d) {
+    for (int e = 0; e < d->used; e++) {
+        if (GET_TYPE(d->keys[e]) != VAL_STRING) continue;
+        uint32_t h;
+        const char *k = intern_string_hash(DICT_KEY_PTR(d, e), &h);
+        d->keys[e] = make_value(VAL_STRING, (uintptr_t)k);
+    }
 }
 
 /* inst.n = v for OP_SET_PROPERTY, shared by the interpreter and compiled

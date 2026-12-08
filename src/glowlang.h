@@ -1117,6 +1117,9 @@ typedef struct GlowHeap {
     long collections;
     unsigned char epoch;                /* number (1..254) of the current collection */
     int in_collection;
+    /* Built by one thread to be handed to another (gc_heap_adopt): never
+       collected, as everything in it is in use until then. */
+    int transfer;
     int minor;                          /* a minor collection is marking */
     int verifying;                      /* the GLOW_GC_VERIFY walk is running */
     /* Old objects written to since the last collection (gc_write_barrier). */
@@ -1148,6 +1151,9 @@ typedef struct GlowHeap {
 extern THREAD_LOCAL GlowHeap *glow_heap;
 /* A new, empty heap, for a worker (worker.c). */
 GlowHeap *gc_heap_new(void);
+/* Moves every object of transfer heap `from` into glow_heap, as young
+   objects, and frees `from`. No thread may be using `from`. */
+void gc_heap_adopt(GlowHeap *from);
 extern pthread_mutex_t gc_mutex;
 extern THREAD_LOCAL char *stack_arena;
 extern THREAD_LOCAL size_t stack_arena_used;
@@ -1265,6 +1271,9 @@ extern Trait *last_compiling_trait;
  * ================================================================ */
 Dict* dict_new(int sz);
 void dict_set(Dict *d, const char *key, Value val);
+/* key made by intern_key_place: see there. */
+void dict_set_key(Dict *d, const char *key, Value val);
+void dict_intern_keys(Dict *d);
 Value dict_get(Dict *d, const char *key);
 int dict_get_idx(Dict *d, const char *key);
 int dict_remove(Dict *d, const char *key, Value *out);
@@ -1360,6 +1369,9 @@ void list_reverse(List *l);
 Value value_string_copy(const char *s);
 Value value_string_alloc(size_t len, char **chars);
 Value value_string_copy_len(const char *s, size_t len);
+/* A new flat string with the text of string s, which is left as it was
+   (a rope is not flattened). */
+Value value_string_copy_of(Value s);
 /* Strings are UTF-8; lengths, indexes and positions seen by programs count
    characters (code points). A byte that is not part of a valid UTF-8
    sequence counts as one character, so no input is lost. */
@@ -1409,6 +1421,8 @@ int glow_self_exe_path(char *out, size_t outsz);
 const char *intern_string_hash(const char *s, uint32_t *out_hash);
 const char *intern_string_find(const char *s, uint32_t *out_hash);
 uint32_t intern_cached_hash(const char *interned);
+size_t intern_key_size(const char *s);
+const char *intern_key_place(void *mem, const char *s);
 void intern_mark(const char *interned);
 void intern_sweep(void);
 void intern_table_init(void);

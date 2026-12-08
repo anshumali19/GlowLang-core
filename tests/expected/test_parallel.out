@@ -26,3 +26,12 @@ error: parallel.map: the function name must be a plain name, not no such
 [["int", "float", "bool", "none", "int"], ["int", "int"], []]
 [[2, 4.5, -6], [], [0.5]] int float float
 1000 2 2000 true 1000
+{"id": 2, "name": "row 2", "tags": ["a", "b"]} row 2 true ["id", "name", "tags"]
+true
+[[["b", "name"], "n", false]]
+ababab 10000 ababab
+400000 xxxxxxxxxx
+1000 row 1000
+{"id": 1, "name": "row 1", "tags": ["a", "b"]} ababab 400000 true
+error: parallel.map: looped(1) failed: its result nests more than 1000 levels deep (or contains itself)
+[36]

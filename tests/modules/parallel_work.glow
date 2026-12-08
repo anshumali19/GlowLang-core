@@ -48,3 +48,30 @@ func doubled(xs):
     end
     return out
 end
+
+func record(i):
+    return {"id": i, "name": "row " + str(i), "tags": ["a", "b"]}
+end
+
+# A string made by joining in a loop (a rope until it is read).
+func joined(n):
+    let s = ""
+    every i from 1 to n:
+        s = s + "ab"
+    end
+    return s
+end
+
+func repeated(n):
+    return "x" * n
+end
+
+func looped(x):
+    let l = [x]
+    l.push(l)
+    return l
+end
+
+func lookup(d):
+    return [sorted(d.keys()), d["name"], d.has("missing")]
+end

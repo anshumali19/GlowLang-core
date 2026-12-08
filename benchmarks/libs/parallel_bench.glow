@@ -2,7 +2,8 @@
 # 24 even items of about 40 ms each, 64 uneven items (the first 8 take 20
 # times as long as the rest), and 20 calls of map on 8 tiny items, which is
 # what starting the workers costs, and 24 lists of 100,000 numbers summed,
-# which is mostly what sending the items costs. Prints milliseconds.
+# which is mostly what sending the items costs, and 16 results of 20,000
+# dicts, which is mostly what sending results back costs. Prints milliseconds.
 import "parallel"
 use "parallel_work.glow"
 let work = "benchmarks/libs/parallel_work.glow"
@@ -63,4 +64,21 @@ when parallel.get("Pool") is not none:
     sums.map(lists)
     show format("24 lists of 100k, Pool", "<28"), ms(start)
     sums.close()
+
+    # Both keep the results, as map must.
+    let sizes = [20000] * 16
+    start = os.time()
+    let kept = []
+    for each n in sizes:
+        kept.push(rows(n))
+    end
+    show format("16 x 20k rows, one core", "<28"), ms(start)
+    kept = none
+    let rowpool = parallel.Pool(work, "rows", workers)
+    rowpool.map(sizes[:workers])
+    start = os.time()
+    kept = rowpool.map(sizes)
+    show format("16 x 20k rows, Pool", "<28"), ms(start)
+    kept = none
+    rowpool.close()
 end

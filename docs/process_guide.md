@@ -135,7 +135,9 @@ sets the number.
 - Items and results are copied between the interpreters: `none`, booleans,
   numbers, strings, and lists and dicts of those. Other values (functions,
   objects) arrive as `none`. A list that holds only numbers, booleans and
-  `none` is copied as one block rather than item by item.
+  `none` is copied as one block rather than item by item. A worker copies its
+  results on its own thread into memory the program then takes over whole,
+  so big results cost the program little while the workers run.
 - The first error the function raises is raised by `parallel.map`, naming the
   item: `parallel.map: count_words("a.txt") failed: ...`.
 - When `parallel.map` returns, its workers wait, with the module loaded, for

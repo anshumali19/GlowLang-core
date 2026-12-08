@@ -73,3 +73,25 @@ for i from 1 to 1000:
 end
 let twice = parallel.map(work, "doubled", [many, many], workers = 2)
 show len(twice[0]), twice[0][0], twice[0][999], twice[0] == twice[1], many[999]
+# Results move to the caller's heap: dict keys work there as keys made
+# here do, a joined string arrives whole, and a result bigger than the
+# collector's blocks (and a string big enough to be allocated on its own)
+# arrives intact. The heap checks out after collections have run.
+let recs = parallel.map(work, "record", [1, 2, 3], workers = 2)
+show recs[1], recs[1]["name"], recs[1].has("tags"), sorted(recs[2].keys())
+recs[0]["extra"] = true
+show recs[0] == {"id": 1, "name": "row 1", "tags": ["a", "b"], "extra": true}
+show parallel.map(work, "lookup", [{"name": "n", "b": 1}], workers = 1)
+let ropes = parallel.map(work, "joined", [3, 5000], workers = 2)
+show ropes[0], len(ropes[1]), ropes[1][:6]
+let bigs = parallel.map(work, "repeated", [400000, 10], workers = 2)
+show len(bigs[0]), bigs[1]
+let many_recs = parallel.map(work, "record", many, workers = 4)
+show len(many_recs), many_recs[999]["name"]
+let churn = []
+every i from 1 to 20000:
+    churn.push({"k" + str(i % 100): [i]})
+end
+show many_recs[0], ropes[0], len(bigs[0]), os.verify_gc()
+trial(lambda(): parallel.map(work, "looped", [1], workers = 1))
+show parallel.map(work, "square", [6], workers = 1)
