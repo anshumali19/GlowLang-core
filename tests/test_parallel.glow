@@ -93,5 +93,13 @@ every i from 1 to 20000:
     churn.push({"k" + str(i % 100): [i]})
 end
 show many_recs[0], ropes[0], len(bigs[0]), os.verify_gc()
+# Values of 64 KB or more move whole, smaller ones are packed: both kinds,
+# both ways.
+let table = parallel.map(work, "records", [2000, 3], workers = 2)
+show len(table[0]), table[0][1999], table[0][4]["name"], sorted(table[0][7].keys()), table[1]
+table[0][0]["new"] = 1
+show table[0][0].has("new"), table[0][0]["name"], len(table[0][0])
+show parallel.map(work, "id_total", [table[0], table[1]], workers = 2)
+show os.verify_gc()
 trial(lambda(): parallel.map(work, "looped", [1], workers = 1))
 show parallel.map(work, "square", [6], workers = 1)

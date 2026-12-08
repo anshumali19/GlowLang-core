@@ -33,5 +33,9 @@ ababab 10000 ababab
 400000 xxxxxxxxxx
 1000 row 1000
 {"id": 1, "name": "row 1", "tags": ["a", "b"]} ababab 400000 true
+2000 {"id": 2000, "name": "row 2000", "tags": ["a", "b"]} row 5 ["id", "name", "tags"] [{"id": 1, "name": "row 1", "tags": ["a", "b"]}, {"id": 2, "name": "row 2", "tags": ["a", "b"]}, {"id": 3, "name": "row 3", "tags": ["a", "b"]}]
+true row 1 4
+[[2001000, 2000], [6, 3]]
+true
 error: parallel.map: looped(1) failed: its result nests more than 1000 levels deep (or contains itself)
 [36]
