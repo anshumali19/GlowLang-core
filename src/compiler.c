@@ -1359,7 +1359,12 @@ static void compile_stmt(Node *n) {
                 loop->end_patch_count = 0;
                 loop->skip_patch_count = 0;
 
+                /* Each copy reuses the same temporary registers, as an
+                   iteration of a real loop does; fresh ones per copy kept
+                   every copy's values alive until the function returned. */
+                int base = next_free_reg;
                 for (int i=0; i<unroll_limit; i++) {
+                    next_free_reg = reg_restore(base);
                     compile_stmt(n->right);
                     // Next iteration starts here; patch all skips in this iteration
                     for (int s=0; s<loop->skip_patch_count; s++) {
@@ -1439,7 +1444,9 @@ static void compile_stmt(Node *n) {
                 loop->end_patch_count = 0;
                 loop->skip_patch_count = 0;
 
+                int base = next_free_reg;   /* reused by every copy: see NODE_REPEAT */
                 for (int i = start_lit; i <= end_lit; i++) {
+                    next_free_reg = reg_restore(base);
                     int i_val = bc_emit(compiling_bc, OP_CONST_INT, i, 0);
                     int val_reg = next_free_reg++;
                     compiling_bc->code[i_val].r0 = val_reg;
