@@ -2315,11 +2315,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     int frame_base = frame_pool_used;
     VMFrame *frames = &frame_pool[frame_base];
     int internal_depth = 0;
-    /* Tail-call reuse keeps internal_depth flat, so count tail recursions
-     * separately to still enforce the recursion-depth guard on infinite
-     * tail recursion (e.g. `func r(): r() end; r()`). Reset on every
-     * real frame push/pop. */
-    int tail_depth = 0;
     /* Value being returned by l_DO_RETURN (OP_RETURN, or a native OSR body
        that ran to completion). */
     Value vm_ret_val = 0;
@@ -2364,7 +2359,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                          _eval_new_base + (target_bc)->local_count + VM_STACK_HEADROOM >= vm_stack_size, 0)) { \
         pending_exception = value_string_copy("Maximum recursion depth exceeded"); has_exception = 1; goto l_OP_THROW; } \
     GLOW_GIL_POLL(vm); \
-    tail_depth = 0; \
     frames[internal_depth].bc = bc; \
     frames[internal_depth].pc = pc; \
     frames[internal_depth].closure = current_closure; \
@@ -2430,8 +2424,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
 } while (0)
 
     Instruction *pc = start_pc ? start_pc : bc->code;
-
-    l_RESUME_INTERP:;
 
     if (!start_pc && bc->count > 0) {
         bc->exec_count++;
@@ -3407,7 +3399,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
 
             internal_depth--;
             frame_pool_used = frame_base + internal_depth;
-            tail_depth = 0;
             bc = frames[internal_depth].bc;
             pc = frames[internal_depth].pc;
             current_closure = frames[internal_depth].closure;
@@ -3478,7 +3469,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
 
             internal_depth--;
             frame_pool_used = frame_base + internal_depth;
-            tail_depth = 0;
             bc = frames[internal_depth].bc;
             pc = frames[internal_depth].pc;
             current_closure = frames[internal_depth].closure;

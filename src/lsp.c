@@ -97,29 +97,6 @@ static int json_get_int(const char *json, const char *key) {
     return atoi(p);
 }
 
-/* Extract a nested JSON object by key.
- * Copies the substring { ... } into `out`. Returns 0 on success. */
-static int json_get_object(const char *json, const char *key, char *out, int out_sz) {
-    char pattern[256];
-    snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    const char *p = strstr(json, pattern);
-    if (!p) return -1;
-    p += strlen(pattern);
-    while (*p && *p != '{') p++;
-    if (*p != '{') return -1;
-    int depth = 0;
-    int i = 0;
-    while (*p && i < out_sz - 1) {
-        if (*p == '{') depth++;
-        else if (*p == '}') depth--;
-        out[i++] = *p;
-        p++;
-        if (depth == 0) break;
-    }
-    out[i] = '\0';
-    return 0;
-}
-
 /* Get the full text content from a didOpen/didChange textDocument field.
  * Specifically handles the large "text" field which may contain escape sequences. */
 static int json_get_text_content(const char *json, char *out, int out_sz) {

@@ -761,10 +761,14 @@ static void install_glowlang_toolchain() {
     if (system(cmd) == 0) {
         printf("\033[32mInstallation complete!\033[0m\n");
         printf("Configuring PATH...\n");
-        (void)system("echo '\n# GlowLang' >> ~/.bashrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.bashrc");
-        (void)system("echo '\n# GlowLang' >> ~/.zshrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.zshrc 2>/dev/null");
-        printf("\033[32mSuccessfully added to PATH in ~/.bashrc and ~/.zshrc!\033[0m\n");
-        printf("Please run \033[33msource ~/.bashrc\033[0m or restart your terminal to start using `glowlang`.\n");
+        int bash_ok = system("echo '\n# GlowLang' >> ~/.bashrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.bashrc") == 0;
+        int zsh_ok = system("echo '\n# GlowLang' >> ~/.zshrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.zshrc 2>/dev/null") == 0;
+        if (bash_ok || zsh_ok) {
+            printf("\033[32mAdded to PATH in%s%s!\033[0m\n", bash_ok ? " ~/.bashrc" : "", zsh_ok ? " ~/.zshrc" : "");
+            printf("Please run \033[33msource ~/.bashrc\033[0m or restart your terminal to start using `glowlang`.\n");
+        } else {
+            printf("Could not change ~/.bashrc or ~/.zshrc: add ~/.glowlang/bin to PATH yourself.\n");
+        }
     } else {
         printf("\033[31mInstallation failed.\033[0m\n");
         printf("The release asset may be missing, or the release may still be a draft/private.\n");
@@ -1069,7 +1073,11 @@ void cmd_verify(int argc, char **argv) {
         if (target && strcmp(e->name, target) != 0) continue;
 
         char pkg_path[MAX_PATH];
-        snprintf(pkg_path, sizeof(pkg_path), ".glow_pkg/%s.glow", e->name);
+        if (snprintf(pkg_path, sizeof(pkg_path), ".glow_pkg/%s.glow", e->name) >= (int)sizeof(pkg_path)) {
+            printf("  ✗ %s: name too long\n", e->name);
+            failed++;
+            continue;
+        }
 
         if (!file_exists(pkg_path)) {
             printf("  ⚠ %s: NOT INSTALLED\n", e->name);
@@ -1220,8 +1228,11 @@ int cmd_publish(int argc, char **argv) {
     ensure_dir("publish");
     ensure_dir("publish/packages");
     ensure_dir(dir);
-    snprintf(dst, sizeof(dst), "%s/%s.glow", dir, pkg);
-    snprintf(json_path, sizeof(json_path), "%s/package.json", dir);
+    if (snprintf(dst, sizeof(dst), "%s/%s.glow", dir, pkg) >= (int)sizeof(dst) ||
+        snprintf(json_path, sizeof(json_path), "%s/package.json", dir) >= (int)sizeof(json_path)) {
+        fprintf(stderr, "Error: the package name %s is too long.\n", pkg);
+        return 1;
+    }
     if (copy_file(src, dst) != 0 || sha256_file(dst, hash) != 0) {
         fprintf(stderr, "Error: could not write %s\n", dst);
         return 1;

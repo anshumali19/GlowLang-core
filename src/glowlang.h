@@ -621,6 +621,8 @@ int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path
    stdout and stderr and waits for it. Its exit code, or -1 with err set when
    it could not be started. */
 int glow_run_program(char **argv, char *err, size_t errsz);
+struct ssl_st;
+int glow_tls_expect_host(struct ssl_st *ssl, const char *host);   /* stdlib.c */
 
 typedef struct {
     void *key;

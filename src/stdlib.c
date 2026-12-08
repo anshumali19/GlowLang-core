@@ -565,7 +565,7 @@ GLOW_PLAIN_LOOPS Value jit_call_helper_val(Value callee, int argc, Value *args, 
             if (pc && pc->is_method) {
                 args++;
             }
-            return glow_call_native(AS_NATIVE_FUNC(callee), argc, args);
+            return glow_call_native(nf, argc, args);
         }
     }
     return VAL_DEOPT_SENTINEL;
@@ -2398,12 +2398,12 @@ static Value native_glow_slice_set(int argc, Value *args) {
     /* Copy the new items first: they may come from the list being changed
        (xs[1:] = xs). */
     Value *items = malloc(sizeof(Value) * (size_t)(m > 0 ? m : 1));
-    if (m) memcpy(items, src->items, sizeof(Value) * (size_t)m);
+    if (m > 0) memcpy(items, src->items, sizeof(Value) * (size_t)m);
     if (step == 1) {
         if (stop < i) stop = i;
         int64_t tail = len - stop, keep = i;
         Value *rest = malloc(sizeof(Value) * (size_t)(tail > 0 ? tail : 1));
-        if (tail) memcpy(rest, l->items + stop, sizeof(Value) * (size_t)tail);
+        if (tail > 0) memcpy(rest, l->items + stop, sizeof(Value) * (size_t)tail);
         l->size = (int)keep;
         for (int64_t k = 0; k < m; k++) list_push(l, items[k]);
         for (int64_t k = 0; k < tail; k++) list_push(l, rest[k]);
@@ -2545,70 +2545,66 @@ Value glow_format_value(Value v, const char *spec) {
     int is_big = t == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_BIGINT;
     int is_num = t == VAL_INT || t == VAL_FLOAT || is_big;
     int is_whole = t == VAL_INT || is_big || (t == VAL_FLOAT && AS_FLOAT(v) == floor(AS_FLOAT(v)) && fabs(AS_FLOAT(v)) < 9e15);
-    char body[1200];
+    char *body;   /* the value's text, before sign and padding; as long as it needs */
     int neg = 0;
     if (type == 's' || (!is_num && type == 0)) {
         if (zero || group || sign != '-') return fmt_fail(spec, "sign, 0 and grouping are for numbers");
-        char *s = value_to_new_cstring(v);
-        if (!s) s = strdup("");
-        size_t n = strlen(s);
+        body = value_to_new_cstring(v);
+        if (!body) body = strdup("");
+        size_t n = strlen(body);
         if (prec >= 0) {   /* the first prec characters */
             size_t chars = 0, i = 0;
-            while (i < n && chars < (size_t)prec) { i++; while (i < n && ((unsigned char)s[i] & 0xC0) == 0x80) i++; chars++; }
-            n = i;
+            while (i < n && chars < (size_t)prec) { i++; while (i < n && ((unsigned char)body[i] & 0xC0) == 0x80) i++; chars++; }
+            body[i] = 0;
         }
-        if (n >= sizeof body) n = sizeof body - 1;
-        memcpy(body, s, n); body[n] = 0;
-        free(s);
         if (!align) align = '<';
     } else {
         if (!is_num) return fmt_fail(spec, "this format needs a number");
         if (type && strchr("dxXob", type) && !is_whole) return fmt_fail(spec, "d, x, o and b need a whole number");
         if (type == 0 && prec < 0) {
-            char *s = value_to_new_cstring(v);
-            snprintf(body, sizeof body, "%s", s ? s : "");
-            free(s);
+            body = value_to_new_cstring(v);
         } else if (type == 'd') {
-            char *s = value_to_new_cstring((is_big || t == VAL_INT) ? v : int_value_from_int64((int64_t)AS_FLOAT(v)));
-            snprintf(body, sizeof body, "%s", s ? s : "");
-            free(s);
+            body = value_to_new_cstring((is_big || t == VAL_INT) ? v : int_value_from_int64((int64_t)AS_FLOAT(v)));
         } else if (type == 'x' || type == 'X' || type == 'o' || type == 'b') {
             if (is_big) return fmt_fail(spec, "number too large for x, o or b");
             int64_t n = t == VAL_INT ? AS_INT(v) : (int64_t)AS_FLOAT(v);
             uint64_t u = n < 0 ? (uint64_t)(-(n + 1)) + 1 : (uint64_t)n;
             if (n < 0) neg = 1;
+            body = malloc(70);   /* 64 binary digits at most */
             if (type == 'b') {
                 char tmp[70]; int k = 0;
                 do { tmp[k++] = (char)('0' + (u & 1)); u >>= 1; } while (u);
                 for (int i = 0; i < k; i++) body[i] = tmp[k - 1 - i];
                 body[k] = 0;
-            } else if (type == 'x') snprintf(body, sizeof body, "%llx", (unsigned long long)u);
-            else if (type == 'X') snprintf(body, sizeof body, "%llX", (unsigned long long)u);
-            else snprintf(body, sizeof body, "%llo", (unsigned long long)u);
+            } else snprintf(body, 70, type == 'x' ? "%llx" : type == 'X' ? "%llX" : "%llo", (unsigned long long)u);
         } else {
             double x = val_to_double(v);
             char conv = type == 0 ? 'g' : type == '%' ? 'f' : type;
             if (type == '%') x *= 100;
             int pr = prec >= 0 ? prec : 6;
-            if (isnan(x)) snprintf(body, sizeof body, "nan");
-            else if (isinf(x)) snprintf(body, sizeof body, "%sinf", x < 0 ? "-" : "");
-            else {
-                char f[8];
-                snprintf(f, sizeof f, "%%.*%c", conv);
-                snprintf(body, sizeof body, f, pr, x);
-            }
-            if (type == '%') strncat(body, "%", sizeof body - strlen(body) - 1);
+            char f[8];
+            snprintf(f, sizeof f, "%%.*%c", conv);
+            /* 'f' of a large number writes all its digits: ask for the size first. */
+            int need = isnan(x) || isinf(x) ? 4 : snprintf(NULL, 0, f, pr, x);
+            body = malloc((size_t)need + 2);   /* and a '%' */
+            if (isnan(x)) strcpy(body, "nan");
+            else if (isinf(x)) strcpy(body, x < 0 ? "-inf" : "inf");
+            else snprintf(body, (size_t)need + 1, f, pr, x);
+            if (type == '%') strcat(body, "%");
         }
+        if (!body) body = strdup("");
         if (body[0] == '-') { neg = 1; memmove(body, body + 1, strlen(body)); }
         if (group) {   /* separators in the whole-number part */
             char *end = body;
             while (*end && isdigit((unsigned char)*end)) end++;
             size_t digits = (size_t)(end - body);
             if (digits > 3) {
-                char out[1300]; size_t o = 0;
-                for (size_t i = 0; i < digits; i++) { if (i && (digits - i) % 3 == 0) out[o++] = group; out[o++] = body[i]; }
-                snprintf(out + o, sizeof out - o, "%s", end);
-                snprintf(body, sizeof body, "%s", out);
+                char *grouped = malloc(strlen(body) + digits / 3 + 1);
+                size_t o = 0;
+                for (size_t i = 0; i < digits; i++) { if (i && (digits - i) % 3 == 0) grouped[o++] = group; grouped[o++] = body[i]; }
+                strcpy(grouped + o, end);
+                free(body);
+                body = grouped;
             }
         }
         if (zero) { fill = '0'; if (!align) align = '='; }
@@ -2631,6 +2627,7 @@ Value glow_format_value(Value v, const char *spec) {
     o += (size_t)sprintf(out + o, "%s", body);
     if (align != '=') for (size_t i = 0; i < right; i++) out[o++] = fill;
     out[o] = 0;
+    free(body);
     Value r = value_string_copy(out);
     free(out);
     return r;
@@ -3751,6 +3748,14 @@ static void http_set_timeouts(http_sock_t s, double seconds) {
 #endif
 }
 
+/* The name the server's certificate must carry: an IP address when host is
+   one, else a DNS name. */
+int glow_tls_expect_host(SSL *ssl, const char *host) {
+    X509_VERIFY_PARAM *param = SSL_get0_param(ssl);
+    if (X509_VERIFY_PARAM_set1_ip_asc(param, host)) return 1;
+    return X509_VERIFY_PARAM_set1_host(param, host, 0);
+}
+
 /* Connects to host:port within `seconds`, trying each address. */
 static http_sock_t http_connect(const char *host, int port, double seconds, char *err, size_t errsz) {
     struct addrinfo hints, *res = NULL;
@@ -3912,7 +3917,7 @@ static int http_exchange(const HttpUrl *u, const char *method, const char *extra
         SSL_set_tlsext_host_name(ssl, u->host);
         if (verify) {
             SSL_set_verify(ssl, SSL_VERIFY_PEER, NULL);
-            SSL_set1_host(ssl, u->host);
+            glow_tls_expect_host(ssl, u->host);
         }
         if (SSL_connect(ssl) <= 0) {
             long vr = SSL_get_verify_result(ssl);
@@ -4127,11 +4132,19 @@ typedef struct {
 static PgConn *pg_conns[PG_MAX_CONNS];
 static pthread_mutex_t pg_conns_mutex = PTHREAD_MUTEX_INITIALIZER;   /* taking and freeing slots */
 
-static Value pg_fail(const char *msg) {
-    char buf[1200];
-    snprintf(buf, sizeof(buf), "postgres: %s", msg);
+static Value pg_fail(const char *fmt, ...) {
+    va_list ap, ap2;
+    va_start(ap, fmt);
+    va_copy(ap2, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    char *buf = malloc((size_t)(n > 0 ? n : 0) + 11);
+    memcpy(buf, "postgres: ", 10);
+    vsnprintf(buf + 10, (size_t)(n > 0 ? n : 0) + 1, fmt, ap2);
+    va_end(ap2);
     pending_exception = value_string_copy(buf);
     has_exception = 1;
+    free(buf);
     return value_none();
 }
 
@@ -4272,7 +4285,7 @@ static int pg_open(PgConn *c, const PgOpts *o, char *err, size_t errsz) {
             if (!ctx || !(c->ssl = SSL_new(ctx))) { snprintf(err, errsz, "cannot start TLS"); return 0; }
             SSL_set_fd(c->ssl, (int)c->s);
             SSL_set_tlsext_host_name(c->ssl, o->host);
-            if (o->sslmode == 3) { SSL_set_verify(c->ssl, SSL_VERIFY_PEER, NULL); SSL_set1_host(c->ssl, o->host); }
+            if (o->sslmode == 3) { SSL_set_verify(c->ssl, SSL_VERIFY_PEER, NULL); glow_tls_expect_host(c->ssl, o->host); }
             else SSL_set_verify(c->ssl, SSL_VERIFY_NONE, NULL);
             if (SSL_connect(c->ssl) <= 0) {
                 long vr = SSL_get_verify_result(c->ssl);
@@ -4464,10 +4477,8 @@ static Value pg_connect_native(int argc, Value *args) {
         pthread_mutex_lock(&pg_conns_mutex);
         pg_conns[slot] = NULL;
         pthread_mutex_unlock(&pg_conns_mutex);
-        char msg[1200];
-        if (strncmp(err, "cannot connect", 14) == 0 || strncmp(err, "cannot resolve", 14) == 0) snprintf(msg, sizeof(msg), "%s", err);
-        else snprintf(msg, sizeof(msg), "cannot connect to %s:%d: %s", o.host, o.port, err);
-        result = pg_fail(msg);
+        if (strncmp(err, "cannot connect", 14) == 0 || strncmp(err, "cannot resolve", 14) == 0) result = pg_fail("%s", err);
+        else result = pg_fail("cannot connect to %s:%d: %s", o.host, o.port, err);
         goto done;
     }
     c->busy = 0;
@@ -4698,7 +4709,7 @@ static Value pg_build_result(PgConn *c, HttpBuf *raw) {
         }
     }
     if (malformed) return pg_fail("the server sent a malformed result");
-    if (errtext[0]) return pg_fail(errtext);
+    if (errtext[0]) return pg_fail("%s", errtext);
     Dict *r = dict_new(4);
     dict_set(r, "columns", columns_v);
     dict_set(r, "rows", rows_v);
@@ -4710,7 +4721,7 @@ static Value pg_build_result(PgConn *c, HttpBuf *raw) {
 static Value pg_finish(PgConn *c, HttpBuf *req, int ok_build) {
     if (!ok_build) { free(req->p); c->busy = 0; return value_none(); }
     HttpBuf raw = { NULL, 0, 0 };
-    char err[512] = "";
+    char err[1024] = "";
     glow_gil_release();
     int ok = pg_roundtrip(c, req, &raw, err, sizeof(err));
     glow_gil_acquire();
@@ -4720,7 +4731,7 @@ static Value pg_finish(PgConn *c, HttpBuf *req, int ok_build) {
         free(raw.p);
         c->broken = 1;
         pg_shutdown(c);
-        return pg_fail(err);
+        return pg_fail("%s", err);
     }
     Value r = pg_build_result(c, &raw);
     free(raw.p);
@@ -6142,18 +6153,10 @@ static Value native_sqlite_changes(int argc, Value *args) {
 
 static Value native_redis_connect(int argc, Value *args) {
     if (argc < 2) return value_none();
-    const char *host = AS_STRING(args[0]);
-    int port = (int)AS_INT(args[1]);
-    int sockfd = socket(AF_INET, SOCK_STREAM, 0);
-    struct sockaddr_in serv_addr;
-    struct hostent *server = gethostbyname(host);
-    if (!server) return value_none();
-    memset(&serv_addr, 0, sizeof(serv_addr));
-    serv_addr.sin_family = AF_INET;
-    memcpy(&serv_addr.sin_addr.s_addr, server->h_addr, server->h_length);
-    serv_addr.sin_port = htons(port);
-    if (connect(sockfd, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) return value_none();
-    return value_int(sockfd);
+    char err[300];
+    http_sock_t s = http_connect(AS_STRING(args[0]), (int)AS_INT(args[1]), 30, err, sizeof err);
+    if (s == HTTP_BAD_SOCK) return value_none();
+    return value_int((int64_t)s);
 }
 
 static Value native_redis_set(int argc, Value *args) {
