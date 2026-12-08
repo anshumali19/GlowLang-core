@@ -530,16 +530,17 @@ int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path
 #ifdef _WIN32
     /* clang-cl, because the generated code uses __builtin_*_overflow. The
        library holds OpenSSL and SQLite too; these are the Windows libraries
-       it needs. /MT and /STACK match glowlang.exe (CMakeLists.txt). */
+       it needs. /MT and /STACK match glowlang.exe (CMakeLists.txt). The
+       libraries go after /link: clang-cl takes /Fo<file> for one input only. */
     char out[1200], obj[1200];
     if (!cc || !*cc) cc = "clang-cl";
     snprintf(lib, sizeof lib, "%s\\libglowlang.lib", lib_dir);
     snprintf(inc, sizeof inc, "/I%s", lib_dir);
     snprintf(out, sizeof out, "/Fe%s", exe_path);
     snprintf(obj, sizeof obj, "/Fo%s.obj", c_path);
-    char *argv[] = { (char *)cc, "/nologo", "/O2", "/MT", inc, (char *)c_path, lib,
+    char *argv[] = { (char *)cc, "/nologo", "/O2", "/MT", inc, (char *)c_path, out, obj, "/link", lib,
                      "ws2_32.lib", "crypt32.lib", "advapi32.lib", "user32.lib", "shell32.lib", "dbghelp.lib",
-                     out, obj, "/link", "/STACK:536870912,4194304", NULL };
+                     "/STACK:536870912,4194304", NULL };
 #else
     if (!cc || !*cc) cc = "cc";
     snprintf(lib, sizeof lib, "%s/libglowlang.a", lib_dir);
