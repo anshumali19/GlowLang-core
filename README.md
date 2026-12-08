@@ -21,10 +21,11 @@ It ships with what scripts, tools and web services need: an HTTP server and clie
 SQLite, WebSockets, JSON, TOML, YAML, JWT / OAuth logins, single-file packaging (`glowlang package`)
 and its own package manager, `gdu`.
 
-The current version is **1.16.0** ([what's new](docs/release_notes_1.16.0.md): declared types for
-parameters, return values and variables, `glowlang build --c` to compile typed functions to C,
-module permissions, `threads.lock()`, `parallel` workers as threads, `fs.watch`, and the
-playground running in the browser).
+The current version is **1.16.1** ([what's new](docs/release_notes_1.16.1.md): `bridge.python()`
+on Windows finds a Python that runs). 1.16.0 ([what's new](docs/release_notes_1.16.0.md)) brought
+declared types for parameters, return values and variables, `glowlang build --c` to compile typed
+functions to C, module permissions, `threads.lock()`, `parallel` workers as threads, `fs.watch`,
+and the playground running in the browser.
 
 ## 📥 Install
 
@@ -354,7 +355,7 @@ memory from 138 MB to 76 MB compared with 1.7.0
 - [Apps, websites and softwares made in GlowLang](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/README.md): the GlowLang Playground Studio, GlowCRM, inventory web app, churn API, GlowBot and mini-compiler
 - [Tools you can ship as one file](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/tools/README.md): a log summarizer, CSV cleaner, folder backup, API checker and bulk renamer, each a single executable with `glowlang package`
 - [Language Reference](docs/language_reference.md): every statement, operator and built-in
-- [Release notes 1.16.0](docs/release_notes_1.16.0.md) (and [1.15.0](docs/release_notes_1.15.0.md), [1.14.0](docs/release_notes_1.14.0.md), [1.13.0](docs/release_notes_1.13.0.md), [1.12.0](docs/release_notes_1.12.0.md), [1.11.0](docs/release_notes_1.11.0.md), [1.10.0](docs/release_notes_1.10.0.md), [1.9.0](docs/release_notes_1.9.0.md), [1.8.0](docs/release_notes_1.8.0.md))
+- [Release notes 1.16.1](docs/release_notes_1.16.1.md) (and [1.16.0](docs/release_notes_1.16.0.md), [1.15.0](docs/release_notes_1.15.0.md), [1.14.0](docs/release_notes_1.14.0.md), [1.13.0](docs/release_notes_1.13.0.md), [1.12.0](docs/release_notes_1.12.0.md), [1.11.0](docs/release_notes_1.11.0.md), [1.10.0](docs/release_notes_1.10.0.md), [1.9.0](docs/release_notes_1.9.0.md), [1.8.0](docs/release_notes_1.8.0.md))
 
 **Building things**
 - Web: [web guide](docs/web_guide.md), [GlowWeb tutorial](docs/glowweb_tutorial.md), [WebSockets](docs/websocket.md)
