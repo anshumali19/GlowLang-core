@@ -23,3 +23,6 @@ working on 2
 error: parallel.map: the function name must be a plain name, not no such
 [1, 2, 3]
 [4, 5]
+[["int", "float", "bool", "none", "int"], ["int", "int"], []]
+[[2, 4.5, -6], [], [0.5]] int float float
+1000 2 2000 true 1000

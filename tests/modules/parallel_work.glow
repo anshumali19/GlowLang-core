@@ -32,3 +32,19 @@ func count(x):
     calls = calls + 1
     return calls
 end
+
+func kinds(xs):
+    let out = []
+    for each x in xs:
+        out.push(type(x))
+    end
+    return out
+end
+
+func doubled(xs):
+    let out = []
+    for each x in xs:
+        out.push(x * 2)
+    end
+    return out
+end
