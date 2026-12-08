@@ -16,10 +16,6 @@
 #include <string.h>
 #include <stdarg.h>
 #include "glowlang.h"
-#ifndef _WIN32
-#include <unistd.h>
-#include <sys/wait.h>
-#endif
 
 typedef struct { char *s; size_t len, cap; } Buf;
 
@@ -525,24 +521,29 @@ int glow_cgen_write(Node *root, const char *c_path) {
     return n_c;
 }
 
-/* Compile c_path with libglowlang.a and glowlang_embed.h from lib_dir (the
-   folder of this glowlang, where `make lib` and the Linux download put
-   them) into exe_path. */
+/* Compile c_path into exe_path with the C compiler, against the runtime
+   library and glowlang_embed.h in lib_dir (the folder of this glowlang,
+   where the build and the downloads put them). */
 int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path) {
-#ifdef _WIN32
-    (void)c_path; (void)lib_dir; (void)exe_path;
-    fprintf(stderr, "glowlang build --c: not available on Windows yet\n");
-    return 1;
-#else
     char lib[1200], inc[1200];
+    const char *cc = getenv("CC");
+#ifdef _WIN32
+    /* clang-cl, because the generated code uses __builtin_*_overflow. The
+       library holds OpenSSL and SQLite too; these are the Windows libraries
+       it needs. /MT and /STACK match glowlang.exe (CMakeLists.txt). */
+    char out[1200], obj[1200];
+    if (!cc || !*cc) cc = "clang-cl";
+    snprintf(lib, sizeof lib, "%s\\libglowlang.lib", lib_dir);
+    snprintf(inc, sizeof inc, "/I%s", lib_dir);
+    snprintf(out, sizeof out, "/Fe%s", exe_path);
+    snprintf(obj, sizeof obj, "/Fo%s.obj", c_path);
+    char *argv[] = { (char *)cc, "/nologo", "/O2", "/MT", inc, (char *)c_path, lib,
+                     "ws2_32.lib", "crypt32.lib", "advapi32.lib", "user32.lib", "shell32.lib", "dbghelp.lib",
+                     out, obj, "/link", "/STACK:536870912,4194304", NULL };
+#else
+    if (!cc || !*cc) cc = "cc";
     snprintf(lib, sizeof lib, "%s/libglowlang.a", lib_dir);
     snprintf(inc, sizeof inc, "-I%s", lib_dir);
-    if (access(lib, R_OK) != 0) {
-        fprintf(stderr, "glowlang build --c: %s is missing; build it with `make lib` in the GlowLang source folder\n", lib);
-        return 1;
-    }
-    const char *cc = getenv("CC");
-    if (!cc || !*cc) cc = "cc";
     /* The libraries libglowlang.a itself uses (Makefile: CFLAGS, LDFLAGS). */
     char *argv[] = { (char *)cc, "-O2", inc, (char *)c_path, lib, "-o", (char *)exe_path,
                      "-lm", "-pthread", "-lssl", "-lcrypto", "-lsqlite3",
@@ -552,18 +553,26 @@ int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path
                      "-ldl",
 #endif
                      NULL };
-    pid_t pid = fork();
-    if (pid == 0) {
-        execvp(cc, argv);
-        fprintf(stderr, "glowlang build --c: could not run the C compiler '%s' (set CC to choose one)\n", cc);
-        _exit(127);
+#endif
+    FILE *f = fopen(lib, "rb");
+    if (!f) {
+        fprintf(stderr, "glowlang build --c: %s is missing; it comes with the Linux and Windows downloads, "
+                        "and `make lib` or the CMake build makes it\n", lib);
+        return 1;
     }
-    int status = 0;
-    if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        if (pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 127) return 1;
+    fclose(f);
+    char err[1200];
+    int code = glow_run_program(argv, err, sizeof err);
+#ifdef _WIN32
+    remove(obj + 3);
+#endif
+    if (code < 0) {
+        fprintf(stderr, "glowlang build --c: could not run the C compiler: %s (set CC to choose one)\n", err);
+        return 1;
+    }
+    if (code != 0) {
         fprintf(stderr, "glowlang build --c: the C compiler failed on %s\n", c_path);
         return 1;
     }
     return 0;
-#endif
 }

@@ -682,6 +682,24 @@ static Value process_run(int argc, Value *args) {
     return value_dict(d);
 }
 
+int glow_run_program(char **argv, char *err, size_t errsz) {
+    Opts o;
+    memset(&o, 0, sizeof(o));
+    o.argv = argv;
+    while (argv[o.argc]) o.argc++;
+    o.timeout = -1;
+    o.out_mode = o.err_mode = IO_INHERIT;
+    fflush(stdout); fflush(stderr);
+    Child c;
+    if (!start_child(&o, 0, 0, &c, err, errsz)) return -1;
+    WaitForSingleObject(c.proc, INFINITE);
+    DWORD code = 0;
+    GetExitCodeProcess(c.proc, &code);
+    CloseHandle(c.proc);
+    if (c.job) CloseHandle(c.job);
+    return (int)code;
+}
+
 /* ---- started programs ---- */
 
 typedef struct {
@@ -1001,6 +1019,21 @@ static Value process_run(int argc, Value *args) {
     buf_free(&out); buf_free(&er);
     opts_free(&o);
     return value_dict(d);
+}
+
+int glow_run_program(char **argv, char *err, size_t errsz) {
+    Opts o;
+    memset(&o, 0, sizeof(o));
+    o.argv = argv;
+    while (argv[o.argc]) o.argc++;
+    o.timeout = -1;
+    o.out_mode = o.err_mode = IO_INHERIT;
+    fflush(stdout); fflush(stderr);
+    Child c;
+    if (!start_child(&o, 0, 0, &c, err, errsz)) return -1;
+    int st = 0;
+    while (waitpid(c.pid, &st, 0) < 0 && errno == EINTR) {}
+    return exit_code(st);
 }
 
 typedef struct {

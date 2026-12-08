@@ -225,3 +225,6 @@ jobs:
         run: .\scripts\run-tests.ps1 -Binary bin\Release\glowlang.exe
       - name: Run C embedding test
         run: .\bin\Release\embed_test.exe
+      - name: Run glowlang build --c test
+        shell: bash
+        run: GLOWLANG_BIN=bin/Release/glowlang.exe tests/compile_c/run.sh

@@ -1415,10 +1415,17 @@ int glow_main(int argc, char **argv) {
         if (len == -1) { fprintf(stderr, "glowlang build: cannot find this glowlang's folder\n"); remove(c_path); return 1; }
         lib_dir[len] = '\0';
         char *slash = strrchr(lib_dir, '/');
+#ifdef _WIN32
+        char *bslash = strrchr(lib_dir, '\\');
+        if (bslash && (!slash || bslash > slash)) slash = bslash;
+        int exe_suffix = 1;
+#else
+        int exe_suffix = 0;
+#endif
         if (slash) *slash = '\0';
         int rc = glow_cgen_link(c_path, lib_dir, runtime);
         remove(c_path);
-        if (rc == 0) rc = glow_package(src, out_file, runtime, 0);
+        if (rc == 0) rc = glow_package(src, out_file, runtime, exe_suffix);
         remove(runtime);
         return rc;
     }
