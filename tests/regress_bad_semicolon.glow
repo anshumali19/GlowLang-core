@@ -1,0 +1,4 @@
+# A ';' used to be skipped with a warning printed among the program's
+# output, so the program ran anyway. It is a syntax error now.
+let total = 1;
+show total

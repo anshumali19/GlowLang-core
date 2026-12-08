@@ -1015,6 +1015,7 @@ int glow_name_reassigned(const char *name);
 const char *glow_strip_underscores(const char *text);
 const char *glow_radix_literal(const char *text);
 void glow_bad_literal(const char *text);
+void glow_bad_char(unsigned char c);
 
 /* ================================================================
  *  AST HELPER FUNCTION CONSTRUCTORS
