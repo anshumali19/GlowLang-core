@@ -1,5 +1,5 @@
 dockerfile copy sources exist: true
 dockerfile make targets valid: true
 compose service valid: true
-homebrew matches version.h: true
+homebrew not newer than version.h: true
 homebrew platform archives: 3 3
