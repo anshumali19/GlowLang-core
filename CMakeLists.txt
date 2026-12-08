@@ -5,7 +5,9 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED True)
 
 if(MSVC)
-    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+    # The code calls strdup, fileno and the other POSIX names on every
+    # system; the MSVC runtime has them but marks them deprecated.
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
     # Also disable some specific type conversion warnings to clear the build output
     add_compile_options(/wd4267 /wd4244 /wd4133 /wd4013 /wd4102)
     # Compiled recursion uses native stack frames. The runtime checks how much
@@ -48,7 +50,23 @@ endif()
 # Find external dependencies
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED)
-find_package(SQLite3 REQUIRED)
+# vcpkg's own SQLite package tells its Release and Debug libraries apart.
+# CMake's FindSQLite3 finds one file, and with Visual Studio (a multi-config
+# generator) vcpkg searches its debug folder first, so Release builds got the
+# Debug sqlite3.lib (and its debug C runtime).
+find_package(unofficial-sqlite3 CONFIG QUIET)
+if(TARGET unofficial::sqlite3::sqlite3)
+    set(GLOW_SQLITE unofficial::sqlite3::sqlite3)
+else()
+    find_package(SQLite3 REQUIRED)
+    # CMake 4.1 renamed FindSQLite3's target to SQLite3::SQLite3 and
+    # deprecated SQLite::SQLite3, the only name older versions have.
+    if(TARGET SQLite3::SQLite3)
+        set(GLOW_SQLITE SQLite3::SQLite3)
+    else()
+        set(GLOW_SQLITE SQLite::SQLite3)
+    endif()
+endif()
 include(CheckLanguage)
 check_language(CUDA)
 if(CMAKE_CUDA_COMPILER)
@@ -105,9 +123,8 @@ add_library(glowlang_embed STATIC ${GLOW_SOURCES})
 target_include_directories(glowlang_embed PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(glowlang_embed PUBLIC
     Threads::Threads
-    OpenSSL::SSL
-    OpenSSL::Crypto
-    SQLite::SQLite3
+    OpenSSL::SSL   # and OpenSSL::Crypto, which it links after itself
+    ${GLOW_SQLITE}
     ${CMAKE_DL_LIBS}
 )
 if(CUDAToolkit_FOUND)
@@ -141,7 +158,7 @@ if(MSVC)
     add_custom_command(TARGET glowlang POST_BUILD
         COMMAND ${CMAKE_AR} /NOLOGO /OUT:$<TARGET_FILE_DIR:glowlang>/libglowlang.lib
                 $<TARGET_FILE:glowlang_embed> $<TARGET_FILE:OpenSSL::SSL>
-                $<TARGET_FILE:OpenSSL::Crypto> $<TARGET_FILE:SQLite::SQLite3>
+                $<TARGET_FILE:OpenSSL::Crypto> $<TARGET_FILE:${GLOW_SQLITE}>
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/glowlang_embed.h $<TARGET_FILE_DIR:glowlang>)
 endif()
 
@@ -154,7 +171,7 @@ set_target_properties(ffi_testlib PROPERTIES
 
 # Target: gdu (from tools/gdu)
 add_executable(gdu tools/gdu/gdu.c)
-target_link_libraries(gdu PRIVATE SQLite::SQLite3 OpenSSL::Crypto OpenSSL::SSL)
+target_link_libraries(gdu PRIVATE ${GLOW_SQLITE} OpenSSL::SSL)
 if(MSVC)
     # Static OpenSSL/SQLite on Windows require these system libs.
     target_link_libraries(gdu PRIVATE ws2_32 crypt32)

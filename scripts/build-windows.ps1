@@ -95,7 +95,7 @@ $objDir = "build_win\obj-$Compiler" + $(if ($DebugBuild) { '-debug' } else { '' 
 New-Item -ItemType Directory -Force $objDir | Out-Null
 New-Item -ItemType Directory -Force (Split-Path -Parent $Output) | Out-Null
 
-$common = @('/nologo', '/MT', '/D_CRT_SECURE_NO_WARNINGS', '/DWIN32_LEAN_AND_MEAN', '/Isrc', "/I$deps\include", "/Fo$objDir\", "/Fe$Output")
+$common = @('/nologo', '/MT', '/D_CRT_SECURE_NO_WARNINGS', '/D_CRT_NONSTDC_NO_DEPRECATE', '/DWIN32_LEAN_AND_MEAN', '/Isrc', "/I$deps\include", "/Fo$objDir\", "/Fe$Output")
 # /Zi + /DEBUG write a .pdb next to the executable so crash reports name
 # functions; /OPT:REF,ICF keep the release binary as small as without it.
 $opt = if ($DebugBuild) { @('/Od', '/Zi') } else { @('/O2', '/DNDEBUG', '/Zi') }

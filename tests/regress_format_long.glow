@@ -1,0 +1,13 @@
+# format() used to build its text in a 1,200-byte buffer: a longer string
+# or a big integer with more digits came back cut short, with no error.
+let digits = str(10 ** 1500)
+show len(digits)
+show len(format(10 ** 1500, "d")) == len(digits)
+show len(format(10 ** 1500, ",")) == len(digits) + 500
+show format(10 ** 1500, ",").ends_with(",000,000")
+let long = "ab" * 1000
+show len(format(long, ">2010")) == 2010
+show format(long, ">2010").starts_with("          ab")
+show len(format(long, ".100")) == 100
+show len(format(1e300, ".2f")) == 304
+show format(1234567, ","), format(255, "x"), format(-5, "b"), format(0.256, ".1%")

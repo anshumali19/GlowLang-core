@@ -370,20 +370,19 @@ static Value lib_func(int argc, Value *args) {
     FfiFn f;
     memset(&f, 0, sizeof(f));
     if (types->size > 16) return ffi_error("%s: at most 16 arguments are supported", name);
-    int nint = 0, nfloat = 0;
     for (int i = 0; i < types->size; i++) {
         char what[32];
         snprintf(what, sizeof(what), "argument %d", i + 1);
         if (!parse_type(types->items[i], &f.args[i], name, what)) return value_none();
         if (f.args[i] == T_VOID) return ffi_error("%s: argument %d cannot be void", name, i + 1);
-        if (is_float_class(f.args[i])) nfloat++; else nint++;
     }
     f.nargs = types->size;
     if (!parse_type(args[2], &f.ret, name, "the return value")) return value_none();
 #ifndef _WIN32
+    int nfloat = 0;
+    for (int i = 0; i < f.nargs; i++) nfloat += is_float_class(f.args[i]);
     if (nfloat > 8) return ffi_error("%s: at most 8 float or double arguments are supported", name);
 #endif
-    (void)nint;
     if (argc >= 4 && GET_TYPE(args[3]) == VAL_DICT) {
         Value rg = dict_get(AS_DICT(args[3]), "release_gil");
         f.release_gil = GET_TYPE(rg) == VAL_BOOL && (rg & 1);

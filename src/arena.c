@@ -134,12 +134,11 @@ void glow_free_guarded(void *ptr, size_t size) {
     if (sc > 0) page_sz = (size_t)sc;
 #endif
     size_t payload_pages = (size + page_sz - 1) / page_sz;
-    size_t total_size = (payload_pages + 1) * page_sz;
     char *base = (char*)ptr + size - (payload_pages * page_sz);
 
 #ifdef _WIN32
     VirtualFree(base, 0, MEM_RELEASE);
 #else
-    munmap(base, total_size);
+    munmap(base, (payload_pages + 1) * page_sz);
 #endif
 }

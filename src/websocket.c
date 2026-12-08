@@ -820,8 +820,7 @@ static Value ws_connect_native(int argc, Value *args) {
             if (!v6) SSL_set_tlsext_host_name(ssl, host);
             if (verify) {
                 SSL_set_verify(ssl, SSL_VERIFY_PEER, NULL);
-                if (v6) X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), host);
-                else SSL_set1_host(ssl, host);
+                glow_tls_expect_host(ssl, host);
             }
             if (SSL_connect(ssl) <= 0) {
                 long vr = SSL_get_verify_result(ssl);

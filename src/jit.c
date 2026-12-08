@@ -245,6 +245,7 @@ static void emit_mov_rdx_imm64(JITBuffer *buf, uint64_t imm) {
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xba); jit_emit_u64(buf, imm);
 }
 
+#ifndef GLOW_JIT_WIN64   /* System V argument registers */
 static void emit_mov_rdi_imm64(JITBuffer *buf, uint64_t imm) {
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xbf); jit_emit_u64(buf, imm);
 }
@@ -252,6 +253,7 @@ static void emit_mov_rdi_imm64(JITBuffer *buf, uint64_t imm) {
 static void emit_mov_rsi_imm64(JITBuffer *buf, uint64_t imm) {
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xbe); jit_emit_u64(buf, imm);
 }
+#endif
 
 static void emit_mov_r10_imm64(JITBuffer *buf, uint64_t imm) {
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0xba); jit_emit_u64(buf, imm);
@@ -513,17 +515,16 @@ static void emit_mov_rcx_reg(JITBuffer *buf, int reg) {
 static void emit_mov_rdx_reg(JITBuffer *buf, int reg) {
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x94); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, reg * 8);
 }
+#ifndef GLOW_JIT_WIN64
 static void emit_mov_rdi_reg(JITBuffer *buf, int reg) {
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0xbc); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, reg * 8);
 }
 static void emit_mov_rsi_reg(JITBuffer *buf, int reg) {
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0xb4); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, reg * 8);
 }
+#endif
 static void emit_mov_r8_reg(JITBuffer *buf, int reg) {
     jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, reg * 8);
-}
-static void emit_mov_r9_reg(JITBuffer *buf, int reg) {
-    jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x8c); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, reg * 8);
 }
 
 /* ABI Abstraction Helpers for C Function Calls */
@@ -539,13 +540,6 @@ static void emit_mov_arg1_reg(JITBuffer *buf, int reg) {
     emit_mov_rcx_reg(buf, reg);
 #else
     emit_mov_rdi_reg(buf, reg);
-#endif
-}
-static void emit_mov_arg1_from_rax(JITBuffer *buf) {
-#ifdef GLOW_JIT_WIN64
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc1); // mov rcx, rax
-#else
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc7); // mov rdi, rax
 #endif
 }
 static void emit_mov_arg1_r10(JITBuffer *buf) {
@@ -568,13 +562,6 @@ static void emit_mov_arg2_reg(JITBuffer *buf, int reg) {
     emit_mov_rdx_reg(buf, reg);
 #else
     emit_mov_rsi_reg(buf, reg);
-#endif
-}
-static void emit_mov_arg2_from_rcx(JITBuffer *buf) {
-#ifdef GLOW_JIT_WIN64
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xca); // mov rdx, rcx
-#else
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xce); // mov rsi, rcx
 #endif
 }
 static void emit_mov_arg2_r10(JITBuffer *buf) {
@@ -614,13 +601,6 @@ static void emit_mov_arg4_imm64(JITBuffer *buf, uint64_t imm) {
     emit_mov_rcx_imm64(buf, imm);
 #endif
 }
-static void emit_mov_arg4_reg(JITBuffer *buf, int reg) {
-#ifdef GLOW_JIT_WIN64
-    emit_mov_r9_reg(buf, reg);
-#else
-    emit_mov_rcx_reg(buf, reg);
-#endif
-}
 static void emit_mov_arg4_r10(JITBuffer *buf) {
 #ifdef GLOW_JIT_WIN64
     jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd1); // mov r9, r10
@@ -638,16 +618,6 @@ static void emit_mov_arg5_imm64(JITBuffer *buf, uint64_t imm) {
     emit_mov_r8_imm64(buf, imm);
 #endif
 }
-static void emit_mov_arg5_reg(JITBuffer *buf, int reg) {
-#ifdef GLOW_JIT_WIN64
-    emit_mov_rax_reg(buf, reg);
-    // Shadow space is pre-reserved in prologue; arg5 goes to [rsp + 32]
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x44); jit_emit_byte(buf, 0x24); jit_emit_byte(buf, 0x20); // mov [rsp + 32], rax
-#else
-    emit_mov_r8_reg(buf, reg);
-#endif
-}
-
 /* Self-recursion: jit_self_call_direct(fe, &R[r2]) always completes the call;
    it returns the deopt sentinel only when the call raised, and then the
    interpreter takes over at this instruction to unwind. */

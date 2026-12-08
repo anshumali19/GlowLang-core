@@ -177,12 +177,13 @@ jobs:
       - name: Install dependencies
         run: |
           brew update
-          brew install sqlite openssl flex bison coreutils
+          # openssl@3, as release.yml builds the macOS downloads with.
+          brew install sqlite openssl@3 flex bison coreutils
           # Link keg-only dependencies so CMake can find them
           echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
           echo "$(brew --prefix flex)/bin" >> $GITHUB_PATH
       - name: Configure CMake
-        run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=$(brew --prefix openssl)
+        run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)
       - name: Build GlowLang
         run: cmake --build build --config Release --parallel
       - name: Run test suite

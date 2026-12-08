@@ -392,7 +392,7 @@ static void cmd_locals(void) {
 
 static void cmd_heap(void) {
     /* Estimate heap stats from trace - count object types */
-    int str_count = 0, obj_count = 0, list_count = 0, dict_count = 0;
+    int str_count = 0, obj_count = 0;
     int max_stack_depth = 0;
 
     for (int i = 0; i < trace_count; i++) {
