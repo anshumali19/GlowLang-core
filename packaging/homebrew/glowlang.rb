@@ -6,28 +6,31 @@
 class Glowlang < Formula
   desc "JIT-compiled scripting language with built-in HTTP, SQLite, PostgreSQL and gdu"
   homepage "https://github.com/anshumali19/GlowLang-core"
-  version "1.15.0"
+  version "1.16.0"
   license "Apache-2.0"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.15.0/glowlang-macos-arm64.tar.gz"
-      sha256 "056ba228e0da08073a0478f6725cd5e7d159d5168bb1b7722873ccd1b2663e33"
+      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.0/glowlang-macos-arm64.tar.gz"
+      sha256 "3e6eacf80e8a3cf5024b5f648fabd61029682f919a3db40e16f7719a6dd0492c"
     else
-      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.15.0/glowlang-macos-x64.tar.gz"
-      sha256 "5a044f2666f7456b86440aee30b793beaaa2204c51a201bf795f1ab620d6004a"
+      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.0/glowlang-macos-x64.tar.gz"
+      sha256 "0fde6e5192bf2f366fc37175d7918b80db6d99cf4f3656d47d510fd6a174ddbc"
     end
   end
 
   on_linux do
-    url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.15.0/glowlang-linux-x64.tar.gz"
-    sha256 "e5808b41c2c4d2e6916042c667d848336861650d192494c628ab4c07fdafd53e"
+    url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.0/glowlang-linux-x64.tar.gz"
+    sha256 "4f563bc8a21400a10a90808313bd3a2dd078a22fb3c4c16c4cd900468bc2466a"
   end
 
   def install
     # Keep lib/ next to glowlang inside libexec so `use` and `glowlang new`
     # always find the standard library regardless of the working directory.
     libexec.install "glowlang", "gdu", "lib"
+    # glowlang build --c links with these, looked up next to glowlang. Only
+    # the Linux archive has them; build --c has not been tried on macOS.
+    libexec.install "libglowlang.a", "glowlang_embed.h" if OS.linux?
     bin.write_exec_script libexec/"glowlang", libexec/"gdu"
   end
 
