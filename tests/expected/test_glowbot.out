@@ -1,4 +1,4 @@
-[GlowWeb] Starting server on port {{ANY}}
+[GlowWeb] Listening on {{ANY}} (this computer only)
 --- send before login
 1 glowbot: not signed in yet: run glowbot login first
 --- login

@@ -15,6 +15,9 @@ services:
     environment:
       - GLOW_ENV=production
       - GLOW_PORT=8080
+      # The app listens on every network only when asked: the published port
+      # reaches it from outside the container.
+      - HOST=0.0.0.0
       - GLOW_DB_PATH=/app/data/app.db
       - GLOW_LOG_LEVEL=info
     restart: unless-stopped

@@ -1,3 +1,3 @@
-[GlowWeb] Starting server on port {{ANY}}
+[GlowWeb] Listening on {{ANY}} (this computer only)
 200 {"n": 1} close
 ok

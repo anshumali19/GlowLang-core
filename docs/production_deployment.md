@@ -65,8 +65,9 @@ sqlite.exec(db, "PRAGMA busy_timeout=5000")
 ## HTTP Server Deployment
 
 ```
-# Production web server
-let server = http.listen(8080)
+# Production web server. Behind a reverse proxy on the same machine,
+# leave out the host; "0.0.0.0" lets every network connect directly.
+let server = http.listen(8080, "0.0.0.0")
 show "Server running on port 8080"
 
 while true:

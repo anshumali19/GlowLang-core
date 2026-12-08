@@ -16,7 +16,7 @@ set_cookie: the value for "s" may only hold ASCII letters, digits and !#$%&'()*+
 set_cookie: the value for "s" may only hold ASCII letters, digits and !#$%&'()*+-./:<=>?@[]^_`{|}~ (no spaces, quotes, commas or semicolons)
 set_cookie: options may not contain line breaks
 --- a real server
-[GlowWeb] Starting server on port {{ANY}}
+[GlowWeb] Listening on {{ANY}} (this computer only)
 200 logged in session=s3cret; Path=/; HttpOnly; SameSite=Lax
 {"session": "s3cret"}
 {"session": null}

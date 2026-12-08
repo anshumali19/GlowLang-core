@@ -572,8 +572,11 @@ end
 
 # ─── Server ───
 blueprint Server:
-    action init(port):
+    # host none: only this computer can connect. "0.0.0.0" opens the server
+    # to every network (a deployed server, a container).
+    action init(port, host = none):
         self.port = port
+        self.host = host
         self.listener = none
         self.router = Router()
         self.middleware = MiddlewareChain()
@@ -715,11 +718,12 @@ blueprint Server:
     # spawn start() and connect at once.
     action bind():
         when self.listener == none:
-            let listener = http.listen(self.port)
+            let listener = http.listen(self.port, self.host)
             when listener < 0:
-                throw "GlowWeb: cannot listen on port " + str(self.port)
+                throw "GlowWeb: cannot listen on port " + str(self.port) + " of " + (self.host ?? "127.0.0.1")
             end
             self.listener = listener
+            self.picked = self.port == 0
             self.port = http.port(listener)
         end
         return self.port
@@ -727,7 +731,19 @@ blueprint Server:
 
     action start_server():
         self.bind()
-        show "[GlowWeb] Starting server on port " + self.port
+        # A port the system picked stays out of the log: the program has it
+        # from bind().
+        let where = "port " + str(self.port)
+        when self.picked:
+            where = "a free port"
+        end
+        let who = "this computer only"
+        when self.host == "0.0.0.0":
+            who = "every network"
+        eif self.host is not none:
+            who = self.host
+        end
+        show "[GlowWeb] Listening on " + where + " (" + who + ")"
         self.running = true
 
         while self.running:

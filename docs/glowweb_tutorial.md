@@ -47,6 +47,11 @@ let res = http.request("GET", "http://127.0.0.1:" + str(port) + "/")
 
 `bind()` throws if the port is taken.
 
+A server only accepts connections from this computer unless you ask for more:
+`Server(8080, "0.0.0.0")` lets every network reach it. Do that for a server
+that others must reach directly, or one in a container; a server behind a
+reverse proxy on the same machine needs no host.
+
 ### Path parameters
 A part of a route path that starts with `:` matches any one part of the
 request path, and what it matched is in `req.params`, decoded
@@ -140,7 +145,7 @@ package app.glow` turns it into one file to copy to a server.
 ### Core Functions
 | Function | Description |
 |----------|-------------|
-| `http.listen(port)` | Create a TCP listener on the given port; 0 picks a free port, -1 means it failed |
+| `http.listen(port, host)` | Create a TCP listener on the given port; 0 picks a free port, -1 means it failed. Without `host` only this computer can connect; `"0.0.0.0"` opens it to every network |
 | `http.port(server)` | The port a listener is bound to |
 | `http.accept(server)` | Accept an incoming connection (blocking) |
 | `http.read(client)` | Read the raw HTTP request as a string |

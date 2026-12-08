@@ -39,6 +39,7 @@ environment wins over it. `.env` is in `.gitignore`: keep it out of git.
 | Variable | Default | |
 |---|---|---|
 | `PORT` | `8000` | |
+| `HOST` | unset: only this computer can connect | `0.0.0.0` lets every network reach the app |
 | `DB_PATH` | `app.db` | the SQLite file |
 | `APP_SECRET` | made once and kept in `secret.txt` | signs login tokens; set it in production and keep it private |
 
@@ -50,4 +51,5 @@ glowlang package app.glow      # one file: app (app.exe on Windows)
 
 Copy that file to the server and run it with the settings above. It needs
 no GlowLang install. Put it behind a reverse proxy such as Caddy or nginx for
-HTTPS.
+HTTPS. A proxy on the same server reaches the app without `HOST`; set
+`HOST=0.0.0.0` only when other machines must connect to the app directly.
