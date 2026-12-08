@@ -329,6 +329,12 @@ static inline Trait* AS_TRAIT(Value v) { return (Trait*)(uintptr_t)(v & MASK_PAY
 static inline NativeFunc* AS_NATIVE_FUNC(Value v) { return (NativeFunc*)(uintptr_t)(v & MASK_PAYLOAD); }
 static inline PackedArray* AS_PACKED_ARRAY(Value v) { return (PackedArray*)(uintptr_t)(v & MASK_PAYLOAD); }
 static inline BigInt* AS_BIGINT(Value v) { return (BigInt*)(uintptr_t)(v & MASK_PAYLOAD); }
+/* v points to an object in a heap. Any other value (a number, true/false,
+   none) means the same in every heap. */
+static inline int value_is_heap_ref(Value v) {
+    ValueType t = GET_TYPE(v);
+    return (t == VAL_OBJECT || t == VAL_LIST || t == VAL_DICT || t == VAL_STRING) && (v & MASK_PAYLOAD);
+}
 static inline int is_bigint(Value v) { return GET_TYPE(v) == VAL_OBJECT && ((GCObject*)(uintptr_t)(v & MASK_PAYLOAD))->type == OBJ_BIGINT; }
 
 /* Value Constructors */

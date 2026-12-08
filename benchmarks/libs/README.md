@@ -387,3 +387,10 @@ a thread with its own interpreter.
 | 64 uneven items | 62 ms | 15 ms | | 13 ms | |
 | 20 calls on 8 tiny items | | 123 ms | 34 ms | 15 ms | 14 ms |
 | 24 lists of 100,000 | 10 ms | | 51 ms | | 27 ms |
+
+A list that holds only numbers, true/false and none is now copied to a
+worker and back as one block rather than value by value, which the caller
+used to do for each item in turn. Measured 2026-12-08 on a 4-core Linux
+machine, the same benchmark, middle of three runs, the two builds taking
+turns: 24 lists of 100,000 with a `Pool` went from 29 ms to 13 ms (one core:
+11 ms); the other rows did not change.

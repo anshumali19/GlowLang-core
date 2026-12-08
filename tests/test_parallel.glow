@@ -61,3 +61,15 @@ let counter = parallel.Pool(work, "count", 1)
 show counter.map([0, 0, 0])
 counter.close()
 show parallel.map(work, "count", [0, 0], workers = 1)
+# A list that holds only numbers, true/false and none is copied as one
+# block, both ways; its items keep their types. A big int in the list
+# (an object) sends it the other way.
+show parallel.map(work, "kinds", [[1, 2.5, true, none, -3], [1000000000000000000000, 1], []], workers = 2)
+let back = parallel.map(work, "doubled", [[1, 2.25, -3], [], [0.25]], workers = 2)
+show back, type(back[0][0]), type(back[0][1]), type(back[2][0])
+let many = []
+for i from 1 to 1000:
+    many.push(i)
+end
+let twice = parallel.map(work, "doubled", [many, many], workers = 2)
+show len(twice[0]), twice[0][0], twice[0][999], twice[0] == twice[1], many[999]

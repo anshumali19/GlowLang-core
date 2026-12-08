@@ -461,11 +461,6 @@ static inline void push_grey(GCObject *obj) {
 }
 static void push_grey_fn(GCObject *obj) { push_grey(obj); }
 
-static inline int value_is_heap_ref(Value v) {
-    ValueType t = GET_TYPE(v);
-    return (t == VAL_OBJECT || t == VAL_LIST || t == VAL_DICT || t == VAL_STRING) && (v & MASK_PAYLOAD);
-}
-
 static inline void gc_mark_value(Value v) {
     if (value_is_heap_ref(v)) push_grey((GCObject*)(uintptr_t)(v & MASK_PAYLOAD));
 }

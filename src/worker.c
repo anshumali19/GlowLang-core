@@ -23,7 +23,8 @@
    none, true/false, numbers, strings, and lists and dicts of those, which
    is what json.stringify takes; any other value arrives as none, as it
    would through JSON. A list nested deeper than PACK_MAX_DEPTH, or one that
-   contains itself, is refused. */
+   contains itself, is refused. A list of only numbers, true/false and none
+   is copied as one block of its items. */
 #define PACK_MAX_DEPTH 1000
 
 typedef struct { unsigned char *p; size_t n, cap; } Packed;
@@ -62,6 +63,15 @@ static int pack(Packed *b, Value v, int depth) {
         return 1;
     case VAL_LIST: {
         List *l = AS_LIST(v);
+        /* A list that points to nothing in the heap is copied as one block:
+           its items mean the same in the other heap. */
+        int plain = 0;
+        while (plain < l->size && !value_is_heap_ref(l->items[plain])) plain++;
+        if (plain == l->size) {
+            pk_tag(b, 'a'); pk_u64(b, (uint64_t)l->size);
+            pk_add(b, l->items, sizeof(Value) * (size_t)l->size);
+            return 1;
+        }
         pk_tag(b, 'l'); pk_u64(b, (uint64_t)l->size);
         for (int i = 0; i < l->size; i++) if (!pack(b, l->items[i], depth + 1)) return 0;
         return 1;
@@ -107,6 +117,14 @@ static Value unpack(const unsigned char **p) {
         Value out = value_list(l);
         for (size_t i = 0; i < n; i++) list_push(l, unpack(p));
         return out;
+    }
+    case 'a': {
+        size_t n = up_u64(p);
+        List *l = list_new(n ? (int)n : 1);   /* new, so young: no write barrier */
+        memcpy(l->items, *p, sizeof(Value) * n);
+        l->size = (int)n;
+        *p += sizeof(Value) * n;
+        return value_list(l);
     }
     case 'm': {
         size_t n = up_u64(p);
