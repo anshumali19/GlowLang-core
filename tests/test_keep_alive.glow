@@ -43,7 +43,9 @@ let want = ["same connection: HTTP/1.1 200 OK keep-alive {\"n\": 0}",
     "pipelined: {\"n\": 20} close then None",
     "handler closes: close bye then None",
     "idle: None True"]
-when process.find("python3") == none:
+# Windows may have a python3.exe that only points to the Microsoft Store,
+# so python3 counts when it runs.
+when process.find("python3") == none or not process.run(["python3", "--version"], {"timeout": 30})["ok"]:
     os.eprint("skipped: needs python3")
     show "ok"
 otherwise:

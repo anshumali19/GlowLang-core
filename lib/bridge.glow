@@ -266,9 +266,11 @@ func _bridge_command(opts, key, env_name, candidates, extra):
         end
         return [exe] + extra
     end
+    # A candidate counts when it runs, not when its name is on PATH: Windows
+    # puts a python.exe there that only points to the Microsoft Store and
+    # exits with 9009, and then py -3 may be the Python that works.
     for each cand in candidates:
-        let found = process.find(cand[0])
-        when found is not none:
+        when process.find(cand[0]) is not none and process.run(cand + ["--version"], {"timeout": 30})["ok"]:
             return cand + extra
         end
     end

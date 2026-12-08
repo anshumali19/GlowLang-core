@@ -111,7 +111,7 @@ bridge.python({"timeout": 30, "cwd": "scripts"})
 
 | Option | Meaning |
 |---|---|
-| `python` / `node` | Interpreter to use. Otherwise `$GLOW_PYTHON` / `$GLOW_NODE`, then `python3`, `python` (and `py -3` on Windows), or `node` |
+| `python` / `node` | Interpreter to use. Otherwise `$GLOW_PYTHON` / `$GLOW_NODE`, then the first of `python3`, `python` (and `py -3` on Windows), or `node`, that runs |
 | `node_args` | Extra Node.js flags |
 | `timeout` | Seconds to wait for each call. A call that takes longer raises an error and stops that worker, since its late reply cannot be matched any more. Start a new bridge to continue |
 | `start_timeout` | Seconds to wait for the worker to start (default 60) |
