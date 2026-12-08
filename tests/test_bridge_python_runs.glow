@@ -1,0 +1,26 @@
+# bridge.python() takes the first Python that runs, not the first name on
+# PATH: Windows puts a python.exe there that only points to the Microsoft
+# Store. A fake python3 that exits 1 goes first on PATH, next to a python
+# that runs the real one; the bridge must skip the fake. Linux and macOS
+# only (the fakes are shell scripts); systems without python3 skip it.
+let real = process.find("python3")
+when os.platform == "windows" or real == none:
+    os.eprint("skipped: needs a Unix shell and python3")
+    show 4.0
+otherwise:
+    let dir = os.temp_dir() + "/glow_bridge_runs_" + str(os.pid())
+    try:
+        fs.mkdirs(dir)
+        fs.write(dir + "/python3", "#!/bin/sh\nexit 1\n")
+        fs.write(dir + "/python", "#!/bin/sh\nexec \"" + real + "\" \"$@\"\n")
+        process.run(["chmod", "+x", dir + "/python3", dir + "/python"])
+        fs.write(dir + "/child.glow", "import \"bridge\"\nlet py = bridge.python({\"start_timeout\": 40})\nshow py.call(\"math.sqrt\", [16])\npy.close()\n")
+        let r = process.run([process.executable, "run", dir + "/child.glow"], {"env": {"PATH": dir + ":" + os.getenv("PATH")}, "timeout": 60})
+        show r["stdout"].strip()
+        when not r["ok"]:
+            os.eprint(r["stderr"])
+        end
+    finally:
+        fs.remove_all(dir)
+    end
+end
