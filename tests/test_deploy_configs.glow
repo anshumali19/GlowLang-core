@@ -1,9 +1,12 @@
 # Validates deploy/Dockerfile against real Makefile targets and source paths,
 # deploy/docker-compose.yml structure, and packaging/homebrew/glowlang.rb
-# version, release URLs and SHA-256 digests against src/version.h.
+# release URLs and SHA-256 digests. The formula installs a published
+# release, whose digests exist only after its tag is built, so it may name
+# an older version than src/version.h but never a newer one.
 
 use "yaml"
 import "re"
+import "semver"
 
 let makefile = fs.read("Makefile")
 let make_targets = {}
@@ -56,7 +59,7 @@ let brew = fs.read("packaging/homebrew/glowlang.rb")
 let bm = re.find("version \"([0-9]+\\.[0-9]+\\.[0-9]+)\"", brew)
 let brew_ver = bm.groups[0]
 
-let urls = re.findall("https://github\\.com/anshumali19/GlowLang-packages/releases/download/v" + cur_ver + "/glowlang-[a-z0-9-]+\\.tar\\.gz", brew)
+let urls = re.findall("https://github\\.com/anshumali19/GlowLang-packages/releases/download/v" + brew_ver + "/glowlang-[a-z0-9-]+\\.tar\\.gz", brew)
 let shas = re.findall("sha256 \"([0-9a-f]{64})\"", brew)
-show "homebrew matches version.h:", brew_ver == cur_ver
+show "homebrew not newer than version.h:", semver.compare(brew_ver, cur_ver) <= 0
 show "homebrew platform archives:", len(urls), len(shas)
