@@ -237,7 +237,9 @@ raised exception also leaves compiled code this way.
 **Architecture:** non-moving, stop-the-world, generational mark-and-sweep.
 
 - Objects smaller than a quarter block are bump-allocated in 1 MB blocks (with a per-block bitmap of
-  object starts); larger objects are allocated individually.
+  object starts); larger objects are allocated individually. After a sweep, the gaps that dead
+  objects leave between live ones are allocated from again, so a block that keeps a few live
+  objects is reused instead of held whole.
 - **Roots:** globals, constants, every thread's VM register stack, pending exceptions and the
   arguments of threads that have not started yet (precise), plus a conservative scan of every
   thread's native stack and saved registers. Interior pointers are recognized, so a value held only
@@ -271,7 +273,8 @@ raised exception also leaves compiled code this way.
 - `GLOW_GC_STATS=1` prints, at exit, the number of collections (and how many were minor), the
   time spent marking and sweeping, and the longest single pause of each kind:
   `[gc] longest pause: minor 3.87 ms, full 0.24 ms`. A pause is the time one collection takes;
-  no GlowLang code of that heap runs during it.
+  no GlowLang code of that heap runs during it. A last line gives the most 1 MB blocks the heap
+  held at once: `[gc] most blocks held: 34 MB`.
 - `GLOW_GC_VERIFY=1` walks everything reachable after each minor collection and stops, naming the
   objects, if a reachable object was not marked or an old object pointing to a young one is not
   remembered: a store that skipped the barrier.

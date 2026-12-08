@@ -1,0 +1,11 @@
+# Run by tests/test_gc_hole_reuse.glow: makes 1,000,000 small dicts and
+# keeps one in a thousand, so every block keeps a few live objects among
+# the garbage.
+let keep = []
+every i from 1 to 1000000:
+    let d = {"id": i, "name": "row " + str(i), "tags": ["a", "b"]}
+    when i % 1000 == 0:
+        keep.push(d)
+    end
+end
+show len(keep)

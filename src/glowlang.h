@@ -1093,10 +1093,12 @@ void gc_note_external_storage(GCObject *o);
    collector uses each part. */
 struct GCBlock;
 typedef struct { uintptr_t *addr; int count; int cap; } GCAddrIndex;
-typedef struct { long full, minor; double roots, mark, sweep, longest_minor, longest_full; long long freed, kept; } GCStats;
+typedef struct { long full, minor; double roots, mark, sweep, longest_minor, longest_full; long long freed, kept; int peak_blocks; } GCStats;
 typedef struct GlowHeap {
     struct GCBlock *block_list;
     struct GCBlock *current_block;      /* small objects are bump-allocated here */
+    /* Blocks not searched for free space since the last collection. */
+    struct GCBlock *alloc_scan;
     GCObject *large_objects;            /* objects too big for a block */
     /* Sorted address indexes of blocks and of large objects, and the bounds
        of all of them, for address -> object lookups in conservative scans. */
@@ -1106,8 +1108,8 @@ typedef struct GlowHeap {
     size_t threshold;                   /* collect once allocated passes this */
     size_t allocated_at_last_gc;
     /* The memory the heap holds on to after a sweep: blocks with anything
-       live in them (a block of mostly garbage still costs all of it: only
-       its free tail is allocated from) plus the large objects. Minor
+       live in them (a block of mostly garbage costs all of it until its
+       gaps are allocated from again) plus the large objects. Minor
        collections keep short-lived survivors in otherwise empty blocks, so
        this, not the bytes that survived, decides when to run a major one. */
     size_t footprint;
