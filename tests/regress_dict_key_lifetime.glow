@@ -44,6 +44,23 @@ while r < 500:
 end
 show "json:", text
 
+# json.parse keys are freed like any other key once nothing uses them; a
+# key read before its value (which allocates) must survive until it is in
+# the dict. Each round's keys are new.
+let last = none
+r = 0
+while r < 30:
+    let parts = []
+    let i = 0
+    while i < 200:
+        parts.push("\"r" + str(r) + "_k" + str(i) + "\": {\"v\": [" + str(i) + ", \"s" + str(i) + "\"]}")
+        i = i + 1
+    end
+    last = json.parse("{" + ", ".join(parts) + "}")
+    r = r + 1
+end
+show "json keys:", len(last), last["r29_k0"]["v"], last["r29_k199"]["v"], last.keys()[100], last.has("r0_k0")
+
 # A key removed and re-added, and a dict iterated after collections.
 let c = {}
 r = 0
