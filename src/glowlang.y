@@ -659,7 +659,7 @@ static void list_push_node(Node ***nodes, int *count, Node *n) {
 }
 
 %token <str_val> INT_LIT
-%token BAD_NUMBER
+%token BAD_TOKEN
 %token <float_val> FLOAT_LIT
 %token <str_val> ID STRING FSTRING
 %token YIELD WITH AS AT GIVES ARROW

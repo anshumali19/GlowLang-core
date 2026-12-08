@@ -429,7 +429,7 @@ static int lex_identifier(void) {
 [0-9]+(_[0-9]+)*\.[0-9][0-9a-zA-Z_]* {
     /* The same for a fractional part: 1.5_, 2.0x */
     glow_bad_literal(yytext);
-    return BAD_NUMBER;
+    return BAD_TOKEN;
 }
 
 [0-9][0-9a-zA-Z_]* {
@@ -437,7 +437,7 @@ static int lex_identifier(void) {
        above (0b2, 0x, 1_, 1__0, 12abc): one clear error, not "1" and a
        name. Valid literals tie or win on length and come first. */
     glow_bad_literal(yytext);
-    return BAD_NUMBER;
+    return BAD_TOKEN;
 }
 
 \"\"\"[^\"]*\"\"\" {
@@ -509,7 +509,7 @@ f\"([^"\\]|\\.)*\" {
 <COMMENT>\n            { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; line_num++; }
 <COMMENT>.             { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; }
 
-.                      { printf("Warning: unknown char '%c' (0x%02x) at line %d\n", *yytext, (unsigned char)*yytext, line_num); }
+.                      { glow_bad_char((unsigned char)*yytext); return BAD_TOKEN; }
 
 %%
 

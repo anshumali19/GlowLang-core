@@ -1,0 +1,3 @@
+# A character GlowLang has no use for is a syntax error that names it.
+let ready = true
+show !ready

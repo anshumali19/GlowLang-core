@@ -2945,20 +2945,27 @@ const char *glow_radix_literal(const char *text) {
     return r;
 }
 
-/* The next syntax error names this malformed literal. */
-static char bad_literal[80];
-void glow_bad_literal(const char *text) { snprintf(bad_literal, sizeof bad_literal, "%s", text); }
+/* The lexer's BAD_TOKEN: the next syntax error says what is wrong with it. */
+static char bad_token[200];
+void glow_bad_literal(const char *text) {
+    snprintf(bad_token, sizeof bad_token, "'%.80s' is not a valid number (write 1_000, 0xff, 0b1010 or 0o17; _ only between digits)", text);
+}
+void glow_bad_char(unsigned char c) {
+    if (c == ';') snprintf(bad_token, sizeof bad_token, "unexpected ';': a statement ends at the end of its line");
+    else if (c > 0x20 && c < 0x7f) snprintf(bad_token, sizeof bad_token, "unexpected character '%c'", c);
+    else snprintf(bad_token, sizeof bad_token, "unexpected byte 0x%02x outside a string", c);
+}
 
 extern int yychar;
 
 void yyerror(const char *s) {
     error_at_eof = (yychar == 0);
-    if (quiet_parse) { bad_literal[0] = 0; return; }
-    char numhint[200];
-    if (bad_literal[0]) {
-        snprintf(numhint, sizeof numhint, "'%s' is not a valid number (write 1_000, 0xff, 0b1010 or 0o17; _ only between digits)", bad_literal);
-        bad_literal[0] = 0;
-        s = numhint;
+    if (quiet_parse) { bad_token[0] = 0; return; }
+    char tokhint[200];
+    if (bad_token[0]) {
+        snprintf(tokhint, sizeof tokhint, "%s", bad_token);
+        bad_token[0] = 0;
+        s = tokhint;
     }
     /* Other languages' spellings of else-if are a common slip; say what
        GlowLang writes instead of a bare "syntax error". */
@@ -2995,7 +3002,7 @@ void yyerror(const char *s) {
     }
     /* The file ended inside a block: point at the block missing its end. */
     char endhint[300];
-    if (error_at_eof && compiling_file && s != numhint) {
+    if (error_at_eof && compiling_file && s != tokhint) {
         int at = unclosed_block(compiling_file, endhint, sizeof endhint);
         if (at > 0) { s = endhint; line_num = at; }
     }
