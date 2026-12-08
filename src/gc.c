@@ -330,16 +330,33 @@ void gc_register_constant_root(Value v) {
    malloc, glibc keeps freed blocks (after the first one is freed it raises
    its mmap threshold, so later ones come from the main heap), and the
    process kept the memory of every block it ever had at once. (Windows'
-   heap hands allocations this large back on its own.) */
+   heap hands allocations this large back on its own.)
+   Freed blocks first go to a pool shared by every heap, up to
+   GC_POOL_BLOCKS, so a worker's transfer heap reuses memory another heap
+   just freed instead of faulting in a fresh block page by page. */
+#define GC_POOL_BLOCKS 64
+static pthread_mutex_t gc_pool_lock = PTHREAD_MUTEX_INITIALIZER;
+static void *gc_pool[GC_POOL_BLOCKS];
+static int gc_pool_count;
+
 static void *gc_block_os_alloc(void) {
+    void *p = NULL;
+    pthread_mutex_lock(&gc_pool_lock);
+    if (gc_pool_count) p = gc_pool[--gc_pool_count];
+    pthread_mutex_unlock(&gc_pool_lock);
+    if (p) return p;
 #ifdef _WIN32
     return malloc(GC_BLOCK_BYTES);
 #else
-    void *p = mmap(NULL, GC_BLOCK_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    p = mmap(NULL, GC_BLOCK_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return p == MAP_FAILED ? NULL : p;
 #endif
 }
 static void gc_block_os_free(void *p) {
+    pthread_mutex_lock(&gc_pool_lock);
+    if (gc_pool_count < GC_POOL_BLOCKS) { gc_pool[gc_pool_count++] = p; p = NULL; }
+    pthread_mutex_unlock(&gc_pool_lock);
+    if (!p) return;
 #ifdef _WIN32
     free(p);
 #else
@@ -371,24 +388,18 @@ static GCBlock* gc_block_find_fit(size_t sz) {
     return NULL;
 }
 
-/* Blocks with nothing live after a sweep (their bitmaps are all clear by
-   then). Up to GC_KEEP_EMPTY_BLOCKS of them are kept and bump-allocated
-   from again, which saves giving the memory back to the system and
-   faulting it in again moments later; the rest are freed. */
-#define GC_KEEP_EMPTY_BLOCKS 32
+/* Blocks with nothing live after a sweep go to the shared pool (see
+   gc_block_os_free), where this heap or another one, such as a worker's
+   transfer heap, picks them up again. */
 static void gc_reclaim_empty_blocks(void) {
     GCBlock **pp = &glow_heap->block_list;
-    int changed = 0, kept = 0;
+    int changed = 0;
     size_t footprint = 0;
     for (GCObject *o = glow_heap->large_objects; o; o = o->next) footprint += o->sz;
     while (*pp) {
         GCBlock *b = *pp;
         if (b->live_count) footprint += b->used;
-        if (b->live_count == 0 && kept < GC_KEEP_EMPTY_BLOCKS) {
-            b->used = 0;
-            kept++;
-            pp = &b->next;
-        } else if (b->live_count == 0) {
+        if (b->live_count == 0) {
             if (b == glow_heap->current_block) glow_heap->current_block = NULL;
             *pp = b->next;
             addr_index_remove(&glow_heap->block_index, (uintptr_t)b);
@@ -985,8 +996,9 @@ GC_NOINLINE static void gc_collect_impl(int major) {
         /* The next major once the footprint doubles the live data (and grows
            by half from now, so a fragmented heap does not collect fully
            every time). */
+        size_t fp = glow_heap->footprint + intern_dynamic_bytes();
         size_t next = glow_heap->old_bytes * 2;
-        if (next < glow_heap->footprint + glow_heap->footprint / 2) next = glow_heap->footprint + glow_heap->footprint / 2;
+        if (next < fp + fp / 2) next = fp + fp / 2;
         glow_heap->major_threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
     } else {
         glow_heap->old_bytes += glow_heap->live_bytes - glow_heap->aged_bytes;   /* made old now */
@@ -1018,12 +1030,14 @@ static void gc_collect(int major) {
 
 void gc_full_collect(void) { gc_collect(1); }
 
-/* The collection gc_alloc starts: minor, unless the heap's footprint has
-   doubled the live data since the last major one (or generations are off).
+/* The collection gc_alloc starts: minor, unless the heap's footprint (with
+   the dict keys only a full collection frees) has doubled the live data
+   since the last major one (or generations are off).
    Under GLOWLANG_GC_STRESS every fourth one is major, so both kinds run
    often. */
 static void gc_collect_auto(void) {
-    int major = !gc_generational || glow_heap->footprint > glow_heap->major_threshold || (gc_stress && glow_heap->collections % 4 == 3);
+    int major = !gc_generational || glow_heap->footprint + intern_dynamic_bytes() > glow_heap->major_threshold ||
+                (gc_stress && glow_heap->collections % 4 == 3);
     gc_collect(major);
 }
 

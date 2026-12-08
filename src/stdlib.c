@@ -3386,13 +3386,18 @@ static Value json_read_value(JsonIn *in, JsonBuf *tmp) {
                 json_ws(in);
                 if (in->p >= in->end || *in->p != '"') { in->err = "expected a string key"; return value_none(); }
                 if (!json_read_string(in, tmp)) return value_none();
-                const char *key = intern_string(tmp->p);
+                /* The key goes in at once, so the dict keeps it alive (a
+                   collection while the value is read would free a key no
+                   dict holds), and tmp is free for the value. */
+                uint32_t h;
+                const char *key = intern_string_hash(tmp->p, &h);
+                dict_set_interned(d, key, h, value_none());
                 json_ws(in);
                 if (in->p >= in->end || *in->p != ':') { in->err = "expected ':'"; return value_none(); }
                 in->p++;
                 Value item = json_read_value(in, tmp);
                 if (in->err) return value_none();
-                dict_set(d, key, item);
+                dict_set_interned(d, key, h, item);
                 json_ws(in);
                 if (in->p < in->end && *in->p == ',') { in->p++; continue; }
                 if (in->p < in->end && *in->p == '}') { in->p++; break; }
@@ -6104,7 +6109,6 @@ Value glow_sqlite_row(void *stmt) {
     Dict *row = dict_new(cols > 0 ? cols : 1);
     Value rv = value_dict(row);
     for (int i = 0; i < cols; i++) {
-        const char *interned = intern_string(sqlite3_column_name(st, i));
         Value val = value_none();
         switch (sqlite3_column_type(st, i)) {
             case SQLITE_INTEGER: val = sqlite_int_value(sqlite3_column_int64(st, i)); break;
@@ -6113,7 +6117,7 @@ Value glow_sqlite_row(void *stmt) {
             case SQLITE_BLOB: val = value_string_copy_len((const char*)sqlite3_column_blob(st, i), (size_t)sqlite3_column_bytes(st, i)); break;
             default: break;
         }
-        dict_set(row, interned, val);
+        dict_set(row, sqlite3_column_name(st, i), val);
     }
     return rv;
 }

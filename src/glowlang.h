@@ -1425,6 +1425,7 @@ size_t intern_key_size(const char *s);
 const char *intern_key_place(void *mem, const char *s);
 void intern_mark(const char *interned);
 void intern_sweep(void);
+size_t intern_dynamic_bytes(void);
 void intern_table_init(void);
 void intern_cleanup(void);
 void lexer_cleanup(void);
@@ -1472,6 +1473,7 @@ typedef struct { const char *str; uint32_t hash; } InternSlot;
 typedef struct {
     InternSlot *slots;
     uint32_t cap, count;
+    size_t dynamic_bytes;   /* held by dict keys a full collection can free */
     void *pool_free[INTERN_POOL_MAX / 8 + 1];
     char *pool_cur, *pool_end;
 } GlowInterns;
