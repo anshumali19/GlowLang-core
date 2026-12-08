@@ -292,11 +292,13 @@ each row. The same benchmarks with the Store build and Python 3.13.15, median of
 | Lists + dict (1M push, 200k keys) | 244 ms | 256 ms |
 | Strings (200k concat + split) | 191 ms | 84 ms |
 
-A likely cause, not yet confirmed: Windows starts apps installed from the Microsoft Store through
-extra setup that plain programs skip, and winget, which is installed the same way, is just as slow
-to start. The other possibility is GlowLang's own start-up on Windows; on Linux it takes 4 ms. Telling
-the two apart needs `glowlang.exe` run outside the Store package, which Smart App Control blocks on
-the test PC because that copy is not signed.
+The time is not GlowLang's own start-up. On a GitHub Actions Windows runner the same build starts
+in about 10 ms (`glowlang --version`, median of 41 runs; `cmd /c exit` takes 5 ms there), and on the
+test PC starting `glowlang.exe` straight from its package folder is no faster than through the
+Store. What the test PC has and the runner does not is Smart App Control, and `glowlang.exe` is not
+code-signed (Python's is): Windows checks an unsigned program each time it starts. `gdu.exe`, also
+unsigned and in the same package, is just as slow. Signing the executables should remove the
+difference; that has not been done or measured yet.
 
 In 1.15.0, flat text `<` and `==` run in 7.6 ns in compiled loops (from 18.0 and 13.8 ns; sorting
 200,000 strings drops from 67 to 48 ms), `url.parse` reaches 352,284 calls/s (ahead of Python's
