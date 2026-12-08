@@ -170,8 +170,9 @@ blueprint WebSocketModule:
 
     # Listens on port and runs handler(ws) in a thread for each connection;
     # the connection is closed when the handler returns. Runs forever.
-    action serve(port, handler, options = none):
-        let listener = http.listen(port)
+    # host none: only this computer can connect; "0.0.0.0": every network.
+    action serve(port, handler, options = none, host = none):
+        let listener = http.listen(port, host)
         when listener < 0:
             throw "websocket: cannot listen on port " + str(port)
         end

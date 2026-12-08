@@ -1,4 +1,4 @@
-[GlowWeb] Starting server on port {{ANY}}
+[GlowWeb] Listening on {{ANY}} (this computer only)
 --- files
 inside
 denied

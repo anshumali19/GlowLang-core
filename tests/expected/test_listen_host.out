@@ -1,0 +1,9 @@
+[GlowWeb] Listening on a free port (this computer only)
+local, from 127.0.0.1: hello
+local, from 127.0.0.2: refused
+[GlowWeb] Listening on a free port (every network)
+every network, from 127.0.0.1: hello
+every network, from 127.0.0.2: hello
+http.listen default ok: true
+net.listen with host ok: true
+unknown host: -1

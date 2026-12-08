@@ -28,7 +28,9 @@ func handle_request(req):
 end
 
 show "Starting GlowLang Web Server on port 8080..."
-let server = http.listen(8080)
+# HOST=0.0.0.0 (set in deploy/docker-compose.yml) lets clients outside the
+# container connect; without it only this computer can.
+let server = http.listen(8080, os.getenv("HOST"))
 
 # Main loop
 let count = 0

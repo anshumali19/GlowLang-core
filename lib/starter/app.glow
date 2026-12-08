@@ -6,7 +6,8 @@
 #   glowlang package app.glow          (one file to copy to a server)
 #
 # Settings come from environment variables, or from the .env file next to
-# this one that glowlang new wrote: PORT (8000), DB_PATH (app.db) and
+# this one that glowlang new wrote: PORT (8000), HOST (unset: only this
+# computer can connect; 0.0.0.0: every network), DB_PATH (app.db) and
 # APP_SECRET, the key that signs login tokens. Without APP_SECRET, a random
 # one is made and kept in secret.txt; set it yourself in production.
 use "web"
@@ -16,6 +17,7 @@ import "dotenv"
 
 dotenv.load(fs.join(fs.dirname(fs.abspath(os.script)), ".env"))
 let PORT = int(os.getenv("PORT", "8000"))
+let HOST = os.getenv("HOST")
 let DB_PATH = os.getenv("DB_PATH", "app.db")
 let SECRET = os.getenv("APP_SECRET", "")
 when SECRET == "":
@@ -56,7 +58,7 @@ func user_of(req):
     end
 end
 
-let app = Server(PORT)
+let app = Server(PORT, HOST)
 
 @app.get("/health")
 func health(req):

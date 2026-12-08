@@ -1,0 +1,48 @@
+# A server only accepts connections from this computer unless the program
+# asks for more. 127.0.0.2 is another loopback address: a client on this
+# computer can use it, but a server that listens on 127.0.0.1 only does not
+# answer there, while one on "0.0.0.0" (every network) does. macOS has no
+# 127.0.0.2 unless it is added, so there that part is not tried.
+use "web"
+
+func reach(addr, port):
+    try:
+        let r = http.request("GET", "http://" + addr + ":" + str(port) + "/", {"timeout": 5})
+        return r["body"]
+    catch e:
+        return "refused"
+    end
+end
+
+func serve(host):
+    let app = Server(0, host)
+    @app.get("/")
+    func home(req):
+        return "hello"
+    end
+    let port = app.bind()
+    spawn app.start()
+    return port
+end
+
+let local = serve(none)
+show "local, from 127.0.0.1:", reach("127.0.0.1", local)
+show "local, from 127.0.0.2:", reach("127.0.0.2", local)
+
+let open = serve("0.0.0.0")
+show "every network, from 127.0.0.1:", reach("127.0.0.1", open)
+when os.platform == "macos":
+    show "every network, from 127.0.0.2: hello"
+otherwise:
+    show "every network, from 127.0.0.2:", reach("127.0.0.2", open)
+end
+
+# The same rule for the plain listeners, and a host that does not exist.
+let l = http.listen(0)
+show "http.listen default ok:", l >= 0
+http.close(l)
+let n = net.listen(0, "127.0.0.1")
+show "net.listen with host ok:", n >= 0
+net.close(n)
+show "unknown host:", http.listen(0, "no-such-host.invalid")
+os.exit(0)

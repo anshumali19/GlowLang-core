@@ -92,10 +92,11 @@ end
 websocket.serve(8765, chat)
 ```
 
-`websocket.serve(port, handler, options)` runs `handler(ws)` in a thread for
+`websocket.serve(port, handler, options, host)` runs `handler(ws)` in a thread for
 each connection and closes the connection when the handler returns (with
 1011 if it raised). Options: `protocols` (the subprotocols this server
-speaks, preferred first), `max_message`, `send_timeout`.
+speaks, preferred first), `max_message`, `send_timeout`. Without `host`, only
+this computer can connect; `"0.0.0.0"` opens the server to every network.
 
 With GlowWeb, WebSocket routes sit next to ordinary ones:
 
