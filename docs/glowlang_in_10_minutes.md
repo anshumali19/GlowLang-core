@@ -95,10 +95,21 @@ let double = lambda(x): x * 2
 show double(21)            # 42
 ```
 
+A parameter, a return value and a variable can declare a type, which is
+checked on every call, return and assignment:
+
+```glow
+func half(x: float) -> float:
+    return x / 2
+end
+show half(3)               # 1.5
+let count: int = 0
+```
+
 `action` and `can` mean the same as `func`. Hot functions are compiled to
 machine code automatically, with nothing for you to switch on: on the
-[benchmarks in the README](../README.md#-performance) GlowLang finishes 1.3x to
-7.6x sooner than CPython 3.14.
+[benchmarks in the README](../README.md#-performance) GlowLang finishes 1.4x to
+8.8x sooner than CPython 3.14.
 
 ## 6. Classes
 
@@ -217,7 +228,8 @@ show most_common(tokenize("the cat and the hat and the bat"), 2)
 `test_*.glow` file, `glowlang watch app.glow` reruns the program on each
 save, `glowlang fmt` re-indents your files, `glowlang profile app.glow`
 lists the hottest lines and functions, and `glowlang package app.glow`
-makes one executable to copy anywhere.
+makes one executable to copy anywhere (`glowlang build --c app.glow` does
+the same with the typed int, float and bool functions compiled to C).
 
 `import "name"` loads a standard module: `csv`, `toml`, `yaml`, `ini`,
 `dotenv`, `template`, `markdown`, `schema`, `url`, `log`, `lru`,

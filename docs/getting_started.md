@@ -279,6 +279,7 @@ glowlang watch app.glow       # runs the app again on every save
 glowlang fmt                  # re-indents every .glow file here
 glowlang profile app.glow     # lists hot lines and time per function
 glowlang package app.glow     # one executable to copy anywhere
+glowlang build --c app.glow   # the same, typed functions compiled to C
 ```
 
 See [Testing your code](testing_your_code.md) and

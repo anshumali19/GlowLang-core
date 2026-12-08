@@ -21,10 +21,10 @@ It ships with what scripts, tools and web services need: an HTTP server and clie
 SQLite, WebSockets, JSON, TOML, YAML, JWT / OAuth logins, single-file packaging (`glowlang package`)
 and its own package manager, `gdu`.
 
-The current version is **1.15.0** ([what's new](docs/release_notes_1.15.0.md): the
-[Apache License 2.0](LICENSE), `parallel.Pool` for reusable worker processes, per-function timings
-in `glowlang profile`, a [C/C++ embedding API](docs/embedding_guide.md), on-demand `libX11` loading
-on Linux, and faster text comparisons, `url`, `semver` and `collections.Heap`).
+The current version is **1.16.0** ([what's new](docs/release_notes_1.16.0.md): declared types for
+parameters, return values and variables, `glowlang build --c` to compile typed functions to C,
+module permissions, `threads.lock()`, `parallel` workers as threads, `fs.watch`, and the
+playground running in the browser).
 
 ## 📥 Install
 
@@ -246,22 +246,22 @@ PostgreSQL is built in too: see [postgres.md](docs/postgres.md).
 GlowLang against CPython on the same programs, measured with
 [`benchmarks/run-benchmarks.sh`](benchmarks/run-benchmarks.sh): whole-process wall time
 (startup included), median of 7 runs, and both languages must print the same answer.
-GlowLang 1.15.0 and Python 3.14.4 on Linux (WSL 2), Intel Core i7-14650HX.
+GlowLang 1.16.0 and Python 3.14.4 on Linux (WSL 2), Intel Core i7-14650HX.
 
-| Benchmark | GlowLang 1.15.0 | CPython 3.14 | GlowLang is faster by |
+| Benchmark | GlowLang 1.16.0 | CPython 3.14 | GlowLang is faster by |
 |---|---:|---:|---:|
-| Fibonacci (sum fib 0..29) | 31 ms | 87 ms | 2.76× |
-| Loop (1M additions) | 8 ms | 63 ms | 7.59× |
-| Ackermann(3, 8) | 39 ms | 146 ms | 3.73× |
-| N-Queens (N=10, objects) | 27 ms | 63 ms | 2.34× |
-| Dijkstra (1000 nodes) | 41 ms | 123 ms | 2.99× |
-| Lists + dict (1M push, 200k keys) | 73 ms | 196 ms | 2.70× |
-| Strings (200k concat + split) | 37 ms | 49 ms | 1.33× |
+| Fibonacci (sum fib 0..29) | 30 ms | 85 ms | 2.85× |
+| Loop (1M additions) | 7 ms | 61 ms | 8.81× |
+| Ackermann(3, 8) | 38 ms | 141 ms | 3.75× |
+| N-Queens (N=10, objects) | 24 ms | 63 ms | 2.62× |
+| Dijkstra (1000 nodes) | 39 ms | 119 ms | 3.05× |
+| Lists + dict (1M push, 200k keys) | 64 ms | 181 ms | 2.82× |
+| Strings (200k concat + split) | 33 ms | 47 ms | 1.43× |
 
 The report with the machine details is [benchmarks/RESULTS-linux.md](benchmarks/RESULTS-linux.md);
 [benchmarks/RESULTS.md](benchmarks/RESULTS.md) has an older run on Windows
 (`benchmarks/run-benchmarks.ps1`). GlowLang is far slower than compiled languages such as C, Go
-or Rust. The loop takes 8 or 9 ms from run to run, which moves its row between 6.7× and 8×.
+or Rust. The loop takes 7 or 8 ms from run to run, which moves its row between 7.6× and 8.8×.
 
 In 1.15.0, flat text `<` and `==` run in 7.6 ns in compiled loops (from 18.0 and 13.8 ns; sorting
 200,000 strings drops from 67 to 48 ms), `url.parse` reaches 352,284 calls/s (ahead of Python's
@@ -320,7 +320,7 @@ memory from 138 MB to 76 MB compared with 1.7.0
 - [Apps, websites and softwares made in GlowLang](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/README.md): the GlowLang Playground Studio, GlowCRM, inventory web app, churn API, GlowBot and mini-compiler
 - [Tools you can ship as one file](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/tools/README.md): a log summarizer, CSV cleaner, folder backup, API checker and bulk renamer, each a single executable with `glowlang package`
 - [Language Reference](docs/language_reference.md): every statement, operator and built-in
-- [Release notes 1.15.0](docs/release_notes_1.15.0.md) (and [1.14.0](docs/release_notes_1.14.0.md), [1.13.0](docs/release_notes_1.13.0.md), [1.12.0](docs/release_notes_1.12.0.md), [1.11.0](docs/release_notes_1.11.0.md), [1.10.0](docs/release_notes_1.10.0.md), [1.9.0](docs/release_notes_1.9.0.md), [1.8.0](docs/release_notes_1.8.0.md))
+- [Release notes 1.16.0](docs/release_notes_1.16.0.md) (and [1.15.0](docs/release_notes_1.15.0.md), [1.14.0](docs/release_notes_1.14.0.md), [1.13.0](docs/release_notes_1.13.0.md), [1.12.0](docs/release_notes_1.12.0.md), [1.11.0](docs/release_notes_1.11.0.md), [1.10.0](docs/release_notes_1.10.0.md), [1.9.0](docs/release_notes_1.9.0.md), [1.8.0](docs/release_notes_1.8.0.md))
 
 **Building things**
 - Web: [web guide](docs/web_guide.md), [GlowWeb tutorial](docs/glowweb_tutorial.md), [WebSockets](docs/websocket.md)
