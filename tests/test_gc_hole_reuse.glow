@@ -1,0 +1,13 @@
+# The space dead objects leave between live ones is allocated from again.
+# The child keeps 1,000 of 1,000,000 dicts; when a block with a few live
+# objects in it was never reused, the heap held about 390 one-MB blocks.
+let r = process.run([process.executable, "tests/modules/gc_holes_child.glow"], {"env": {"GLOW_GC_STATS": "1"}, "timeout": 600})
+show r["code"], r["stdout"].trim()
+let mb = -1
+for each l in r["stderr"].split("\n"):
+    when l.starts_with("[gc] most blocks held:"):
+        mb = int(l.trim().split(" ")[4])
+    end
+end
+show mb > 0
+show mb < 100

@@ -39,6 +39,8 @@
  *  memory outside the heap (a list or dict that grew out of its inline
  *  storage, a closure's captures, ...), so freeing garbage mostly costs
  *  nothing per object; a block with nothing live goes back to a pool.
+ *  The space dead objects leave between live ones is allocated from again
+ *  (gc_block_next_hole), so a few survivors do not pin a whole block.
  *  Large objects are kept on a list (glow_heap->large_objects) and swept one by one.
  *
  *  Generational, without moving anything. An object that survives two
@@ -129,14 +131,16 @@ void gc_remember(GCObject *o) {
 extern void gc_mark_pending_spawn_roots(void (*mark)(Value));
 
 /* GLOW_GC_STATS=1: at exit, print how many collections ran, where their
-   time went and the longest single pause, on stderr. */
+   time went, the longest single pause and the most 1MB blocks the heap
+   held at once, on stderr. */
 static int gc_stats = 0;
 static void gc_print_stats(void) {
     fprintf(stderr, "[gc] %ld collections (%ld minor): roots %.3fs, mark %.3fs, sweep %.3fs; "
             "%lld objects freed, %lld kept (summed over collections); %zu bytes live\n"
-            "[gc] longest pause: minor %.2f ms, full %.2f ms\n",
+            "[gc] longest pause: minor %.2f ms, full %.2f ms\n"
+            "[gc] most blocks held: %d MB\n",
             glow_heap->stats.full + glow_heap->stats.minor, glow_heap->stats.minor, glow_heap->stats.roots, glow_heap->stats.mark, glow_heap->stats.sweep, glow_heap->stats.freed, glow_heap->stats.kept, glow_heap->allocated,
-            glow_heap->stats.longest_minor * 1000, glow_heap->stats.longest_full * 1000);
+            glow_heap->stats.longest_minor * 1000, glow_heap->stats.longest_full * 1000, glow_heap->stats.peak_blocks);
 }
 
 /* ---- Heap blocks -------------------------------------------------------
@@ -146,7 +150,10 @@ static void gc_print_stats(void) {
               address to the object containing it);
      marks  - objects the current collection found live;
      finals - objects that own memory outside the heap, which the sweep has
-              to free (see gc_note_external_storage). */
+              to free (see gc_note_external_storage).
+   Allocation bumps a pointer through a free run of a block, [bump, limit):
+   its free tail, or a gap between live objects. `used` is the high-water
+   mark: nothing starts at or above it. */
 #define GC_BLOCK_BYTES ((size_t)1 << 20)
 #define GC_GRANULE 8
 #define GC_BITMAP_WORDS (GC_BLOCK_BYTES / GC_GRANULE / 64)
@@ -155,6 +162,7 @@ typedef struct GCBlock {
     struct GCBlock *next;
     size_t size;
     size_t used;
+    size_t bump, limit;
     size_t live_count;
     uint64_t starts[GC_BITMAP_WORDS];
     uint64_t marks[GC_BITMAP_WORDS];
@@ -369,6 +377,8 @@ static GCBlock* gc_block_new(void) {
     if (!b) { fprintf(stderr, "Fatal: out of memory allocating GC block\n"); abort(); }
     b->size = GC_BLOCK_DATA_SIZE;
     b->used = 0;
+    b->bump = 0;
+    b->limit = b->size;
     b->live_count = 0;
     memset(b->starts, 0, sizeof(b->starts));
     memset(b->marks, 0, sizeof(b->marks));
@@ -376,16 +386,43 @@ static GCBlock* gc_block_new(void) {
     b->next = glow_heap->block_list;
     glow_heap->block_list = b;
     addr_index_insert(&glow_heap->block_index, (uintptr_t)b);
+    if (glow_heap->block_index.count > glow_heap->stats.peak_blocks) glow_heap->stats.peak_blocks = glow_heap->block_index.count;
     gc_update_heap_bounds();
     return b;
 }
 
-/* Find an existing block with at least `sz` bytes of free tail space. */
-static GCBlock* gc_block_find_fit(size_t sz) {
-    for (GCBlock *b = glow_heap->block_list; b; b = b->next) {
-        if (b->size - b->used >= sz) return b;
+/* Make [bump, limit) the next free run of b, at or after limit, that holds
+   sz bytes. After a sweep only live objects have starts bits, so a run ends
+   at the next set bit, and the next one starts at the end of that object.
+   Runs too small for sz are passed over until a collection frees something
+   before them, or a major one. The free tail is kept as the current run. */
+static int gc_block_next_hole(GCBlock *b, size_t sz) {
+    size_t pos = b->limit < b->size ? b->limit : b->bump;
+    size_t words = (b->used / GC_GRANULE + 63) / 64;
+    while (pos < b->used) {
+        size_t g = pos / GC_GRANULE, w = g / 64;
+        uint64_t bits = b->starts[w] & ~(((uint64_t)1 << (g % 64)) - 1);
+        while (!bits && ++w < words) bits = b->starts[w];
+        if (!bits) break;
+        size_t s = (w * 64 + (size_t)gc_lowest_bit(bits)) * GC_GRANULE;
+        if (s - pos >= sz) { b->bump = pos; b->limit = s; return 1; }
+        pos = s + ((GCObject*)(b->data + s))->sz;
     }
-    return NULL;
+    b->bump = pos;
+    b->limit = b->size;
+    return b->size - pos >= sz;
+}
+
+/* The current block if it has room for sz bytes, else the next block not
+   yet searched since the last collection that has, else a new block. */
+static GCBlock* gc_block_find_fit(size_t sz) {
+    GCBlock *b = glow_heap->current_block;
+    if (b && gc_block_next_hole(b, sz)) return b;
+    while ((b = glow_heap->alloc_scan)) {
+        glow_heap->alloc_scan = b->next;
+        if (gc_block_next_hole(b, sz)) return b;
+    }
+    return gc_block_new();
 }
 
 /* Blocks with nothing live after a sweep go to the shared pool (see
@@ -410,6 +447,7 @@ static void gc_reclaim_empty_blocks(void) {
         }
     }
     if (!glow_heap->current_block && glow_heap->block_list) glow_heap->current_block = glow_heap->block_list;
+    glow_heap->alloc_scan = glow_heap->block_list;
     if (changed) gc_update_heap_bounds();
     glow_heap->footprint = footprint;
 }
@@ -670,15 +708,20 @@ static void gc_check_skipped(GCObject *o) {
 
 /* Sweep every block by its bitmaps: dead = started & not marked. Only dead
    objects with a finals bit are read (to free what they own); the rest of
-   the garbage is dropped by clearing bits. */
-static void gc_sweep_blocks(void) {
+   the garbage is dropped by clearing bits. The block's free runs are then
+   searched again from the first dead object (from the start after a major
+   collection, to find runs passed over before). */
+static void gc_sweep_blocks(int major) {
     for (GCBlock *b = glow_heap->block_list; b; b = b->next) {
         size_t words = (b->used / GC_GRANULE + 63) / 64;
         size_t live = 0;
+        size_t from = major ? 0 : b->bump;
         for (size_t w = 0; w < words; w++) {
             uint64_t m = b->marks[w];
             uint64_t dead = b->starts[w] & ~m;
             if (dead) {
+                size_t at = (w * 64 + (size_t)gc_lowest_bit(dead)) * GC_GRANULE;
+                if (at < from) from = at;
                 uint64_t fin = dead & b->finals[w];
                 while (fin) {
                     int bit = gc_lowest_bit(fin);
@@ -713,6 +756,7 @@ static void gc_sweep_blocks(void) {
             }
         }
         b->live_count = live;
+        b->bump = b->limit = from;
         if (gc_stats) glow_heap->stats.kept += (long long)live;
     }
 }
@@ -985,7 +1029,7 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     if (major) gc_clear_remembered(); else gc_remset_rebuild();
     if (!major && gc_verify) gc_verify_minor();
 
-    gc_sweep_blocks();
+    gc_sweep_blocks(major);
     gc_unmark_aged();
     gc_sweep_large(major);
     if (major) intern_sweep();   /* a minor collection does not see old dicts' keys */
@@ -1067,14 +1111,10 @@ void* gc_alloc(size_t sz, ObjType type) {
     GCObject *obj = NULL;
     if (sz < GC_BLOCK_DATA_SIZE / 4) {
         GCBlock *b = h->current_block;
-        if (!b || b->used + sz > b->size) {
-            /* Reuse a block that still has free tail space before allocating a
-               new one, so the arena does not grow unbounded. */
-            GCBlock *fit = gc_block_find_fit(sz);
-            b = h->current_block = fit ? fit : gc_block_new();
-        }
-        obj = (GCObject*)(b->data + b->used);
-        b->used += sz;
+        if (!b || b->bump + sz > b->limit) b = h->current_block = gc_block_find_fit(sz);
+        obj = (GCObject*)(b->data + b->bump);
+        b->bump += sz;
+        if (b->bump > b->used) b->used = b->bump;
         b->live_count++;
         memset(obj, 0, sz);
         obj->is_block_allocated = 1;
@@ -1244,8 +1284,8 @@ GlowHeap *gc_heap_new(void) {
 
 /* Nothing in `from` was ever collected, so its objects are young and
    unmarked, its remembered set is empty, and its blocks' bitmaps hold only
-   starts and finals: they join glow_heap as they are. A block's free tail
-   is allocated from by glow_heap later (gc_block_find_fit). */
+   starts and finals: they join glow_heap as they are, and its allocator
+   searches them for free space again (gc_block_find_fit). */
 void gc_heap_adopt(GlowHeap *from) {
     GlowHeap *h = glow_heap;
     size_t used = 0;
@@ -1259,6 +1299,7 @@ void gc_heap_adopt(GlowHeap *from) {
         }
         last->next = h->block_list;
         h->block_list = b;
+        h->alloc_scan = b;
     }
     GCObject *o = from->large_objects;
     if (o) {

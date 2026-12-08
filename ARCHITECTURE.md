@@ -82,8 +82,8 @@ thread's machine stack runs out; both raise a catchable "Maximum recursion depth
 
 ### Garbage Collector
 
-- Small objects are bump-allocated in 1 MB blocks; large ones are allocated individually. Objects
-  never move.
+- Small objects are bump-allocated in 1 MB blocks, through their free tail or the gaps dead
+  objects left between live ones; large ones are allocated individually. Objects never move.
 - Roots: globals, every thread's VM register stack, pending exceptions and spawn arguments
   (precise), plus a conservative scan of every thread's native stack and saved registers, so values
   held only in C locals stay alive.
