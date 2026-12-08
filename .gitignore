@@ -80,6 +80,8 @@ dist/
 
 # Build tools
 node_modules/
+# Python writes these when the bridge tests import tests/modules
+__pycache__/
 package-lock.json
 !editors/glowlang-vscode/package-lock.json
 
