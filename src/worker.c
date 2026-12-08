@@ -3,9 +3,9 @@
    same time as the program and as the other workers. It loads one module,
    once, then runs batches of calls of that module's functions.
 
-   The heaps share nothing: a batch's items and its results are copied as
-   packed bytes (pack and unpack below), the values JSON would carry but
-   without turning numbers into text and back.
+   The heaps share nothing: a batch's items and its results move between
+   them as transfers (below), the values JSON would carry but without
+   turning numbers into text and back.
 
    A worker outlives the map or Pool that took it: given back, it waits with
    its module loaded for the next map or Pool on that module.
@@ -19,23 +19,78 @@
 #include "glowlang.h"
 #include "glowlang_embed.h"
 
-/* ---- copying values between heaps ----
-   none, true/false, numbers, strings, and lists and dicts of those, which
-   is what json.stringify takes; any other value arrives as none, as it
-   would through JSON. A list nested deeper than PACK_MAX_DEPTH, or one that
-   contains itself, is refused. A list of only numbers, true/false and none
-   is copied as one block of its items. */
-#define PACK_MAX_DEPTH 1000
+/* ---- sending values between heaps ----
+   none, true/false, numbers, strings, and lists and dicts of those are
+   sent, which is what json.stringify takes; any other value arrives as
+   none, as it would through JSON. measure() refuses a list nested deeper
+   than MAX_DEPTH, or one that contains itself, before anything is sent.
 
+   A value goes as a transfer, in one of two ways, chosen by its size:
+   - packed: the sender writes it as bytes, the receiver builds it from
+     them, object by object;
+   - moved: the sender copies it into a heap of its own (a transfer heap,
+     never collected), and the receiver adopts that heap's objects
+     (gc_heap_adopt), a step per block, not per object. The copy is the
+     sender's work: a worker copies its results on its own thread, at the
+     same time as the others.
+   Either way the sender copies once. Moving takes the receiver's work, the
+   rebuilding, onto the sender, and costs a block of the collector's (1 MB)
+   per transfer, which stays taken while anything in it lives; packing
+   costs the receiver time per object (about 3.5 ms per MB of small dicts,
+   measured). So moving pays only where the receiver is the one that waits:
+   the program, taking the results of every worker in turn. Results of
+   MOVE_MIN bytes or more move; items, which the workers rebuild at the
+   same time as each other, and smaller results are packed.
+
+   Dict keys are interned per interpreter, and the sender's table may free
+   a key once no dict of the sender uses it, so a moved dict carries its
+   own copy of each key (intern_key_place), which the receiver interns in
+   its table (dict_intern_keys). */
+#define MAX_DEPTH 1000
+#define MOVE_MIN ((size_t)64 * 1024)
+#define KEY_CHUNK 65536
+
+static void *must(void *p) {
+    if (!p) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    return p;
+}
+
+/* Adds about the heap bytes v takes to *bytes; 0 if v nests too deep. */
+static int measure(Value v, int depth, size_t *bytes) {
+    if (depth > MAX_DEPTH) return 0;
+    if (!value_is_heap_ref(v)) return 1;
+    if (is_bigint(v)) { *bytes += 64; return 1; }
+    switch (GET_TYPE(v)) {
+    case VAL_STRING: *bytes += 32 + rope_length(v); return 1;
+    case VAL_LIST: {
+        List *l = AS_LIST(v);
+        *bytes += 48 + sizeof(Value) * (size_t)l->size;
+        for (int i = 0; i < l->size; i++)
+            if (value_is_heap_ref(l->items[i]) && !measure(l->items[i], depth + 1, bytes)) return 0;
+        return 1;
+    }
+    case VAL_DICT: {
+        Dict *d = AS_DICT(v);
+        *bytes += 64 + 32 * (size_t)d->size;
+        for (int e = 0; e < d->used; e++) {
+            if (GET_TYPE(d->keys[e]) != VAL_STRING) continue;
+            *bytes += strlen((const char *)(uintptr_t)(d->keys[e] & MASK_PAYLOAD));
+            if (!measure(d->values[e], depth + 1, bytes)) return 0;
+        }
+        return 1;
+    }
+    default: return 1;
+    }
+}
+
+/* -- packed -- */
 typedef struct { unsigned char *p; size_t n, cap; } Packed;
 
 static void pk_add(Packed *b, const void *s, size_t n) {
     if (b->n + n > b->cap) {
         size_t cap = b->cap ? b->cap : 256;
         while (cap < b->n + n) cap *= 2;
-        unsigned char *p = realloc(b->p, cap);
-        if (!p) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
-        b->p = p;
+        b->p = must(realloc(b->p, cap));
         b->cap = cap;
     }
     memcpy(b->p + b->n, s, n);
@@ -45,22 +100,21 @@ static void pk_tag(Packed *b, unsigned char t) { pk_add(b, &t, 1); }
 static void pk_u64(Packed *b, uint64_t x) { pk_add(b, &x, 8); }
 static void pk_text(Packed *b, const char *s, size_t n) { pk_u64(b, n); pk_add(b, s, n); }
 
-static int pack(Packed *b, Value v, int depth) {
-    if (depth > PACK_MAX_DEPTH) return 0;
-    if (IS_FLOAT_BITS(v)) { double d = AS_FLOAT(v); pk_tag(b, 'd'); pk_add(b, &d, 8); return 1; }
+static void pack(Packed *b, Value v) {
+    if (IS_FLOAT_BITS(v)) { double d = AS_FLOAT(v); pk_tag(b, 'd'); pk_add(b, &d, 8); return; }
     if (is_bigint(v)) {
         char *s = bigint_to_new_string(AS_BIGINT(v));
         pk_tag(b, 'b'); pk_text(b, s, strlen(s) + 1);
         free(s);
-        return 1;
+        return;
     }
     switch (GET_TYPE(v)) {
-    case VAL_INT: pk_tag(b, 'i'); pk_u64(b, (uint64_t)AS_INT(v)); return 1;
-    case VAL_BOOL: pk_tag(b, AS_BOOL(v) ? 't' : 'f'); return 1;
+    case VAL_INT: pk_tag(b, 'i'); pk_u64(b, (uint64_t)AS_INT(v)); return;
+    case VAL_BOOL: pk_tag(b, AS_BOOL(v) ? 't' : 'f'); return;
     case VAL_STRING:
         if (!(v & MASK_PAYLOAD)) break;
         { const char *s = AS_STRING(v); pk_tag(b, 's'); pk_text(b, s, rope_length(v)); }
-        return 1;
+        return;
     case VAL_LIST: {
         List *l = AS_LIST(v);
         /* A list that points to nothing in the heap is copied as one block:
@@ -70,32 +124,26 @@ static int pack(Packed *b, Value v, int depth) {
         if (plain == l->size) {
             pk_tag(b, 'a'); pk_u64(b, (uint64_t)l->size);
             pk_add(b, l->items, sizeof(Value) * (size_t)l->size);
-            return 1;
+            return;
         }
         pk_tag(b, 'l'); pk_u64(b, (uint64_t)l->size);
-        for (int i = 0; i < l->size; i++) if (!pack(b, l->items[i], depth + 1)) return 0;
-        return 1;
+        for (int i = 0; i < l->size; i++) pack(b, l->items[i]);
+        return;
     }
     case VAL_DICT: {
         Dict *d = AS_DICT(v);
-        pk_tag(b, 'm');
-        size_t at = b->n;
-        uint64_t count = 0;
-        pk_u64(b, 0);
-        for (int i = 0; i < d->capacity; i++) {
-            if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
-            const char *key = (const char *)(uintptr_t)(d->keys[i] & MASK_PAYLOAD);
+        pk_tag(b, 'm'); pk_u64(b, (uint64_t)d->size);
+        for (int e = 0; e < d->used; e++) {
+            if (GET_TYPE(d->keys[e]) != VAL_STRING) continue;
+            const char *key = (const char *)(uintptr_t)(d->keys[e] & MASK_PAYLOAD);
             pk_text(b, key, strlen(key) + 1);
-            if (!pack(b, d->values[i], depth + 1)) return 0;
-            count++;
+            pack(b, d->values[e]);
         }
-        memcpy(b->p + at, &count, 8);
-        return 1;
+        return;
     }
     default: break;
     }
     pk_tag(b, 'n');
-    return 1;
 }
 
 static uint64_t up_u64(const unsigned char **p) { uint64_t x; memcpy(&x, *p, 8); *p += 8; return x; }
@@ -111,13 +159,6 @@ static Value unpack(const unsigned char **p) {
     case 'd': { double d; memcpy(&d, *p, 8); *p += 8; return value_float(d); }
     case 'b': { size_t n = up_u64(p); Value v = value_bigint(bigint_from_string((const char *)*p)); *p += n; return v; }
     case 's': { size_t n = up_u64(p); Value v = value_string_copy_len((const char *)*p, n); *p += n; return v; }
-    case 'l': {
-        size_t n = up_u64(p);
-        List *l = list_new(n ? (int)n : 1);
-        Value out = value_list(l);
-        for (size_t i = 0; i < n; i++) list_push(l, unpack(p));
-        return out;
-    }
     case 'a': {
         size_t n = up_u64(p);
         List *l = list_new(n ? (int)n : 1);   /* new, so young: no write barrier */
@@ -126,13 +167,20 @@ static Value unpack(const unsigned char **p) {
         *p += sizeof(Value) * n;
         return value_list(l);
     }
+    case 'l': {
+        size_t n = up_u64(p);
+        List *l = list_new(n ? (int)n : 1);
+        Value out = value_list(l);
+        for (size_t i = 0; i < n; i++) list_push(l, unpack(p));
+        return out;
+    }
     case 'm': {
         size_t n = up_u64(p);
-        Dict *d = dict_new(8);
+        Dict *d = dict_new((int)n);
         Value out = value_dict(d);
         for (size_t i = 0; i < n; i++) {
             size_t len = up_u64(p);
-            const char *key = intern_string((const char *)*p);
+            const char *key = (const char *)*p;
             *p += len;
             dict_set(d, key, unpack(p));
         }
@@ -140,6 +188,109 @@ static Value unpack(const unsigned char **p) {
     }
     default: return value_none();
     }
+}
+
+/* -- moved -- */
+typedef struct KeyChunk { struct KeyChunk *next; size_t used, size; char data[]; } KeyChunk;
+
+typedef struct {
+    Packed packed;                /* a packed value */
+    GlowHeap *heap;               /* or a moved one's objects, until adopted */
+    KeyChunk *keys;
+    Dict **dicts; size_t ndicts, dicts_cap;   /* the dicts using those keys */
+    Value value;
+} Transfer;
+
+static const char *transfer_key(Transfer *t, const char *s) {
+    size_t n = (intern_key_size(s) + 7) & ~(size_t)7;
+    if (!t->keys || t->keys->used + n > t->keys->size) {
+        size_t size = n > KEY_CHUNK ? n : KEY_CHUNK;
+        KeyChunk *c = must(malloc(sizeof(KeyChunk) + size));
+        c->next = t->keys;
+        c->used = 0;
+        c->size = size;
+        t->keys = c;
+    }
+    void *mem = t->keys->data + t->keys->used;
+    t->keys->used += n;
+    return intern_key_place(mem, s);
+}
+
+/* Copies v into t's heap, which must be the current one: v's objects are
+   only read. */
+static Value copy(Transfer *t, Value v) {
+    if (!value_is_heap_ref(v)) return v;
+    if (is_bigint(v)) {
+        char *s = bigint_to_new_string(AS_BIGINT(v));
+        Value out = value_bigint(bigint_from_string(s));
+        free(s);
+        return out;
+    }
+    switch (GET_TYPE(v)) {
+    case VAL_STRING: return value_string_copy_of(v);
+    case VAL_LIST: {
+        List *from = AS_LIST(v);
+        int n = from->size;
+        List *l = list_new(n ? n : 1);   /* new, so young: no write barrier */
+        int plain = 0;
+        while (plain < n && !value_is_heap_ref(from->items[plain])) plain++;
+        if (plain == n) {
+            memcpy(l->items, from->items, sizeof(Value) * (size_t)n);
+        } else {
+            for (int i = 0; i < n; i++) l->items[i] = copy(t, from->items[i]);
+        }
+        l->size = n;
+        return value_list(l);
+    }
+    case VAL_DICT: {
+        Dict *from = AS_DICT(v);
+        Dict *d = dict_new(from->size);
+        if (t->ndicts == t->dicts_cap) {
+            t->dicts_cap = t->dicts_cap ? t->dicts_cap * 2 : 64;
+            t->dicts = must(realloc(t->dicts, sizeof(Dict *) * t->dicts_cap));
+        }
+        t->dicts[t->ndicts++] = d;
+        for (int e = 0; e < from->used; e++) {
+            if (GET_TYPE(from->keys[e]) != VAL_STRING) continue;
+            Value item = copy(t, from->values[e]);
+            dict_set_key(d, transfer_key(t, (const char *)(uintptr_t)(from->keys[e] & MASK_PAYLOAD)), item);
+        }
+        return value_dict(d);
+    }
+    default: return value_none();
+    }
+}
+
+/* -- either -- */
+
+/* Puts v, which measure() found to take about `bytes`, in transfer t:
+   moved if `move` and it is big enough, else packed. */
+static void transfer_make(Transfer *t, Value v, size_t bytes, int move) {
+    if (!move || bytes < MOVE_MIN) { pack(&t->packed, v); return; }
+    t->heap = must(gc_heap_new());
+    t->heap->transfer = 1;
+    GlowHeap *mine = glow_heap;
+    glow_heap = t->heap;
+    t->value = copy(t, v);
+    glow_heap = mine;
+}
+
+/* The receiver's side: t's value, in the current heap; t is empty again. */
+static Value transfer_take(Transfer *t) {
+    Value v = value_none();
+    if (t->heap) {
+        gc_heap_adopt(t->heap);
+        for (size_t i = 0; i < t->ndicts; i++) dict_intern_keys(t->dicts[i]);
+        while (t->keys) { KeyChunk *next = t->keys->next; free(t->keys); t->keys = next; }
+        free(t->dicts);
+        v = t->value;
+    } else if (t->packed.p) {
+        const unsigned char *p = t->packed.p;
+        v = unpack(&p);
+        free(t->packed.p);
+    }
+    *t = (Transfer){0};
+    return v;
 }
 
 /* ---- workers ---- */
@@ -158,7 +309,7 @@ typedef struct Worker {
        results (or fatal, an error for the whole batch), then done. */
     int busy, job, done;
     char name[128];
-    Packed items, results;
+    Transfer items, results;
     char fatal[256];
 } Worker;
 
@@ -178,42 +329,39 @@ static Value worker_fail(const char *fmt, ...) {
 }
 
 /* Runs w's batch: name(item) for each item, as [true, result] or, at the
-   first error, [false, its text] and no more. */
+   first error, [false, its text] and no more. The results are kept here
+   until the batch is done, then sent as one transfer. */
 static void worker_run(Worker *w) {
-    const unsigned char *p = w->items.p;
-    Value items = unpack(&p);
-    free(w->items.p);
-    w->items = (Packed){0};
+    Value items = transfer_take(&w->items);
     Value fn = (Value)glow_embed_get_global(w->name);
     if (GET_TYPE(fn) == VAL_NONE) {
         snprintf(w->fatal, sizeof w->fatal, "parallel.map: the module defines no function %s", w->name);
         return;
     }
     List *l = AS_LIST(items);
-    Packed *r = &w->results;
-    pk_tag(r, 'l');
-    size_t at = r->n;
-    uint64_t count = 0;
-    pk_u64(r, 0);
+    List *out = list_new(l->size ? l->size : 1);
+    Value results = value_list(out);
+    size_t bytes = 64;
     for (int i = 0; i < l->size; i++) {
-        GlowValue out;
-        int failed = glow_embed_call(fn, 1, (const GlowValue *)&l->items[i], &out);
+        GlowValue result;
+        int failed = glow_embed_call(fn, 1, (const GlowValue *)&l->items[i], &result);
         const char *error = failed ? glow_embed_last_error() : NULL;
-        size_t mark = r->n;
-        count++;
-        pk_tag(r, 'l'); pk_u64(r, 2);
-        if (!failed) {
-            pk_tag(r, 't');
-            if (pack(r, (Value)out, 0)) continue;
-            r->n = mark;
-            pk_tag(r, 'l'); pk_u64(r, 2);
-            error = "its result nests more than 1000 levels deep (or contains itself)";
+        List *pair = list_new(2);
+        list_push(out, value_list(pair));
+        if (!failed && measure((Value)result, 1, &bytes)) {
+            list_push(pair, value_bool(1));
+            list_push(pair, (Value)result);
+        } else {
+            if (!failed) error = "its result nests more than 1000 levels deep (or contains itself)";
+            Value text = value_string_copy(error);
+            list_push(pair, value_bool(0));
+            list_push(pair, text);
+            measure(text, 1, &bytes);
         }
-        pk_tag(r, 'f');
-        pk_tag(r, 's'); pk_text(r, error, strlen(error));
-        break;
+        bytes += 64;   /* the pair, and its place in out */
+        if (error) break;
     }
-    memcpy(r->p + at, &count, 8);
+    transfer_make(&w->results, results, bytes, 1);
 }
 
 static void *worker_main(void *arg) {
@@ -362,15 +510,15 @@ static Value worker_call(int argc, Value *args) {
     if (GET_TYPE(args[1]) != VAL_STRING || rope_length(args[1]) >= sizeof w->name)
         return worker_fail("parallel.map: the function name must be a plain name");
     if (GET_TYPE(args[2]) != VAL_LIST) return worker_fail("parallel.map: items must be a list");
-    Packed items = {0};
-    if (!pack(&items, args[2], 0)) {
-        free(items.p);
+    size_t bytes = 0;
+    if (!measure(args[2], 0, &bytes))
         return worker_fail("parallel.map: an item nests more than 1000 levels deep (or contains itself)");
-    }
+    Transfer items = {0};
+    transfer_make(&items, args[2], bytes, 0);   /* packed: see "sending values" */
     pthread_mutex_lock(&w->mutex);
     if (w->busy) {
         pthread_mutex_unlock(&w->mutex);
-        free(items.p);
+        transfer_take(&items);
         return worker_fail("parallel.map: that worker is already running a batch");
     }
     w->busy = 1;
@@ -385,18 +533,16 @@ static Value worker_call(int argc, Value *args) {
     glow_gil_release();
     pthread_mutex_lock(&w->mutex);
     while (!w->done) pthread_cond_wait(&w->changed, &w->mutex);
-    Packed results = w->results;
-    w->results = (Packed){0};
+    Transfer results = w->results;
+    w->results = (Transfer){0};
     char fatal[sizeof w->fatal];
     memcpy(fatal, w->fatal, sizeof fatal);
     w->busy = 0;
     pthread_mutex_unlock(&w->mutex);
     glow_gil_acquire();
 
-    if (fatal[0]) { free(results.p); return worker_fail("%s", fatal); }
-    const unsigned char *p = results.p;
-    Value out = unpack(&p);
-    free(results.p);
+    Value out = transfer_take(&results);
+    if (fatal[0]) return worker_fail("%s", fatal);
     return out;
 }
 

@@ -1044,7 +1044,7 @@ void* gc_alloc(size_t sz, ObjType type) {
         gc_verify = getenv("GLOW_GC_VERIFY") != NULL;
     }
     GlowHeap *h = glow_heap;
-    if (!gc_nogc && !h->in_collection) {
+    if (!gc_nogc && !h->in_collection && !h->transfer) {
         if (gc_forcefull) gc_full_collect();
         else if (h->allocated > h->threshold) gc_collect_auto();
     }
@@ -1226,4 +1226,41 @@ GlowHeap *gc_heap_new(void) {
     *h = fresh;
     if (gc_stress) h->threshold = 64 * 1024;
     return h;
+}
+
+/* Nothing in `from` was ever collected, so its objects are young and
+   unmarked, its remembered set is empty, and its blocks' bitmaps hold only
+   starts and finals: they join glow_heap as they are. A block's free tail
+   is allocated from by glow_heap later (gc_block_find_fit). */
+void gc_heap_adopt(GlowHeap *from) {
+    GlowHeap *h = glow_heap;
+    size_t used = 0;
+    GCBlock *b = from->block_list;
+    if (b) {
+        GCBlock *last = b;
+        for (;; last = last->next) {
+            used += last->used;
+            addr_index_insert(&h->block_index, (uintptr_t)last);
+            if (!last->next) break;
+        }
+        last->next = h->block_list;
+        h->block_list = b;
+    }
+    GCObject *o = from->large_objects;
+    if (o) {
+        GCObject *last = o;
+        for (;; last = last->next) {
+            used += last->sz;
+            addr_index_insert(&h->large_index, (uintptr_t)last);
+            if (!last->next) break;
+        }
+        last->next = h->large_objects;
+        h->large_objects = o;
+    }
+    gc_update_heap_bounds();
+    h->allocated += from->allocated;
+    h->footprint += used;
+    free(from->block_index.addr);
+    free(from->large_index.addr);
+    free(from);
 }

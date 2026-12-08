@@ -394,3 +394,12 @@ used to do for each item in turn. Measured 2026-12-08 on a 4-core Linux
 machine, the same benchmark, middle of three runs, the two builds taking
 turns: 24 lists of 100,000 with a `Pool` went from 29 ms to 13 ms (one core:
 11 ms); the other rows did not change.
+
+Results of 64 KB or more now move to the program's heap whole: the worker
+copies them on its own thread and the program adopts the copy's memory,
+rather than rebuilding every object itself, one result after another. The
+benchmark's last case returns 16 lists of 20,000 small dicts; both sides
+keep the results. Measured 2026-12-08 on the same 4-core machine, middle of
+five runs, the builds taking turns: with a `Pool`, 195 ms before and 154 ms
+after (one core: 107 ms); the other rows did not change. The workers' copy
+into fresh memory is most of what is left.

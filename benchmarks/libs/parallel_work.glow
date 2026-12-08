@@ -15,3 +15,12 @@ func total(xs):
     end
     return t
 end
+
+# Little work on a big result: what sending results back costs.
+func rows(n):
+    let out = []
+    every i from 1 to n:
+        out.push({"id": i, "name": "row " + str(i), "tags": ["a", "b"]})
+    end
+    return out
+end

@@ -146,6 +146,23 @@ uint32_t intern_cached_hash(const char *interned) {
     return INTERN_HEADER(interned)->hash;
 }
 
+/* A dict key in no table: s with the header an interned string has,
+   written into mem (intern_key_size(s) bytes, 4-byte aligned, owned by the
+   caller). A dict built with such keys (dict_set_key) can be handed to
+   another interpreter, which puts them in its own table (dict_intern_keys)
+   before anything else reads the dict. */
+size_t intern_key_size(const char *s) {
+    return sizeof(InternHeader) + strlen(s) + 1;
+}
+
+const char *intern_key_place(void *mem, const char *s) {
+    InternHeader *hdr = mem;
+    hdr->hash = intern_hash(s); hdr->dynamic = 1; hdr->marked = 0; hdr->pad = 0;
+    char *str = (char*)(hdr + 1);
+    memcpy(str, s, strlen(s) + 1);
+    return str;
+}
+
 /* A live dict still uses this key (called during a full collection). */
 void intern_mark(const char *interned) {
     INTERN_HEADER(interned)->marked = 1;
