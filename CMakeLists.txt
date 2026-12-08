@@ -152,6 +152,12 @@ endif()
 add_executable(glowlang src/main.c)
 target_link_libraries(glowlang PRIVATE glowlang_embed)
 if(MSVC)
+    # Windows loads every imported DLL before main. These three are needed
+    # only for a crash report (dbghelp), the system's root certificates
+    # (crypt32) and OpenSSL's error dialogs (user32), so each is loaded the
+    # first time one of its functions is called instead.
+    target_link_options(glowlang PRIVATE /DELAYLOAD:dbghelp.dll /DELAYLOAD:crypt32.dll /DELAYLOAD:user32.dll)
+    target_link_libraries(glowlang PRIVATE delayimp)
     # `glowlang build --c` links libglowlang.lib, found next to glowlang.exe
     # with glowlang_embed.h. It holds OpenSSL and SQLite as well, so the
     # Windows download can build programs without vcpkg.
