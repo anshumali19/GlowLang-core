@@ -33,10 +33,14 @@
      (gc_heap_adopt), a step per block, not per object. The copy is the
      sender's work: a worker copies its results on its own thread, at the
      same time as the others.
-   Moving costs a block of the collector's (1 MB) per transfer, which stays
-   taken while anything in it lives; packing costs the receiver time per
-   object (about 3.5 ms per MB of small dicts, measured). So values under
-   MOVE_MIN bytes are packed, and bigger ones moved.
+   Either way the sender copies once. Moving takes the receiver's work, the
+   rebuilding, onto the sender, and costs a block of the collector's (1 MB)
+   per transfer, which stays taken while anything in it lives; packing
+   costs the receiver time per object (about 3.5 ms per MB of small dicts,
+   measured). So moving pays only where the receiver is the one that waits:
+   the program, taking the results of every worker in turn. Results of
+   MOVE_MIN bytes or more move; items, which the workers rebuild at the
+   same time as each other, and smaller results are packed.
 
    Dict keys are interned per interpreter, and the sender's table may free
    a key once no dict of the sender uses it, so a moved dict carries its
@@ -61,7 +65,8 @@ static int measure(Value v, int depth, size_t *bytes) {
     case VAL_LIST: {
         List *l = AS_LIST(v);
         *bytes += 48 + sizeof(Value) * (size_t)l->size;
-        for (int i = 0; i < l->size; i++) if (!measure(l->items[i], depth + 1, bytes)) return 0;
+        for (int i = 0; i < l->size; i++)
+            if (value_is_heap_ref(l->items[i]) && !measure(l->items[i], depth + 1, bytes)) return 0;
         return 1;
     }
     case VAL_DICT: {
@@ -258,9 +263,10 @@ static Value copy(Transfer *t, Value v) {
 
 /* -- either -- */
 
-/* Puts v, which measure() found to take about `bytes`, in transfer t. */
-static void transfer_make(Transfer *t, Value v, size_t bytes) {
-    if (bytes < MOVE_MIN) { pack(&t->packed, v); return; }
+/* Puts v, which measure() found to take about `bytes`, in transfer t:
+   moved if `move` and it is big enough, else packed. */
+static void transfer_make(Transfer *t, Value v, size_t bytes, int move) {
+    if (!move || bytes < MOVE_MIN) { pack(&t->packed, v); return; }
     t->heap = must(gc_heap_new());
     t->heap->transfer = 1;
     GlowHeap *mine = glow_heap;
@@ -355,7 +361,7 @@ static void worker_run(Worker *w) {
         bytes += 64;   /* the pair, and its place in out */
         if (error) break;
     }
-    transfer_make(&w->results, results, bytes);
+    transfer_make(&w->results, results, bytes, 1);
 }
 
 static void *worker_main(void *arg) {
@@ -508,7 +514,7 @@ static Value worker_call(int argc, Value *args) {
     if (!measure(args[2], 0, &bytes))
         return worker_fail("parallel.map: an item nests more than 1000 levels deep (or contains itself)");
     Transfer items = {0};
-    transfer_make(&items, args[2], bytes);
+    transfer_make(&items, args[2], bytes, 0);   /* packed: see "sending values" */
     pthread_mutex_lock(&w->mutex);
     if (w->busy) {
         pthread_mutex_unlock(&w->mutex);

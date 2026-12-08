@@ -24,8 +24,9 @@
 #
 # Items and results are copied between the interpreters: none, true/false,
 # numbers, strings, and lists and dicts of those; other values arrive as
-# none. A worker copies its results on its own thread, and this program
-# takes the copy over whole rather than object by object. The first error raised by the function, in the order of items, is
+# none. Results of 64 KB or more are copied by the worker, on its own
+# thread, and this program takes the copy over whole rather than object by
+# object. The first error raised by the function, in the order of items, is
 # raised here with the item it was called on. What the function shows is
 # printed as usual.
 #
