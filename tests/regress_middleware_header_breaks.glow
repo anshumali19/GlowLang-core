@@ -1,0 +1,14 @@
+# middleware's Response.build_http wrote header values as they were, so a
+# redirect to a URL taken from the request could add its own headers.
+use "middleware"
+
+let res = Response()
+res.redirect("/next\r\nSet-Cookie: session=stolen")
+let lines = res.build_http().split("\r\n\r\n")[0].split("\r\n")
+show lines[0]
+show "injected header:", lines.contains("Set-Cookie: session=stolen")
+
+res = Response()
+res.set_header("X-Note", "fine").send("ok")
+lines = res.build_http().split("\r\n\r\n")[0].split("\r\n")
+show lines[0], lines.contains("X-Note: fine")
