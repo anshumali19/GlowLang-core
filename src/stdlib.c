@@ -1,4 +1,5 @@
 #include "glowlang.h"
+#include "pow5_tables.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1918,6 +1919,104 @@ Value native_func_new_data(const char *name, NativeFuncPtr ptr, void *data, void
 }
 
 
+/* Shortest decimal digits of a finite, nonzero double: d = digits * 10^e,
+   with the fewest digits that read back as d, and of those the closest to
+   d. This is Ryu (Ulf Adams, PLDI 2018): it multiplies the binary mantissa
+   and its two halfway neighbours by one power of 5 from pow5_tables.h and
+   drops decimal digits while the neighbours still differ. */
+/* High 64 bits of a * b; the low 64 bits go to *lo. Built from 32-bit
+   pieces because MSVC has no 128-bit integer type. */
+static uint64_t mul_hi64(uint64_t a, uint64_t b, uint64_t *lo) {
+    uint64_t al = a & 0xffffffffu, ah = a >> 32, bl = b & 0xffffffffu, bh = b >> 32;
+    uint64_t ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
+    uint64_t mid = (ll >> 32) + (lh & 0xffffffffu) + (hl & 0xffffffffu);
+    *lo = (mid << 32) | (ll & 0xffffffffu);
+    return hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+}
+
+/* (m * (mul[1] * 2^64 + mul[0])) >> j, for 64 <= j < 128. */
+static uint64_t mul_shift64(uint64_t m, const uint64_t *mul, int j) {
+    uint64_t lo0, lo1;
+    uint64_t hi0 = mul_hi64(m, mul[0], &lo0);
+    uint64_t hi1 = mul_hi64(m, mul[1], &lo1);
+    uint64_t sum_lo = hi0 + lo1, sum_hi = hi1 + (sum_lo < hi0);
+    int s = j - 64;
+    return s == 0 ? sum_lo : (sum_hi << (64 - s)) | (sum_lo >> s);
+}
+
+static int pow5_factor(uint64_t v) {
+    int count = 0;
+    while (v % 5 == 0) { v /= 5; count++; }
+    return count;
+}
+
+static int pow5bits(int e) { return (int)(((uint32_t)e * 1217359) >> 19) + 1; }
+
+static int shortest_digits(double d, uint64_t *digits_out) {
+    uint64_t bits;
+    memcpy(&bits, &d, sizeof(bits));
+    uint64_t mant = bits & ((1ull << 52) - 1);
+    int bexp = (int)((bits >> 52) & 0x7ff), e2;
+    uint64_t m2;
+    if (bexp == 0) { e2 = 1 - 1023 - 52 - 2; m2 = mant; }
+    else { e2 = bexp - 1023 - 52 - 2; m2 = (1ull << 52) | mant; }
+    int even = (m2 & 1) == 0, mm_shift = mant != 0 || bexp <= 1;
+    uint64_t mv = 4 * m2, vr, vp, vm;
+    int e10, vm_zeros = 0, vr_zeros = 0;
+    if (e2 >= 0) {
+        int q = (int)(((uint32_t)e2 * 78913) >> 18) - (e2 > 3);
+        int i = -e2 + q + 125 + pow5bits(q) - 1;
+        e10 = q;
+        vr = mul_shift64(4 * m2, POW5_INV_SPLIT[q], i);
+        vp = mul_shift64(4 * m2 + 2, POW5_INV_SPLIT[q], i);
+        vm = mul_shift64(4 * m2 - 1 - mm_shift, POW5_INV_SPLIT[q], i);
+        if (q <= 21) {
+            if (mv % 5 == 0) vr_zeros = pow5_factor(mv) >= q;
+            else if (even) vm_zeros = pow5_factor(mv - 1 - mm_shift) >= q;
+            else vp -= pow5_factor(mv + 2) >= q;
+        }
+    } else {
+        int q = (int)(((uint32_t)-e2 * 732923) >> 20) - (-e2 > 1);
+        int i = -e2 - q, j = q - (pow5bits(i) - 125);
+        e10 = q + e2;
+        vr = mul_shift64(4 * m2, POW5_SPLIT[i], j);
+        vp = mul_shift64(4 * m2 + 2, POW5_SPLIT[i], j);
+        vm = mul_shift64(4 * m2 - 1 - mm_shift, POW5_SPLIT[i], j);
+        if (q <= 1) {
+            vr_zeros = 1;
+            if (even) vm_zeros = mm_shift == 1;
+            else vp--;
+        } else if (q < 63) {
+            vr_zeros = (mv & ((1ull << q) - 1)) == 0;
+        }
+    }
+    int removed = 0, last = 0;
+    if (vm_zeros || vr_zeros) {
+        while (vp / 10 > vm / 10) {
+            vm_zeros &= vm % 10 == 0;
+            vr_zeros &= last == 0;
+            last = (int)(vr % 10);
+            vr /= 10; vp /= 10; vm /= 10; removed++;
+        }
+        if (vm_zeros) {
+            while (vm % 10 == 0) {
+                vr_zeros &= last == 0;
+                last = (int)(vr % 10);
+                vr /= 10; vp /= 10; vm /= 10; removed++;
+            }
+        }
+        if (vr_zeros && last == 5 && vr % 2 == 0) last = 4;   /* ties go to even */
+        *digits_out = vr + ((vr == vm && (!even || !vm_zeros)) || last >= 5);
+    } else {
+        while (vp / 10 > vm / 10) {
+            last = (int)(vr % 10);
+            vr /= 10; vp /= 10; vm /= 10; removed++;
+        }
+        *digits_out = vr + (vr == vm || last >= 5);
+    }
+    return e10 + removed;
+}
+
 /* Render an integer-valued double without exponent/decimal so integers that
    were promoted out of the 48-bit inline range still print like integers. */
 void format_double(char *buf, size_t n, double d) {
@@ -1925,8 +2024,9 @@ void format_double(char *buf, size_t n, double d) {
     if (isinf(d)) { snprintf(buf, n, d < 0 ? "-inf" : "inf"); return; }
     if (d == floor(d) && fabs(d) < 1e16) { snprintf(buf, n, "%.0f", d); return; }
     /* Shortest text that reads back as the same double (what Python and
-       JavaScript print). Plain %g kept only 6 significant digits, so e.g. a
-       timestamp printed as 1.79297e+09. */
+       JavaScript print), laid out as %.15g would lay it out: plain notation
+       unless the exponent is under -4 or at least 15 (or the digit count,
+       when that is more). Subnormals use the digit count alone. */
     double a = fabs(d);
     if (a >= 1e-4 && a < 1e15) {
         /* Few decimals (0.5, 19.99, 3.25): m / 10^j is d for the fewest
@@ -1943,16 +2043,25 @@ void format_double(char *buf, size_t n, double d) {
             }
         }
     }
-    /* If the shortest text has k digits, %.pg prints exactly it for every p
-       from k to 15: a decimal of up to 15 digits survives a trip through a
-       double (DBL_DIG), and %g drops the trailing zeros. 17 digits always
-       read back. Subnormals hold fewer bits, so for them the search goes
-       one digit at a time. */
-    for (int prec = a < DBL_MIN ? 1 : 15; prec < 17; prec++) {
-        snprintf(buf, n, "%.*g", prec, d);
-        if (strtod(buf, NULL) == d) return;
+    uint64_t digits;
+    int e10 = shortest_digits(d, &digits);
+    char ds[20], out[40], *o = out;
+    int nd = snprintf(ds, sizeof(ds), "%llu", (unsigned long long)digits);
+    int x = nd - 1 + e10, p = a < DBL_MIN || nd > 15 ? nd : 15;
+    if (d < 0) *o++ = '-';
+    if (x < -4 || x >= p) {
+        *o++ = ds[0];
+        if (nd > 1) { *o++ = '.'; memcpy(o, ds + 1, nd - 1); o += nd - 1; }
+        snprintf(o, sizeof(out) - (o - out), "e%c%02d", x < 0 ? '-' : '+', x < 0 ? -x : x);
+    } else if (x < 0) {
+        snprintf(o, sizeof(out) - (o - out), "0.%.*s%s", -x - 1, "0000", ds);
+    } else {
+        /* x < p <= 17 here, so the zeros added after the digits are few. */
+        int ip = x + 1;
+        if (ip >= nd) snprintf(o, sizeof(out) - (o - out), "%s%.*s", ds, ip - nd, "0000000000000000");
+        else snprintf(o, sizeof(out) - (o - out), "%.*s.%s", ip, ds, ds + ip);
     }
-    snprintf(buf, n, "%.17g", d);
+    snprintf(buf, n, "%s", out);
 }
 
 /* Runs a method's FuncEntry on self with nargs arguments, in a fresh
