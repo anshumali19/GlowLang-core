@@ -287,6 +287,19 @@ blueprint Response:
     end
 
     action build():
+        # A line break in a header would let text from the request (a URL
+        # given to redirect, say) add its own headers or a second response.
+        for each key in self.headers:
+            let line = key + str(self.headers[key])
+            when line.contains("\r") or line.contains("\n"):
+                show "[GlowWeb] Error: a response header holds a line break; sending 500 instead"
+                self.status_code = 500
+                self.headers = {"Content-Type": "application/json", "Connection": "close"}
+                self.cookies = []
+                self.body = json.stringify({"error": "Internal Server Error"})
+                break
+            end
+        end
         let result = "HTTP/1.1 " + self.status_code + " " + self._status_text() + "\r\n"
         for each key in self.headers:
             result = result + key + ": " + self.headers[key] + "\r\n"

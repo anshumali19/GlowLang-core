@@ -1,0 +1,7 @@
+[GlowWeb] Error: a response header holds a line break; sending 500 instead
+HTTP/1.1 500 Internal Server Error
+injected header: false
+body: {"error": "Internal Server Error"}
+[GlowWeb] Error: a response header holds a line break; sending 500 instead
+HTTP/1.1 500 Internal Server Error
+HTTP/1.1 200 OK true

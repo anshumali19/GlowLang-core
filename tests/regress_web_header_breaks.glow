@@ -1,0 +1,25 @@
+# Response.build wrote header values as they were, so a redirect to a URL
+# taken from the request could add headers ("\r\nSet-Cookie: ...") or a
+# whole second response.
+import "web"
+
+func head_lines(raw):
+    return raw.split("\r\n\r\n")[0].split("\r\n")
+end
+
+let res = Response()
+res.redirect("/next\r\nSet-Cookie: session=stolen")
+let raw = res.build()
+let lines = head_lines(raw)
+show lines[0]
+show "injected header:", lines.contains("Set-Cookie: session=stolen")
+show "body:", raw.split("\r\n\r\n")[1]
+
+res = Response()
+res.headers["X-Note"] = "a\nb"
+show head_lines(res.build())[0]
+
+res = Response()
+res.header("X-Note", "fine").text("ok")
+lines = head_lines(res.build())
+show lines[0], lines.contains("X-Note: fine")

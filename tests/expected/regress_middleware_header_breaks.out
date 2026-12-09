@@ -1,0 +1,4 @@
+[GlowMiddleware] Error: a response header holds a line break; sending 500 instead
+HTTP/1.1 500 Internal Server Error
+injected header: false
+HTTP/1.1 200 OK true
