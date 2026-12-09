@@ -2,4 +2,4 @@
 == hex, binary, octal
 == names that look like numbers are unchanged
 == floats print as the shortest text that reads back the same
-passed: 38   failed: 0
+passed: 39   failed: 0
