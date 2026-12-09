@@ -507,6 +507,25 @@ Source (.glow) → Lexer → Parser → AST → Compiler → register bytecode �
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Code signing policy
+
+Windows releases are to be signed through the SignPath Foundation; the
+application is pending, and the downloads are not signed yet.
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [anshumali19](https://github.com/anshumali19)
+- Approvers: [anshumali19](https://github.com/anshumali19)
+
+Every release is built from this repository by GitHub Actions
+([release.yml](.github/workflows/release.yml)), and each signing request is
+approved by hand.
+
+Privacy: GlowLang does not send any information to other networked systems
+unless the user, or the person installing or running it, asks it to (for
+example a program that calls `http.get`, or `gdu install`).
+
 ## 📄 License
 
 GlowLang is open source under the **[Apache License, Version 2.0](LICENSE)**.
