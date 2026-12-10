@@ -1,0 +1,5 @@
+float: float
+after 2020: true
+same clock as os.time: true
+50 ms sleep took between 0.04 and 5 s: true
+parameter named time: 6
