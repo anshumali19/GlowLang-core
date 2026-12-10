@@ -8018,6 +8018,7 @@ void std_init(void) {
     var_set("assert", native_func_new("assert", native_assert));
     var_set("dict", native_func_new("dict", native_dict));
     var_set("len", native_func_new("len", native_len));
+    var_set("time", native_func_new("time", os_time));
     var_set("type", native_func_new("type", native_type));
     var_set("class_name", native_func_new("class_name", native_class_name));
     var_set("is_a", native_func_new("is_a", native_is_a));

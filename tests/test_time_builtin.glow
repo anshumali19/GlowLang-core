@@ -1,0 +1,15 @@
+# time(): seconds since 1970 as a float, for timing a piece of work.
+let start = time()
+show "float:", type(start)
+show "after 2020:", start > 1577836800
+show "same clock as os.time:", os.time() - start < 5
+
+os.sleep(50)
+let taken = time() - start
+show "50 ms sleep took between 0.04 and 5 s:", taken >= 0.04 and taken < 5
+
+# A parameter or variable named time still works and hides the built-in.
+func took(time):
+    return time * 2
+end
+show "parameter named time:", took(3)

@@ -282,6 +282,7 @@ static const CompletionEntry keywords[] = {
 
 static const CompletionEntry builtins[] = {
     {"len",        "function", "Return the length of a string, list, or dict",                    3},
+    {"time",       "function", "Seconds since 1970 (UTC) as a float; time() - start is the time taken", 3},
     {"type",       "function", "Return the type name of a value as a string",                     3},
     {"class_name", "function", "The class of an object, e.g. \"Dog\"",                                3},
     {"is_a",       "function", "Whether a value was made from a class or one that extends it",   3},
@@ -369,7 +370,7 @@ static const char *keyword_names[] = {
 };
 
 static const char *builtin_names[] = {
-    "len", "type", "class_name", "is_a", "range", "append", "push", "pop",
+    "len", "time", "type", "class_name", "is_a", "range", "append", "push", "pop",
     "sort", "reverse", "keys", "values", "has", "remove",
     "merge", "upper", "lower", "trim", "find", "replace",
     "starts_with", "ends_with", "split",

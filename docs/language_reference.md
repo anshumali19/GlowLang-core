@@ -1581,6 +1581,7 @@ Every name below exists in the runtime (checked against `<module>.keys()`).
 |----------|-------------|
 | `show a, b` / `print` | Print values separated by spaces |
 | `len(x)` | Length of a string, list or dict |
+| `time()` | Seconds since 1970 (UTC) as a float, to the microsecond; the same as `os.time()`. `let start = time()` ... `time() - start` is the seconds taken, and `os.format_time("%Y-%m-%d %H:%M:%S", t)` writes one as local date and time |
 | `type(x)` | `"int"`, `"float"`, `"string"`, `"bool"`, `"list"`, `"dict"`, `"none"`, `"instance"` (an object), `"class"`, ... |
 | `class_name(x)` | The class of an object (`"Dog"`), a class's own name, or `type(x)` for other values |
 | `is_a(x, C)` | Whether `x` was made from class `C` or one that extends it (`C` may be a class or its name) |
@@ -1922,7 +1923,7 @@ gives `"1st"`, `"12th"`, `"23rd"`. `humanize.slug(text)` gives lower-case
 plain (`é` is `e`, `ß` is `ss`); text in other scripts gives `""`.
 
 ### OS (`os.`)
-`time()`, `format_time(t)`, `sleep(ms)` (fractions allowed; releases the GIL), `system(cmd)`,
+`time()`, `format_time(format, t)` (strftime codes, local time), `sleep(ms)` (fractions allowed; releases the GIL), `system(cmd)`,
 `exit(code)`, `gc_info()`.
 Scripts: `args` (the arguments after the program file), `script` (its path),
 `getenv(name, default)` / `env(name)`, `env()` (all variables as a dict),
