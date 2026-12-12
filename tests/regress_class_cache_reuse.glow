@@ -1,0 +1,84 @@
+# A call site caches the method of class P. P is then dropped and freed,
+# and class R is made, possibly at P's old address. The call site must
+# still call R's method.
+func call_m(o):
+    return o.m()
+end
+
+# Every object is made here, so this call site moves on from P to Q.
+func new_of(cls):
+    return cls()
+end
+
+func class_p():
+    blueprint P:
+        action m():
+            return "P"
+        end
+    end
+    return P
+end
+
+func class_q():
+    blueprint Q:
+        action m():
+            return "Q"
+        end
+    end
+    return Q
+end
+
+func class_r():
+    blueprint R:
+        action m():
+            return "R"
+        end
+    end
+    return R
+end
+
+func clobber(a, b, c, d):
+    let e = 0
+    let f = 0
+    let g = 0
+    let h = 0
+    let j = 0
+    let k = 0
+    return a + b + c + d + e + f + g + h + j + k
+end
+
+let wrong = 0
+let i = 0
+while i < 1000:
+    let c = class_p()
+    let o = new_of(c)
+    when call_m(o) != "P":
+        wrong = wrong + 1
+    end
+    o = none
+    c = none
+    P = none
+    c = class_q()
+    o = new_of(c)
+    o = none
+    c = none
+    Q = none
+    clobber(0, 0, 0, 0)
+    let filler = []
+    let k = 0
+    while k < 3000:
+        filler.push([k, k])
+        k = k + 1
+    end
+    filler = none
+    c = class_r()
+    o = new_of(c)
+    when call_m(o) != "R":
+        wrong = wrong + 1
+    end
+    o = none
+    c = none
+    R = none
+    i = i + 1
+end
+show "wrong method calls:", wrong

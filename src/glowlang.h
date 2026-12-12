@@ -951,7 +951,13 @@ struct Class {
     int field_hint;     /* most fields an instance has had: new ones start that big */
     Value init_method;  /* class_init_method's cache, valid while init_epoch == glow_vm->method_epoch */
     unsigned init_epoch;
+    uint64_t id;        /* never reused, unlike the address; see CLASS_CACHE_KEY */
 };
+
+/* What a call site's method cache stores to recognise a class. Not the
+   class's address: a freed class's memory can hold a new class, which
+   would then get the old class's cached method. */
+#define CLASS_CACHE_KEY(c) ((void*)(uintptr_t)(c)->id)
 
 struct List {
     GCObject obj;
