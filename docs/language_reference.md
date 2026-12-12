@@ -1923,7 +1923,7 @@ gives `"1st"`, `"12th"`, `"23rd"`. `humanize.slug(text)` gives lower-case
 plain (`é` is `e`, `ß` is `ss`); text in other scripts gives `""`.
 
 ### OS (`os.`)
-`time()`, `format_time(format, t)` (strftime codes, local time), `sleep(ms)` (fractions allowed; releases the GIL), `system(cmd)`,
+`time()`, `format_time(format, t)` (local time, with the format codes of `datetime` below; an unknown code raises an error), `sleep(ms)` (fractions allowed; releases the GIL), `system(cmd)`,
 `exit(code)`, `gc_info()`.
 Scripts: `args` (the arguments after the program file), `script` (its path),
 `getenv(name, default)` / `env(name)`, `env()` (all variables as a dict),

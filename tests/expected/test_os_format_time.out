@@ -1,0 +1,11 @@
+same as datetime: true
+integer time: 1767225600
+no codes: plain text
+empty: []
+unknown code raised: datetime: unknown format code %Q
+lone percent raised: datetime: the format ends with a lone %
+format not text raised: os.format_time: needs a format string and a time in seconds
+time not a number raised: os.format_time: needs a format string and a time in seconds
+time NaN raised: os.format_time: needs a format string and a time in seconds
+time huge raised: os.format_time: needs a format string and a time in seconds
+one argument raised: os.format_time: needs a format string and a time in seconds

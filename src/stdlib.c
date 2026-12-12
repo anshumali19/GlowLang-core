@@ -5485,17 +5485,6 @@ static Value crypto_pem_to_jwk_native(int argc, Value *args) {
 static Value os_time(int argc, Value *args) { (void)argc; (void)args; struct timeval tv; gettimeofday(&tv, NULL); return value_float(tv.tv_sec + tv.tv_usec / 1000000.0); }
 
 #include <time.h>
-static Value os_format_time(int argc, Value *args) {
-    if (argc < 2) return value_none();
-    const char *format = AS_STRING(args[0]);
-    double ts = val_to_double(args[1]);
-    time_t rawtime = (time_t)ts;
-    struct tm *timeinfo = localtime(&rawtime);
-    char buffer[256];
-    strftime(buffer, sizeof(buffer), format, timeinfo);
-    return value_string_copy(buffer);
-}
-
 /* Regular expressions use GlowLang's own engine (regex.c) on every platform,
    so patterns behave identically on Windows, Linux and macOS. */
 int glow_regex_search(const char *pattern, const char *text, int *match_start, int *match_len,
@@ -8180,7 +8169,7 @@ void std_init(void) {
     Dict *os = dict_new(4);
     dict_set(os, "exit", native_func_new("exit", os_exit));
     dict_set(os, "time", native_func_new("time", os_time));
-    dict_set(os, "format_time", native_func_new("format_time", os_format_time));
+    dict_set(os, "format_time", native_func_new("format_time", glow_os_format_time));
     dict_set(os, "sleep", native_func_new("sleep", os_sleep));
     dict_set(os, "getenv", native_func_new("getenv", native_os_getenv));
     dict_set(os, "gc_info", native_func_new("gc_info", native_os_gc_info));

@@ -105,10 +105,17 @@ static Value ts_value(double t) {
     return value_float(t);
 }
 
+/* A timestamp: a number within about 30 million years of 1970, so the
+   date arithmetic below stays inside int64 (NaN, infinity or 1e300 made
+   its casts undefined). */
 static int num_arg(Value v, double *out) {
-    if (GET_TYPE(v) == VAL_INT) { *out = (double)AS_INT(v); return 1; }
-    if (GET_TYPE(v) == VAL_FLOAT) { *out = AS_FLOAT(v); return 1; }
-    return 0;
+    double t;
+    if (GET_TYPE(v) == VAL_INT) t = (double)AS_INT(v);
+    else if (GET_TYPE(v) == VAL_FLOAT) t = AS_FLOAT(v);
+    else return 0;
+    if (!(fabs(t) < 1e15)) return 0;
+    *out = t;
+    return 1;
 }
 
 static int int_arg(Value v, int64_t *out) {
@@ -250,6 +257,17 @@ static Value dn_format(int argc, Value *args) {
     Value out = value_string_copy(b.p ? b.p : "");
     free(b.p);
     return out;
+}
+
+/* os.format_time(format, t): t in local time, with the codes of
+   datetime's format. The C library's strftime differs by platform, is
+   cut off at a fixed buffer, and on Windows aborts on an unknown code. */
+Value glow_os_format_time(int argc, Value *args) {
+    double t;
+    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || !num_arg(args[1], &t))
+        return dt_raise("os.format_time: needs a format string and a time in seconds");
+    Value fargs[3] = { args[1], value_int(local_offset_at(t)), args[0] };
+    return dn_format(3, fargs);
 }
 
 /* Reads 1..max digits; returns how many were read. */
