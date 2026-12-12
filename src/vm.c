@@ -3653,13 +3653,13 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             ObjType ot = GET_OBJ_TYPE(obj);
             if(ot==OBJ_INSTANCE) {
                 Instance *inst = AS_INSTANCE(obj);
-                if (pc->cache[0].key == inst->klass) {
+                if (pc->cache[0].key == CLASS_CACHE_KEY(inst->klass)) {
                     fe = (FuncEntry*)pc->cache[0].val;
                 } else {
                     Value m = class_get_method(inst->klass, mname);
                     if (GET_TYPE(m) == VAL_OBJECT && GET_OBJ_TYPE(m) == OBJ_BOUND_METHOD) {
                         fe = AS_BOUND_METHOD(m)->method;
-                        pc->cache[0].key = inst->klass;
+                        pc->cache[0].key = CLASS_CACHE_KEY(inst->klass);
                         pc->cache[0].val = (intptr_t)fe;
                     }
                 }

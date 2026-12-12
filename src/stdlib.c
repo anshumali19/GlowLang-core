@@ -609,7 +609,7 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
         ObjType ot = GET_OBJ_TYPE(obj);
         if(ot==OBJ_INSTANCE) {
             Instance *inst = AS_INSTANCE(obj);
-            if (pc && pc->cache[0].key == inst->klass && pc->cache[1].key == (void*)1) {
+            if (pc && pc->cache[0].key == CLASS_CACHE_KEY(inst->klass) && pc->cache[1].key == (void*)1) {
                 FuncEntry *arity_fe = (FuncEntry*)pc->cache[0].val;
                 if (arity_fe->rest_param) return VAL_DEOPT_SENTINEL;
                 if (argc > arity_fe->param_count) { glow_arity_error(arity_fe->name, argc, arity_fe->param_count); return value_none(); }
@@ -641,14 +641,14 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
                 vm_stack_top = old_top;
                 return res;
             }
-            if (pc && pc->cache[0].key == inst->klass) {
+            if (pc && pc->cache[0].key == CLASS_CACHE_KEY(inst->klass)) {
                 fe = (FuncEntry*)pc->cache[0].val;
             } else {
                 Value m = class_get_method(inst->klass, n);
                 if (GET_TYPE(m) == VAL_OBJECT && (m & MASK_PAYLOAD) && GET_OBJ_TYPE(m) == OBJ_BOUND_METHOD) {
                     fe = AS_BOUND_METHOD(m)->method;
                     if (pc) {
-                        pc->cache[0].key = inst->klass;
+                        pc->cache[0].key = CLASS_CACHE_KEY(inst->klass);
                         pc->cache[0].val = (intptr_t)fe;
                     }
                 }
@@ -1830,8 +1830,16 @@ static Shape* shape_get_next(Shape* curr, const char *name) {
     return next;
 }
 #endif
+/* Worker threads make classes at the same time, so the count is atomic. */
+static uint64_t class_count;
+
 Class* class_new(const char *name, Class *parent) {
     Class *c = gc_alloc(sizeof(Class), OBJ_CLASS);
+#if defined(_MSC_VER) && !defined(__clang__)
+    c->id = (uint64_t)InterlockedIncrement64((volatile LONG64 *)&class_count);
+#else
+    c->id = __atomic_add_fetch(&class_count, 1, __ATOMIC_RELAXED);
+#endif
     c->name = strdup(name);
     c->parent = parent;
     c->methods = NULL;
