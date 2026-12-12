@@ -44,9 +44,12 @@ static void *intern_pool_alloc(GlowInterns *t, size_t n) {
     void **slot = &t->pool_free[n / 8];
     if (*slot) { void *p = *slot; *slot = *(void**)p; return p; }
     if (!t->pool_cur || t->pool_cur + n > t->pool_end) {
-        t->pool_cur = malloc(INTERN_POOL_PAGE);
-        if (!t->pool_cur) return NULL;
-        t->pool_end = t->pool_cur + INTERN_POOL_PAGE;
+        void **page = malloc(INTERN_POOL_PAGE);
+        if (!page) return NULL;
+        *page = t->pool_pages;
+        t->pool_pages = page;
+        t->pool_cur = (char*)(page + 1);
+        t->pool_end = (char*)page + INTERN_POOL_PAGE;
     }
     void *p = t->pool_cur;
     t->pool_cur += n;
@@ -211,12 +214,20 @@ void intern_sweep(void) {
 
 void intern_cleanup(void) {
     /* Permanent strings live in the arena (freed by arena_free_all);
-       dynamic ones in the pool pages, which live until exit. */
+       dynamic ones in the pool pages, or malloc'd when larger. */
     GlowInterns *t = &glow_vm->interns;
+    for (uint32_t i = 0; i < t->cap; i++) {
+        const char *str = t->slots[i].str;
+        size_t n = str ? sizeof(InternHeader) + strlen(str) + 1 : 0;
+        if (str && INTERN_HEADER(str)->dynamic && intern_pool_size(n) > INTERN_POOL_MAX) free(INTERN_HEADER(str));
+    }
+    while (t->pool_pages) {
+        void *next = *(void**)t->pool_pages;
+        free(t->pool_pages);
+        t->pool_pages = next;
+    }
     free(t->slots);
-    t->slots = NULL;
-    t->cap = 0;
-    t->count = 0;
+    *t = (GlowInterns){0};
 }
 
 void intern_table_init(void) {

@@ -1162,6 +1162,9 @@ GlowHeap *gc_heap_new(void);
 /* Moves every object of transfer heap `from` into glow_heap, as young
    objects, and frees `from`. No thread may be using `from`. */
 void gc_heap_adopt(GlowHeap *from);
+/* Frees glow_heap and every object in it, live or not, and what they own,
+   for an interpreter that ends (worker.c). Nothing may use them after. */
+void gc_heap_free(void);
 extern pthread_mutex_t gc_mutex;
 extern THREAD_LOCAL char *stack_arena;
 extern THREAD_LOCAL size_t stack_arena_used;
@@ -1478,6 +1481,15 @@ extern const char *compiling_file;
 struct GlowRegex;
 typedef struct { char *pattern; struct GlowRegex *re; } GlowRegexSlot;
 struct Worker;
+/* What the compiler learned from an interpreter's code, which code it
+   compiles later depends on (compiler.c): the names assigned to, the
+   definitions calls with name = value arguments resolve to, the methods. */
+struct NamedDef;
+typedef struct {
+    const char **assigned; int assigned_cap, assigned_count;
+    struct NamedDef *defs; int def_count, def_cap, unit_start;
+    const char **methods; int method_count, method_cap;
+} GlowCompiled;
 typedef struct { const char *str; uint32_t hash; } InternSlot;
 typedef struct {
     InternSlot *slots;
@@ -1485,6 +1497,7 @@ typedef struct {
     size_t dynamic_bytes;   /* held by dict keys a full collection can free */
     void *pool_free[INTERN_POOL_MAX / 8 + 1];
     char *pool_cur, *pool_end;
+    void *pool_pages;       /* the pages, each linked to the one before by its first word */
 } GlowInterns;
 
 /* What one interpreter owns: its global names, functions and classes, the
@@ -1507,6 +1520,7 @@ typedef struct GlowVM {
     /* Bumped whenever a class or trait gains a method, which invalidates
        every class's cached init method. */
     unsigned method_epoch;
+    GlowCompiled compiled;
     /* OP_CONST_STRING's frozen strings, by the interned char* of the
        literal: open addressing, const_cap a power of two. */
     const char **const_keys;
@@ -1553,6 +1567,12 @@ typedef struct GlowVM {
 extern THREAD_LOCAL GlowVM *glow_vm;
 /* A new interpreter's GlowVM, for a worker (worker.c). */
 GlowVM *glow_vm_new(void);
+/* Frees what glow_vm owns outside its heap: its globals, functions,
+   compiled code, interned strings, caches and this thread's stacks. Its
+   heap's objects must be done with (collected, or freed by gc_heap_free). */
+void glow_vm_free_tables(void);
+/* Frees a GlowVM from glow_vm_new once no thread uses it. */
+void glow_vm_free(GlowVM *vm);
 
 /* Method Specialization Helpers */
 TypeSignature compute_signature(Value *regs, int count);

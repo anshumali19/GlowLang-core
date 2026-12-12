@@ -142,7 +142,9 @@ sets the number.
 - The first error the function raises is raised by `parallel.map`, naming the
   item: `parallel.map: count_words("a.txt") failed: ...`.
 - When `parallel.map` returns, its workers wait, with the module loaded, for
-  the next `parallel.map` on the same module, which then starts at once.
+  the next `parallel.map` on the same module, which then starts at once. A
+  worker that waits 10 seconds untaken ends and its memory is freed; the
+  next `parallel.map` loads the module again.
 - Keep the function in a module of its own: a worker that calls
   `parallel.map` is refused.
 - The workers are part of the program: the function must not read standard
@@ -159,7 +161,8 @@ end
 pool.close()
 ```
 
-The workers are taken once and given back by `pool.close()`.
+The workers are taken once and given back by `pool.close()`; while the pool
+is open they do not end, however long it waits between calls.
 
 Starting 8 workers took 1.5 ms on Linux; after that, each `map` call on 8
 tiny items took under 1 ms. Timings against one core are in

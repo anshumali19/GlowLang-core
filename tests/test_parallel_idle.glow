@@ -1,0 +1,20 @@
+# A worker given back waits for the next map on its module; one that waits
+# 10 seconds untaken ends and frees its interpreter, and the next map loads
+# the module again. The module shows "loaded" each time a worker loads it.
+import "parallel"
+let m = "tests/modules/parallel_idle.glow"
+
+show parallel.map(m, "double", [1, 2], workers = 2)
+let pool = parallel.Pool(m, "double", 1)
+show pool.map([5])
+try:
+    parallel.map("tests/modules/missing.glow", "double", [1])
+catch e:
+    show "missing module refused"
+end
+
+# The idle worker and the one that failed to load end; the pool's stays.
+os.sleep(11500)
+show pool.map([6])
+pool.close()
+show parallel.map(m, "double", [7, 8], workers = 2)

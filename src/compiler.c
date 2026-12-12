@@ -256,7 +256,7 @@ static void func_retire_code(FuncEntry *fe) {
 }
 
 void func_entry_cleanup(FuncEntry *fe) {
-    if (!fe || !fe->used) return;
+    if (!fe) return;
     while (fe->retired) {
         RetiredCode *r = fe->retired;
         fe->retired = r->next;
@@ -956,9 +956,7 @@ static Node *lower_method_decorators(Node *n) {
      built-in module has it. Then whatever o.m finds is that method, and the
      call becomes the plain o.m(...). Its entry is named ".m"; compiling any
      method m sets the flags. */
-typedef struct { const char *name; Node *def; const char *flag; } NamedDef;
-static NamedDef *named_defs = NULL;
-static int named_def_count = 0, named_def_cap = 0, named_unit_start = 0;
+typedef struct NamedDef { const char *name; Node *def; const char *flag; } NamedDef;
 typedef struct { const char *name; Node *def; int count; } DefSeen;
 static DefSeen *defs_seen = NULL;
 static int defs_seen_count = 0, defs_seen_cap = 0;
@@ -968,20 +966,20 @@ static void set_global_bool(const char *name, int v) {
     int slot = global_get_slot(name);
     glow_vm->globals.values[slot] = value_bool(v);
 }
-/* Method names compiled so far, in any program (see collect_named_defs). */
-static const char **methods_compiled = NULL;
-static int methods_compiled_count = 0, methods_compiled_cap = 0;
+/* Method names compiled so far in this interpreter (see collect_named_defs). */
 static int method_compiled_before(const char *m) {
-    for (int i = 0; i < methods_compiled_count; i++) if (strcmp(methods_compiled[i], m) == 0) return 1;
+    GlowCompiled *c = &glow_vm->compiled;
+    for (int i = 0; i < c->method_count; i++) if (strcmp(c->methods[i], m) == 0) return 1;
     return 0;
 }
 static void note_method_compiled(const char *m) {
     if (!m || method_compiled_before(m)) return;
-    if (methods_compiled_count == methods_compiled_cap) {
-        methods_compiled_cap = methods_compiled_cap ? methods_compiled_cap * 2 : 64;
-        methods_compiled = realloc(methods_compiled, sizeof(char*) * (size_t)methods_compiled_cap);
+    GlowCompiled *c = &glow_vm->compiled;
+    if (c->method_count == c->method_cap) {
+        c->method_cap = c->method_cap ? c->method_cap * 2 : 64;
+        c->methods = realloc(c->methods, sizeof(char*) * (size_t)c->method_cap);
     }
-    methods_compiled[methods_compiled_count++] = m;
+    c->methods[c->method_count++] = m;
 }
 static const char *keyed(const char *prefix, const char *name) {
     char buf[300];
@@ -1045,6 +1043,7 @@ static void collect_defs(Node *n, int in_class) {
 }
 static void named_def_compiled(const char *name, Node *def);
 static void collect_named_defs(Node *program) {
+    GlowCompiled *c = &glow_vm->compiled;
     defs_seen_count = 0;
     collect_defs(program, 0);
     /* A field or dict key named m here (a module, a later REPL line) may now
@@ -1052,7 +1051,7 @@ static void collect_named_defs(Node *program) {
        the plain call. */
     for (int i = 0; i < defs_seen_count; i++)
         if (strncmp(defs_seen[i].name, "field ", 6) == 0) named_def_compiled(keyed(".", defs_seen[i].name + 6), NULL);
-    named_unit_start = named_def_count;
+    c->unit_start = c->def_count;
     for (int i = 0; i < defs_seen_count; i++) {
         DefSeen *s = &defs_seen[i];
         if (s->count != 1 || !s->def || s->def->has_rest || s->name[0] == '@') continue;
@@ -1067,21 +1066,22 @@ static void collect_named_defs(Node *program) {
         } else if (strncmp(s->name, "class ", 6) == 0) {
             if (glow_name_reassigned(s->name + 6)) continue;
         } else if (glow_name_reassigned(s->name)) continue;
-        if (named_def_count == named_def_cap) {
-            named_def_cap = named_def_cap ? named_def_cap * 2 : 64;
-            named_defs = realloc(named_defs, sizeof(NamedDef) * (size_t)named_def_cap);
+        if (c->def_count == c->def_cap) {
+            c->def_cap = c->def_cap ? c->def_cap * 2 : 64;
+            c->defs = realloc(c->defs, sizeof(NamedDef) * (size_t)c->def_cap);
         }
         char buf[300];
-        snprintf(buf, sizeof buf, "__named:%.200s:%d", s->name, named_def_count);
-        NamedDef *d = &named_defs[named_def_count++];
+        snprintf(buf, sizeof buf, "__named:%.200s:%d", s->name, c->def_count);
+        NamedDef *d = &c->defs[c->def_count++];
         d->name = s->name; d->def = s->def; d->flag = intern_string(buf);
         set_global_bool(d->flag, 1);
     }
 }
 /* A definition of `name` is being compiled: it replaces the function. */
 static void named_def_compiled(const char *name, Node *def) {
-    for (int i = 0; i < named_def_count; i++)
-        if (strcmp(named_defs[i].name, name) == 0) set_global_bool(named_defs[i].flag, named_defs[i].def == def);
+    GlowCompiled *c = &glow_vm->compiled;
+    for (int i = 0; i < c->def_count; i++)
+        if (strcmp(c->defs[i].name, name) == 0) set_global_bool(c->defs[i].flag, c->defs[i].def == def);
 }
 static int holds_code(Node *n) {
     while (n) {
@@ -1126,12 +1126,13 @@ static Node *resolve_named_call(Node *n, const char **flag) {
         is_method = 1;
     } else return NULL;
     NamedDef *d = NULL;
-    for (int i = named_unit_start; i < named_def_count; i++)
-        if (strcmp(named_defs[i].name, key) == 0) { d = &named_defs[i]; break; }
+    GlowCompiled *c = &glow_vm->compiled;
+    for (int i = c->unit_start; i < c->def_count; i++)
+        if (strcmp(c->defs[i].name, key) == 0) { d = &c->defs[i]; break; }
     if (!d && !is_method) {
         const char *ck = keyed("class ", key);
-        for (int i = named_unit_start; i < named_def_count; i++)
-            if (strcmp(named_defs[i].name, ck) == 0) { d = &named_defs[i]; break; }
+        for (int i = c->unit_start; i < c->def_count; i++)
+            if (strcmp(c->defs[i].name, ck) == 0) { d = &c->defs[i]; break; }
     }
     if (!d) return NULL;
     int pc = d->def->func_param_count;
@@ -2690,9 +2691,7 @@ static int compile_expr(Node *n, int target_reg) {
    name in this set go through the variable instead (OP_CALL_VALUE), so they
    reach whatever it holds now; calls to functions never assigned to stay
    direct. The set only grows: a module or REPL input compiled later adds
-   to it. */
-static const char **assigned_names = NULL;
-static int assigned_cap = 0, assigned_count = 0;
+   to it. Each interpreter has its own (GlowCompiled). */
 
 static unsigned name_hash(const char *s) {
     unsigned h = 2166136261u;
@@ -2701,32 +2700,35 @@ static unsigned name_hash(const char *s) {
 }
 
 int glow_name_reassigned(const char *name) {
-    if (!name || !assigned_count) return 0;
-    for (unsigned i = name_hash(name) & (unsigned)(assigned_cap - 1);; i = (i + 1) & (unsigned)(assigned_cap - 1)) {
-        if (!assigned_names[i]) return 0;
-        if (assigned_names[i] == name || strcmp(assigned_names[i], name) == 0) return 1;
+    GlowCompiled *c = &glow_vm->compiled;
+    if (!name || !c->assigned_count) return 0;
+    unsigned mask = (unsigned)(c->assigned_cap - 1);
+    for (unsigned i = name_hash(name) & mask;; i = (i + 1) & mask) {
+        if (!c->assigned[i]) return 0;
+        if (c->assigned[i] == name || strcmp(c->assigned[i], name) == 0) return 1;
     }
 }
 
 static void assigned_add(const char *name) {
     if (!name || glow_name_reassigned(name)) return;
-    if ((assigned_count + 1) * 2 > assigned_cap) {
-        int old_cap = assigned_cap;
-        const char **old = assigned_names;
-        assigned_cap = old_cap ? old_cap * 2 : 64;
-        assigned_names = calloc((size_t)assigned_cap, sizeof(char *));
+    GlowCompiled *c = &glow_vm->compiled;
+    if ((c->assigned_count + 1) * 2 > c->assigned_cap) {
+        int old_cap = c->assigned_cap;
+        const char **old = c->assigned;
+        c->assigned_cap = old_cap ? old_cap * 2 : 64;
+        c->assigned = calloc((size_t)c->assigned_cap, sizeof(char *));
         for (int i = 0; i < old_cap; i++) {
             if (!old[i]) continue;
-            unsigned j = name_hash(old[i]) & (unsigned)(assigned_cap - 1);
-            while (assigned_names[j]) j = (j + 1) & (unsigned)(assigned_cap - 1);
-            assigned_names[j] = old[i];
+            unsigned j = name_hash(old[i]) & (unsigned)(c->assigned_cap - 1);
+            while (c->assigned[j]) j = (j + 1) & (unsigned)(c->assigned_cap - 1);
+            c->assigned[j] = old[i];
         }
         free(old);
     }
-    unsigned j = name_hash(name) & (unsigned)(assigned_cap - 1);
-    while (assigned_names[j]) j = (j + 1) & (unsigned)(assigned_cap - 1);
-    assigned_names[j] = name;
-    assigned_count++;
+    unsigned j = name_hash(name) & (unsigned)(c->assigned_cap - 1);
+    while (c->assigned[j]) j = (j + 1) & (unsigned)(c->assigned_cap - 1);
+    c->assigned[j] = name;
+    c->assigned_count++;
 }
 
 static void collect_assigned(Node *n) {

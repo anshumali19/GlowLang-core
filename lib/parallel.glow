@@ -16,7 +16,8 @@
 # once: its top level runs once per worker, and its globals stay the
 # worker's own. A worker that is given back (when parallel.map returns, or
 # by pool.close) keeps the module loaded and waits for the next
-# parallel.map or Pool on the same module, which then starts at once.
+# parallel.map or Pool on the same module, which then starts at once. One
+# that waits 10 seconds untaken ends, and its memory is freed.
 #
 # A worker takes the next few items whenever it is free, so slow items
 # anywhere in the list do not keep the others waiting; the batches get

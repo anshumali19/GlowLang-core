@@ -276,6 +276,20 @@ GlowVM *glow_vm_new(void) {
     return vm;
 }
 
+void glow_vm_free(GlowVM *vm) {
+#ifndef _WIN32   /* SRW locks and condition variables own nothing */
+    pthread_mutex_destroy(&vm->gil.mutex);
+    pthread_cond_destroy(&vm->gil.freed);
+    pthread_cond_destroy(&vm->gil.taken);
+    pthread_mutex_destroy(&vm->threads.mutex);
+    pthread_mutex_destroy(&vm->threads.done_mutex);
+    pthread_cond_destroy(&vm->threads.done);
+    pthread_mutex_destroy(&vm->pool.mutex);
+    pthread_cond_destroy(&vm->pool.ready);
+#endif
+    free(vm);
+}
+
 const char *compiling_file = NULL;
 
 GLOW_PLAIN_LOOPS Value jit_call_helper(FuncEntry *fe, int argc, Value *args, Instruction *pc);
@@ -8280,6 +8294,39 @@ static void func_table_cleanup(void) {
     func_entry_cleanup(&glow_vm->main_fe);
 }
 
+void glow_vm_free_tables(void) {
+    GlowVM *vm = glow_vm;
+    free(vm->globals.names);
+    free(vm->globals.values);
+    free(vm->globals.index);
+    vm->globals = (GlobalTable){0};
+    free(vm->declared);
+    free(vm->declared_type);
+    vm->declared = vm->declared_type = NULL;
+    vm->declared_cap = 0;
+    free(vm->const_keys);
+    free(vm->const_vals);
+    vm->const_keys = NULL;
+    vm->const_vals = NULL;
+    vm->const_cap = vm->const_len = 0;
+    free(vm->compiled.assigned);
+    free(vm->compiled.defs);
+    free(vm->compiled.methods);
+    vm->compiled = (GlowCompiled){0};
+    for (int i = 0; i < GLOW_REGEX_CACHE; i++) {
+        free(vm->regex_cache[i].pattern);
+        glow_regex_free(vm->regex_cache[i].re);
+        vm->regex_cache[i] = (GlowRegexSlot){0};
+    }
+    vm_stack_cleanup();
+    func_table_cleanup();
+    intern_cleanup();
+    free(stack_arena);
+    stack_arena = NULL;
+    stack_arena_used = 0;
+    arena_free_all();
+}
+
 void std_cleanup(void) {
     gui_cleanup();
     // 1. Clear all global table values so they can be GC'd
@@ -8310,36 +8357,6 @@ void std_cleanup(void) {
     // 4. Perform a full garbage collection sweep to free now-unreferenced objects
     gc_full_collect();
 
-    // 3. Free the glow_vm->globals allocations
-    if (glow_vm->globals.names) {
-        free(glow_vm->globals.names);
-        glow_vm->globals.names = NULL;
-    }
-    if (glow_vm->globals.values) {
-        free(glow_vm->globals.values);
-        glow_vm->globals.values = NULL;
-    }
-    if (glow_vm->globals.index) {
-        free(glow_vm->globals.index);
-        glow_vm->globals.index = NULL;
-    }
-    glow_vm->globals.count = 0;
-    glow_vm->globals.capacity = 0;
-    glow_vm->globals.index_cap = 0;
-
-    // 4. Clean up main thread VM stack
-    vm_stack_cleanup();
-
-    // 5. Clean up func table
-    func_table_cleanup();
-
-    // 6. Clean up string interning and thread-local arena
-    intern_cleanup();
-    if (stack_arena) {
-        free(stack_arena);
-        stack_arena = NULL;
-    }
-    stack_arena_used = 0;
-    arena_free_all();
+    glow_vm_free_tables();
     lexer_cleanup();
 }
