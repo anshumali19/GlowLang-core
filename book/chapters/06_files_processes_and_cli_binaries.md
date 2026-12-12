@@ -64,7 +64,7 @@ The built-in `os` module exposes process metadata, environment variables, standa
 - **Streams:** `os.isatty(fd)` (`0` stdin, `1` stdout, `2` stderr), `os.read_stdin()` (reads stdin until EOF, releasing the GIL), `os.write(...)` (stdout without newline), `os.eprint(...)` (stderr with newline), `os.ewrite(...)` (stderr without newline).
 - **Clocks & Sleeping:**
   - `os.time()` returns Unix epoch **seconds** as a microsecond-precision `float`.
-  - `os.format_time(fmt, timestamp)` formats a Unix timestamp in local time via `strftime` *(note the parameter order: format string first, timestamp second!)*.
+  - `os.format_time(fmt, timestamp)` formats a Unix timestamp in local time, with the format codes of `datetime` (an unknown code raises an error) *(note the parameter order: format string first, timestamp second!)*.
   - `os.sleep(ms)` sleeps for `ms` **milliseconds** (integer or float), releasing the GIL so other threads keep running.
 
 ```glow

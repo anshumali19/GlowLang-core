@@ -1,0 +1,30 @@
+# os.format_time writes a time in local time with datetime's format codes.
+let t = 1767225600.25
+let fmt = "%Y-%m-%d %H:%M:%S %f %a %b %j %%"
+let local = datetime_native.format(t, datetime_native.local_offset(t), fmt)
+show "same as datetime:", os.format_time(fmt, t) == local
+show "integer time:", os.format_time("%s", 1767225600)
+show "no codes:", os.format_time("plain text", 0)
+show "empty:", "[" + os.format_time("", 0) + "]"
+
+func fails(label, format, when_t):
+    try:
+        os.format_time(format, when_t)
+        show label, "did not raise"
+    catch e:
+        show label, "raised:", e
+    end
+end
+
+fails("unknown code", "%Q", 0)
+fails("lone percent", "100%", 0)
+fails("format not text", 5, 0)
+fails("time not a number", "%Y", "now")
+fails("time NaN", "%Y", float("nan"))
+fails("time huge", "%Y", 1e300)
+try:
+    os.format_time("%Y")
+    show "one argument did not raise"
+catch e:
+    show "one argument raised:", e
+end

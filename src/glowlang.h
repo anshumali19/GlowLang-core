@@ -1410,6 +1410,7 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, struct Instruction *
 int glow_is_builtin_method_name(const char *name);
 void glow_corelib_init(void);
 void glow_datetime_init(void);
+Value glow_os_format_time(int argc, Value *args);
 void glow_websocket_init(void);
 /* Workers for lib/parallel.glow (worker.c). */
 void glow_worker_init(void);
