@@ -506,7 +506,9 @@ end
 # ─── Static File Server Helper ───
 # The file under base_dir that a request path names, or none if the path
 # could reach outside base_dir: "..", backslashes, drive letters and colons,
-# NUL bytes and percent-encoded dots or slashes are all refused.
+# NUL bytes and percent-encoded dots or slashes are all refused. So is any
+# hidden file or folder (a name starting with "."), such as .env or .git,
+# except .well-known, where certificate checks look (RFC 8615).
 func static_file_path(base_dir, request_path):
     when request_path is none or not request_path.starts_with("/"):
         return none
@@ -520,7 +522,7 @@ func static_file_path(base_dir, request_path):
     end
     let kept = []
     for each seg in request_path.split("/"):
-        when seg == "..":
+        when seg.starts_with(".") and seg != "." and seg != ".well-known":
             return none
         end
         when seg != "" and seg != ".":
