@@ -7,10 +7,11 @@ fs.write("web_static_tmp/index.html", "<h1>hi</h1>")
 fs.write("web_static_tmp/sub/app.js", "let x = 1")
 fs.write("web_static_secret.txt", "SECRET")
 
-for each p in ["/index.html", "/sub/app.js", "/./index.html", "//sub//app.js"]:
+fs.write("web_static_tmp/.env", "API_KEY=secret")
+for each p in ["/index.html", "/sub/app.js", "/./index.html", "//sub//app.js", "/.well-known/acme-challenge/t"]:
     show p, "->", static_file_path("web_static_tmp", p)
 end
-for each p in ["/../web_static_secret.txt", "/sub/../../web_static_secret.txt", "/..", "/%2e%2e/web_static_secret.txt", "/..%2fweb_static_secret.txt", "/C:/Windows/win.ini", "/sub\..\..\x", "", "/", "relative.txt"]:
+for each p in ["/../web_static_secret.txt", "/sub/../../web_static_secret.txt", "/..", "/%2e%2e/web_static_secret.txt", "/..%2fweb_static_secret.txt", "/C:/Windows/win.ini", "/sub\..\..\x", "", "/", "relative.txt", "/.env", "/.git/config", "/sub/.hidden", "/..env"]:
     show p, "->", static_file_path("web_static_tmp", p)
 end
 
@@ -25,9 +26,11 @@ show fetch("/sub/app.js")
 show fetch("/../web_static_secret.txt")
 show fetch("/sub")
 show fetch("/missing.html")
+show fetch("/.env")
 
 fs.remove("web_static_tmp/sub/app.js")
 fs.remove("web_static_tmp/sub")
 fs.remove("web_static_tmp/index.html")
+fs.remove("web_static_tmp/.env")
 fs.remove("web_static_tmp")
 fs.remove("web_static_secret.txt")
