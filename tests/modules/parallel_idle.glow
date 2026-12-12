@@ -1,0 +1,6 @@
+# Loaded by tests/test_parallel_idle.glow: says each time a worker loads it.
+show "loaded"
+
+func double(x):
+    return x * 2
+end

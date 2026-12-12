@@ -360,16 +360,18 @@ static void *gc_block_os_alloc(void) {
     return p == MAP_FAILED ? NULL : p;
 #endif
 }
-static void gc_block_os_free(void *p) {
-    pthread_mutex_lock(&gc_pool_lock);
-    if (gc_pool_count < GC_POOL_BLOCKS) { gc_pool[gc_pool_count++] = p; p = NULL; }
-    pthread_mutex_unlock(&gc_pool_lock);
-    if (!p) return;
+static void gc_block_system_free(void *p) {
 #ifdef _WIN32
     free(p);
 #else
     munmap(p, GC_BLOCK_BYTES);
 #endif
+}
+static void gc_block_os_free(void *p) {
+    pthread_mutex_lock(&gc_pool_lock);
+    if (gc_pool_count < GC_POOL_BLOCKS) { gc_pool[gc_pool_count++] = p; p = NULL; }
+    pthread_mutex_unlock(&gc_pool_lock);
+    if (p) gc_block_system_free(p);
 }
 
 static GCBlock* gc_block_new(void) {
@@ -1318,4 +1320,43 @@ void gc_heap_adopt(GlowHeap *from) {
     free(from->block_index.addr);
     free(from->large_index.addr);
     free(from);
+}
+
+/* What a sweep does to a dead object, done to every object: only those
+   with a finals bit own memory outside the heap. The blocks go back to the
+   system, not to the pool: the heap ends because its interpreter is idle,
+   and the memory it held should not stay taken. */
+void gc_heap_free(void) {
+    GlowHeap *h = glow_heap;
+    for (GCBlock *b = h->block_list, *next; b; b = next) {
+        next = b->next;
+        size_t words = (b->used / GC_GRANULE + 63) / 64;
+        for (size_t w = 0; w < words; w++) {
+            uint64_t fin = b->starts[w] & b->finals[w];
+            while (fin) {
+                int bit = gc_lowest_bit(fin);
+                fin &= fin - 1;
+                gc_free_object_payload((GCObject*)(b->data + (w * 64 + (size_t)bit) * GC_GRANULE));
+            }
+        }
+        gc_block_system_free(b);
+    }
+    for (GCObject *o = h->large_objects, *next; o; o = next) {
+        next = o->next;
+        gc_free_object_payload(o);
+        free(o);
+    }
+    free(h->block_index.addr);
+    free(h->large_index.addr);
+    free(h->remset);
+    free(h->remset_next);
+    free(h->aged);
+    free(h->grey_stack);
+    free(h->gen_reg);
+    free(h->gen_pending);
+    free(h->const_roots);
+    free(h->gcv_seen);
+    free(h->gcv_stack);
+    free(h);
+    glow_heap = NULL;
 }

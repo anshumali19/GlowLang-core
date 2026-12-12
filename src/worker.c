@@ -8,14 +8,16 @@
    turning numbers into text and back.
 
    A worker outlives the map or Pool that took it: given back, it waits with
-   its module loaded for the next map or Pool on that module.
-   shortcut: a worker's interpreter is never freed, so a program keeps a set
-   of workers for every module it ran in parallel (and for every module that
-   failed to load) until it exits; free them if programs come to use many. */
+   its module loaded for the next map or Pool on that module. Once it has
+   waited WORKER_IDLE_MS untaken (as a spawned thread waits SPAWN_IDLE_MS),
+   it ends, and its thread frees its heap and its interpreter. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include "glowlang.h"
 #include "glowlang_embed.h"
 
@@ -47,6 +49,7 @@
    own copy of each key (intern_key_place), which the receiver interns in
    its table (dict_intern_keys). */
 #define MAX_DEPTH 1000
+#define WORKER_IDLE_MS 10000
 #define MOVE_MIN ((size_t)64 * 1024)
 #define KEY_CHUNK 65536
 
@@ -364,6 +367,43 @@ static void worker_run(Worker *w) {
     transfer_make(&w->results, results, bytes, 1);
 }
 
+/* Called on w's thread, without its GIL, after w waited WORKER_IDLE_MS
+   for a job: whether w ends. It does once nothing owns it and no thread its
+   module started is left, and then leaves the table, so no one takes it. */
+static int worker_retire(Worker *w) {
+    GlowVM *vm = w->vm;
+    pthread_mutex_lock(&workers_mutex);
+    pthread_mutex_lock(&vm->threads.mutex);
+    int ends = !w->owner && vm->threads.count == 1;
+    pthread_mutex_unlock(&vm->threads.mutex);
+    pthread_mutex_lock(&vm->threads.done_mutex);
+    ends = ends && vm->threads.alive == 0;
+    pthread_mutex_unlock(&vm->threads.done_mutex);
+    if (ends) workers[w->id] = NULL;
+    pthread_mutex_unlock(&workers_mutex);
+    return ends;
+}
+
+/* Ends w on its thread, which holds w's GIL: its paused generators run
+   their finally blocks, then its heap, its interpreter and w are freed. */
+static void worker_end(Worker *w) {
+    glow_gen_close_all();
+    gc_heap_free();
+    glow_vm_free_tables();
+    glow_gil_release();
+    glow_vm_free(w->vm);
+#ifndef _WIN32   /* SRW locks and condition variables own nothing */
+    pthread_mutex_destroy(&w->mutex);
+    pthread_cond_destroy(&w->changed);
+#endif
+    free(w->module);
+    free(w);
+#if defined(__GLIBC__)
+    /* glibc keeps freed memory for later mallocs; give it back. */
+    malloc_trim(0);
+#endif
+}
+
 static void *worker_main(void *arg) {
     Worker *w = arg;
     glow_vm = w->vm;
@@ -386,13 +426,22 @@ static void *worker_main(void *arg) {
     w->state = failed ? W_FAILED : W_READY;
     pthread_cond_broadcast(&w->changed);
     pthread_mutex_unlock(&w->mutex);
-    if (failed) { glow_gil_release(); return NULL; }
+    /* A worker whose module failed is never taken again: it only waits
+       to end, like an idle one. */
     for (;;) {
         glow_gil_release();
+        int ends = 0;
         pthread_mutex_lock(&w->mutex);
-        while (!w->job) pthread_cond_wait(&w->changed, &w->mutex);
+        while (!w->job && !ends) {
+            if (glow_cond_timed_wait(&w->changed, &w->mutex, WORKER_IDLE_MS) && !w->job) {
+                pthread_mutex_unlock(&w->mutex);
+                ends = worker_retire(w);
+                pthread_mutex_lock(&w->mutex);
+            }
+        }
         pthread_mutex_unlock(&w->mutex);
         glow_gil_acquire();
+        if (ends) break;
         worker_run(w);
         pthread_mutex_lock(&w->mutex);
         w->job = 0;
@@ -400,6 +449,7 @@ static void *worker_main(void *arg) {
         pthread_cond_broadcast(&w->changed);
         pthread_mutex_unlock(&w->mutex);
     }
+    worker_end(w);
     return NULL;
 }
 
@@ -410,19 +460,22 @@ static Worker *worker_new(const char *module) {
     Worker *w = malloc(sizeof *w);
     GlowVM *vm = glow_vm_new();
     char *path = strdup(module);
-    if (!w || !vm || !path || (worker_count == worker_cap &&
+    int id = 0;
+    while (id < worker_count && workers[id]) id++;   /* a slot an ended worker left */
+    if (!w || !vm || !path || (id == worker_cap &&
         !(workers = realloc(workers, sizeof(Worker *) * (size_t)(worker_cap = worker_cap ? worker_cap * 2 : 16))))) {
         fprintf(stderr, "Fatal: out of memory\n");
         abort();
     }
     *w = fresh;
-    w->id = worker_count;
+    w->id = id;
     w->module = path;
     w->vm = vm;
     vm->worker = w;
     w->owner = glow_vm;
     w->state = W_LOADING;
-    workers[worker_count++] = w;
+    workers[id] = w;
+    if (id == worker_count) worker_count++;
     pthread_t t;
 #ifdef _WIN32
     int rc = pthread_create(&t, NULL, worker_main, w);   /* the stack /STACK sets */
@@ -462,23 +515,24 @@ static Value worker_take(int argc, Value *args) {
     pthread_mutex_lock(&workers_mutex);
     for (int i = 0; i < worker_count && have < n; i++) {
         Worker *w = workers[i];
-        if (!w->owner && w->state == W_READY && strcmp(w->module, path) == 0) { w->owner = glow_vm; got[have++] = w; }
+        if (w && !w->owner && w->state == W_READY && strcmp(w->module, path) == 0) { w->owner = glow_vm; got[have++] = w; }
     }
     int reused = have;
     while (have < n) got[have++] = worker_new(path);
     pthread_mutex_unlock(&workers_mutex);
 
     glow_gil_release();
-    const char *error = NULL;
+    int failed = 0;
+    char error[sizeof got[0]->error];   /* a copy: given back, a worker may end */
     for (int i = reused; i < n; i++) {
         pthread_mutex_lock(&got[i]->mutex);
         while (got[i]->state == W_LOADING) pthread_cond_wait(&got[i]->changed, &got[i]->mutex);
-        if (got[i]->state == W_FAILED && !error) error = got[i]->error;
+        if (got[i]->state == W_FAILED && !failed++) snprintf(error, sizeof error, "%s", got[i]->error);
         pthread_mutex_unlock(&got[i]->mutex);
     }
     glow_gil_acquire();
 
-    if (error) {
+    if (failed) {
         pthread_mutex_lock(&workers_mutex);
         for (int i = 0; i < n; i++) got[i]->owner = NULL;   /* a failed one is never taken again */
         pthread_mutex_unlock(&workers_mutex);
@@ -495,7 +549,8 @@ static Value worker_take(int argc, Value *args) {
 static Worker *worker_get(Value h) {
     Worker *w = NULL;
     pthread_mutex_lock(&workers_mutex);
-    if (GET_TYPE(h) == VAL_INT && AS_INT(h) >= 0 && AS_INT(h) < worker_count && workers[AS_INT(h)]->owner == glow_vm)
+    if (GET_TYPE(h) == VAL_INT && AS_INT(h) >= 0 && AS_INT(h) < worker_count && workers[AS_INT(h)] &&
+        workers[AS_INT(h)]->owner == glow_vm)
         w = workers[AS_INT(h)];
     pthread_mutex_unlock(&workers_mutex);
     return w;
@@ -553,7 +608,8 @@ static Value worker_give(int argc, Value *args) {
     pthread_mutex_lock(&workers_mutex);
     for (int i = 0; i < l->size; i++) {
         Value h = l->items[i];
-        if (GET_TYPE(h) == VAL_INT && AS_INT(h) >= 0 && AS_INT(h) < worker_count && workers[AS_INT(h)]->owner == glow_vm)
+        if (GET_TYPE(h) == VAL_INT && AS_INT(h) >= 0 && AS_INT(h) < worker_count && workers[AS_INT(h)] &&
+            workers[AS_INT(h)]->owner == glow_vm)
             workers[AS_INT(h)]->owner = NULL;
     }
     pthread_mutex_unlock(&workers_mutex);
