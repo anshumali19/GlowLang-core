@@ -190,6 +190,8 @@ jobs:
         run: GLOWLANG_BIN=./bin/glowlang ./scripts/run-tests.sh
       - name: Run C embedding test
         run: ./bin/embed_test
+      - name: Run glowlang build --c test
+        run: tests/compile_c/run.sh
       # Apple silicon: proves the ARM64 backend ran, not just the interpreter.
       - name: Check the JIT compiles code (ARM64)
         run: |
