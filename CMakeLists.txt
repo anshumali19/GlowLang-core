@@ -179,7 +179,7 @@ elseif(APPLE)
     # macOS download builds programs without Homebrew's OpenSSL. SQLite and
     # CoreServices come with macOS.
     add_custom_command(TARGET glowlang POST_BUILD
-        COMMAND libtool -static -o ${CMAKE_SOURCE_DIR}/bin/libglowlang.a
+        COMMAND libtool -static -no_warning_for_no_symbols -o ${CMAKE_SOURCE_DIR}/bin/libglowlang.a
                 $<TARGET_FILE:glowlang_embed> $<TARGET_FILE:OpenSSL::SSL> $<TARGET_FILE:OpenSSL::Crypto>)
 endif()
 
