@@ -6,31 +6,30 @@
 class Glowlang < Formula
   desc "JIT-compiled scripting language with built-in HTTP, SQLite, PostgreSQL and gdu"
   homepage "https://github.com/anshumali19/GlowLang-core"
-  version "1.16.2"
+  version "1.16.3"
   license "Apache-2.0"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.2/glowlang-macos-arm64.tar.gz"
-      sha256 "5861d90bc1a8f4511965047de732bdc11c17a50e37ae28a7c0362cca5675487e"
+      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.3/glowlang-macos-arm64.tar.gz"
+      sha256 "26dfe87e14ad084d09d4b07e323f4231358b1517c982865e9876001acb1f3b1c"
     else
-      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.2/glowlang-macos-x64.tar.gz"
-      sha256 "e49baff2601d505d52f7fd2a9efa177a7c97376fae0fc9b3ffef6509ea504209"
+      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.3/glowlang-macos-x64.tar.gz"
+      sha256 "65db72dc8ea4a329838e2c329a6970132877ed85feaf7830c1eaec3dd13e5c7e"
     end
   end
 
   on_linux do
-    url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.2/glowlang-linux-x64.tar.gz"
-    sha256 "d601568b35443fad3dc0c735d235a2faa19f5f518f317344ef53fcdfa963ea54"
+    url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.3/glowlang-linux-x64.tar.gz"
+    sha256 "5a81191d067154d79fd69159e76b2bb84a1e1ea9aa0077e9bd7ee88bb3eecd68"
   end
 
   def install
     # Keep lib/ next to glowlang inside libexec so `use` and `glowlang new`
     # always find the standard library regardless of the working directory.
     libexec.install "glowlang", "gdu", "lib"
-    # glowlang build --c links with these, looked up next to glowlang. Only
-    # the Linux archive has them; build --c has not been tried on macOS.
-    libexec.install "libglowlang.a", "glowlang_embed.h" if OS.linux?
+    # glowlang build --c links with these, looked up next to glowlang.
+    libexec.install "libglowlang.a", "glowlang_embed.h"
     bin.write_exec_script libexec/"glowlang", libexec/"gdu"
   end
 
