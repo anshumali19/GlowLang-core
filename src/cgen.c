@@ -545,20 +545,21 @@ int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path
     if (!cc || !*cc) cc = "cc";
     snprintf(lib, sizeof lib, "%s/libglowlang.a", lib_dir);
     snprintf(inc, sizeof inc, "-I%s", lib_dir);
-    /* The libraries libglowlang.a itself uses (Makefile: CFLAGS, LDFLAGS). */
+    /* The libraries libglowlang.a itself uses (Makefile: CFLAGS, LDFLAGS).
+       On macOS it holds OpenSSL (CMakeLists.txt). */
     char *argv[] = { (char *)cc, "-O2", inc, (char *)c_path, lib, "-o", (char *)exe_path,
-                     "-lm", "-pthread", "-lssl", "-lcrypto", "-lsqlite3",
+                     "-lm", "-pthread", "-lsqlite3",
 #ifdef __APPLE__
                      "-framework", "CoreServices",
 #else
-                     "-ldl",
+                     "-lssl", "-lcrypto", "-ldl",
 #endif
                      NULL };
 #endif
     FILE *f = fopen(lib, "rb");
     if (!f) {
-        fprintf(stderr, "glowlang build --c: %s is missing; it comes with the Linux and Windows downloads, "
-                        "and `make lib` or the CMake build makes it\n", lib);
+        fprintf(stderr, "glowlang build --c: %s is missing; it comes with the downloads, "
+                        "and the CMake build (or `make lib` on Linux) makes it\n", lib);
         return 1;
     }
     fclose(f);

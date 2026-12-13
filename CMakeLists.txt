@@ -49,6 +49,11 @@ endif()
 
 # Find external dependencies
 find_package(Threads REQUIRED)
+if(APPLE)
+    # macOS has no OpenSSL of its own: link it in, so glowlang runs without
+    # it and libglowlang.a can carry it for `glowlang build --c`.
+    set(OPENSSL_USE_STATIC_LIBS TRUE)
+endif()
 find_package(OpenSSL REQUIRED)
 # vcpkg's own SQLite package tells its Release and Debug libraries apart.
 # CMake's FindSQLite3 finds one file, and with Visual Studio (a multi-config
@@ -133,9 +138,12 @@ endif()
 if(NOT MSVC)
     target_link_libraries(glowlang_embed PUBLIC m)
     # bin/libglowlang.a with glowlang_embed.h beside it, as `make lib` leaves
-    # them: `glowlang build --c` looks there, and the Linux release ships them.
-    set_target_properties(glowlang_embed PROPERTIES OUTPUT_NAME glowlang
-        ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
+    # them: `glowlang build --c` looks there, and the releases ship them. On
+    # macOS it is made after glowlang (below), with OpenSSL in it.
+    if(NOT APPLE)
+        set_target_properties(glowlang_embed PROPERTIES OUTPUT_NAME glowlang
+            ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
+    endif()
     add_custom_command(TARGET glowlang_embed POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/glowlang_embed.h ${CMAKE_SOURCE_DIR}/bin/)
     if(APPLE)
@@ -166,6 +174,13 @@ if(MSVC)
                 $<TARGET_FILE:glowlang_embed> $<TARGET_FILE:OpenSSL::SSL>
                 $<TARGET_FILE:OpenSSL::Crypto> $<TARGET_FILE:${GLOW_SQLITE}>
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/glowlang_embed.h $<TARGET_FILE_DIR:glowlang>)
+elseif(APPLE)
+    # The runtime and OpenSSL in one bin/libglowlang.a, as on Windows, so the
+    # macOS download builds programs without Homebrew's OpenSSL. SQLite and
+    # CoreServices come with macOS.
+    add_custom_command(TARGET glowlang POST_BUILD
+        COMMAND libtool -static -no_warning_for_no_symbols -o ${CMAKE_SOURCE_DIR}/bin/libglowlang.a
+                $<TARGET_FILE:glowlang_embed> $<TARGET_FILE:OpenSSL::SSL> $<TARGET_FILE:OpenSSL::Crypto>)
 endif()
 
 # A small C library tests/ffi_abi_test.glow calls through the FFI, built next

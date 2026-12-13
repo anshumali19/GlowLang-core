@@ -768,16 +768,17 @@ A few things keep a function GlowLang:
 - reading a variable outside the block of its `let`.
 
 It needs the runtime library and `glowlang_embed.h` next to `glowlang`.
-The Linux and Windows downloads include them; in a source checkout
-`make lib` or the CMake build puts them there. It also needs a C compiler:
+The downloads include them; in a source checkout the CMake build puts them
+there (on Linux, `make lib` does too). It also needs a C compiler:
 - Linux: `cc` (or the one `CC` names), with the OpenSSL and SQLite
   development libraries (`libssl-dev` and `libsqlite3-dev` on Debian and
   Ubuntu).
+- macOS: `cc` (or the one `CC` names) from the Xcode command line tools
+  (`xcode-select --install`). The library already holds OpenSSL.
 - Windows: `clang-cl` (or the one `CC` names) from LLVM, with the Visual
   Studio C++ build tools. The library already holds OpenSSL and SQLite.
 
-macOS has not been tried, and the Microsoft Store install does not include
-the library.
+The Microsoft Store install does not include the library.
 
 ### Named Arguments
 An argument can be passed by its parameter's name, after the positional
