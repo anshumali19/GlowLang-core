@@ -3466,10 +3466,15 @@ static Value json_read_value(JsonIn *in, JsonBuf *tmp);
 static Value json_read_number(JsonIn *in) {
     const char *s = in->p;
     int is_int = 1;
-    if (in->p < in->end && *in->p == '-') in->p++;
+    /* The integer part is added up as it is scanned, so a plain int needs
+       no copy and no second pass through strtoll. */
+    int neg = in->p < in->end && *in->p == '-';
+    if (neg) in->p++;
     if (in->p >= in->end || !isdigit((unsigned char)*in->p)) { in->err = "bad number"; return value_none(); }
+    uint64_t mag = 0;
+    const char *digits = in->p;
     if (*in->p == '0') in->p++;
-    else while (in->p < in->end && isdigit((unsigned char)*in->p)) in->p++;
+    else while (in->p < in->end && isdigit((unsigned char)*in->p)) mag = mag * 10 + (uint64_t)(*in->p++ - '0');
     if (in->p < in->end && *in->p == '.') {
         is_int = 0; in->p++;
         if (in->p >= in->end || !isdigit((unsigned char)*in->p)) { in->err = "bad number"; return value_none(); }
@@ -3481,17 +3486,19 @@ static Value json_read_number(JsonIn *in) {
         if (in->p >= in->end || !isdigit((unsigned char)*in->p)) { in->err = "bad number"; return value_none(); }
         while (in->p < in->end && isdigit((unsigned char)*in->p)) in->p++;
     }
+    /* Up to 18 digits fit in an int64_t; longer ints become big ints below. */
+    if (is_int && in->p - digits <= 18) {
+        int64_t i = neg ? -(int64_t)mag : (int64_t)mag;
+        if (fits_int48(i)) return value_int(i);
+        if (i >= -INT53_MAX && i <= INT53_MAX) return value_float((double)i);
+        return value_bigint(bigint_from_int64(i));
+    }
     size_t n = (size_t)(in->p - s);
     char buf[64], *num = n < sizeof(buf) ? buf : malloc(n + 1);
     memcpy(num, s, n);
     num[n] = '\0';
     Value v;
-    if (is_int && n <= 18) {
-        int64_t i = strtoll(num, NULL, 10);
-        if (fits_int48(i)) v = value_int(i);
-        else if (i >= -INT53_MAX && i <= INT53_MAX) v = value_float((double)i);
-        else v = value_bigint(bigint_from_int64(i));
-    } else if (is_int) {
+    if (is_int) {
         v = value_bigint(bigint_from_string(num));
     } else {
         v = value_from_double(strtod(num, NULL));
