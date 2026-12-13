@@ -1,4 +1,4 @@
-# GlowLang 1.17.0
+# GlowLang 1.16.3
 
 ## New: `glowlang build --c` on macOS
 
@@ -18,4 +18,4 @@ them all. An open `parallel.Pool` keeps its workers.
 
 In a test on Linux that ran 16 modules on 4 workers each, then 16 other
 modules, the program held 1,035 MB and 129 threads 12 seconds later with
-1.16.2, and 8.8 MB and 1 thread with 1.17.0.
+1.16.2, and 8.8 MB and 1 thread with 1.16.3.
