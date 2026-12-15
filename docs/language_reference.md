@@ -1787,7 +1787,31 @@ show yaml.stringify({"name": "shop", "ports": [80, 443], "debug": "no"})
 ```
 
 ### Redis (`redis.`)
-`connect(host, port)`, `get(conn, key)`, `set(conn, key, value)`.
+`redis.connect(host, port, seconds)` opens a connection, a `tcp` value (so
+`close()` and `with` work on it), and raises an error when the server cannot
+be reached within `seconds` (default 10). After that, `seconds` is also how
+long the server may go quiet while it replies.
+
+| Function | What it does |
+|---|---|
+| `redis.set(conn, key, value)` | stores text `value` under text `key`; `true` once the server has stored it |
+| `redis.get(conn, key)` | the value as text, or `none` when the key is not set |
+
+Keys and values are sent with their length, so they may hold any bytes,
+`\r\n` included, at any length up to Redis's limit of 512 MB. An error
+reply from the server raises it, as in `redis.get: WRONGTYPE Operation
+against a key holding the wrong kind of value`; the connection stays usable.
+A reply that never comes, stops halfway or does not follow the protocol
+raises an error and closes the connection, so no later call reads a reply
+meant for another command. A connection is for one thread at a time.
+`net:HOST` allows it in a module with permissions.
+```glow
+with redis.connect("127.0.0.1", 6379) as r:
+    redis.set(r, "greeting", "hello")
+    show redis.get(r, "greeting")   # hello
+    show redis.get(r, "nothing")    # none
+end
+```
 
 ### JSON Schema (`import "schema"`)
 ```glow

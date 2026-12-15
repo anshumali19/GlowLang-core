@@ -4005,46 +4005,51 @@ static double tcp_seconds(int argc, Value *args, int i) {
     return s >= 0 ? s : -2;
 }
 
-/* tcp.connect(host, port, seconds = 10): an open connection, or an error
-   when the host cannot be found or does not answer within seconds. */
-static Value native_tcp_connect(int argc, Value *args) {
-    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || !IS_INT(args[1]))
-        return tcp_fail("tcp.connect(host, port, seconds) needs a host and a port");
+/* Opens a connection for who(host, port, seconds = 10): an error when the
+   host cannot be found or does not answer within seconds. With
+   keep_timeout, seconds also limits how long the server may go quiet
+   while it replies, and each write; without it they wait as long as they
+   take. */
+static Value tcp_open(const char *who, int argc, Value *args, int keep_timeout) {
+    char msg[360];
+    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || !IS_INT(args[1])) {
+        snprintf(msg, sizeof msg, "%s(host, port, seconds) needs a host and a port", who);
+        return tcp_fail(msg);
+    }
     int64_t port = AS_INT(args[1]);
-    if (port < 1 || port > 65535) return tcp_fail("tcp.connect: the port must be from 1 to 65535");
+    if (port < 1 || port > 65535) { snprintf(msg, sizeof msg, "%s: the port must be from 1 to 65535", who); return tcp_fail(msg); }
     double secs = tcp_seconds(argc, args, 2);
-    if (secs == -2 || secs == 0) return tcp_fail("tcp.connect: seconds must be a number above 0");
+    if (secs == -2 || secs == 0) { snprintf(msg, sizeof msg, "%s: seconds must be a number above 0", who); return tcp_fail(msg); }
     if (secs < 0) secs = 10;
     char host[256];
-    if (rope_length(args[0]) >= sizeof host) return tcp_fail("tcp.connect: the host name is too long");
+    if (rope_length(args[0]) >= sizeof host) { snprintf(msg, sizeof msg, "%s: the host name is too long", who); return tcp_fail(msg); }
     snprintf(host, sizeof host, "%s", AS_STRING(args[0]));
     char err[320];
     glow_gil_release();
     http_sock_t s = http_connect(host, (int)port, secs, err, sizeof err);
-    /* seconds limits connecting only: recv() takes its own wait. */
-    if (s != HTTP_BAD_SOCK) http_set_timeouts(s, 0);
+    if (s != HTTP_BAD_SOCK) http_set_timeouts(s, keep_timeout ? secs : 0);
     glow_gil_acquire();
     if (s == HTTP_BAD_SOCK) {
-        char msg[360];
-        snprintf(msg, sizeof msg, "tcp.connect: %s", err);
+        snprintf(msg, sizeof msg, "%s: %s", who, err);
         return tcp_fail(msg);
     }
     GlowTcp *t = gc_alloc(sizeof(GlowTcp), OBJ_TCP);
     t->sock = (intptr_t)s;
+    t->wait = keep_timeout ? secs : 0;
     snprintf(t->where, sizeof t->where, "%s:%d", host, (int)port);
     return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)t);
 }
 
-/* conn.send(text): sends all of text, waiting while the other side is slow
-   to take it; an error when the connection fails first. */
-Value glow_tcp_send(int argc, Value *args) {
-    GlowTcp *t = AS_TCP(args[0]);
-    if (t->sock < 0) return tcp_fail("tcp.send: the connection is closed");
-    if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return tcp_fail("tcp.send(text) needs text");
-    http_sock_t s = (http_sock_t)t->sock;
-    const char *p = AS_STRING(args[1]);
-    size_t total = rope_length(args[1]), sent = 0;
-    glow_gil_release();
+/* tcp.connect(host, port, seconds = 10): an open connection. seconds
+   limits connecting only: recv() takes its own wait. */
+static Value native_tcp_connect(int argc, Value *args) {
+    return tcp_open("tcp.connect", argc, args, 0);
+}
+
+/* Sends all of p[0..total) on s, waiting while the other side is slow to
+   take it; returns how much went out. Call it without the GIL. */
+static size_t tcp_send_all(http_sock_t s, const char *p, size_t total) {
+    size_t sent = 0;
     while (sent < total) {
         size_t left = total - sent;
         int chunk = left > (size_t)INT_MAX ? INT_MAX : (int)left;
@@ -4057,6 +4062,19 @@ Value glow_tcp_send(int argc, Value *args) {
         if (r <= 0) break;
         sent += (size_t)r;
     }
+    return sent;
+}
+
+/* conn.send(text): sends all of text, waiting while the other side is slow
+   to take it; an error when the connection fails first. */
+Value glow_tcp_send(int argc, Value *args) {
+    GlowTcp *t = AS_TCP(args[0]);
+    if (t->sock < 0) return tcp_fail("tcp.send: the connection is closed");
+    if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return tcp_fail("tcp.send(text) needs text");
+    const char *p = AS_STRING(args[1]);
+    size_t total = rope_length(args[1]);
+    glow_gil_release();
+    size_t sent = tcp_send_all((http_sock_t)t->sock, p, total);
     glow_gil_acquire();
     if (sent < total) return tcp_fail("tcp.send: the connection failed before all of the text was sent");
     return value_none();
@@ -6494,59 +6512,203 @@ static Value native_sqlite_changes(int argc, Value *args) {
     return db ? value_int(sqlite3_changes(db)) : value_none();
 }
 
-static Value native_redis_connect(int argc, Value *args) {
-    if (argc < 2) return value_none();
-    char err[300];
-    http_sock_t s = http_connect(AS_STRING(args[0]), (int)AS_INT(args[1]), 30, err, sizeof err);
-    if (s == HTTP_BAD_SOCK) return value_none();
-    return value_int((int64_t)s);
-}
+/* ---- redis: a Redis client on a tcp connection ----
+   redis.connect gives a tcp connection (conn.close() and `with` work on it).
+   Each command goes out as a RESP array of bulk strings, so a key or value
+   may hold any bytes, at any length. A reply is read whole, and a length the
+   server announces is checked before anything is allocated for it. A
+   connection is for one thread at a time. */
+#define REDIS_MAX_BULK ((size_t)512 * 1024 * 1024)   /* Redis's own limit, proto-max-bulk-len */
+#define REDIS_MAX_LINE (64 * 1024)
+#define REDIS_RECV_CHUNK ((size_t)1 << 20)
 
-static Value native_redis_set(int argc, Value *args) {
-    if (argc < 3) return value_none();
-    int fd = (int)AS_INT(args[0]);
-    const char *key = AS_STRING(args[1]);
-    const char *val = AS_STRING(args[2]);
-    char cmd[1024];
-    int len = sprintf(cmd, "*3\r\n$3\r\nSET\r\n$%zu\r\n%s\r\n$%zu\r\n%s\r\n", strlen(key), key, strlen(val), val);
-    if (write(fd, cmd, len) < 0) return value_bool(0);
-    char buf[128];
-    if (read(fd, buf, 127) <= 0) return value_bool(0);
-    return value_bool(buf[0] == '+');
-}
+/* A reply: kind is '+' (status), '-' (error) or '$' (bulk); data is the
+   text, malloc'd, or NULL for a nil bulk. */
+typedef struct { char kind; char *data; size_t len; } RedisReply;
 
-static Value native_redis_get(int argc, Value *args) {
-    if (argc < 2) return value_none();
-    int fd = (int)AS_INT(args[0]);
-    const char *key = AS_STRING(args[1]);
-    char cmd[1024];
-    int len = sprintf(cmd, "*2\r\n$3\r\nGET\r\n$%zu\r\n%s\r\n", strlen(key), key);
-    if (write(fd, cmd, len) < 0) return value_none();
-
-    char head[1];
-    if (read(fd, head, 1) <= 0) return value_none();
-    if (head[0] == '$') {
-        char len_buf[32]; int i=0;
-        while (i < 31 && read(fd, &len_buf[i], 1) > 0 && len_buf[i] != '\r') i++;
-        len_buf[i] = 0;
-        int bulk_len = atoi(len_buf);
-        if (bulk_len == -1) { char nl[1]; if (read(fd, nl, 1) > 0) {} return value_none(); }
-        char nl[1]; if (read(fd, nl, 1) > 0) {} // skip \n
-
-        char *data = malloc(bulk_len + 1);
-        int total = 0;
-        while (total < bulk_len) {
-            int n = read(fd, data + total, bulk_len - total);
-            if (n <= 0) break;
-            total += n;
-        }
-        data[total] = 0;
-        char crlf[2]; if (read(fd, crlf, 2) > 0) {} // skip \r\n
-        Value res = value_string_copy(data);
-        free(data);
-        return res;
+/* The command as RESP: "*N\r\n" then "$len\r\n" bytes "\r\n" for each
+   part. NULL when out of memory. */
+static char *redis_encode(int n, const char **part, const size_t *plen, size_t *out_len) {
+    size_t total = 32;
+    for (int i = 0; i < n; i++) {
+        if (plen[i] > SIZE_MAX - total - 32) return NULL;
+        total += plen[i] + 32;
     }
-    return value_none();
+    char *buf = malloc(total);
+    if (!buf) return NULL;
+    size_t at = (size_t)snprintf(buf, total, "*%d\r\n", n);
+    for (int i = 0; i < n; i++) {
+        at += (size_t)snprintf(buf + at, total - at, "$%zu\r\n", plen[i]);
+        memcpy(buf + at, part[i], plen[i]);
+        at += plen[i];
+        buf[at++] = '\r'; buf[at++] = '\n';
+    }
+    *out_len = at;
+    return buf;
+}
+
+/* Reads more of the reply into *buf, growing it to hold at least need
+   bytes, waiting up to secs for it (0: as long as it takes). Returns NULL,
+   or what went wrong. Call it without the GIL. */
+static const char *redis_fill(http_sock_t s, double secs, char **buf, size_t *n, size_t *cap, size_t need) {
+    if (need > *cap) {
+        char *bigger = realloc(*buf, need);
+        if (!bigger) return "out of memory";
+        *buf = bigger; *cap = need;
+    }
+    size_t room = *cap - *n;
+    if (room > REDIS_RECV_CHUNK) room = REDIS_RECV_CHUNK;
+    if (secs > 0) {
+        int ready = sock_wait(s, 0, secs * 1000);
+        if (ready == 0) return "no reply within the time limit";
+        if (ready < 0) return "the connection failed";
+    }
+    int got;
+    do got = (int)recv(s, *buf + *n, (int)room, 0);
+    while (got < 0 && errno == EINTR);
+    if (got == 0) return "the server closed the connection";
+    if (got < 0) return "the connection failed";
+    *n += (size_t)got;
+    return NULL;
+}
+
+/* Reads exactly one reply. Returns NULL, or what went wrong; after that the
+   connection is out of step with the server and must not be used again.
+   Call it without the GIL. */
+static const char *redis_read_reply(http_sock_t s, double secs, RedisReply *r) {
+    size_t cap = 4096, n = 0, eol;
+    char *buf = malloc(cap);
+    if (!buf) return "out of memory";
+    const char *err;
+    for (;;) {   /* the first line */
+        char *cr = n ? memchr(buf, '\r', n) : NULL;
+        if (cr && (size_t)(cr - buf) + 1 < n) {
+            if (cr[1] != '\n') { free(buf); return "the server sent a malformed reply"; }
+            eol = (size_t)(cr - buf);
+            break;
+        }
+        if (n >= REDIS_MAX_LINE) { free(buf); return "a reply line is over 64 KB"; }
+        if ((err = redis_fill(s, secs, &buf, &n, &cap, n + 1 > cap ? cap * 2 : cap))) { free(buf); return err; }
+    }
+    r->kind = buf[0];
+    size_t body = eol + 2, end;
+    if (r->kind == '+' || r->kind == '-') {
+        r->len = eol - 1;
+        memmove(buf, buf + 1, r->len);
+        end = body;
+    } else if (r->kind == '$') {
+        if (eol == 3 && buf[1] == '-' && buf[2] == '1') {   /* nil */
+            if (n != body) { free(buf); return "the server sent more than one reply"; }
+            free(buf);
+            r->data = NULL; r->len = 0;
+            return NULL;
+        }
+        /* Digits only, read one by one: strtoul would also take a sign. */
+        uint64_t size = 0;
+        if (eol < 2) { free(buf); return "the server sent a malformed reply"; }
+        for (size_t i = 1; i < eol; i++) {
+            if (buf[i] < '0' || buf[i] > '9') { free(buf); return "the server sent a malformed reply"; }
+            size = size * 10 + (uint64_t)(buf[i] - '0');
+            if (size > REDIS_MAX_BULK) { free(buf); return "the server announced a value over 512 MB"; }
+        }
+        end = body + (size_t)size + 2;
+        /* The buffer grows as the bytes arrive, not to the announced size at
+           once: a server cannot make it allocate what it never sends. */
+        while (n < end) {
+            size_t want = n < cap ? cap : (cap * 2 < end ? cap * 2 : end);
+            if ((err = redis_fill(s, secs, &buf, &n, &cap, want))) { free(buf); return err; }
+        }
+        if (buf[end - 2] != '\r' || buf[end - 1] != '\n') { free(buf); return "the server sent a malformed reply"; }
+        r->len = (size_t)size;
+        memmove(buf, buf + body, (size_t)size);
+    } else {
+        free(buf);
+        return "the server sent a reply of a kind GET and SET do not give";
+    }
+    if (n != end) { free(buf); return "the server sent more than one reply"; }
+    r->data = buf;
+    return NULL;
+}
+
+/* Sends one command on the connection in args[0] and reads its reply.
+   Returns 1 with *r filled, or 0 with an error raised. A failure of the
+   connection or the protocol closes the connection, since what the server
+   sends next would no longer match. */
+static int redis_call(const char *who, Value conn, int n, const char **part, const size_t *plen, RedisReply *r) {
+    char msg[160];
+    GlowTcp *t = AS_TCP(conn);
+    if (t->sock < 0) { snprintf(msg, sizeof msg, "%s: the connection is closed", who); tcp_fail(msg); return 0; }
+    size_t len;
+    char *cmd = redis_encode(n, part, plen, &len);
+    if (!cmd) { snprintf(msg, sizeof msg, "%s: out of memory", who); tcp_fail(msg); return 0; }
+    http_sock_t s = (http_sock_t)t->sock;
+    double secs = t->wait;
+    glow_gil_release();
+    const char *err = tcp_send_all(s, cmd, len) < len ? "the connection failed" : redis_read_reply(s, secs, r);
+    glow_gil_acquire();
+    free(cmd);
+    if (err) {
+        glow_tcp_destroy(t);
+        snprintf(msg, sizeof msg, "%s: %s", who, err);
+        tcp_fail(msg);
+        return 0;
+    }
+    if (r->kind == '-') {   /* the server refused the command; the connection is fine */
+        size_t wl = strlen(who), total = wl + 2 + r->len;
+        char *text = malloc(total);
+        Value e;
+        if (text) {
+            memcpy(text, who, wl); memcpy(text + wl, ": ", 2); memcpy(text + wl + 2, r->data, r->len);
+            e = value_string_copy_len(text, total);
+            free(text);
+        } else e = value_string_copy(who);
+        free(r->data);
+        pending_exception = e;
+        has_exception = 1;
+        return 0;
+    }
+    return 1;
+}
+
+/* The connection and string arguments of who(conn, ...): 1 when they are
+   right, else 0 with an error that names the call. */
+static int redis_args(const char *usage, int argc, Value *args, int want) {
+    int ok = argc >= want && is_tcp(args[0]);
+    for (int i = 1; ok && i < want; i++) ok = GET_TYPE(args[i]) == VAL_STRING;
+    if (!ok) { char msg[160]; snprintf(msg, sizeof msg, "%s needs a connection from redis.connect and text", usage); tcp_fail(msg); }
+    return ok;
+}
+
+/* redis.connect(host, port, seconds = 10): a connection. seconds limits
+   connecting, and then how long the server may go quiet while it replies. */
+static Value native_redis_connect(int argc, Value *args) {
+    return tcp_open("redis.connect", argc, args, 1);
+}
+
+/* redis.set(conn, key, value): true once the server has stored it. */
+static Value native_redis_set(int argc, Value *args) {
+    if (!redis_args("redis.set(conn, key, value)", argc, args, 3)) return value_none();
+    const char *part[3] = { "SET", AS_STRING(args[1]), AS_STRING(args[2]) };
+    size_t plen[3] = { 3, rope_length(args[1]), rope_length(args[2]) };
+    RedisReply r;
+    if (!redis_call("redis.set", args[0], 3, part, plen, &r)) return value_none();
+    int ok = r.kind == '+';
+    free(r.data);
+    return value_bool(ok);
+}
+
+/* redis.get(conn, key): the value as text, or none when the key is not set. */
+static Value native_redis_get(int argc, Value *args) {
+    if (!redis_args("redis.get(conn, key)", argc, args, 2)) return value_none();
+    const char *part[2] = { "GET", AS_STRING(args[1]) };
+    size_t plen[2] = { 3, rope_length(args[1]) };
+    RedisReply r;
+    if (!redis_call("redis.get", args[0], 2, part, plen, &r)) return value_none();
+    if (r.kind != '$') { free(r.data); return tcp_fail("redis.get: the server sent a status where a value belongs"); }
+    if (!r.data) return value_none();
+    Value v = value_string_copy_len(r.data, r.len);
+    free(r.data);
+    return v;
 }
 
 static Value native_sqlite_close(int argc, Value *args) {

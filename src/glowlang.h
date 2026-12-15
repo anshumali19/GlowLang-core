@@ -170,6 +170,7 @@ typedef struct GlowLock {
 typedef struct GlowTcp {
     GCObject obj;
     intptr_t sock;
+    double wait;               /* seconds a reply may take (redis); 0: no limit */
     char where[272];           /* "host:port", for printing */
 } GlowTcp;
 

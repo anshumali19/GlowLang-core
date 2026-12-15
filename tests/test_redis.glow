@@ -1,0 +1,122 @@
+# The Redis client against a fake server on a local port: what it sends
+# (every key and value length-prefixed, so any bytes and any length go
+# through), and what it does with good, bad and missing replies. A value
+# over 1 KB used to overflow a buffer on the stack, and a length the server
+# announced went to malloc unchecked.
+let listener = http.listen(0)
+let port = http.port(listener)
+
+func cmd(parts):
+    let out = "*" + str(len(parts)) + "\r\n"
+    for each p in parts:
+        out = out + "$" + str(len(p)) + "\r\n" + p + "\r\n"
+    end
+    return out
+end
+
+let big = "x" * 2000
+let odd = "a\r\nb $3\r\n"
+
+# Each case: what the client calls, the request the server must receive,
+# and the reply it sends back, in parts.
+let cases = [
+    {"name": "set", "op": "set", "key": "k", "value": "v", "reply": ["+OK\r\n"]},
+    {"name": "set 2000 bytes", "op": "set", "key": "k", "value": big, "reply": ["+OK\r\n"]},
+    {"name": "set odd bytes", "op": "set", "key": odd, "value": odd, "reply": ["+OK\r\n"]},
+    {"name": "set refused", "op": "set", "key": "k", "value": "v", "reply": ["-OOM command not allowed\r\n"]},
+    {"name": "get", "op": "get", "key": "k", "reply": ["$5\r\nhello\r\n"]},
+    {"name": "get in parts", "op": "get", "key": "k", "reply": ["$1", "0\r\n01234", "56789\r", "\n"]},
+    {"name": "get 2000 bytes", "op": "get", "key": "k", "reply": ["$2000\r\n" + big + "\r\n"]},
+    {"name": "get odd bytes", "op": "get", "key": odd, "reply": ["$" + str(len(odd)) + "\r\n" + odd + "\r\n"]},
+    {"name": "get empty", "op": "get", "key": "k", "reply": ["$0\r\n\r\n"]},
+    {"name": "get missing", "op": "get", "key": "k", "reply": ["$-1\r\n"]},
+    {"name": "get wrong type", "op": "get", "key": "k", "reply": ["-WRONGTYPE Operation against a key holding the wrong kind of value\r\n"]},
+    {"name": "negative length", "op": "get", "key": "k", "reply": ["$-5\r\nabc\r\n"]},
+    {"name": "huge length", "op": "get", "key": "k", "reply": ["$18446744073709551615\r\nabc\r\n"]},
+    {"name": "over 512 MB", "op": "get", "key": "k", "reply": ["$536870913\r\nabc\r\n"]},
+    {"name": "no CRLF after value", "op": "get", "key": "k", "reply": ["$3\r\nabcXY"]},
+    {"name": "cut short", "op": "get", "key": "k", "reply": ["$10\r\nabc"]},
+    {"name": "integer reply", "op": "get", "key": "k", "reply": [":1\r\n"]},
+    {"name": "two replies", "op": "set", "key": "k", "value": "v", "reply": ["+OK\r\n+OK\r\n"]},
+    {"name": "endless line", "op": "get", "key": "k", "reply": ["+" + "a" * 70000]},
+    {"name": "no reply", "op": "get", "key": "k", "reply": []},
+    {"name": "used after a bad reply", "op": "get", "key": "k", "reply": ["$-5\r\n"]}
+]
+
+let received = []
+
+func serve():
+    for each c in cases:
+        let conn = http.accept(listener)
+        let want = cmd(["GET", c["key"]])
+        when c["op"] == "set":
+            want = cmd(["SET", c["key"], c["value"]])
+        end
+        let got = ""
+        while len(got) < len(want):
+            let part = http.read(conn, 10)
+            when part is none:
+                stop
+            end
+            got = got + part
+        end
+        received.append(got == want)
+        for each part in c["reply"]:
+            http.send(conn, part)
+            os.sleep(20)
+        end
+        # Wait for the client to hang up, so every reply is read first.
+        http.read(conn, 10)
+        http.close(conn)
+    end
+end
+spawn serve()
+
+for each c in cases:
+    try:
+        with redis.connect("127.0.0.1", port, 2) as r:
+            let result = none
+            when c["name"] == "used after a bad reply":
+                # The client closes the connection itself, rather than
+                # read the next reply out of step with the server.
+                try:
+                    redis.get(r, c["key"])
+                catch first:
+                    show c["name"], "->", first
+                end
+                redis.get(r, c["key"])
+            eif c["op"] == "set":
+                result = redis.set(r, c["key"], c["value"])
+            otherwise:
+                result = redis.get(r, c["key"])
+                when result is not none and len(result) > 20:
+                    result = str(len(result)) + " bytes, right: " + str(result == big or result == odd)
+                eif result == odd:
+                    result = "the odd bytes"
+                end
+            end
+            show c["name"], "->", result
+        end
+    catch e:
+        show c["name"], "->", e
+    end
+end
+
+os.sleep(100)
+show "server got every request whole:", received
+http.close(listener)
+try:
+    redis.connect("127.0.0.1", port, 5)   # Windows takes about 2 s to refuse
+catch e:
+    show "no server ->", e.replace(str(port), "PORT")
+end
+try:
+    redis.get(5, "k")
+catch e:
+    show e
+end
+try:
+    redis.set(none, "k", 1)
+catch e:
+    show e
+end
