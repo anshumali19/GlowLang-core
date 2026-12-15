@@ -417,7 +417,7 @@ show "Request allowed:", allowed
 - ✅ Validate and sanitize all input before SQL queries
 - ✅ Use middleware for authentication and rate limiting
 - ✅ Close database connections after use
-- ✅ Set connection timeouts for long-running requests
+- ✅ Keep GlowWeb's limits (`timeout`, `max_body`, `max_connections`) as small as your app allows
 
 ---
 

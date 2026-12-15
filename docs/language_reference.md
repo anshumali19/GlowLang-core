@@ -1638,7 +1638,7 @@ and `stats()`. Keys are text, as in every dict. Threads may share a cache.
 | `to_device(t, "cpu" / "cuda")` | Device placement (CUDA only in builds with nvcc) |
 
 ### HTTP (`http.`)
-Server: `listen(port, host)`, `port(server)`, `accept(server)`, `read(client)`, `send(client, data)`, `close(handle)`.
+Server: `listen(port, host)`, `port(server)`, `accept(server)`, `read(client, seconds, max_body)`, `send(client, data)`, `close(handle)`.
 `listen` returns -1 when it cannot listen: the port is taken (on Windows too) or is not
 between 0 and 65535. `listen(0)` lets the system pick a free port, and
 `port(server)` gives the port a listener is bound to.
@@ -1646,10 +1646,19 @@ Without `host`, only this computer can connect (the server listens on 127.0.0.1)
 `listen(8080, "0.0.0.0")` lets every network reach it, and one of the computer's addresses
 limits it to that network. `net.listen(port, host)` and `ssl.listen(port, cert, key, host)`
 work the same way.
-`read(client)` returns one request (headers and the `Content-Length` body), or `none` when the
-client has closed; `read(client, seconds)` also gives `none` when nothing arrives in that time.
+`read(client)` returns one whole request (headers and the `Content-Length` body), or `none` when
+the client closes the connection before the request is complete. With `seconds`, the request line
+and headers must arrive within that time, and the body may pause no longer than that; otherwise
+`read` gives `none`, so a client that sends a byte now and then cannot hold the connection. Without
+`seconds` it waits as long as it takes. Headers over 64 KB raise an error starting
+`http.read: headers`, and a `Content-Length` over `max_body` bytes (64 MB when left out) raises
+one starting `http.read: body`, before the body is read. Data whose first line does not hold
+`HTTP/` is returned as soon as a line of it arrives, or when the client closes the connection.
 GlowWeb keeps a connection open for the next request (HTTP keep-alive) and closes it after 5 idle
-seconds, when the client asks, or when a handler sets `Connection: close`.
+seconds, when the client asks, or when a handler sets `Connection: close`. Its `Server` has limits
+a program may change before `start()`: `timeout` (10 seconds for a request to arrive),
+`max_body` (10 MB; a larger body is answered with 413) and `max_connections` (100 open at once;
+more wait to be accepted). Headers over 64 KB are answered with 431.
 
 Client: `request(method, url, options)` returns `{"status", "body", "headers", "url"}`
 (`url` is where redirects ended). Options: `headers` (dict), `body`, `timeout`

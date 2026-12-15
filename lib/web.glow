@@ -4,6 +4,10 @@
 # connection stays open for the client's next request (keep-alive). It
 # speaks plain HTTP: in production put it behind a reverse proxy (nginx,
 # Caddy) for TLS, compression and load balancing.
+# A slow or oversized client cannot tie the server up: a request must
+# arrive within server.timeout seconds, a body may be at most
+# server.max_body bytes, and at most server.max_connections connections
+# are open at once (see Server).
 # String methods: .split() .contains() .find() .slice()
 
 use "websocket"
@@ -277,10 +281,16 @@ blueprint Response:
             return "Not Found"
         eif self.status_code == 405:
             return "Method Not Allowed"
+        eif self.status_code == 413:
+            return "Content Too Large"
         eif self.status_code == 429:
             return "Too Many Requests"
+        eif self.status_code == 431:
+            return "Request Header Fields Too Large"
         eif self.status_code == 500:
             return "Internal Server Error"
+        eif self.status_code == 503:
+            return "Service Unavailable"
         otherwise:
             return "Unknown"
         end
@@ -589,6 +599,15 @@ end
 blueprint Server:
     # host none: only this computer can connect. "0.0.0.0" opens the server
     # to every network (a deployed server, a container).
+    #
+    # Limits, which a program may change before start():
+    #   timeout          seconds a client has to send a request's headers,
+    #                    and the longest pause while it sends the body (10)
+    #   max_body         the largest request body in bytes; a larger one is
+    #                    answered with 413 (10 MB)
+    #   max_connections  connections open at once, WebSockets included; more
+    #                    wait to be accepted until one closes (100)
+    # Headers over 64 KB are answered with 431.
     action init(port, host = none):
         self.port = port
         self.host = host
@@ -598,6 +617,11 @@ blueprint Server:
         self.running = false
         self.static_dir = none
         self.ws_routes = {}
+        self.timeout = 10
+        self.max_body = 10 * 1024 * 1024
+        self.max_connections = 100
+        self.connections = 0
+        self.slots = threads.lock()
     end
 
     # A WebSocket endpoint: handler(ws) gets the connection (see
@@ -745,6 +769,9 @@ blueprint Server:
     end
 
     action start_server():
+        when self.max_connections < 1:
+            throw "GlowWeb: max_connections must be 1 or more"
+        end
         self.bind()
         # A port the system picked stays out of the log: the program has it
         # from bind().
@@ -762,24 +789,82 @@ blueprint Server:
         self.running = true
 
         while self.running:
+            # A connection is accepted only when one may be open; until then
+            # clients wait in the system's queue of the listening socket.
+            self.slots.acquire()
+            while self.connections >= self.max_connections:
+                self.slots.wait()
+            end
+            self.connections = self.connections + 1
+            self.slots.release()
             let client = http.accept(self.listener)
-            if client >= 0:
+            when client < 0:
+                self._close_slot()
+                skip
+            end
+            try:
                 spawn self.handle_client(client)
+            catch err:
+                # No thread for it: the program's own threads use up the
+                # interpreter's limit.
+                show "[GlowWeb] Error: " + str(err)
+                self._refuse(client, 503, "Service Unavailable")
+                http.close(client)
+                self._close_slot()
             end
         end
+    end
+
+    # One connection fewer is open: the accept loop may take another.
+    action _close_slot():
+        self.slots.acquire()
+        self.connections = self.connections - 1
+        self.slots.notify()
+        self.slots.release()
     end
 
     # Answers requests on one connection while the client keeps it open
     # (HTTP keep-alive), closing it after 5 idle seconds.
     action handle_client(client):
-        let raw = http.read(client)
-        while raw is not none:
-            when not self._respond(client, raw):
-                return none
+        try:
+            let raw = self._read(client, self.timeout)
+            while raw is not none:
+                when not self._respond(client, raw):
+                    return none
+                end
+                raw = self._read(client, 5)
             end
-            raw = http.read(client, 5)
+            http.close(client)
+        finally:
+            self._close_slot()
         end
-        http.close(client)
+    end
+
+    # The next request on the connection, or none when there is none to
+    # answer: the client closed it, was too slow, or sent one over the
+    # limits, which gets 413 or 431 here.
+    action _read(client, seconds):
+        try:
+            return http.read(client, seconds, self.max_body)
+        catch err:
+            let text = str(err)
+            when text.starts_with("http.read: body"):
+                self._refuse(client, 413, "Content Too Large")
+            eif text.starts_with("http.read: headers"):
+                self._refuse(client, 431, "Request Header Fields Too Large")
+            otherwise:
+                throw err
+            end
+            return none
+        end
+    end
+
+    # Sends an error response that ends the connection.
+    action _refuse(client, code, text):
+        let res = Response()
+        res.status(code).send_json({"error": text})
+        res.headers["Connection"] = "close"
+        http.send(client, res.build())
     end
 
     # Answers one request. Returns whether the connection stays open; when
