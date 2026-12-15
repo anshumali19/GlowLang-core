@@ -49,3 +49,17 @@ This policy applies to:
 * official extensions,
 * standard libraries,
 * and officially maintained GlowLang ecosystem software.
+
+## How the binaries are built
+
+Release builds (`cmake -DCMAKE_BUILD_TYPE=Release`, and `make`) turn on the
+compiler's protections against memory bugs being exploited, whatever the
+compiler does by default:
+
+* stack canaries (`-fstack-protector-strong`) and checked string and memory
+  calls (`_FORTIFY_SOURCE`, level 2 unless the compiler sets a higher one);
+* on Linux, a position-independent executable (`-pie`) whose relocations
+  are read-only once it has loaded (`-z relro -z now`);
+* on Windows, Control Flow Guard (`/guard:cf`), with ASLR, DEP and `/GS`,
+  which are on by default. CI checks that `glowlang.exe` and `gdu.exe` have
+  it.
