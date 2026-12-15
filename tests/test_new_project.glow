@@ -49,7 +49,7 @@ try:
     let made = glow(["new", project])
     show made[0], made[1].split("\n")[0]
     show sorted(fs.list(project))
-    show fs.read(fs.join(project, "README.md")).split("\n")[0]
+    show fs.read(fs.join(project, "README.md")).lines()[0]
     # Its own secret in .env, which .gitignore keeps out of git.
     let env_path = fs.join(project, ".env")
     let env = dotenv.parse(fs.read(env_path))
