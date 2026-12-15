@@ -1,0 +1,154 @@
+# GlowWeb's limits on slow and oversized clients: a request must arrive
+# within server.timeout seconds, a body over server.max_body is answered
+# with 413 before it is read, headers over 64 KB with 431, and no more than
+# server.max_connections connections are served at once. The clients are
+# raw connections (tcp.connect), so they can be as slow as they like.
+use "lib/web.glow"
+
+let server = Server(0)
+server.timeout = 1
+server.max_body = 100
+let port = server.bind()
+server.post("/echo", lambda(req):
+    return "got " + str(len(req.body))
+end)
+spawn server.start()
+
+# Everything the server sends until it closes the connection, or none when
+# nothing has come for 10 seconds.
+func answer(c):
+    let text = ""
+    while true:
+        let part = none
+        try:
+            part = c.recv(65536, 10)
+        catch e:
+            # The server reset the connection: what came before is the answer.
+            return text
+        end
+        when part is none:
+            return none
+        end
+        when part == "":
+            return text
+        end
+        text = text + part
+    end
+end
+
+func status_of(text):
+    when text is none or text == "":
+        return "closed"
+    end
+    return text.split("\r\n")[0]
+end
+
+func post(size, body):
+    return "POST /echo HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: " + str(size) + "\r\n\r\n" + body
+end
+
+# A body at the limit is served; one over it is refused from its headers.
+let c = tcp.connect("127.0.0.1", port)
+c.send(post(100, "b" * 100))
+let text = answer(c)
+show "at the limit:", status_of(text), text.ends_with("got 100")
+c.close()
+c = tcp.connect("127.0.0.1", port)
+c.send(post(1000, ""))
+text = answer(c)
+show "over the limit:", status_of(text), text.contains("Content Too Large")
+c.close()
+
+# Headers of 64 KB with no end yet.
+let start = "GET / HTTP/1.1\r\nX-Big: "
+c = tcp.connect("127.0.0.1", port)
+c.send(start + "h" * (65536 - len(start)))
+text = answer(c)
+show "big headers:", status_of(text), text.contains("Request Header Fields Too Large")
+c.close()
+
+# A client that sends its headers one byte at a time is cut off at the
+# timeout, though it never pauses for long.
+let request = "GET /echo HTTP/1.1\r\nHost: x\r\n\r\n"
+c = tcp.connect("127.0.0.1", port)
+let began = os.time()
+let i = 0
+let closed = false
+while i < len(request) and not closed:
+    try:
+        c.send(request[i])
+        let part = c.recv(10, 0.3)
+        when part == "":
+            closed = true
+        end
+    catch e:
+        closed = true
+    end
+    i = i + 1
+end
+show "drip-fed headers closed:", closed, os.time() - began < 4
+c.close()
+
+# A body that stops halfway: the server waits one timeout, then closes
+# without answering, because half a request is not a request.
+c = tcp.connect("127.0.0.1", port)
+c.send(post(10, "12345"))
+began = os.time()
+text = answer(c)
+show "stalled body:", status_of(text), os.time() - began < 4
+c.close()
+
+# A second server serves one connection at a time. A client that holds the
+# only slot keeps the next one waiting until its timeout frees it.
+let one = Server(0)
+one.timeout = 1
+one.max_connections = 1
+let one_port = one.bind()
+one.route("/hi", lambda(req):
+    return "hi"
+end)
+spawn one.start()
+let holder = tcp.connect("127.0.0.1", one_port)
+os.sleep(200)
+c = tcp.connect("127.0.0.1", one_port)
+c.send("GET /hi HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+show "waiting while the slot is held:", c.recv(100, 0.5)
+text = answer(c)
+show "served once it is free:", status_of(text), text.ends_with("hi")
+c.close()
+holder.close()
+
+# http.read on its own: its limits raise, and a request cut short is none.
+let listener = http.listen(0)
+let lport = http.port(listener)
+func read_one(send_text, seconds, max_body):
+    let client = tcp.connect("127.0.0.1", lport)
+    client.send(send_text)
+    client.close()
+    let peer = http.accept(listener)
+    try:
+        return http.read(peer, seconds, max_body)
+    catch e:
+        return e
+    finally:
+        http.close(peer)
+    end
+end
+show read_one(post(5, "12345"), 5, 5).ends_with("12345")
+show read_one(post(6, "123456"), 5, 5)
+show read_one(post(10, "12345"), 5, 100)
+show read_one("GET / HTTP/1.1\r\nHost: x", 5, 100)
+show read_one("hello\n", 5, 100)
+show read_one("hi", 5, 100)
+show read_one(post(5, "12345"), 5, -1)
+http.close(listener)
+
+# A server that could take no connection at all would wait forever.
+let none_allowed = Server(0)
+none_allowed.max_connections = 0
+try:
+    none_allowed.start()
+catch e:
+    show e
+end
+os.exit(0)

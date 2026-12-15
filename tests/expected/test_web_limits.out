@@ -1,0 +1,18 @@
+[GlowWeb] Listening on a free port (this computer only)
+at the limit: HTTP/1.1 200 OK true
+over the limit: HTTP/1.1 413 Content Too Large true
+big headers: HTTP/1.1 431 Request Header Fields Too Large true
+drip-fed headers closed: true true
+stalled body: closed true
+[GlowWeb] Listening on a free port (this computer only)
+waiting while the slot is held: none
+served once it is free: HTTP/1.1 200 OK true
+true
+http.read: body of 6 bytes is over the limit of 5
+none
+none
+hello
+
+hi
+http.read: max_body must be 0 or more
+GlowWeb: max_connections must be 1 or more

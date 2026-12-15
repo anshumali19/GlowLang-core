@@ -6019,36 +6019,56 @@ static const char *http_find_crlf2(const char *p, size_t n) {
     return NULL;
 }
 
-/* http.read(client): one whole HTTP request, the headers and the
-   Content-Length bytes of body. It used to return a single recv() of at
-   most 4095 bytes, so anything larger arrived cut short. Data that does not
-   start like an HTTP request is returned as soon as it arrives, as before.
-   Returns none when the connection sends nothing. */
+/* Whether the first line of buf[0..n) holds "HTTP/" (a request line). */
+static int http_first_line_is_http(const char *buf, size_t n) {
+    const char *nl = memchr(buf, '\n', n);
+    size_t first = nl ? (size_t)(nl - buf) : n;
+    for (size_t i = 0; i + 5 <= first; i++) if (memcmp(buf + i, "HTTP/", 5) == 0) return 1;
+    return 0;
+}
+
+/* http.read(client, seconds, max_body): one whole HTTP request, the headers
+   and the Content-Length bytes of body. With seconds, the client must send
+   the request line and headers within that time, and may pause no longer
+   than that while it sends the body; without it, the wait has no end. A
+   client that sends a byte now and then can no longer hold a connection
+   open. Headers over 64 KB, or a body over max_body bytes (64 MB when left
+   out), raise an error starting "http.read:", before the body is read.
+   Returns none when the connection closes or the time runs out before the
+   whole request has arrived: a part of a request is not a request. Data
+   that does not start like an HTTP request is returned as soon as it
+   arrives. */
 #define HTTP_READ_MAX_HEADERS (64 * 1024)
-#define HTTP_READ_MAX_TOTAL (64 * 1024 * 1024)
+#define HTTP_READ_MAX_BODY (64LL * 1024 * 1024)
 static Value http_read(int argc, Value *args) {
     if (argc < 1) return value_none();
     int fd = AS_INT(args[0]);
+    double secs = -1;
+    if (argc > 1 && IS_INT(args[1])) secs = (double)AS_INT(args[1]);
+    else if (argc > 1 && GET_TYPE(args[1]) == VAL_FLOAT) secs = AS_FLOAT(args[1]);
+    long long max_body = HTTP_READ_MAX_BODY;
+    if (argc > 2 && IS_INT(args[2])) {
+        max_body = AS_INT(args[2]);
+        if (max_body < 0) {
+            pending_exception = value_string_copy("http.read: max_body must be 0 or more");
+            has_exception = 1;
+            return value_none();
+        }
+    }
     size_t cap = 16384, n = 0;
     char *buf = malloc(cap);
     if (!buf) return value_none();
     long long want = -1;          /* total bytes of the request, once known */
-    /* http.read(client, seconds): give up (none) when nothing arrives in time.
-       Only the receive side, so sending a large response is not cut short. */
-    if (argc > 1 && (IS_INT(args[1]) || GET_TYPE(args[1]) == VAL_FLOAT)) {
-        double secs = IS_INT(args[1]) ? (double)AS_INT(args[1]) : AS_FLOAT(args[1]);
-#ifdef _WIN32
-        DWORD ms = (DWORD)(secs * 1000);
-        setsockopt((SOCKET)fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&ms, sizeof(ms));
-#else
-        struct timeval tv;
-        tv.tv_sec = (long)secs;
-        tv.tv_usec = (long)((secs - (double)tv.tv_sec) * 1e6);
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-#endif
-    }
+    long long too_big = -1;       /* the Content-Length over max_body */
+    int complete = 0, closed = 0;
+    double deadline = secs >= 0 ? glow_monotonic_s() + secs : 0;
     glow_gil_release();
     for (;;) {
+        if (secs >= 0) {
+            /* The headers by the deadline; then no pause longer than secs. */
+            double ms = want < 0 ? (deadline - glow_monotonic_s()) * 1000 : secs * 1000;
+            if (ms <= 0 || sock_wait(fd, 0, ms) == 0) break;
+        }
         if (n == cap) {
             size_t ncap = cap * 2;
             char *nb = realloc(buf, ncap);
@@ -6056,29 +6076,39 @@ static Value http_read(int argc, Value *args) {
             buf = nb; cap = ncap;
         }
         int got = read(fd, buf + n, (int)(cap - n));
-        if (got <= 0) break;
+        if (got <= 0) { closed = 1; break; }
         n += (size_t)got;
         if (want < 0) {
             const char *end = http_find_crlf2(buf, n);
             if (!end) {
-                /* Not HTTP (no "HTTP/" in the first line yet): hand it over. */
-                const char *nl = memchr(buf, '\n', n);
-                size_t first = nl ? (size_t)(nl - buf) : n;
-                int http_like = 0;
-                for (size_t i = 0; i + 5 <= first; i++) if (memcmp(buf + i, "HTTP/", 5) == 0) { http_like = 1; break; }
-                if ((nl && !http_like) || n >= HTTP_READ_MAX_HEADERS) break;
+                /* Not HTTP (no "HTTP/" in the first line): hand it over. */
+                int http_like = http_first_line_is_http(buf, n);
+                if (memchr(buf, '\n', n) && !http_like) { complete = 1; break; }
+                if (n >= HTTP_READ_MAX_HEADERS) { complete = !http_like; break; }
                 continue;
             }
             size_t head = (size_t)(end - buf) + 4;
             long long body = http_content_length(buf, head);
             if (body < 0) body = 0;
+            if (body > max_body) { too_big = body; break; }
             want = (long long)head + body;
-            if (want > HTTP_READ_MAX_TOTAL) want = HTTP_READ_MAX_TOTAL;
         }
-        if ((long long)n >= want) break;
+        if ((long long)n >= want) { complete = 1; break; }
     }
     glow_gil_acquire();
-    if (n == 0) { free(buf); return value_none(); }
+    if (too_big >= 0 || (!complete && n >= HTTP_READ_MAX_HEADERS && want < 0)) {
+        char msg[160];
+        if (too_big >= 0) snprintf(msg, sizeof(msg), "http.read: body of %lld bytes is over the limit of %lld", too_big, max_body);
+        else snprintf(msg, sizeof(msg), "http.read: headers are over the limit of %d bytes", HTTP_READ_MAX_HEADERS);
+        free(buf);
+        pending_exception = value_string_copy(msg);
+        has_exception = 1;
+        return value_none();
+    }
+    /* A first line the peer closed the connection before ending, without
+       "HTTP/", is handed over as it is, as before. */
+    if (!complete && closed && n > 0 && want < 0 && !http_first_line_is_http(buf, n)) complete = 1;
+    if (!complete || n == 0) { free(buf); return value_none(); }
     Value r = value_string_copy_len(buf, n);
     free(buf);
     return r;

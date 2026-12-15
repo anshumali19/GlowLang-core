@@ -47,6 +47,17 @@ let res = http.request("GET", "http://127.0.0.1:" + str(port) + "/")
 
 `bind()` throws if the port is taken.
 
+A slow or oversized client cannot tie the server up. These limits may be
+changed before `start()`:
+
+| Field | Default | What it limits |
+|---|---|---|
+| `app.timeout` | 10 | seconds a client has to send a request's headers, and the longest pause while it sends the body; then the connection is closed |
+| `app.max_body` | 10 MB | the largest request body in bytes; a larger one is answered with 413 before it is read |
+| `app.max_connections` | 100 | connections served at once, WebSockets included; more wait to be accepted until one closes |
+
+Headers over 64 KB are answered with 431.
+
 A server only accepts connections from this computer unless you ask for more:
 `Server(8080, "0.0.0.0")` lets every network reach it. Do that for a server
 that others must reach directly, or one in a container; a server behind a
@@ -151,7 +162,7 @@ package app.glow` turns it into one file to copy to a server.
 | `http.listen(port, host)` | Create a TCP listener on the given port; 0 picks a free port, -1 means it failed. Without `host` only this computer can connect; `"0.0.0.0"` opens it to every network |
 | `http.port(server)` | The port a listener is bound to |
 | `http.accept(server)` | Accept an incoming connection (blocking) |
-| `http.read(client)` | Read the raw HTTP request as a string |
+| `http.read(client, seconds, max_body)` | Read one whole HTTP request as a string; `none` when the client closes or, with `seconds`, is too slow |
 | `http.send(client, data)` | Send response data to the client |
 | `http.close(handle)` | Close a server or client connection |
 | `http.request(method, url, headers, body)` | Make an outbound HTTP request |
@@ -248,4 +259,4 @@ let response = json.stringify({"status": "ok", "count": 42})
 3. **Set Content-Length** — always include Content-Length header for proper HTTP
 4. **Error handling** — wrap request handlers in try/catch
 5. **Database connections** — share a single SQLite connection (WAL mode for concurrency)
-6. **Timeouts** — implement request timeouts for production stability
+6. **Timeouts** — GlowWeb closes slow clients after `app.timeout` seconds; a server of your own can pass `seconds` to `http.read`
