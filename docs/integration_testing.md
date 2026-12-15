@@ -74,7 +74,8 @@ GLOWLANG_BIN=./bin/glowlang_tsan setarch $(uname -m) -R ./run_all_tests.sh
 make fuzz-program   # coverage-guided, whole programs, 5 minutes (clang)
 make fuzz-parser    # 1000 random-string iterations
 make fuzz-string    # string engine, 300 iterations
-make fuzz-inputs    # JSON, URL and regular-expression inputs
+make fuzz-inputs    # JSON, URL, regex, base64, signature and date inputs
+make fuzz-net       # HTTP and WebSocket readers, through real sockets
 ```
 
 See [fuzzing.md](fuzzing.md).

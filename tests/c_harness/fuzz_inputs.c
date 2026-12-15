@@ -7,6 +7,9 @@
  *   - json.parse, json.stringify, json.scan_fast
  *   - http.url_decode and http.url_encode (including round-trip invariance)
  *   - re_native.match, search, find, all, replace, split, escape
+ *   - crypto.unbase64, and crypto.verify with a fuzzed signature for every
+ *     algorithm family (HMAC, RSA, ECDSA with its r || s to DER step)
+ *   - datetime_native.parse, as ISO 8601 and with a fuzzed format
  *
  * Standalone mode (default, `make fuzz-inputs`):
  *   FUZZ_SEED=0x1234 FUZZ_ITERS=1000 ./bin/fuzz_inputs
@@ -34,7 +37,15 @@ typedef struct {
     NativeFuncPtr r_replace;
     NativeFuncPtr r_split;
     NativeFuncPtr r_escape;
+    NativeFuncPtr c_unb64;
+    NativeFuncPtr c_verify;
+    NativeFuncPtr dt_parse;
 } FuzzTargets;
+
+/* Public keys made at start, one per algorithm crypto.verify is fuzzed
+   with. They are kept in a global variable, which the collector scans. */
+static const char *verify_algs[] = { "HS256", "RS256", "ES256", "ES384" };
+#define N_VERIFY_ALGS 4
 
 static FuzzTargets targets;
 static int targets_ready = 0;
@@ -78,6 +89,21 @@ static int init_targets(void) {
     targets.r_replace   = lookup_mod_fn("re_native", "replace");
     targets.r_split     = lookup_mod_fn("re_native", "split");
     targets.r_escape    = lookup_mod_fn("re_native", "escape");
+    targets.c_unb64     = lookup_mod_fn("crypto", "unbase64");
+    targets.c_verify    = lookup_mod_fn("crypto", "verify");
+    targets.dt_parse    = lookup_mod_fn("datetime_native", "parse");
+    NativeFuncPtr genkey = lookup_mod_fn("crypto", "generate_keypair");
+    if (!targets.c_unb64 || !targets.c_verify || !targets.dt_parse || !genkey) return 0;
+
+    Value keys = value_list(list_new(N_VERIFY_ALGS));
+    list_push(AS_LIST(keys), value_string_copy("a shared secret"));
+    for (int i = 1; i < N_VERIFY_ALGS; i++) {
+        Value alg = value_string_copy(verify_algs[i]);
+        Value pair = genkey(1, &alg);
+        if (has_exception || GET_TYPE(pair) != VAL_DICT) return 0;
+        list_push(AS_LIST(keys), dict_get(AS_DICT(pair), "public"));
+    }
+    var_set("__fuzz_verify_keys", keys);
 
     if (!targets.j_parse || !targets.j_stringify || !targets.u_enc || !targets.u_dec ||
         !targets.r_match || !targets.r_search || !targets.r_find || !targets.r_all ||
@@ -150,6 +176,21 @@ static int exercise_one_buffer(const uint8_t *data, size_t size) {
         (void)targets.r_search(2, lit);
     }
     clear_exc();
+
+    /* 4. Base64 and signatures: the input as the signature of fixed data. */
+    (void)targets.c_unb64(1, &s); clear_exc();
+    Value keys = var_get("__fuzz_verify_keys");
+    for (int i = 0; i < N_VERIFY_ALGS; i++) {
+        Value va[4] = { value_string_copy(verify_algs[i]), AS_LIST(keys)->items[i],
+                        value_string_copy("header.payload"), s };
+        (void)targets.c_verify(4, va);
+        clear_exc();
+    }
+
+    /* 5. Dates: ISO 8601, then the pattern part as a strftime-style format. */
+    (void)targets.dt_parse(1, &s); clear_exc();
+    Value dt_args[2] = { subj, pat };
+    (void)targets.dt_parse(2, dt_args); clear_exc();
     return 0;
 }
 
@@ -196,7 +237,10 @@ int main(void) {
         "{\"a\":1,\"a\":2,\"\":[]}", "[1,2,3,]", "{\"k\":}", "{1:2}",
         "%", "%2", "%GG", "%00", "%%20%", "+a+b+c+", "%FF%FE%FD", "%C3%28",
         "[abc", "[]abc", "[^]abc", "[z-a]abc", "((a)abc", "*abc", "+abc", "\\abc",
-        "(?i)Abc", "(?:a|b)*abb", "\\d+\\w*\\s?123_x"
+        "(?i)Abc", "(?:a|b)*abb", "\\d+\\w*\\s?123_x",
+        "aGVsbG8=", "aGVsbG8", "aGV sbG8=", "-_-_", "====", "a===", "/+/+",
+        "2024-02-29T23:59:60.123456+05:30", "2024-13-40", "9999-12-31T24:00:00Z",
+        "%Y-%m-%d2024-01-02", "%H:%M:%S %z12:00:00 +9999", "%b %d %YFeb 30 2024"
     };
     int nseeds = (int)(sizeof(seeds) / sizeof(seeds[0]));
     for (int i = 0; i < nseeds; i++) {
