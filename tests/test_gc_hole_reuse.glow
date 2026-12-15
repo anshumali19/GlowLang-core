@@ -11,3 +11,28 @@ for each l in r["stderr"].split("\n"):
 end
 show mb > 0
 show mb < 100
+
+# A string longer than a 128-byte line covers several lines. Every one of
+# them must count as used while the string lives, or new objects placed in
+# the free lines between kept strings are written over a string's end.
+# About 100 MB is made, so that several collections run.
+let pats = ["ab", "cd", "ef"]
+let kept = []
+let made = []
+every round from 1 to 600:
+    every k from 1 to 20:
+        let n = (round * 37 + k * 101) % 9000 + 1
+        let s = pats[k % 3] * n
+        when k % 7 == 0:
+            kept.push(s)
+            made.push([pats[k % 3], n])
+        end
+    end
+end
+let bad = 0
+every i from 0 to len(kept) - 1:
+    when kept[i] != made[i][0] * made[i][1]:
+        bad = bad + 1
+    end
+end
+show len(kept), bad

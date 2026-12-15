@@ -239,7 +239,9 @@ raised exception also leaves compiled code this way.
 - Objects smaller than a quarter block are bump-allocated in 1 MB blocks (with a per-block bitmap of
   object starts); larger objects are allocated individually. After a sweep, the gaps that dead
   objects leave between live ones are allocated from again, so a block that keeps a few live
-  objects is reused instead of held whole.
+  objects is reused instead of held whole. A gap is a run of free 128-byte lines: the marker sets
+  a bit for each line a live object covers, so the allocator finds gaps in that bitmap without
+  reading any object.
 - **Roots:** globals, constants, every thread's VM register stack, pending exceptions and the
   arguments of threads that have not started yet (precise), plus a conservative scan of every
   thread's native stack and saved registers. Interior pointers are recognized, so a value held only
