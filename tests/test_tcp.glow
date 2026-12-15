@@ -92,6 +92,14 @@ try:
 catch e:
     show e == "tcp.connect: cannot connect to 127.0.0.1:" + str(gone_port)
 end
+# A connect that fails at once (no TCP to a broadcast address) used to be
+# reported as a connection, failing only at the first send.
+try:
+    tcp.connect("255.255.255.255", 80, 2)
+    show "broadcast: connected"
+catch e:
+    show "broadcast:", e.contains("255.255.255.255:80")
+end
 try_show(lambda():
     tcp.connect("127.0.0.1")
 end)

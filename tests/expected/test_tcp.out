@@ -17,6 +17,7 @@ tcp
 [none, none]
 --- errors
 true
+broadcast: true
 tcp.connect(host, port, seconds) needs a host and a port
 tcp.connect: the port must be from 1 to 65535
 tcp.connect: seconds must be a number above 0

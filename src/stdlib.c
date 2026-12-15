@@ -3954,7 +3954,15 @@ static http_sock_t http_connect(const char *host, int port, double seconds, char
 #endif
         int c = connect(s, ai->ai_addr, (int)ai->ai_addrlen);
         int ok = c == 0;
-        if (!ok) {
+        /* Only a connect still under way is worth waiting for. One that
+           failed at once (refused by a firewall or Landlock, no route)
+           stores no SO_ERROR, so waiting would report it as connected. */
+#ifdef _WIN32
+        int pending = !ok && WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+        int pending = !ok && errno == EINPROGRESS;
+#endif
+        if (pending) {
             int sel = sock_wait(s, 1, seconds * 1000);
             if (sel == 0) timed_out = 1;
             if (sel > 0) {
