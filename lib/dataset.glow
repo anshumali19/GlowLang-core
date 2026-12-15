@@ -38,7 +38,7 @@ blueprint Dataset:
 
     action from_csv(filepath, delimiter, label_column):
         let content = fs.read(filepath)
-        let lines = content.split("\n")
+        let lines = content.lines()
         
         when len(lines) < 2:
             show "[Dataset] Error: CSV file is empty or has no data"
