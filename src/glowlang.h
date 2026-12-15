@@ -126,6 +126,7 @@ typedef enum {
     OBJ_SET,
     OBJ_GENERATOR,
     OBJ_LOCK,
+    OBJ_TCP,
     OBJ_TYPE_COUNT   /* not a type: one past the last, for range checks */
 } ObjType;
 
@@ -163,6 +164,14 @@ typedef struct GlowLock {
     pthread_cond_t notified;   /* notify() / notify_all() */
     void *owner;               /* &glow_thread_ctx of the holder, or NULL */
 } GlowLock;
+
+/* A TCP connection (tcp.connect(); functions in stdlib.c, methods listed in
+   corelib.c). sock is -1 once closed. */
+typedef struct GlowTcp {
+    GCObject obj;
+    intptr_t sock;
+    char where[272];           /* "host:port", for printing */
+} GlowTcp;
 
 typedef struct {
     GCObject obj;
@@ -1321,6 +1330,12 @@ Value glow_lock_new(int argc, Value *args);  /* threads.lock() */
 Value glow_lock_acquire(int argc, Value *args);
 Value glow_lock_release(int argc, Value *args);
 void glow_lock_destroy(GlowLock *l);         /* called by the GC */
+/* TCP connections (stdlib.c). */
+static inline int is_tcp(Value v) { return GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_TCP; }
+Value glow_tcp_send(int argc, Value *args);
+Value glow_tcp_recv(int argc, Value *args);
+Value glow_tcp_close(int argc, Value *args);
+void glow_tcp_destroy(GlowTcp *t);           /* called by the GC */
 Value glow_set_new(void);
 int glow_set_add(Value s, Value x);          /* 0 (with an error) for an item a set cannot hold */
 int glow_set_has(Value s, Value x);

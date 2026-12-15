@@ -14,7 +14,8 @@ os.setenv("GLOW_PERM_OK", "yes")
 os.setenv("GLOW_PERM_NO", "no")
 
 let server = Server(0)
-let base = "http://127.0.0.1:" + str(server.bind())
+let base_port = server.bind()
+let base = "http://127.0.0.1:" + str(base_port)
 server.route("/", lambda(req):
     return "hello"
 end)
@@ -86,6 +87,7 @@ try:
     show lim_get(base + "/")
     show denied(lim_get, "https://example.com/")
     show denied(lim_get, "http://127.0.0.1.example.com/")
+    show denied(lim_tcp, "127.0.0.1", base_port), denied(lim_tcp, "example.com", 80)
     show denied(lim_listen)
     show denied(lim_run)
     show denied(lim_system)

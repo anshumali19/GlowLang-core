@@ -1356,8 +1356,8 @@ An object takes part through its methods:
   returns `true` for an error, the error is swallowed; otherwise it goes on.
   `exit()` may leave out the parameter.
 - An object with no `exit()` but a `close()` method is closed instead (a
-  Postgres connection, a WebSocket, a `Channel`). SQLite handles and
-  generators are closed too.
+  Postgres connection, a WebSocket, a `Channel`). SQLite handles, TCP
+  connections and generators are closed too.
 
 `with a() as x, b() as y:` opens both, in order, and lets go of them in
 the opposite order. If `enter()` raises, the block and `exit()` do not run.
@@ -1671,6 +1671,37 @@ parameters and `:name` route parts with it.
 ```glow
 let r = http.request("GET", "https://example.com/", {"timeout": 10})
 show r["status"], len(r["body"])
+```
+
+### TCP (`tcp.`)
+`tcp.connect(host, port, seconds)` opens a plain TCP connection, a value of
+type `tcp`, and raises an error when the host cannot be found or does not
+answer within `seconds` (default 10). It sends and receives text as it is,
+with no protocol on top: for a protocol GlowLang has no client for, or a test
+that talks to a server byte by byte. Its methods:
+
+| Method | What it does |
+|---|---|
+| `send(text)` | sends all of `text`, waiting while the other side is slow to take it |
+| `recv(max_bytes, seconds)` | what has arrived, at most `max_bytes` (default 65536, at most 1 MB a call); `""` once the other side has closed the connection; `none` when `seconds` pass with nothing. Without `seconds` it waits as long as it takes |
+| `close()` | closes it; closing it again does nothing |
+
+Sending or receiving on a closed connection, or on one that fails, raises an
+error. `with tcp.connect(...) as c:` closes it when the block ends, and the
+garbage collector closes one nobody closed. A connection is for one thread
+at a time. `net:HOST` allows it in a module with permissions.
+```glow
+let server = http.listen(0)
+let c = tcp.connect("127.0.0.1", http.port(server))
+let peer = http.accept(server)
+c.send("ping\n")
+show http.read(peer, 5).trim()   # ping
+http.send(peer, "pong")
+show c.recv(100, 5)              # pong
+show c.recv(100, 0.1)            # none: nothing more arrived in time
+http.close(peer)
+show c.recv() == ""              # true: the other side closed
+c.close()
 ```
 
 ### URLs (`import "url"`)

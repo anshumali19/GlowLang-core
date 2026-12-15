@@ -1,0 +1,123 @@
+# tcp.connect: a plain TCP connection that sends and receives text as it
+# is. A server thread here (http.listen, http.accept) plays the other side;
+# each case is one connection.
+let listener = http.listen(0)
+let port = http.port(listener)
+
+# What the server does with each connection it accepts, in order.
+let plans = ["echo", "split", "silent", "silent"]
+let server_saw = []
+
+func serve():
+    for each plan in plans:
+        let c = http.accept(listener)
+        when plan == "echo":
+            let got = http.read(c, 10)
+            http.send(c, "echo:" + got)
+        eif plan == "split":
+            http.send(c, "abcdef")
+        eif plan == "silent":
+            # Sends nothing; waits for the client to close.
+            server_saw.push(http.read(c, 10))
+        end
+        http.close(c)
+    end
+end
+spawn serve()
+
+# Shows the error f() raises.
+func try_show(f):
+    try:
+        f()
+    catch e:
+        show e
+    end
+end
+
+# Everything that arrives until the other side closes.
+func read_all(c):
+    let text = ""
+    let part = c.recv(100, 10)
+    while part is not none and part != "":
+        text = text + part
+        part = c.recv(100, 10)
+    end
+    return text
+end
+
+show "--- send and receive"
+let c = tcp.connect("127.0.0.1", port)
+show type(c), str(c) == "<tcp 127.0.0.1:" + str(port) + ">"
+c.send("hello\n")
+show read_all(c)
+show c.recv() == ""                       # closed by the other side
+c.close()
+
+show "--- recv takes at most max_bytes"
+c = tcp.connect("127.0.0.1", port, 5)
+let first = c.recv(3, 10)
+show first, read_all(c)
+c.close()
+
+show "--- recv gives none when nothing arrives in time"
+c = tcp.connect("127.0.0.1", port)
+let start = os.time()
+show c.recv(10, 0.3), os.time() - start >= 0.25
+show c.recv(10, 0)
+c.close()
+show c
+c.close()                                 # a second close does nothing
+try_show(lambda():
+    c.send("x")
+end)
+try_show(lambda():
+    c.recv()
+end)
+
+show "--- with closes it"
+with tcp.connect("127.0.0.1", port) as w:
+    show type(w)
+end
+show w
+
+threads.join_all()
+show server_saw
+
+show "--- errors"
+let gone = http.listen(0)
+let gone_port = http.port(gone)
+http.close(gone)
+try:
+    tcp.connect("127.0.0.1", gone_port, 5)
+catch e:
+    show e == "tcp.connect: cannot connect to 127.0.0.1:" + str(gone_port)
+end
+try_show(lambda():
+    tcp.connect("127.0.0.1")
+end)
+try_show(lambda():
+    tcp.connect("127.0.0.1", 0)
+end)
+try_show(lambda():
+    tcp.connect("127.0.0.1", 80, -1)
+end)
+try_show(lambda():
+    tcp.connect("127.0.0.1", 80, 0)
+end)
+try_show(lambda():
+    tcp.connect("x" * 300, 80)
+end)
+let open_one = http.listen(0)
+c = tcp.connect("127.0.0.1", http.port(open_one))
+try_show(lambda():
+    c.recv(0)
+end)
+try_show(lambda():
+    c.recv(10, -1)
+end)
+try_show(lambda():
+    c.send(5)
+end)
+c.close()
+http.close(open_one)
+os.verify_gc()
