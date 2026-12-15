@@ -62,12 +62,64 @@ func install(release, key):
     show "  left:", left, "unpacked:", text
 end
 
+# The user part of PATH on Windows, as [type, value], or none when unset.
+func user_path():
+    let r = process.run(["reg", "query", "HKCU\\Environment", "/v", "Path"])
+    for each line in r["stdout"].lines():
+        let parts = line.strip().split("    ")
+        when len(parts) >= 3 and parts[0].lower() == "path":
+            return [parts[1], parts[2:].join("    ")]
+        end
+    end
+    return none
+end
+
+# Installing twice with PATH changes puts the folder on PATH once: in the
+# registry's user PATH on Windows, in ~/.bashrc and ~/.zshrc elsewhere.
+func install_twice_with_path():
+    fs.remove_all(home)
+    fs.mkdirs(home)
+    let env = {"HOME": home, "USERPROFILE": home, "GDU_RELEASES": base + "/good", "GDU_PUBLIC_KEY": test_key}
+    let codes = []
+    for each i in range(2):
+        codes.push(process.run([gdu, "install", "glowlang"], {"env": env})["code"])
+    end
+    let once = false
+    when os.platform == "windows":
+        let bin = fs.join(home, ".glowlang", "bin").replace("/", "\\").lower()
+        let count = 0
+        for each entry in user_path()[1].split(";"):
+            when entry.lower() == bin:
+                count = count + 1
+            end
+        end
+        once = count == 1
+    otherwise:
+        let line = "export PATH=\"$HOME/.glowlang/bin:$PATH\""
+        once = fs.read(fs.join(home, ".bashrc")).count(line) == 1 and fs.read(fs.join(home, ".zshrc")).count(line) == 1
+    end
+    show "path:", codes, "on PATH once:", once
+end
+
+# The test changes the real user PATH on Windows, so it puts it back.
+let saved_path = none
+when os.platform == "windows":
+    saved_path = user_path()
+end
 try:
     install("good", test_key)
     install("other_key", test_key)
     install("tampered", test_key)
     install("unsigned", test_key)
     install("good", none)
+    install_twice_with_path()
 finally:
+    when os.platform == "windows":
+        when saved_path == none:
+            process.run(["reg", "delete", "HKCU\\Environment", "/v", "Path", "/f"])
+        otherwise:
+            process.run(["reg", "add", "HKCU\\Environment", "/v", "Path", "/t", saved_path[0], "/d", saved_path[1], "/f"])
+        end
+    end
     fs.remove_all(root)
 end

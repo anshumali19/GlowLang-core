@@ -227,7 +227,7 @@ add_executable(gdu tools/gdu/gdu.c)
 target_link_libraries(gdu PRIVATE ${GLOW_SQLITE} OpenSSL::SSL)
 if(MSVC)
     # Static OpenSSL/SQLite on Windows require these system libs.
-    target_link_libraries(gdu PRIVATE ws2_32 crypt32)
+    target_link_libraries(gdu PRIVATE ws2_32 crypt32 advapi32 user32)
 endif()
 
 # Other tools from Makefile
