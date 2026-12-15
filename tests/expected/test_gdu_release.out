@@ -4,7 +4,7 @@ other_key: 1 SHA256SUMS is not signed by the GlowLang release key.
   left: ["bin"] unpacked: -
 tampered: 1 the download does not match its checksum in SHA256SUMS.
   left: ["bin"] unpacked: -
-unsigned: 1 a download failed (the release may be missing this file).
+unsigned: 1 could not download SHA256SUMS.sig, its signature.
   left: ["bin"] unpacked: -
 good: 1 SHA256SUMS is not signed by the GlowLang release key.
   left: ["bin"] unpacked: -
