@@ -1,0 +1,9 @@
+# Started by tests/modules/sandbox_child.glow: opens a TCP connection to the
+# port it is given and says whether it got one.
+try:
+    let c = tcp.connect("127.0.0.1", int(os.args[0]), 5)
+    c.close()
+    show "yes"
+catch e:
+    show "no"
+end

@@ -1,0 +1,19 @@
+--- read:data and run
+[GlowWeb] Listening on {{ANY}} (this computer only)
+exit: 0
+  own data: hello
+  GlowLang refuses the secret: true
+  cat reads the secret: false
+  a started glowlang connects: no
+--- with net:127.0.0.1 as well
+exit: 0
+  own data: hello
+  GlowLang refuses the secret: true
+  cat reads the secret: false
+  a started glowlang connects: yes
+--- a path that does not exist
+exit: 1
+  stderr: glowlang run --allow: {{ANY}} does not exist (a folder or file given to --allow must exist)
+--- not a permission
+exit: 1
+  stderr: glowlang run --allow: 'bogus' is not a permission (read:PATH, write:PATH, net:HOST, env:NAME, listen, run or ffi)

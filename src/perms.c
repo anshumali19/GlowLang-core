@@ -17,10 +17,16 @@
 
    Nothing runs until the first `use ... with`: glow_perms_active is 0 and
    glow_call_native skips the check. */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE   /* O_PATH, for Landlock rules */
+#endif
 #include "glowlang.h"
 #include <ctype.h>
+#include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #ifdef _WIN32
 #define strcasecmp _stricmp
 #else
@@ -259,22 +265,18 @@ int glow_perm_allowed(const GlowPermRule *rule, int argc, Value *args) {
 
 /* Builds the limits of `use path with list`. On a bad entry it sets the
    pending exception and returns NULL. */
-const GlowPerms *glow_perms_from_list(Value list, const char *module, const GlowPerms *parent) {
-    char msg[512];
-    if (GET_TYPE(list) != VAL_LIST) {
-        snprintf(msg, sizeof(msg), "use \"%s\" with: expected a list of permissions", module);
-        pending_exception = value_string_copy(msg); has_exception = 1;
-        return NULL;
-    }
-    List *l = AS_LIST(list);
+/* The limits named by entries ("read:data/", "net:x.com", "run", ...) for
+   module, inside parent's. On a bad entry it returns NULL and writes
+   "'ENTRY' is not a permission (...)" to err. */
+const GlowPerms *glow_perms_parse(const char *const *entries, int n, const char *module,
+                                  const GlowPerms *parent, char *err, size_t errsz) {
     GlowPerms *p = calloc(1, sizeof(GlowPerms));
-    p->kinds = calloc((size_t)l->size + 1, 1);
-    p->args = calloc((size_t)l->size + 1, sizeof(char *));
+    p->kinds = calloc((size_t)n + 1, 1);
+    p->args = calloc((size_t)n + 1, sizeof(char *));
     p->parent = parent;
     p->module = strdup(module);
-    for (int i = 0; i < (int)l->size; i++) {
-        Value v = l->items[i];
-        const char *s = is_str(v) ? rope_flatten(v) : NULL;
+    for (int i = 0; i < n; i++) {
+        const char *s = entries[i];
         const char *colon = s ? strchr(s, ':') : NULL;
         size_t klen = s ? (colon ? (size_t)(colon - s) : strlen(s)) : 0;
         const char *arg = colon ? colon + 1 : NULL;
@@ -290,16 +292,15 @@ const GlowPerms *glow_perms_from_list(Value list, const char *module, const Glow
                 ok = resolve_path(arg, buf);
                 stored = buf;
             } else if (strcmp(arg, "*") != 0) {
-                size_t n = strlen(arg);
-                if (n >= sizeof(buf)) ok = 0;
-                for (size_t c = 0; ok && c <= n; c++) buf[c] = (char)(kind == PERM_NET ? tolower((unsigned char)arg[c]) : arg[c]);
+                size_t len = strlen(arg);
+                if (len >= sizeof(buf)) ok = 0;
+                for (size_t c = 0; ok && c <= len; c++) buf[c] = (char)(kind == PERM_NET ? tolower((unsigned char)arg[c]) : arg[c]);
                 stored = buf;
             }
         }
         if (!ok) {
-            snprintf(msg, sizeof(msg), "use \"%s\" with: '%s' is not a permission "
-                     "(read:PATH, write:PATH, net:HOST, env:NAME, listen, run or ffi)", module, s ? s : "?");
-            pending_exception = value_string_copy(msg); has_exception = 1;
+            snprintf(err, errsz, "'%s' is not a permission "
+                     "(read:PATH, write:PATH, net:HOST, env:NAME, listen, run or ffi)", s ? s : "?");
             for (int k = 0; k < p->count; k++) free((char *)p->args[k]);
             free(p->kinds); free(p->args); free((char *)p->module); free(p);
             return NULL;
@@ -310,6 +311,177 @@ const GlowPerms *glow_perms_from_list(Value list, const char *module, const Glow
     }
     glow_perms_active = 1;
     return p;
+}
+
+const GlowPerms *glow_perms_from_list(Value list, const char *module, const GlowPerms *parent) {
+    char msg[512], err[400];
+    if (GET_TYPE(list) != VAL_LIST) {
+        snprintf(msg, sizeof(msg), "use \"%s\" with: expected a list of permissions", module);
+        pending_exception = value_string_copy(msg); has_exception = 1;
+        return NULL;
+    }
+    List *l = AS_LIST(list);
+    const char **entries = calloc((size_t)l->size + 1, sizeof(char *));
+    for (int i = 0; i < (int)l->size; i++)
+        entries[i] = is_str(l->items[i]) ? rope_flatten(l->items[i]) : NULL;
+    const GlowPerms *p = glow_perms_parse(entries, (int)l->size, module, parent, err, sizeof(err));
+    free(entries);
+    if (!p) {
+        snprintf(msg, sizeof(msg), "use \"%s\" with: %s", module, err);
+        pending_exception = value_string_copy(msg); has_exception = 1;
+    }
+    return p;
+}
+
+/* ---- the whole program, held by the OS ----
+
+   glowlang run --allow ENTRY ... gives the program the limits a module gets
+   from a `with` list, and on Linux also asks the kernel (Landlock) to hold
+   the process to them. The kernel's limits cover what GlowLang's own checks
+   cannot: C code, ffi, and the programs the program starts, which inherit
+   them. Landlock limits files by folder and TCP by port, not by host, so:
+
+   read:P   reading files and listing folders under P
+   write:P  creating, changing, renaming and removing under P
+   net:H    TCP connections to any port (GlowLang checks the host)
+   listen   binding TCP ports
+   run      starting programs from the system folders and GlowLang itself
+   env, ffi GlowLang's checks only
+
+   The process may also always read what running needs: the system folders
+   (/usr, /lib, /bin, /etc/ssl, the resolver and time zone files), the
+   program's folder, the standard library and .glow_pkg. */
+#ifdef __linux__
+#include <fcntl.h>
+#include <stdint.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+
+/* Landlock's ABI, written out so the build does not depend on the kernel
+   headers of the machine it runs on. */
+#define LL_EXECUTE     (1ULL << 0)
+#define LL_WRITE_FILE  (1ULL << 1)
+#define LL_READ_FILE   (1ULL << 2)
+#define LL_READ_DIR    (1ULL << 3)
+#define LL_REMOVE_DIR  (1ULL << 4)
+#define LL_REMOVE_FILE (1ULL << 5)
+#define LL_MAKE_DIR    (1ULL << 7)
+#define LL_MAKE_REG    (1ULL << 8)
+#define LL_MAKE_SYM    (1ULL << 12)
+#define LL_REFER       (1ULL << 13)   /* ABI 2 */
+#define LL_TRUNCATE    (1ULL << 14)   /* ABI 3 */
+#define LL_IOCTL_DEV   (1ULL << 15)   /* ABI 5 */
+#define LL_NET_BIND    (1ULL << 0)    /* ABI 4 */
+#define LL_NET_CONNECT (1ULL << 1)
+#define LL_SCOPE_UNIX  (1ULL << 0)    /* ABI 6 */
+#define LL_SCOPE_SIGNAL (1ULL << 1)
+#define LL_READ  (LL_READ_FILE | LL_READ_DIR)
+#define LL_WRITE (LL_WRITE_FILE | LL_REMOVE_DIR | LL_REMOVE_FILE | LL_MAKE_DIR | LL_MAKE_REG | \
+                  LL_MAKE_SYM | LL_REFER | LL_TRUNCATE)
+#define LL_ON_FILES (LL_EXECUTE | LL_WRITE_FILE | LL_READ_FILE | LL_TRUNCATE | LL_IOCTL_DEV)
+
+struct ll_ruleset { uint64_t fs, net, scoped; };
+struct ll_beneath { uint64_t allowed; int32_t fd; } __attribute__((packed));
+
+/* Lets the process have rights (those the ruleset handles) under path.
+   A path that does not exist is skipped. */
+static int ll_allow(int ruleset, const char *path, uint64_t rights, uint64_t handled) {
+    int fd = open(path, O_PATH | O_CLOEXEC);
+    if (fd < 0) return 0;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) rights &= LL_ON_FILES;
+    struct ll_beneath b = { rights & handled, fd };
+    int rc = b.allowed ? (int)syscall(445 /* landlock_add_rule */, ruleset, 1 /* path beneath */, &b, 0) : 0;
+    close(fd);
+    return rc == 0;
+}
+#endif
+
+/* The folder of path, with a trailing separator ("" for a bare name). */
+static void dir_of(const char *path, char *out, size_t n) {
+    snprintf(out, n, "%s", path);
+    char *end = out + strlen(out);
+    while (end > out && !is_sep(end[-1])) end--;
+    *end = '\0';
+}
+
+int glow_perms_enforce_os(const GlowPerms *p, const char *script, char *err, size_t errsz) {
+    for (int i = 0; i < p->count; i++) {
+        if (p->kinds[i] != PERM_READ && p->kinds[i] != PERM_WRITE) continue;
+        /* Windows' stat fails for a folder written with a trailing separator. */
+        char path[PERM_PATH];
+        snprintf(path, sizeof(path), "%s", p->args[i]);
+        size_t n = strlen(path);
+        while (n > 1 && is_sep(path[n - 1]) && path[n - 2] != ':') path[--n] = '\0';
+        struct stat st;
+        if (stat(path, &st) != 0) {
+            snprintf(err, errsz, "%s does not exist (a folder or file given to --allow must exist)", p->args[i]);
+            return -1;
+        }
+    }
+#ifdef __linux__
+    long abi = syscall(444 /* landlock_create_ruleset */, NULL, 0, 1 /* version */);
+    if (abi < 1) return 0;
+    struct ll_ruleset attr = {0, 0, 0};
+    attr.fs = LL_EXECUTE | LL_WRITE_FILE | LL_READ_FILE | LL_READ_DIR | LL_REMOVE_DIR | LL_REMOVE_FILE |
+              (1ULL << 6) | LL_MAKE_DIR | LL_MAKE_REG | (1ULL << 9) | (1ULL << 10) | (1ULL << 11) | LL_MAKE_SYM;
+    if (abi >= 2) attr.fs |= LL_REFER;
+    if (abi >= 3) attr.fs |= LL_TRUNCATE;
+    if (abi >= 5) attr.fs |= LL_IOCTL_DEV;
+    int net = 0, listen = 0, run = 0;
+    for (int i = 0; i < p->count; i++) {
+        net |= p->kinds[i] == PERM_NET;
+        listen |= p->kinds[i] == PERM_LISTEN;
+        run |= p->kinds[i] == PERM_RUN;
+    }
+    if (abi >= 4) attr.net = (net ? 0 : LL_NET_CONNECT) | (listen ? 0 : LL_NET_BIND);
+    if (abi >= 6) attr.scoped = LL_SCOPE_UNIX | LL_SCOPE_SIGNAL;
+    int rs = (int)syscall(444, &attr, sizeof(attr), 0);
+    if (rs < 0) {
+        snprintf(err, errsz, "the kernel refused the Landlock rules (%s)", strerror(errno));
+        return -1;
+    }
+    int ok = 1;
+    for (int i = 0; i < p->count; i++) {
+        if (p->kinds[i] == PERM_READ) ok &= ll_allow(rs, p->args[i], LL_READ, attr.fs);
+        if (p->kinds[i] == PERM_WRITE) ok &= ll_allow(rs, p->args[i], LL_WRITE, attr.fs);
+    }
+    static const char *const system_dirs[] = {"/usr", "/lib", "/lib32", "/lib64", "/bin", "/sbin"};
+    static const char *const system_files[] = {"/etc/ld.so.cache", "/etc/localtime", "/etc/ssl", "/etc/pki",
+        "/etc/ca-certificates", "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/gai.conf",
+        "/etc/host.conf", "/etc/services", "/etc/protocols", "/sys/devices/system/cpu", "/proc/self"};
+    for (size_t i = 0; i < sizeof(system_dirs) / sizeof(*system_dirs); i++)
+        ll_allow(rs, system_dirs[i], LL_READ | (run ? LL_EXECUTE : 0), attr.fs);
+    for (size_t i = 0; i < sizeof(system_files) / sizeof(*system_files); i++)
+        ll_allow(rs, system_files[i], LL_READ, attr.fs);
+    ll_allow(rs, "/dev/null", LL_READ_FILE | LL_WRITE_FILE, attr.fs);
+    ll_allow(rs, "/dev/urandom", LL_READ_FILE, attr.fs);
+    /* Where `use` finds modules: the program's folder, .glow_pkg and lib/ in
+       the current folder, and the standard library next to glowlang. */
+    char dir[PERM_PATH], exe[PERM_PATH], buf[PERM_PATH + 16];
+    if (resolve_path(script, buf)) { dir_of(buf, dir, sizeof(dir)); ll_allow(rs, dir, LL_READ, attr.fs); }
+    ll_allow(rs, ".glow_pkg", LL_READ, attr.fs);
+    ll_allow(rs, "lib", LL_READ, attr.fs);
+    glow_self_exe_path(exe, sizeof(exe));
+    if (exe[0]) {
+        ll_allow(rs, exe, LL_READ_FILE | (run ? LL_EXECUTE : 0), attr.fs);
+        dir_of(exe, dir, sizeof(dir));
+        snprintf(buf, sizeof(buf), "%slib", dir);
+        ll_allow(rs, buf, LL_READ, attr.fs);
+        snprintf(buf, sizeof(buf), "%s../lib", dir);
+        ll_allow(rs, buf, LL_READ, attr.fs);
+    }
+    if (!ok || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || syscall(446 /* landlock_restrict_self */, rs, 0) != 0) {
+        snprintf(err, errsz, "the kernel refused the Landlock rules (%s)", strerror(errno));
+        close(rs);
+        return -1;
+    }
+    close(rs);
+    return 1;
+#else
+    (void)script;
+    return 0;
+#endif
 }
 
 /* ---- which natives need what ---- */

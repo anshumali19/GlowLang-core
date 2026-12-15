@@ -61,6 +61,45 @@ action:
 - A module imported by a limited module keeps that module's limits, and a
   `with` list there can only narrow them, never widen them.
 
+## The whole program: `glowlang run --allow`
+
+```bash
+glowlang run --allow read:data/ --allow write:out/ --allow net:api.example.com report.glow
+```
+
+runs `report.glow` with the limits a `with` list would give it, written
+as one `--allow` per entry. Every module it loads stays inside them. A
+bad entry, or a `read:` or `write:` path that does not exist, stops
+`glowlang` before the program runs.
+
+On Linux 5.13 or later the kernel holds the whole process to the list too,
+through Landlock. This also covers what GlowLang's own checks cannot see:
+C code loaded with `ffi`, and the programs the program starts, which
+inherit the limits. Landlock can only limit network access by port, not
+by host, so the kernel's rules are:
+
+| Entry | The kernel allows |
+|---|---|
+| `read:PATH` | reading files and listing folders under PATH |
+| `write:PATH` | creating, changing, renaming and removing under PATH |
+| `net:HOST` (any) | TCP connections to any host; GlowLang still checks the host for its own code |
+| `listen` | binding TCP ports |
+| `run` | starting programs from the system folders (`/usr`, `/bin`, `/lib`, ...) and `glowlang` itself |
+| `env:NAME`, `ffi` | nothing more: GlowLang checks these itself |
+
+Without a `net:` entry no TCP connection can be opened, and without
+`listen` no TCP port can be bound. Without `run` no program can be
+started. The process may always read what running needs: the system
+folders `/usr`, `/lib` and `/bin`; `/etc/ssl` and the resolver and time zone files; the
+program's own folder; `.glow_pkg/` and `lib/` in the current folder; and
+the standard library. So keep secrets out of the program's folder.
+Landlock needs kernel 6.7 or later for the TCP rules, and older kernels
+enforce only the file rules.
+
+On macOS and Windows, and on Linux without Landlock, GlowLang applies the
+same limits to the GlowLang code. It also prints a note to stderr saying
+that the OS does not enforce them.
+
 ## Limits of this design
 
 - Modules share one global namespace. A limited module can change a global
@@ -77,6 +116,7 @@ action:
   checked. A link inside an allowed folder is judged by its own path.
 - The limits apply to GlowLang code. C code loaded with `ffi` is not
   limited, which is why `ffi` must be granted on its own.
-- This is not a sandbox for hostile code: a bug in the interpreter itself
-  could be used to get around it. Run untrusted code in a separate process
-  or container as well.
+- A `with` list is not a sandbox for hostile code: a bug in the
+  interpreter itself could be used to get around it. Run untrusted code in
+  a separate process, with `glowlang run --allow` on Linux (the kernel's
+  limits hold even then) or in a container.

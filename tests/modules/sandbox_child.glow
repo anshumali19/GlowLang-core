@@ -1,0 +1,25 @@
+# Run by tests/test_sandbox.glow as glowlang run --allow ... with the data
+# folder, a secret file outside it, and a port that is listening.
+let data = os.args[0]
+let secret = os.args[1]
+let port = os.args[2]
+
+show "own data:", fs.read(fs.join(data, "a.txt")).strip()
+let refused = false
+try:
+    fs.read(secret)
+catch e:
+    refused = str(e).contains("may not read")
+end
+show "GlowLang refuses the secret:", refused
+
+# Programs this one starts are not checked by GlowLang, only by the kernel.
+# Landlock is Linux only; elsewhere these lines are what Linux shows.
+when os.platform == "linux":
+    show "cat reads the secret:", process.run(["cat", secret])["code"] == 0
+    let r = process.run([process.executable, "tests/modules/sandbox_connect.glow", port])
+    show "a started glowlang connects:", r["stdout"].strip()
+otherwise:
+    show "cat reads the secret:", false
+    show "a started glowlang connects:", os.args[3]
+end

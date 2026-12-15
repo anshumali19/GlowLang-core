@@ -1340,6 +1340,10 @@ int glow_main(int argc, char **argv) {
         printf("Usage: glowlang <subcommand> [args]\n\n");
         printf("Subcommands:\n");
         printf("  run <file.glow>   Execute a GlowLang script (default)\n");
+        printf("  run --allow ENTRY ... <file.glow>\n");
+        printf("                    Run it with only these permissions (read:PATH, write:PATH,\n");
+        printf("                    net:HOST, env:NAME, listen, run, ffi); Linux enforces them\n");
+        printf("                    for the whole process\n");
         printf("  repl              Launch the interactive development shell\n");
         printf("  check <file.glow> Perform syntax and static analysis only\n");
         printf("  trace <file.glow> Execute with frame-by-frame VM tracing\n");
@@ -1456,12 +1460,21 @@ int glow_main(int argc, char **argv) {
         if (strcmp(subcommand, "trace") == 0) trace_mode = 1;
         if (strcmp(subcommand, "debug") == 0) debug_mode = 1;
         const char *filename = NULL;
+        /* glowlang run --allow ENTRY ... file.glow: the program gets the
+           limits a `with` list gives a module. */
+        const char *allow[64];
+        int n_allow = 0, first = 2;
+        while (strcmp(subcommand, "run") == 0 && first + 1 < argc && strcmp(argv[first], "--allow") == 0) {
+            if (n_allow == 64) { fprintf(stderr, "glowlang run: at most 64 --allow entries\n"); return 1; }
+            allow[n_allow++] = argv[first + 1];
+            first += 2;
+        }
 
         if (strcmp(subcommand, "--dump-bc") == 0) {
             dump_bc = 1;
             filename = (argc > 2) ? argv[2] : NULL;
         } else {
-            filename = (argc > 2) ? argv[2] : NULL;
+            filename = (argc > first) ? argv[first] : NULL;
         }
 
         if (!filename && !check_only) {
@@ -1475,6 +1488,16 @@ int glow_main(int argc, char **argv) {
                 return 1;
             }
             glow_pass_script_args(filename, argc, argv);
+            if (n_allow) {
+                char err[600];
+                const GlowPerms *limits = glow_perms_parse(allow, n_allow, filename, NULL, err, sizeof(err));
+                int os = limits ? glow_perms_enforce_os(limits, filename, err, sizeof(err)) : -1;
+                if (os < 0) { fprintf(stderr, "glowlang run --allow: %s\n", err); return 1; }
+                if (os == 0)
+                    fprintf(stderr, "Note: this system cannot enforce --allow for the whole process "
+                                    "(Landlock needs Linux 5.13 or later); GlowLang checks it in its own code.\n");
+                glow_compiling_perms = limits;
+            }
             yyin = fopen(filename, "r");
             if (yyin) {
                 glow_compile_begin();

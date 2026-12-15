@@ -761,6 +761,14 @@ extern THREAD_LOCAL const GlowPerms **glow_thread_perms;
 extern THREAD_LOCAL int glow_thread_perms_count;
 int glow_perm_allowed(const GlowPermRule *rule, int argc, Value *args);
 const GlowPerms *glow_perms_from_list(Value list, const char *module, const GlowPerms *parent);
+const GlowPerms *glow_perms_parse(const char *const *entries, int n, const char *module,
+                                  const GlowPerms *parent, char *err, size_t errsz);
+/* Applies p, the limits of the program script, to the whole process through
+   the OS (Landlock on Linux), so C code and started programs are held to it
+   too. Returns 1 when the OS enforces it, 0 when it cannot (another system,
+   or an older kernel), -1 with the reason in err when a path is missing or
+   the kernel refuses. */
+int glow_perms_enforce_os(const GlowPerms *p, const char *script, char *err, size_t errsz);
 const GlowPerms **glow_perms_on_stack(int *count);
 void glow_perms_tag_builtins(void);
 
