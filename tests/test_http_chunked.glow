@@ -1,0 +1,41 @@
+# http.request decodes chunked bodies (Transfer-Encoding: chunked). A chunk
+# size is hex digits; one that does not fit what was sent is an error, never
+# a read past the body. A size of 2^64 - 1 used to wrap the bounds check and
+# crash the program inside memmove.
+let listener = http.listen(0)
+let port = http.port(listener)
+
+# Each body is sent as one response, in order.
+let bodies = [
+    "4\r\nWiki\r\n6\r\npedia \r\n0\r\n\r\n",
+    "4;name=value\r\nWiki\r\nA\r\n0123456789\r\n0\r\n\r\n",
+    "a\r\n0123456789\r\n0\r\n\r\n",
+    "ffffffffffffffff\r\nabc\r\n0\r\n\r\n",
+    "fffffffffffffffe\r\nabc\r\n0\r\n\r\n",
+    "-1\r\nabc\r\n0\r\n\r\n",
+    "10000000000000000\r\nabc\r\n0\r\n\r\n",
+    "9\r\nabc\r\n0\r\n\r\n",
+    "3\r\nabc\r\n",
+    "\r\nabc\r\n0\r\n\r\n"
+]
+
+func serve():
+    for each body in bodies:
+        let c = http.accept(listener)
+        http.read(c, 10)
+        http.send(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" + body)
+        http.close(c)
+    end
+end
+spawn serve()
+
+for each body in bodies:
+    let first = body.split("\r\n")[0]
+    try:
+        let r = http.request("GET", "http://127.0.0.1:" + str(port) + "/", {"timeout": 10})
+        show first, "->", r["status"], r["body"]
+    catch e:
+        show first, "->", e.replace(str(port), "PORT")
+    end
+end
+http.close(listener)

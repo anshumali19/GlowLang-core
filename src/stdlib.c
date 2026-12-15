@@ -4163,18 +4163,26 @@ void *glow_tls_client_ctx(void) { return http_get_ssl_ctx(); }
 
 typedef struct { int status; HttpBuf headers_raw; HttpBuf body; } HttpResult;
 
-/* Decodes a chunked body in place; returns 0 if it is malformed. */
+/* Decodes a chunked body in place; returns 0 if it is malformed. Each chunk
+   starts with its size in hex digits, then anything (extensions) up to CRLF.
+   The size is read digit by digit, not with strtoul, which also takes a sign
+   ("-1" is the largest number) and a 0x prefix; and it is compared with the
+   bytes left, so a size near 2^64 cannot wrap the check around. */
 static int http_dechunk(HttpBuf *b) {
     size_t in = 0, out = 0;
     for (;;) {
-        char *end;
-        unsigned long size = strtoul(b->p + in, &end, 16);
-        if (end == b->p + in) return 0;
-        char *line_end = strstr(end, "\r\n");
-        if (!line_end) return 0;
-        in = (size_t)(line_end - b->p) + 2;
+        size_t size = 0, digits = 0;
+        for (; in < b->n && isxdigit((unsigned char)b->p[in]); in++, digits++) {
+            if (size > SIZE_MAX / 16) return 0;
+            int c = b->p[in];
+            size = size * 16 + (size_t)(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+        }
+        if (digits == 0) return 0;
+        while (in + 1 < b->n && !(b->p[in] == '\r' && b->p[in + 1] == '\n')) in++;
+        if (in + 1 >= b->n) return 0;
+        in += 2;
         if (size == 0) break;
-        if (in + size > b->n) return 0;
+        if (size > b->n - in) return 0;
         memmove(b->p + out, b->p + in, size);
         out += size;
         in += size;
