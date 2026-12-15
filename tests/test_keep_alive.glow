@@ -1,8 +1,7 @@
 # GlowWeb keeps a connection open for the next request (HTTP keep-alive)
 # and closes it when the client asks, for HTTP/1.0, when a second request
 # arrived with the first, when the handler says so, and after 5 idle
-# seconds. tests/tools/keep_alive_check.py talks to it over raw sockets;
-# systems without python3 skip that part.
+# seconds. The checks talk to it over a raw connection (tcp.connect).
 use "lib/web.glow"
 
 let server = Server(0)
@@ -32,32 +31,128 @@ end
 # http.request asks for Connection: close, and gets it.
 show res["status"], res["body"], res["headers"]["Connection"] ?? res["headers"]["connection"]
 
-let want = ["same connection: HTTP/1.1 200 OK keep-alive {\"n\": 0}",
-    "same connection: HTTP/1.1 200 OK keep-alive {\"n\": 1}",
-    "same connection: HTTP/1.1 200 OK keep-alive {\"n\": 2}",
-    "post on it: HTTP/1.1 200 OK got hello there",
-    "asked to close: close {\"n\": 9} then None",
-    "1.0: close None",
-    "1.0 keep-alive: keep-alive {\"n\": 11}",
-    "1.0 keep-alive: keep-alive {\"n\": 12}",
-    "pipelined: {\"n\": 20} close then None",
-    "handler closes: close bye then None",
-    "idle: None True"]
-# Windows may have a python3.exe that only points to the Microsoft Store,
-# so python3 counts when it runs.
-when process.find("python3") == none or not process.run(["python3", "--version"], {"timeout": 30})["ok"]:
-    os.eprint("skipped: needs python3")
-    show "ok"
-otherwise:
-    let r = process.run(["python3", "tests/tools/keep_alive_check.py", str(port)], {"timeout": 60})
-    let got = r["stdout"].replace("\r\n", "\n").strip().split("\n")
-    when got == want:
-        show "ok"
-    otherwise:
-        for each line in got:
-            show line
-        end
-        show r["stderr"]
+# A raw connection that reads whole responses from what arrives.
+blueprint Client:
+    action init():
+        self.conn = tcp.connect("127.0.0.1", port)
+        self.buf = ""
     end
+
+    action send(text):
+        self.conn.send(text)
+    end
+
+    # More of the connection into buf; false once it has ended.
+    action fill():
+        let part = self.conn.recv(65536, 10)
+        when part is none or part == "":
+            return false
+        end
+        self.buf = self.buf + part
+        return true
+    end
+
+    # One response: [status line, headers (lower-case names), body], or
+    # none when the connection ends first.
+    action response():
+        while not self.buf.contains("\r\n\r\n"):
+            when not self.fill():
+                return none
+            end
+        end
+        let at = self.buf.find("\r\n\r\n")
+        let lines = self.buf.slice(0, at).split("\r\n")
+        self.buf = self.buf.slice(at + 4, len(self.buf))
+        let headers = {}
+        for each line in lines[1:]:
+            let colon = line.find(":")
+            headers[line.slice(0, colon).trim().lower()] = line.slice(colon + 1, len(line)).trim()
+        end
+        let n = int(headers.get("content-length", "0"))
+        while len(self.buf) < n:
+            when not self.fill():
+                return none
+            end
+        end
+        let body = self.buf.slice(0, n)
+        self.buf = self.buf.slice(n, len(self.buf))
+        return [lines[0], headers, body]
+    end
+
+    action close():
+        self.conn.close()
+    end
+end
+
+func get(path, version = "HTTP/1.1", extra = ""):
+    return "GET " + path + " " + version + "\r\nHost: x\r\n" + extra + "\r\n"
+end
+
+# "None" once the connection has ended, as the checks expect.
+func then_text(r):
+    when r is none:
+        return "None"
+    end
+    return str(r)
+end
+
+let got = []
+
+# Three requests, one connection.
+let c = Client()
+every i from 0 to 2:
+    c.send(get("/n/" + str(i)))
+    let r = c.response()
+    got.push("same connection: " + r[0] + " " + r[1]["connection"] + " " + r[2])
+end
+let body = "hello there"
+c.send("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: " + str(len(body)) + "\r\n\r\n" + body)
+let r = c.response()
+got.push("post on it: " + r[0] + " " + r[2])
+c.send(get("/n/9", "HTTP/1.1", "Connection: close\r\n"))
+r = c.response()
+got.push("asked to close: " + r[1]["connection"] + " " + r[2] + " then " + then_text(c.response()))
+c.close()
+
+# HTTP/1.0 closes unless asked; with keep-alive it stays open.
+c = Client()
+c.send(get("/n/10", "HTTP/1.0"))
+got.push("1.0: " + c.response()[1]["connection"] + " " + then_text(c.response()))
+c.close()
+c = Client()
+every i from 11 to 12:
+    c.send(get("/n/" + str(i), "HTTP/1.0", "Connection: keep-alive\r\n"))
+    r = c.response()
+    got.push("1.0 keep-alive: " + r[1]["connection"] + " " + r[2])
+end
+c.close()
+
+# Two requests in one write: the first is answered, then the connection
+# closes (the second was read with it and is not lost silently).
+c = Client()
+c.send(get("/n/20") + get("/n/21"))
+r = c.response()
+got.push("pipelined: " + r[2] + " " + r[1]["connection"] + " then " + then_text(c.response()))
+c.close()
+
+# A handler that sets Connection: close wins.
+c = Client()
+c.send(get("/bye"))
+r = c.response()
+got.push("handler closes: " + r[1]["connection"] + " " + r[2] + " then " + then_text(c.response()))
+c.close()
+
+# An idle connection is closed by the server after 5 seconds.
+c = Client()
+c.send(get("/n/30"))
+c.response()
+let start = os.time()
+let ended = c.response()
+let waited = os.time() - start
+got.push("idle: " + then_text(ended) + " " + str(waited >= 4 and waited < 8))
+c.close()
+
+for each line in got:
+    show line
 end
 os.exit(0)

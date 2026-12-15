@@ -1310,6 +1310,9 @@ static const MethodEntry lock_methods[] = {
     {"notify", lock_m_notify}, {"notify_all", lock_m_notify_all}, {"locked", lock_m_locked},
     {NULL, NULL}
 };
+static const MethodEntry tcp_methods[] = {
+    {"send", glow_tcp_send}, {"recv", glow_tcp_recv}, {"close", glow_tcp_close}, {NULL, NULL}
+};
 static const MethodEntry dict_methods[] = {
     {"has", native_dict_has}, {"keys", native_dict_keys}, {"values", native_dict_values},
     {"remove", native_dict_remove}, {"merge", native_dict_merge}, {"len", native_len},
@@ -1338,6 +1341,7 @@ NativeFuncPtr glow_builtin_method(Value v, const char *name) {
         }
         default:
             if (is_set(v)) return find_method(set_methods, name);
+            if (is_tcp(v)) return find_method(tcp_methods, name);
             return is_lock(v) ? find_method(lock_methods, name) : NULL;
     }
 }
@@ -1348,7 +1352,7 @@ const char *glow_suggest_method(Value v, const char *name) {
         case VAL_STRING: t = string_methods; break;
         case VAL_LIST: t = list_methods; break;
         case VAL_DICT: t = dict_methods; break;
-        default: t = is_set(v) ? set_methods : is_lock(v) ? lock_methods : NULL; break;
+        default: t = is_set(v) ? set_methods : is_lock(v) ? lock_methods : is_tcp(v) ? tcp_methods : NULL; break;
     }
     if (!t || !name) return NULL;
     const char *cands[160];
@@ -1376,7 +1380,7 @@ const char *glow_suggest_method(Value v, const char *name) {
    A callable dict member wins over a built-in of the same name (fs.remove,
    os.exit) and is returned in *member (and NULL); so is a
    non-callable member when there is no built-in by that name. */
-static const char kind_string, kind_list, kind_dict, kind_set, kind_lock;
+static const char kind_string, kind_list, kind_dict, kind_set, kind_lock, kind_tcp;
 
 static int is_callable_obj(Value m) {
     if (GET_TYPE(m) != VAL_OBJECT || !(m & MASK_PAYLOAD)) return 0;
@@ -1391,14 +1395,14 @@ static NativeFuncPtr cached_find(Instruction *pc, const char *kind, const Method
     return fn;
 }
 
-/* Is name a built-in method of some value (a string, list, dict, set, lock
-   or generator)? Those take no name = value arguments (see resolve_named_call
+/* Is name a built-in method of some value (a string, list, dict, set, lock,
+   tcp connection or generator)? Those take no name = value arguments (see resolve_named_call
    in compiler.c). The names glow_get_property adds are included. */
 int glow_is_builtin_method_name(const char *name) {
     static const char *extra[] = { "type", "close", "has", "keys", "values", "remove", "merge", "contains", "find", "slice", "split", NULL };
     if (find_method(string_methods, name) || find_method(list_methods, name) ||
         find_method(set_methods, name) || find_method(dict_methods, name) ||
-        find_method(lock_methods, name)) return 1;
+        find_method(lock_methods, name) || find_method(tcp_methods, name)) return 1;
     for (int i = 0; extra[i]; i++) if (strcmp(extra[i], name) == 0) return 1;
     return 0;
 }
@@ -1426,6 +1430,7 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, Instruction *pc, Val
         default:
             if (glow_is_generator(v)) return strcmp(name, "close") == 0 ? glow_native_gen_close : NULL;
             if (is_set(v)) return cached_find(pc, &kind_set, set_methods, name);
+            if (is_tcp(v)) return cached_find(pc, &kind_tcp, tcp_methods, name);
             return is_lock(v) ? cached_find(pc, &kind_lock, lock_methods, name) : NULL;
     }
 }

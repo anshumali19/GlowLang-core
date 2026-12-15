@@ -348,7 +348,7 @@ static const PermTag perm_tags[] = {
     {"http", "request", &r_url1}, {"http", "listen", &r_listen},
     {"net", "listen", &r_listen}, {"ssl", "listen", &r_listen},
     {"ws_native", "connect", &r_url0},
-    {"redis", "connect", &r_host0}, {"pg", "connect", &r_pg},
+    {"redis", "connect", &r_host0}, {"tcp", "connect", &r_host0}, {"pg", "connect", &r_pg},
     {"process", "run", &r_run}, {"process", "start", &r_run},
     {NULL, "__glow_worker_take", &r_run}, {NULL, "__glow_worker_call", &r_run},
     {NULL, "__glow_worker_give", &r_run},

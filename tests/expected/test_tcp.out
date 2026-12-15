@@ -1,0 +1,27 @@
+--- send and receive
+tcp true
+echo:hello
+
+true
+--- recv takes at most max_bytes
+abc def
+--- recv gives none when nothing arrives in time
+none true
+none
+<tcp closed>
+tcp.send: the connection is closed
+tcp.recv: the connection is closed
+--- with closes it
+tcp
+<tcp closed>
+[none, none]
+--- errors
+true
+tcp.connect(host, port, seconds) needs a host and a port
+tcp.connect: the port must be from 1 to 65535
+tcp.connect: seconds must be a number above 0
+tcp.connect: seconds must be a number above 0
+tcp.connect: the host name is too long
+tcp.recv: max_bytes must be 1 or more
+tcp.recv: seconds must be a number of 0 or more
+tcp.send(text) needs text

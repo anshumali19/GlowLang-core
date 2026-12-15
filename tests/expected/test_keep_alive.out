@@ -1,3 +1,13 @@
 [GlowWeb] Listening on {{ANY}} (this computer only)
 200 {"n": 1} close
-ok
+same connection: HTTP/1.1 200 OK keep-alive {"n": 0}
+same connection: HTTP/1.1 200 OK keep-alive {"n": 1}
+same connection: HTTP/1.1 200 OK keep-alive {"n": 2}
+post on it: HTTP/1.1 200 OK got hello there
+asked to close: close {"n": 9} then None
+1.0: close None
+1.0 keep-alive: keep-alive {"n": 11}
+1.0 keep-alive: keep-alive {"n": 12}
+pipelined: {"n": 20} close then None
+handler closes: close bye then None
+idle: None true

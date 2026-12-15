@@ -2250,6 +2250,12 @@ static void ds_value(DStr *d, Value v, int depth) {
             ds_puts(d, "}");
         }
         else if (ot == OBJ_LOCK) ds_puts(d, "<lock>");
+        else if (ot == OBJ_TCP) {
+            GlowTcp *t = (GlowTcp*)(uintptr_t)(v & MASK_PAYLOAD);
+            ds_puts(d, "<tcp ");
+            ds_puts(d, t->sock < 0 ? "closed" : t->where);
+            ds_puts(d, ">");
+        }
         else if (ot == OBJ_GENERATOR) {
             Generator *g = (Generator*)(uintptr_t)(v & MASK_PAYLOAD);
             ds_puts(d, "<generator ");
@@ -3973,6 +3979,132 @@ static http_sock_t http_connect(const char *host, int port, double seconds, char
     freeaddrinfo(res);
     if (s == HTTP_BAD_SOCK) snprintf(err, errsz, timed_out ? "connecting to %s:%d timed out" : "cannot connect to %s:%d", host, port);
     return s;
+}
+
+/* ---- tcp: a plain TCP client ----
+   tcp.connect(host, port, seconds) opens a connection, a value of type tcp
+   (methods listed in corelib.c). It sends and receives text as it is, with
+   no protocol on top: for a protocol GlowLang has no client for, or a test
+   that talks to a server byte by byte. A connection is for one thread at a
+   time. Sockets that are never closed are closed by the GC. */
+#define AS_TCP(v) ((GlowTcp*)(uintptr_t)((v) & MASK_PAYLOAD))
+#define TCP_RECV_CHUNK ((int64_t)1 << 20)
+
+static Value tcp_fail(const char *msg) {
+    pending_exception = value_string_copy(msg);
+    has_exception = 1;
+    return value_none();
+}
+
+/* The seconds at args[i]: -1 when left out or none, -2 when it is not a
+   number of 0 or more. */
+static double tcp_seconds(int argc, Value *args, int i) {
+    if (argc <= i || GET_TYPE(args[i]) == VAL_NONE) return -1;
+    if (!IS_INT(args[i]) && GET_TYPE(args[i]) != VAL_FLOAT) return -2;
+    double s = val_to_double(args[i]);
+    return s >= 0 ? s : -2;
+}
+
+/* tcp.connect(host, port, seconds = 10): an open connection, or an error
+   when the host cannot be found or does not answer within seconds. */
+static Value native_tcp_connect(int argc, Value *args) {
+    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || !IS_INT(args[1]))
+        return tcp_fail("tcp.connect(host, port, seconds) needs a host and a port");
+    int64_t port = AS_INT(args[1]);
+    if (port < 1 || port > 65535) return tcp_fail("tcp.connect: the port must be from 1 to 65535");
+    double secs = tcp_seconds(argc, args, 2);
+    if (secs == -2 || secs == 0) return tcp_fail("tcp.connect: seconds must be a number above 0");
+    if (secs < 0) secs = 10;
+    char host[256];
+    if (rope_length(args[0]) >= sizeof host) return tcp_fail("tcp.connect: the host name is too long");
+    snprintf(host, sizeof host, "%s", AS_STRING(args[0]));
+    char err[320];
+    glow_gil_release();
+    http_sock_t s = http_connect(host, (int)port, secs, err, sizeof err);
+    /* seconds limits connecting only: recv() takes its own wait. */
+    if (s != HTTP_BAD_SOCK) http_set_timeouts(s, 0);
+    glow_gil_acquire();
+    if (s == HTTP_BAD_SOCK) {
+        char msg[360];
+        snprintf(msg, sizeof msg, "tcp.connect: %s", err);
+        return tcp_fail(msg);
+    }
+    GlowTcp *t = gc_alloc(sizeof(GlowTcp), OBJ_TCP);
+    t->sock = (intptr_t)s;
+    snprintf(t->where, sizeof t->where, "%s:%d", host, (int)port);
+    return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)t);
+}
+
+/* conn.send(text): sends all of text, waiting while the other side is slow
+   to take it; an error when the connection fails first. */
+Value glow_tcp_send(int argc, Value *args) {
+    GlowTcp *t = AS_TCP(args[0]);
+    if (t->sock < 0) return tcp_fail("tcp.send: the connection is closed");
+    if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return tcp_fail("tcp.send(text) needs text");
+    http_sock_t s = (http_sock_t)t->sock;
+    const char *p = AS_STRING(args[1]);
+    size_t total = rope_length(args[1]), sent = 0;
+    glow_gil_release();
+    while (sent < total) {
+        size_t left = total - sent;
+        int chunk = left > (size_t)INT_MAX ? INT_MAX : (int)left;
+#ifdef MSG_NOSIGNAL
+        int r = (int)send(s, p + sent, chunk, MSG_NOSIGNAL);
+#else
+        int r = (int)send(s, p + sent, chunk, 0);   /* SIGPIPE is ignored (glow_process_init) */
+#endif
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        sent += (size_t)r;
+    }
+    glow_gil_acquire();
+    if (sent < total) return tcp_fail("tcp.send: the connection failed before all of the text was sent");
+    return value_none();
+}
+
+/* conn.recv(max_bytes = 65536, seconds = none): what has arrived, up to
+   max_bytes (and 1 MB), as text; "" once the other side has closed the
+   connection; none when seconds pass with nothing. Without seconds it
+   waits as long as it takes. */
+Value glow_tcp_recv(int argc, Value *args) {
+    GlowTcp *t = AS_TCP(args[0]);
+    if (t->sock < 0) return tcp_fail("tcp.recv: the connection is closed");
+    int64_t want = 65536;
+    if (argc > 1 && GET_TYPE(args[1]) != VAL_NONE) {
+        if (!IS_INT(args[1]) || AS_INT(args[1]) < 1) return tcp_fail("tcp.recv: max_bytes must be 1 or more");
+        want = AS_INT(args[1]);
+    }
+    if (want > TCP_RECV_CHUNK) want = TCP_RECV_CHUNK;
+    double secs = tcp_seconds(argc, args, 2);
+    if (secs == -2) return tcp_fail("tcp.recv: seconds must be a number of 0 or more");
+    char *buf = malloc((size_t)want);
+    if (!buf) return tcp_fail("tcp.recv: out of memory");
+    http_sock_t s = (http_sock_t)t->sock;
+    int got = -1, ready;
+    glow_gil_release();
+    ready = secs < 0 ? 1 : sock_wait(s, 0, secs * 1000);
+    if (ready != 0) {
+        do got = (int)recv(s, buf, (int)want, 0);
+        while (got < 0 && errno == EINTR);
+    }
+    glow_gil_acquire();
+    Value r = value_none();   /* the time ran out */
+    if (ready != 0) r = got < 0 ? tcp_fail("tcp.recv: the connection failed") : value_string_copy_len(buf, (size_t)got);
+    free(buf);
+    return r;
+}
+
+/* conn.close(): closes the connection; closing it again does nothing. */
+Value glow_tcp_close(int argc, Value *args) {
+    (void)argc;
+    glow_tcp_destroy(AS_TCP(args[0]));
+    return value_none();
+}
+
+void glow_tcp_destroy(GlowTcp *t) {
+    if (t->sock < 0) return;
+    http_closesock((http_sock_t)t->sock);
+    t->sock = -1;
 }
 
 /* One client TLS context for the whole program, trusting the system's
@@ -7347,6 +7479,7 @@ const char *glow_type_name(Value v) {
         if (ot == OBJ_TRAIT) return "trait";
         if (ot == OBJ_GENERATOR) return "generator";
         if (ot == OBJ_LOCK) return "lock";
+        if (ot == OBJ_TCP) return "tcp";
         return "object";
     }
     return "none";
@@ -7771,6 +7904,7 @@ static Value native_glow_with_enter(int argc, Value *args) {
     Value m = argc >= 1 ? args[0] : value_none();
     if (is_obj_type(m, OBJ_SQLITE_HANDLE) || glow_is_generator(m)) return m;
     if (is_lock(m)) { glow_lock_acquire(1, &m); return m; }
+    if (is_tcp(m)) return m;
     FuncEntry *enter = with_method(m, "enter");
     if (enter) return glow_call_method_fe(enter, m, 0, NULL);
     if (with_method(m, "exit") || with_method(m, "close")) return m;
@@ -7786,6 +7920,7 @@ static Value native_glow_with_exit(int argc, Value *args) {
     Value err = argc >= 2 ? args[1] : value_none();
     if (is_obj_type(m, OBJ_SQLITE_HANDLE)) { native_sqlite_close(1, &m); return value_bool(0); }
     if (is_lock(m)) { glow_lock_release(1, &m); return value_bool(0); }
+    if (is_tcp(m)) { glow_tcp_close(1, &m); return value_bool(0); }
     if (glow_is_generator(m)) {
         /* A generator: close it, so its finally blocks run. */
         Value saved = pending_exception; int had = has_exception;
@@ -8246,6 +8381,7 @@ void std_init(void) {
     glow_websocket_init();
     glow_worker_init();
     Dict *net = dict_new(4); dict_set(net, "listen", native_func_new("listen", net_listen)); dict_set(net, "close", native_func_new("close", net_close)); var_set("net", value_dict(net));
+    Dict *tcp = dict_new(4); dict_set(tcp, "connect", native_func_new("connect", native_tcp_connect)); var_set("tcp", value_dict(tcp));
     Dict *http = dict_new(4);
     dict_set(http, "listen", native_func_new("listen", http_listen));
     dict_set(http, "port", native_func_new("port", http_port));
