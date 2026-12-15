@@ -38,6 +38,7 @@ extern char **environ;
 
 #ifdef _WIN32
 #include <windows.h>
+#include <wchar.h>
 #undef MAX_PATH
 #define MAX_PATH 1024
 
