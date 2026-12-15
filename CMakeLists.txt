@@ -21,6 +21,14 @@ if(MSVC)
     # runs on a clean Windows machine with no external DLLs. Requires CMP0091
     # (NEW as of CMake 3.15) for CMAKE_MSVC_RUNTIME_LIBRARY to take effect.
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # Control Flow Guard: an indirect call may only go to a function start,
+    # so an overwritten function pointer cannot jump into the middle of
+    # code. The JIT's code needs nothing: Windows makes memory turned
+    # executable with VirtualProtect a valid target as a whole. /GS,
+    # /DYNAMICBASE, /NXCOMPAT and /HIGHENTROPYVA are on by default.
+    add_compile_options(/guard:cf)
+    string(APPEND CMAKE_EXE_LINKER_FLAGS " /guard:cf")
+    string(APPEND CMAKE_SHARED_LINKER_FLAGS " /guard:cf")
     if(CMAKE_C_COMPILER_ID MATCHES "Clang")
         # clang-cl (the release build, -T ClangCL): its interpreter is 5-16%
         # faster than MSVC's. -fno-ms-tls-guards drops the on-demand init
@@ -45,6 +53,30 @@ if((CMAKE_COMPILER_IS_GNUCC OR CMAKE_C_COMPILER_ID MATCHES "Clang") AND NOT MSVC
     set(CMAKE_C_FLAGS_DEBUG "-O1 -g -fsanitize=address -fno-omit-frame-pointer")
     # No -mavx2: the SIMD tensor kernels are compiled for AVX2+FMA one by one
     # and selected at run time (CPUID), so the binary runs on any x86-64 CPU.
+
+    # Hardening, so a memory bug is harder to turn into an exploit: stack
+    # canaries, checked string and memory calls, and on Linux a position-
+    # independent binary whose relocations are read-only after loading.
+    # Ubuntu's gcc does all of this by default; other compilers (clang,
+    # Debian's and Fedora's gcc) do not. A compiler that already defines
+    # _FORTIFY_SOURCE keeps its own level, which may be higher than 2.
+    set(GLOW_HARDEN "-fstack-protector-strong")
+    include(CheckCSourceCompiles)
+    set(CMAKE_REQUIRED_FLAGS "-O2")
+    check_c_source_compiles("#ifndef _FORTIFY_SOURCE
+#error not defined
+#endif
+int main(void) { return 0; }" GLOW_CC_FORTIFIES)
+    unset(CMAKE_REQUIRED_FLAGS)
+    if(NOT GLOW_CC_FORTIFIES)
+        string(APPEND GLOW_HARDEN " -D_FORTIFY_SOURCE=2")
+    endif()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        string(APPEND GLOW_HARDEN " -fPIE")
+        string(APPEND CMAKE_EXE_LINKER_FLAGS_RELEASE " -pie -Wl,-z,relro,-z,now")
+        string(APPEND CMAKE_SHARED_LINKER_FLAGS_RELEASE " -Wl,-z,relro,-z,now")
+    endif()
+    string(APPEND CMAKE_C_FLAGS_RELEASE " ${GLOW_HARDEN}")
 endif()
 
 # Find external dependencies

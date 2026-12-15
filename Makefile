@@ -4,7 +4,21 @@ NVCC := $(shell command -v nvcc 2> /dev/null)
 # No -mavx2/-msse4.2: the SIMD tensor kernels are compiled for AVX2+FMA
 # individually and chosen at run time (CPUID), so one binary runs on any
 # x86-64 CPU, and the same flags work on ARM64.
-CFLAGS = -O2 -lm -pthread -lssl -lcrypto
+#
+# Hardening, as in CMakeLists.txt: stack canaries, checked string and memory
+# calls, and on Linux a position-independent binary with read-only
+# relocations. A compiler that already defines _FORTIFY_SOURCE keeps its
+# own level.
+HARDEN_CC = -fstack-protector-strong
+ifeq ($(shell echo | $(CC) -O2 -dM -E - 2>/dev/null | grep -c _FORTIFY_SOURCE),0)
+HARDEN_CC += -D_FORTIFY_SOURCE=2
+endif
+HARDEN_LD =
+ifeq ($(shell uname),Linux)
+HARDEN_CC += -fPIE
+HARDEN_LD = -pie -Wl,-z,relro,-z,now
+endif
+CFLAGS = -O2 $(HARDEN_CC) $(HARDEN_LD) -lm -pthread -lssl -lcrypto
 CFLAGS_ASAN = -O1 -g -lm -pthread -lssl -lcrypto -fsanitize=address -fno-omit-frame-pointer
 CFLAGS_TSAN = -O1 -g -lm -pthread -lssl -lcrypto -fsanitize=thread -fno-omit-frame-pointer
 
@@ -151,7 +165,7 @@ tools: $(GDU_BIN)
 
 # Static library for C/C++ host applications (src/glowlang_embed.h)
 GLOWLANG_LIB = $(BIN_DIR)/libglowlang.a
-EMBED_COMPILE_FLAGS = -O2 -pthread -I$(SRC_DIR)
+EMBED_COMPILE_FLAGS = -O2 $(HARDEN_CC) -pthread -I$(SRC_DIR)
 
 lib: $(DEPS) $(CUDA_OBJ)
 	mkdir -p $(BIN_DIR) build/embed_obj
