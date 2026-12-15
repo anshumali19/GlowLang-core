@@ -39,8 +39,9 @@
  *  memory outside the heap (a list or dict that grew out of its inline
  *  storage, a closure's captures, ...), so freeing garbage mostly costs
  *  nothing per object; a block with nothing live goes back to a pool.
- *  The space dead objects leave between live ones is allocated from again
- *  (gc_block_next_hole), so a few survivors do not pin a whole block.
+ *  The space dead objects leave between live ones is allocated from again,
+ *  in runs of free 128-byte lines that the marker records (gc_block_next_hole),
+ *  so a few survivors do not pin a whole block.
  *  Large objects are kept on a list (glow_heap->large_objects) and swept one by one.
  *
  *  Generational, without moving anything. An object that survives two
@@ -151,12 +152,21 @@ static void gc_print_stats(void) {
      marks  - objects the current collection found live;
      finals - objects that own memory outside the heap, which the sweep has
               to free (see gc_note_external_storage).
+   and one with a bit per 128-byte line:
+     lines  - lines that hold part of an object a collection found live. The
+              marker sets them (push_grey), as it has the object's size at
+              hand; a major collection clears them first, a minor one keeps
+              them, as it keeps old objects' marks. So the lines of an
+              object that survived one minor collection and died before
+              the next stay used until a major one.
    Allocation bumps a pointer through a free run of a block, [bump, limit):
-   its free tail, or a gap between live objects. `used` is the high-water
-   mark: nothing starts at or above it. */
+   its free tail, or a run of free lines between live objects. `used` is the
+   high-water mark: nothing starts at or above it. */
 #define GC_BLOCK_BYTES ((size_t)1 << 20)
 #define GC_GRANULE 8
 #define GC_BITMAP_WORDS (GC_BLOCK_BYTES / GC_GRANULE / 64)
+#define GC_LINE 128
+#define GC_LINE_WORDS (GC_BLOCK_BYTES / GC_LINE / 64)
 
 typedef struct GCBlock {
     struct GCBlock *next;
@@ -167,6 +177,7 @@ typedef struct GCBlock {
     uint64_t starts[GC_BITMAP_WORDS];
     uint64_t marks[GC_BITMAP_WORDS];
     uint64_t finals[GC_BITMAP_WORDS];
+    uint64_t lines[GC_LINE_WORDS];
     char data[];  /* 16-byte aligned: the header above is a multiple of 16 */
 } GCBlock;
 
@@ -385,6 +396,7 @@ static GCBlock* gc_block_new(void) {
     memset(b->starts, 0, sizeof(b->starts));
     memset(b->marks, 0, sizeof(b->marks));
     memset(b->finals, 0, sizeof(b->finals));
+    memset(b->lines, 0, sizeof(b->lines));
     b->next = glow_heap->block_list;
     glow_heap->block_list = b;
     addr_index_insert(&glow_heap->block_index, (uintptr_t)b);
@@ -393,26 +405,54 @@ static GCBlock* gc_block_new(void) {
     return b;
 }
 
-/* Make [bump, limit) the next free run of b, at or after limit, that holds
-   sz bytes. After a sweep only live objects have starts bits, so a run ends
-   at the next set bit, and the next one starts at the end of that object.
-   Runs too small for sz are passed over until a collection frees something
-   before them, or a major one. The free tail is kept as the current run. */
-static int gc_block_next_hole(GCBlock *b, size_t sz) {
-    size_t pos = b->limit < b->size ? b->limit : b->bump;
-    size_t words = (b->used / GC_GRANULE + 63) / 64;
-    while (pos < b->used) {
-        size_t g = pos / GC_GRANULE, w = g / 64;
-        uint64_t bits = b->starts[w] & ~(((uint64_t)1 << (g % 64)) - 1);
-        while (!bits && ++w < words) bits = b->starts[w];
-        if (!bits) break;
-        size_t s = (w * 64 + (size_t)gc_lowest_bit(bits)) * GC_GRANULE;
-        if (s - pos >= sz) { b->bump = pos; b->limit = s; return 1; }
-        pos = s + ((GCObject*)(b->data + s))->sz;
+/* Line l of b if its bit is `set`, else the next line at or after l whose
+   bit is, or n when there is none below n. */
+static size_t gc_line_find(const GCBlock *b, size_t l, size_t n, int set) {
+    while (l < n) {
+        uint64_t w = set ? b->lines[l / 64] : ~b->lines[l / 64];
+        w &= ~(uint64_t)0 << (l % 64);
+        if (w) {
+            size_t r = (l & ~(size_t)63) + (size_t)gc_lowest_bit(w);
+            return r < n ? r : n;
+        }
+        l = (l & ~(size_t)63) + 64;
     }
-    b->bump = pos;
-    b->limit = b->size;
-    return b->size - pos >= sz;
+    return n;
+}
+
+/* Set the line bits of [off, off + sz) of b's data. */
+static inline void gc_block_mark_lines(GCBlock *b, size_t off, size_t sz) {
+    size_t first = off / GC_LINE, last = (off + sz - 1) / GC_LINE;
+    size_t fw = first / 64, lw = last / 64;
+    uint64_t fm = ~(uint64_t)0 << (first % 64), lm = ~(uint64_t)0 >> (63 - last % 64);
+    if (fw == lw) { b->lines[fw] |= fm & lm; return; }
+    b->lines[fw] |= fm;
+    for (size_t w = fw + 1; w < lw; w++) b->lines[w] = ~(uint64_t)0;
+    b->lines[lw] |= lm;
+}
+
+/* Make [bump, limit) the next run of free lines of b after the current run
+   that holds sz bytes. Only the bitmap is read, never the objects. A run
+   too small for sz is passed over until the next collection, except the
+   free tail, which stays the current run for smaller objects. When the
+   current run is the tail (it reaches the end of the block, as in a block
+   not swept since it was made), there is no run after it: the tail serves
+   sz if it can. */
+static int gc_block_next_hole(GCBlock *b, size_t sz) {
+    if (b->limit >= b->size) return b->size - b->bump >= sz;
+    size_t n = (b->size + GC_LINE - 1) / GC_LINE, l = b->limit / GC_LINE;
+    while ((l = gc_line_find(b, l, n, 0)) < n) {
+        size_t e = gc_line_find(b, l, n, 1);
+        size_t start = l * GC_LINE, end = e * GC_LINE < b->size ? e * GC_LINE : b->size;
+        if (end - start >= sz || end == b->size) {
+            b->bump = start;
+            b->limit = end;
+            return end - start >= sz;
+        }
+        l = e;
+    }
+    b->bump = b->limit = b->size;
+    return 0;
 }
 
 /* The current block if it has room for sz bytes, else the next block not
@@ -483,6 +523,7 @@ static inline void push_grey(GCObject *obj) {
                 uint64_t bit = (uint64_t)1 << (g % 64), *w = &b->marks[g / 64];
                 if (*w & bit) { if (!obj->generation) glow_heap->young_child = 1; return; }
                 *w |= bit;
+                gc_block_mark_lines(b, g * GC_GRANULE, obj->sz);
                 marked = 1;
             }
         }
@@ -710,20 +751,16 @@ static void gc_check_skipped(GCObject *o) {
 
 /* Sweep every block by its bitmaps: dead = started & not marked. Only dead
    objects with a finals bit are read (to free what they own); the rest of
-   the garbage is dropped by clearing bits. The block's free runs are then
-   searched again from the first dead object (from the start after a major
-   collection, to find runs passed over before). */
-static void gc_sweep_blocks(int major) {
+   the garbage is dropped by clearing bits. The block's free lines are then
+   searched again from its start. */
+static void gc_sweep_blocks(void) {
     for (GCBlock *b = glow_heap->block_list; b; b = b->next) {
         size_t words = (b->used / GC_GRANULE + 63) / 64;
         size_t live = 0;
-        size_t from = major ? 0 : b->bump;
         for (size_t w = 0; w < words; w++) {
             uint64_t m = b->marks[w];
             uint64_t dead = b->starts[w] & ~m;
             if (dead) {
-                size_t at = (w * 64 + (size_t)gc_lowest_bit(dead)) * GC_GRANULE;
-                if (at < from) from = at;
                 uint64_t fin = dead & b->finals[w];
                 while (fin) {
                     int bit = gc_lowest_bit(fin);
@@ -758,7 +795,7 @@ static void gc_sweep_blocks(int major) {
             }
         }
         b->live_count = live;
-        b->bump = b->limit = from;
+        b->bump = b->limit = 0;
         if (gc_stats) glow_heap->stats.kept += (long long)live;
     }
 }
@@ -1008,12 +1045,14 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     glow_heap->live_bytes = 0;
     glow_heap->aged_bytes = 0;
     if (major) {
-        /* Start from nothing marked: clear the sticky marks and the large
-           objects' numbers (one could equal this epoch after wrapping), and
-           forget the remembered set, which a full trace does not need. */
+        /* Start from nothing marked: clear the sticky marks and line bits,
+           the large objects' numbers (one could equal this epoch after
+           wrapping), and forget the remembered set, which a full trace does
+           not need. */
         for (GCBlock *b = glow_heap->block_list; b; b = b->next) {
             size_t words = (b->used / GC_GRANULE + 63) / 64;
             memset(b->marks, 0, words * sizeof(uint64_t));
+            memset(b->lines, 0, sizeof(b->lines));
         }
         for (GCObject *o = glow_heap->large_objects; o; o = o->next) o->marked = 0;
         gc_clear_remembered();
@@ -1031,7 +1070,7 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     if (major) gc_clear_remembered(); else gc_remset_rebuild();
     if (!major && gc_verify) gc_verify_minor();
 
-    gc_sweep_blocks(major);
+    gc_sweep_blocks();
     gc_unmark_aged();
     gc_sweep_large(major);
     if (major) intern_sweep();   /* a minor collection does not see old dicts' keys */
