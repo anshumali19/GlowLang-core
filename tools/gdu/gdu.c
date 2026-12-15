@@ -580,18 +580,57 @@ static int copy_file(const char *src, const char *dst) {
 }
 
 /* Runs curl without a shell, so nothing in url or path can start a command. */
-static int download(const char *url, const char *path) {
+/* Runs argv[0] from PATH without a shell. Returns 0 when it exits with 0. */
+static int run_tool(char *const argv[]) {
 #ifdef _WIN32
-    intptr_t rc = _spawnlp(_P_WAIT, "curl", "curl", "-sf", "--max-time", "30", "-o", path, url, NULL);
-    return rc == 0 ? 0 : -1;
+    /* _spawnvp joins the arguments with spaces, so each one is quoted the
+       way the C runtime splits a command line back up: a path with a space
+       stays one argument. */
+    char *quoted[16];
+    int n = 0, ok;
+    for (; argv[n] && n < 15; n++) {
+        const char *a = argv[n];
+        char *q = malloc(strlen(a) * 2 + 3), *o = q;
+        if (!q) { while (n > 0) free(quoted[--n]); return -1; }
+        *o++ = '"';
+        for (const char *c = a; ; c++) {
+            size_t slashes = 0;
+            while (*c == '\\') { slashes++; c++; }
+            if (!*c || *c == '"') {
+                for (size_t k = 0; k < slashes * 2; k++) *o++ = '\\';
+                if (!*c) break;
+                *o++ = '\\';
+                *o++ = '"';
+            } else {
+                for (size_t k = 0; k < slashes; k++) *o++ = '\\';
+                *o++ = *c;
+            }
+        }
+        *o++ = '"';
+        *o = '\0';
+        quoted[n] = q;
+    }
+    quoted[n] = NULL;
+    ok = _spawnvp(_P_WAIT, argv[0], (const char *const *)quoted) == 0;
+    while (n > 0) free(quoted[--n]);
+    return ok ? 0 : -1;
 #else
-    char *argv[] = {"curl", "-sf", "--max-time", "30", "-o", (char *)path, (char *)url, NULL};
     pid_t pid;
     int status;
-    if (posix_spawnp(&pid, "curl", NULL, NULL, argv, environ) != 0) return -1;
+    if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ) != 0) return -1;
     if (waitpid(pid, &status, 0) < 0) return -1;
     return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
 #endif
+}
+
+/* -L because release downloads redirect to a storage host. */
+static int download_within(const char *url, const char *path, const char *max_seconds) {
+    char *argv[] = {"curl", "-sfL", "--max-time", (char *)max_seconds, "-o", (char *)path, (char *)url, NULL};
+    return run_tool(argv);
+}
+
+static int download(const char *url, const char *path) {
+    return download_within(url, path, "30");
 }
 
 /* The checksum Glow.lock records for name, or "" (no lock, or no line). */
@@ -724,57 +763,161 @@ int install_package(const char *name, const char *version, const char *url) {
 /* ================================================================
  *  TOOLCHAIN INSTALLER
  * ================================================================ */
-static void install_glowlang_toolchain() {
-    printf("\033[36m[GlowLang Installer]\033[0m Starting installation of the GlowLang Toolchain...\n");
-    
-#ifdef _WIN32
-    printf("Downloading and installing pre-compiled release for Windows...\n");
-    const char *cmd = "powershell -Command \"mkdir $env:USERPROFILE\\.glowlang\\bin -Force; Invoke-WebRequest -Uri 'https://github.com/anshumali19/GlowLang-packages/releases/latest/download/glowlang-windows-x64.zip' -OutFile '$env:USERPROFILE\\.glowlang\\glowlang.zip'; Expand-Archive -Path '$env:USERPROFILE\\.glowlang\\glowlang.zip' -DestinationPath '$env:USERPROFILE\\.glowlang\\bin' -Force; Remove-Item '$env:USERPROFILE\\.glowlang\\glowlang.zip'\"";
-    if (system(cmd) == 0) {
-        printf("\033[32mInstallation complete!\033[0m\n");
-        printf("Configuring PATH...\n");
-        (void)system("setx PATH \"%PATH%;%USERPROFILE%\\.glowlang\\bin\"");
-        printf("\033[32mSuccessfully added to PATH!\033[0m\n");
-        printf("Please restart your terminal to start using `glowlang`.\n");
-    } else {
-        printf("\033[31mInstallation failed.\033[0m\n");
-    }
-#else
-    #ifdef __APPLE__
-        printf("Downloading and installing pre-compiled release for macOS...\n");
-        /* -f: fail on HTTP 4xx/5xx (e.g. a draft/private release) instead of
-         *     silently saving the error page; gzip -t: reject a non-archive
-         *     body before it reaches tar so the user gets a clear message. */
-#if defined(__aarch64__) || defined(__arm64__)
-        const char *cmd = "mkdir -p ~/.glowlang/bin && curl -fL --retry 3 -o ~/.glowlang/glowlang.tar.gz https://github.com/anshumali19/GlowLang-packages/releases/latest/download/glowlang-macos-arm64.tar.gz && (gzip -t ~/.glowlang/glowlang.tar.gz 2>/dev/null || { echo 'Downloaded file is not a valid archive (release asset missing, draft, or private).'; exit 1; }) && tar -xzf ~/.glowlang/glowlang.tar.gz -C ~/.glowlang/bin && rm -f ~/.glowlang/glowlang.tar.gz";
-#else
-        const char *cmd = "mkdir -p ~/.glowlang/bin && curl -fL --retry 3 -o ~/.glowlang/glowlang.tar.gz https://github.com/anshumali19/GlowLang-packages/releases/latest/download/glowlang-macos-x64.tar.gz && (gzip -t ~/.glowlang/glowlang.tar.gz 2>/dev/null || { echo 'Downloaded file is not a valid archive (release asset missing, draft, or private).'; exit 1; }) && tar -xzf ~/.glowlang/glowlang.tar.gz -C ~/.glowlang/bin && rm -f ~/.glowlang/glowlang.tar.gz";
-#endif
-    #else
-        printf("Downloading and installing pre-compiled release for Linux...\n");
-        /* -f: fail on HTTP 4xx/5xx (e.g. a draft/private release) instead of
-         *     silently saving the error page; gzip -t: reject a non-archive
-         *     body before it reaches tar so the user gets a clear message. */
-        const char *cmd = "mkdir -p ~/.glowlang/bin && curl -fL --retry 3 -o ~/.glowlang/glowlang.tar.gz https://github.com/anshumali19/GlowLang-packages/releases/latest/download/glowlang-linux-x64.tar.gz && (gzip -t ~/.glowlang/glowlang.tar.gz 2>/dev/null || { echo 'Downloaded file is not a valid archive (release asset missing, draft, or private).'; exit 1; }) && tar -xzf ~/.glowlang/glowlang.tar.gz -C ~/.glowlang/bin && rm -f ~/.glowlang/glowlang.tar.gz";
-    #endif
+/* Releases come with SHA256SUMS and SHA256SUMS.sig, an Ed25519 signature
+   of it made in release.yml with the private half of this key. gdu unpacks
+   an archive only when the signature and the archive's hash both match.
+   GDU_RELEASES and GDU_PUBLIC_KEY point gdu at another copy and its key:
+   a mirror, or a folder given as a file:// URL, as the test does. */
+#define RELEASE_KEY "d60651e88d89eedc504ca15f94bd4a786f1a99a6ccc90bb22ce9d96b46e53fc3"
 
-    if (system(cmd) == 0) {
-        printf("\033[32mInstallation complete!\033[0m\n");
-        printf("Configuring PATH...\n");
-        int bash_ok = system("echo '\n# GlowLang' >> ~/.bashrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.bashrc") == 0;
-        int zsh_ok = system("echo '\n# GlowLang' >> ~/.zshrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.zshrc 2>/dev/null") == 0;
-        if (bash_ok || zsh_ok) {
-            printf("\033[32mAdded to PATH in%s%s!\033[0m\n", bash_ok ? " ~/.bashrc" : "", zsh_ok ? " ~/.zshrc" : "");
-            printf("Please run \033[33msource ~/.bashrc\033[0m or restart your terminal to start using `glowlang`.\n");
-        } else {
-            printf("Could not change ~/.bashrc or ~/.zshrc: add ~/.glowlang/bin to PATH yourself.\n");
+static const char *releases(void) {
+    static char base[MAX_URL];
+    const char *env = getenv("GDU_RELEASES");
+    if (!env || !env[0]) return "https://github.com/anshumali19/GlowLang-packages/releases/latest/download";
+    if (strncmp(env, "file://", 7) != 0) need_url(env, "GDU_RELEASES");
+    snprintf(base, sizeof(base), "%s", env);
+    size_t n = strlen(base);
+    while (n > 0 && base[n - 1] == '/') base[--n] = '\0';
+    return base;
+}
+
+static int hex_decode(const char *hex, unsigned char *out, size_t n) {
+    if (strlen(hex) != n * 2) return -1;
+    for (size_t i = 0; i < n; i++) {
+        unsigned v;
+        if (!isxdigit((unsigned char)hex[2 * i]) || !isxdigit((unsigned char)hex[2 * i + 1])) return -1;
+        sscanf(hex + 2 * i, "%2x", &v);
+        out[i] = (unsigned char)v;
+    }
+    return 0;
+}
+
+/* 0 when sig is the release key's Ed25519 signature of msg. */
+static int release_signature_ok(const char *msg, size_t len, const char *sig, size_t sig_len) {
+    const char *key_hex = getenv("GDU_PUBLIC_KEY");
+    unsigned char key[32];
+    if (!key_hex || !key_hex[0]) key_hex = RELEASE_KEY;
+    if (sig_len != 64 || hex_decode(key_hex, key, sizeof(key)) != 0) return -1;
+    EVP_PKEY *pk = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, key, sizeof(key));
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    int ok = pk && ctx && EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, pk) == 1 &&
+             EVP_DigestVerify(ctx, (const unsigned char *)sig, 64, (const unsigned char *)msg, len) == 1;
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(pk);
+    return ok ? 0 : -1;
+}
+
+/* The hash SHA256SUMS (sha256sum's format) gives for name, into out. */
+static int sums_hash(const char *sums, const char *name, char *out) {
+    size_t n = strlen(name);
+    for (const char *line = sums; *line; ) {
+        const char *end = strchr(line, '\n');
+        size_t len = end ? (size_t)(end - line) : strlen(line);
+        if (len == 64 + 2 + n && line[64] == ' ' && (line[65] == ' ' || line[65] == '*') &&
+            memcmp(line + 66, name, n) == 0 && strspn(line, "0123456789abcdef") >= 64) {
+            memcpy(out, line, 64);
+            out[64] = '\0';
+            return 0;
         }
+        if (!end) break;
+        line = end + 1;
+    }
+    return -1;
+}
+
+/* Downloads the release archive for this platform into dir and checks it.
+   Returns 0 with the archive's path in path, or prints why and returns 1
+   with nothing left behind. */
+static int fetch_release(const char *dir, const char *asset, char *path, size_t path_size) {
+    char url[MAX_URL + 64], sums_path[MAX_PATH + 32], sig_path[MAX_PATH + 32], want[65], got[65];
+    snprintf(path, path_size, "%s/%s", dir, asset);
+    snprintf(sums_path, sizeof(sums_path), "%s/SHA256SUMS", dir);
+    snprintf(sig_path, sizeof(sig_path), "%s/SHA256SUMS.sig", dir);
+    const char *files[][2] = {{asset, path}, {"SHA256SUMS", sums_path}, {"SHA256SUMS.sig", sig_path}};
+    const char *why = NULL;
+    for (int i = 0; i < 3 && !why; i++) {
+        snprintf(url, sizeof(url), "%s/%s", releases(), files[i][0]);
+        printf("Downloading %s...\n", url);
+        if (download_within(url, files[i][1], "600") != 0) why = "a download failed (the release may be missing this file)";
+    }
+    size_t sums_len = 0, sig_len = 0;
+    char *sums = why ? NULL : file_read(sums_path, &sums_len);
+    char *sig = why ? NULL : file_read(sig_path, &sig_len);
+    if (!why && (!sums || !sig)) why = "could not read SHA256SUMS or its signature";
+    if (!why && release_signature_ok(sums, sums_len, sig, sig_len) != 0)
+        why = "SHA256SUMS is not signed by the GlowLang release key";
+    if (!why && sums_hash(sums, asset, want) != 0) why = "SHA256SUMS has no line for this download";
+    if (!why && (sha256_file(path, got) != 0 || strcmp(got, want) != 0))
+        why = "the download does not match its checksum in SHA256SUMS";
+    free(sums);
+    free(sig);
+    unlink(sums_path);
+    unlink(sig_path);
+    if (why) {
+        unlink(path);
+        fprintf(stderr, "\033[31mNot installed:\033[0m %s.\n", why);
+        return 1;
+    }
+    printf("Checked: %s matches the signed SHA256SUMS.\n", asset);
+    return 0;
+}
+
+static int install_glowlang_toolchain(int modify_path) {
+    printf("\033[36m[GlowLang Installer]\033[0m Starting installation of the GlowLang Toolchain...\n");
+#ifdef _WIN32
+    const char *home = getenv("USERPROFILE"), *asset = "glowlang-windows-x64.zip";
+#else
+    const char *home = getenv("HOME");
+#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
+    const char *asset = "glowlang-macos-arm64.tar.gz";
+#elif defined(__APPLE__)
+    const char *asset = "glowlang-macos-x64.tar.gz";
+#else
+    const char *asset = "glowlang-linux-x64.tar.gz";
+#endif
+#endif
+    if (!home || !home[0]) {
+        fprintf(stderr, "Error: no home folder to install into.\n");
+        return 1;
+    }
+    char dir[MAX_PATH], bin[MAX_PATH + 8], archive[MAX_PATH + 64];
+    if (snprintf(dir, sizeof(dir), "%s/.glowlang", home) >= (int)sizeof(dir)) {
+        fprintf(stderr, "Error: the home folder's path is too long.\n");
+        return 1;
+    }
+    snprintf(bin, sizeof(bin), "%s/bin", dir);
+    ensure_dir(dir);
+    ensure_dir(bin);
+    if (fetch_release(dir, asset, archive, sizeof(archive)) != 0) return 1;
+    /* tar reads .tar.gz everywhere and .zip on Windows 10 and later. */
+    char *tar_argv[] = {"tar", "-xf", archive, "-C", bin, NULL};
+    int extracted = run_tool(tar_argv) == 0;
+    unlink(archive);
+    if (!extracted) {
+        printf("\033[31mInstallation failed:\033[0m could not unpack %s into %s.\n", asset, bin);
+        return 1;
+    }
+    printf("\033[32mInstallation complete!\033[0m\n");
+    if (!modify_path) {
+        printf("PATH was left as it is: add %s to it yourself.\n", bin);
+        return 0;
+    }
+    printf("Configuring PATH...\n");
+#ifdef _WIN32
+    (void)system("setx PATH \"%PATH%;%USERPROFILE%\\.glowlang\\bin\"");
+    printf("\033[32mSuccessfully added to PATH!\033[0m\n");
+    printf("Please restart your terminal to start using `glowlang`.\n");
+#else
+    int bash_ok = system("echo '\n# GlowLang' >> ~/.bashrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.bashrc") == 0;
+    int zsh_ok = system("echo '\n# GlowLang' >> ~/.zshrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.zshrc 2>/dev/null") == 0;
+    if (bash_ok || zsh_ok) {
+        printf("\033[32mAdded to PATH in%s%s!\033[0m\n", bash_ok ? " ~/.bashrc" : "", zsh_ok ? " ~/.zshrc" : "");
+        printf("Please run \033[33msource ~/.bashrc\033[0m or restart your terminal to start using `glowlang`.\n");
     } else {
-        printf("\033[31mInstallation failed.\033[0m\n");
-        printf("The release asset may be missing, or the release may still be a draft/private.\n");
-        printf("Check: https://github.com/anshumali19/GlowLang-packages/releases\n");
+        printf("Could not change ~/.bashrc or ~/.zshrc: add ~/.glowlang/bin to PATH yourself.\n");
     }
 #endif
+    return 0;
 }
 
 /* ================================================================
@@ -789,6 +932,8 @@ void print_help(void) {
     printf("  add --url <url>           Add a dependency from a URL\n");
     printf("  remove <pkg>              Remove a dependency\n");
     printf("  install [pkg[@ver]]       Install a package or all dependencies\n");
+    printf("  install glowlang          Install the latest GlowLang release, checking its\n");
+    printf("                            signed SHA256SUMS (--no-modify-path: leave PATH alone)\n");
     printf("  resolve                   Resolve versions and generate Glow.lock\n");
     printf("  verify [pkg]              Verify package integrity via SHA-256\n");
     printf("  list                      List installed packages\n");
@@ -929,10 +1074,8 @@ void cmd_remove(int argc, char **argv) {
 int cmd_install(int argc, char **argv) {
     if (argc >= 3) {
         /* Intercept toolchain installation */
-        if (strcmp(argv[2], "glowlang") == 0) {
-            install_glowlang_toolchain();
-            return 0;
-        }
+        if (strcmp(argv[2], "glowlang") == 0)
+            return install_glowlang_toolchain(!(argc >= 4 && strcmp(argv[3], "--no-modify-path") == 0));
 
         /* Install a specific package */
         char name[MAX_NAME] = {0};

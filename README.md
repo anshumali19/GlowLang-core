@@ -68,7 +68,9 @@ Every download is listed, with SHA-256 checksums, on the
 [releases page](https://github.com/anshumali19/GlowLang-packages/releases/latest). Keep the
 `lib/` folder next to `glowlang`: it holds the standard libraries. To update later, run
 `gdu install glowlang`: it installs the latest release in `~/.glowlang/bin` and adds that folder
-to your PATH in `~/.bashrc` and `~/.zshrc`.
+to your PATH in `~/.bashrc` and `~/.zshrc` (`--no-modify-path` leaves PATH alone). It unpacks
+the download only when it matches the release's `SHA256SUMS` and that file carries the GlowLang
+release key's signature.
 
 ## 🚀 Your first program
 

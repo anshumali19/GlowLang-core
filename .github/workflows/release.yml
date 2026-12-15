@@ -293,6 +293,28 @@ jobs:
       - name: Checksums
         run: cd assets && sha256sum glowlang-* > SHA256SUMS && cat SHA256SUMS
 
+      # gdu install glowlang unpacks an archive only when SHA256SUMS carries
+      # this Ed25519 signature. The key must be the one whose public half is
+      # RELEASE_KEY in tools/gdu/gdu.c, or every install would be refused.
+      - uses: actions/checkout@v7
+        with:
+          path: src
+          sparse-checkout: tools/gdu
+      - name: Sign the checksums
+        env:
+          GDU_SIGNING_KEY: ${{ secrets.GDU_SIGNING_KEY }}
+        run: |
+          if [ -z "$GDU_SIGNING_KEY" ]; then echo "The GDU_SIGNING_KEY secret is missing"; exit 1; fi
+          umask 077
+          printf '%s\n' "$GDU_SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/key.pem" -rawin -in assets/SHA256SUMS -out assets/SHA256SUMS.sig
+          openssl pkey -in "$RUNNER_TEMP/key.pem" -pubout -out "$RUNNER_TEMP/pub.pem"
+          rm -f "$RUNNER_TEMP/key.pem"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in assets/SHA256SUMS -sigfile assets/SHA256SUMS.sig
+          have=$(openssl pkey -pubin -in "$RUNNER_TEMP/pub.pem" -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+          want=$(sed -n 's/^#define RELEASE_KEY "\([0-9a-f]*\)".*/\1/p' src/tools/gdu/gdu.c | tr -d '\r')
+          if [ "$have" != "$want" ]; then echo "GDU_SIGNING_KEY is not the key gdu checks ($have, want $want)"; exit 1; fi
+
       - name: Create release in GlowLang-packages
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
@@ -311,9 +333,9 @@ jobs:
 
           Each archive contains \`glowlang\`, \`gdu\`, the standard library (\`lib/\`), LICENSE and NOTICE.
           Every build passed the full test suite on its platform before packaging.
-          Verify downloads with SHA256SUMS. Or install with: \`gdu install glowlang\`.
+          Verify downloads with SHA256SUMS; SHA256SUMS.sig is its Ed25519 signature, which \`gdu install glowlang\` checks.
           EOF
-          gh release create "$TAG" assets/glowlang-* assets/SHA256SUMS \
+          gh release create "$TAG" assets/glowlang-* assets/SHA256SUMS assets/SHA256SUMS.sig \
             --repo anshumali19/GlowLang-packages \
             --title "GlowLang $TAG" \
             --notes-file notes.md

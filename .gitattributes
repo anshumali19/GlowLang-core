@@ -2,3 +2,5 @@
 # committed from Windows (make and bash fail on CRLF).
 *.sh      text eol=lf
 Makefile  text eol=lf
+# Signed test files: a changed byte (a CRLF line end) breaks the signature.
+tests/gdu_release/** -text

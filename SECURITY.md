@@ -63,3 +63,30 @@ compiler does by default:
 * on Windows, Control Flow Guard (`/guard:cf`), with ASLR, DEP and `/GS`,
   which are on by default. CI checks that `glowlang.exe` and `gdu.exe` have
   it.
+
+## How releases are signed
+
+Each release has `SHA256SUMS`, the SHA-256 of every download, and
+`SHA256SUMS.sig`, an Ed25519 signature of that file. The release workflow
+signs it with a private key kept in the `GDU_SIGNING_KEY` secret of
+GlowLang-core; `gdu` carries the public half (`RELEASE_KEY` in
+`tools/gdu/gdu.c`). `gdu install glowlang` downloads the archive and both
+files, and unpacks the archive only when the signature and the archive's
+checksum match. Anyone who can replace files in a release, but does not
+have the key, cannot make `gdu` install them. Someone with the key, or with
+write access to GlowLang-core's secrets, can.
+
+The public key, as `release-key.pem`:
+
+```
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEA1gZR6I2J7txQTKFflL1KeG8amabMyQuyLOnZa0blP8M=
+-----END PUBLIC KEY-----
+```
+
+To check a download by hand (OpenSSL 3), from the folder that holds it:
+
+```bash
+openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+sha256sum --ignore-missing -c SHA256SUMS
+```

@@ -1,0 +1,73 @@
+# gdu install glowlang, against release folders made by this test. The files in
+# tests/gdu_release are signed with a test key (its public half is below):
+# an archive is unpacked only when SHA256SUMS.sig is that key's signature of
+# SHA256SUMS and the archive matches its line there. Without GDU_PUBLIC_KEY,
+# gdu checks the GlowLang release key, which did not sign them. curl reads
+# the folders through file:// URLs.
+
+let test_key = "020addf585332a2708f4bb2be1fd7b2f715740aa07525dfc674beeeb4f5995a5"
+let fixtures = "tests/gdu_release"
+let root = fs.join(os.temp_dir(), "glow_gdu_release_" + str(os.pid()))
+let served = fs.join(root, "served")
+let home = fs.join(root, "home")
+let exe = process.executable
+let gdu = fs.join(fs.dirname(exe), "gdu")
+when exe.ends_with(".exe"):
+    gdu = gdu + ".exe"
+end
+let assets = ["glowlang-linux-x64.tar.gz", "glowlang-macos-arm64.tar.gz", "glowlang-macos-x64.tar.gz", "glowlang-windows-x64.zip"]
+
+# One folder per release: [archive file, signature file or none].
+let releases = {"good": ["archive", "good.sig"], "other_key": ["archive", "other.sig"], "tampered": ["tampered", "good.sig"], "unsigned": ["archive", none]}
+for each name in releases.keys():
+    let files = releases[name]
+    fs.mkdirs(fs.join(served, name))
+    for each a in assets:
+        fs.copy(fs.join(fixtures, files[0]), fs.join(served, name, a))
+    end
+    fs.copy(fs.join(fixtures, "SHA256SUMS"), fs.join(served, name, "SHA256SUMS"))
+    when files[1] != none:
+        fs.copy(fs.join(fixtures, files[1]), fs.join(served, name, "SHA256SUMS.sig"))
+    end
+end
+
+let base = "file://" + served.replace("\\", "/")
+when not base.starts_with("file:///"):
+    base = "file:///" + served.replace("\\", "/")
+end
+
+# Runs the install and shows its exit code, why it refused (if it did), and
+# what it left in ~/.glowlang.
+func install(release, key):
+    fs.remove_all(home)
+    fs.mkdirs(home)
+    let env = {"HOME": home, "USERPROFILE": home, "GDU_RELEASES": base + "/" + release}
+    when key != none:
+        env["GDU_PUBLIC_KEY"] = key
+    end
+    let r = process.run([gdu, "install", "glowlang", "--no-modify-path"], {"env": env})
+    let why = "-"
+    for each line in (r["stdout"] + r["stderr"]).lines():
+        when line.contains("Not installed:"):
+            why = line.split("Not installed:")[1].replace(chr(27) + "[0m", "").strip()
+        end
+    end
+    let left = sorted(fs.list(fs.join(home, ".glowlang")))
+    let unpacked = fs.join(home, ".glowlang", "bin", "glowlang-signed-ok.txt")
+    let text = "-"
+    when fs.exists(unpacked):
+        text = fs.read(unpacked).strip()
+    end
+    show release + ":", r["code"], why
+    show "  left:", left, "unpacked:", text
+end
+
+try:
+    install("good", test_key)
+    install("other_key", test_key)
+    install("tampered", test_key)
+    install("unsigned", test_key)
+    install("good", none)
+finally:
+    fs.remove_all(root)
+end
