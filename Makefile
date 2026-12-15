@@ -132,6 +132,16 @@ fuzz-string:
 fuzz-inputs:
 	$(call build-fuzz,fuzz_inputs)
 
+# Built without FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION, which leaves the
+# network modules out so that fuzzed programs cannot open sockets: this
+# harness runs no program text and needs http and ws_native.
+fuzz-net:
+	mkdir -p $(BIN_DIR)
+	$(generate)
+	$(CC) tests/c_harness/fuzz_net.c $(LIB_SRC) -o $(BIN_DIR)/fuzz_net $(CFLAGS_ASAN) $(LDFLAGS)
+	ASAN_OPTIONS=detect_leaks=0 ./$(BIN_DIR)/fuzz_net
+	$(clean-generated)
+
 # Coverage-guided fuzzing of whole programs (clang's libFuzzer), seeded with
 # the tests, for FUZZ_SECONDS. New inputs that reach new code are kept in
 # fuzz-corpus/; a crash is saved as crash-<hash> and fails the run. Programs
@@ -153,7 +163,7 @@ fuzz-program: $(DEPS)
 	if ls crash-* >/dev/null 2>&1; then echo "fuzz-program: found a crash, saved as $$(ls crash-*)"; exit 1; fi; \
 	case $$code in 0|70|71) ;; *) echo "fuzz-program: the fuzzer exited with $$code"; exit $$code;; esac
 
-fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-program
+fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program
 	@echo "All fuzzers completed successfully."
 
 # Standalone tools
@@ -218,4 +228,4 @@ wasm: $(DEPS)
 	emcc $(filter-out $(SRC_DIR)/ffi.c,$(ALL_SRC)) -o $(BIN_DIR)/glowlang.js $(WASM_FLAGS)
 	$(clean-generated)
 
-.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-program fuzz-all tools verify clean wasm
+.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-all tools verify clean wasm

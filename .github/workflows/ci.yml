@@ -71,6 +71,9 @@ jobs:
       - name: Run string fuzzer
         run: make fuzz-string
 
+      - name: Run network fuzzer
+        run: make fuzz-net
+
       - name: Fuzz whole programs for 5 minutes
         run: make fuzz-program FUZZ_SECONDS=300
 

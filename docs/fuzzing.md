@@ -26,9 +26,32 @@ every push.
 
 ## Other C harnesses
 
-`make fuzz-all` also runs `make fuzz-parser`, `make fuzz-string` (the
-string engine) and `make fuzz-inputs` (JSON, URL and regular-expression
-inputs), all under AddressSanitizer. CI runs all three.
+`make fuzz-all` also runs these, all under AddressSanitizer. CI runs all
+four.
+
+| Target | What it feeds |
+|---|---|
+| `make fuzz-parser` | random source text to the lexer and parser |
+| `make fuzz-string` | the string engine |
+| `make fuzz-inputs` | `json`, URL decoding, regular expressions, `crypto.unbase64`, `crypto.verify` (a fuzzed signature for HS256, RS256, ES256 and ES384) and `datetime_native.parse` |
+| `make fuzz-net` | what the other side of a connection sends: requests to `http.read`, responses to `http.request`, WebSocket upgrades and handshakes, and WebSocket frames in both directions |
+
+`fuzz_net` talks over real sockets (a socketpair, or a server thread on
+127.0.0.1), so the data goes through the same reads as in a program. It
+is built without `FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION`, which leaves
+the network modules out; it runs no program text, so this opens nothing a
+fuzzed program could reach. It needs socketpair and pthreads, so it does not
+build on Windows; CI runs it on Linux. Its first run found
+a chunk size that overflowed in `http.request` (#308); that input is now
+one of its seeds.
+
+`fuzz_inputs` and `fuzz_net` also build as libFuzzer targets with
+`clang -fsanitize=fuzzer,address -DGLOW_LIBFUZZER`. For a long run, set
+`ASAN_OPTIONS=malloc_context_size=5`: AddressSanitizer keeps every distinct
+allocation stack it sees, 30 frames deep by default, and on `fuzz_inputs`
+that store passed libFuzzer's 2 GB limit after about 622,000 inputs. With
+5 frames, a 10-minute run (about 690,000 inputs) stayed under 600 MB.
+Without a sanitizer, the same inputs leave GlowLang's own memory flat.
 
 ## Differential fuzzer: `tools/fuzz/difffuzz.py`
 
