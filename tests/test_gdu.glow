@@ -2,7 +2,8 @@
 # here, against a registry served by this test: names and URLs from
 # Glow.deps never reach a shell or leave .glow_pkg/, and a package that does
 # not match its Glow.lock checksum is refused. gdu search reads the
-# registry's index, and gdu publish prepares a folder without uploading.
+# registry's index; a package from the registry must match its signed
+# SHA256SUMS; and gdu publish prepares a folder without uploading.
 use "lib/web.glow"
 
 let dir = fs.join(os.temp_dir(), "glow_gdu_test_" + str(os.pid()))
@@ -40,15 +41,28 @@ let cache = fs.join(dir, ".glow_pkg", ".cache", "hello_1.0.0.glow")
 server.route("/hello.glow", lambda(req):
     return served["text"]
 end)
-# A copy of the registry: its index and one package.
-server.route("/reg/index.txt", lambda(req):
+# A copy of the registry in a folder: its index, one package, and a
+# SHA256SUMS signed with the test key of tests/test_gdu_release.glow.
+func file_url(path):
+    let p = path.replace("\\", "/")
+    when p.starts_with("/"):
+        return "file://" + p
+    end
+    return "file:///" + p
+end
+let test_key = "020addf585332a2708f4bb2be1fd7b2f715740aa07525dfc674beeeb4f5995a5"
+func make_registry(folder, package_file, signed):
+    fs.mkdirs(fs.join(folder, "packages", "hello"))
     let bad = "bad name\t1.0.0\tnot a name\nloud\t1.0.0\tred" + chr(27) + "[31m text\n"
-    return "hello\t1.0.0\tSays Hello\nweb\t1.2.0\tA web framework\nzero\t0.3.0\tEarly\n" + bad
-end)
-server.route("/reg/packages/hello/hello.glow", lambda(req):
-    return served["text"]
-end)
-let reg = {"GDU_REGISTRY": base + "/reg/"}
+    fs.write(fs.join(folder, "index.txt"), "hello\t1.0.0\tSays Hello\nweb\t1.2.0\tA web framework\nzero\t0.3.0\tEarly\n" + bad)
+    fs.copy(package_file, fs.join(folder, "packages", "hello", "hello.glow"))
+    fs.copy("tests/gdu_registry/SHA256SUMS", fs.join(folder, "SHA256SUMS"))
+    when signed:
+        fs.copy("tests/gdu_registry/good.sig", fs.join(folder, "SHA256SUMS.sig"))
+    end
+    return {"GDU_REGISTRY": file_url(folder), "GDU_PUBLIC_KEY": test_key}
+end
+let reg = make_registry(fs.join(dir, "registry"), "tests/gdu_registry/hello.glow", true)
 spawn server.start()
 
 try:
@@ -141,6 +155,20 @@ try:
     show r[0], says(r[1], "which does not match >=abc")
     r = gdu_run(["install", "nothere@1.0.0"], reg)
     show r[0], says(r[1], "'nothere' is not in the registry's index")
+
+    show "--- a registry package must match the signed SHA256SUMS"
+    fs.remove(pkg)
+    fs.remove_all(fs.join(dir, ".glow_pkg", ".cache"))
+    fs.write(fs.join(dir, "tampered.glow"), "func hello():\n    return \"tampered\"\nend\n")
+    let tampered = make_registry(fs.join(dir, "registry_tampered"), fs.join(dir, "tampered.glow"), true)
+    r = gdu_run(["install", "hello"], tampered)
+    show r[0], says(r[1], "does not match the registry's signed SHA256SUMS"), fs.exists(pkg), fs.exists(cache)
+    let unsigned = make_registry(fs.join(dir, "registry_unsigned"), "tests/gdu_registry/hello.glow", false)
+    r = gdu_run(["install", "hello"], unsigned)
+    show r[0], says(r[1], "could not download SHA256SUMS.sig"), fs.exists(pkg)
+    let other = {"GDU_REGISTRY": reg["GDU_REGISTRY"]}
+    r = gdu_run(["install", "hello"], other)
+    show r[0], says(r[1], "not signed by the GlowLang release key"), fs.exists(pkg)
 
     show "--- publish prepares a folder and uploads nothing"
     fs.write(fs.join(dir, "mypkg.glow"), "func mypkg():\n    return 1\nend\n")

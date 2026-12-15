@@ -33,6 +33,10 @@
 1 true
 1 true
 1 true
+--- a registry package must match the signed SHA256SUMS
+1 true false false
+1 true false
+1 true false
 --- publish prepares a folder and uploads nothing
 0 true false
 true

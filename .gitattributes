@@ -4,3 +4,4 @@
 Makefile  text eol=lf
 # Signed test files: a changed byte (a CRLF line end) breaks the signature.
 tests/gdu_release/** -text
+tests/gdu_registry/** -text

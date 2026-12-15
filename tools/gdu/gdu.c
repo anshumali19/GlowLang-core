@@ -276,12 +276,12 @@ static void need_url(const char *url, const char *where) {
 }
 
 /* The registry is the GlowLang-packages repository. GDU_REGISTRY points gdu
-   at another copy of it, such as one served on this machine by a test. */
+   at another copy of it: a mirror, or a folder given as a file:// URL. */
 static const char *registry(void) {
     static char base[MAX_URL];
     const char *env = getenv("GDU_REGISTRY");
     if (!env || !env[0]) return "https://raw.githubusercontent.com/anshumali19/GlowLang-packages/main";
-    need_url(env, "GDU_REGISTRY");
+    if (strncmp(env, "file://", 7) != 0) need_url(env, "GDU_REGISTRY");
     snprintf(base, sizeof(base), "%s", env);
     size_t n = strlen(base);
     while (n > 0 && base[n - 1] == '/') base[--n] = '\0';
@@ -696,78 +696,13 @@ static int registry_has(const char *name, const char *constraint) {
     return 0;
 }
 
-/* Installs name into .glow_pkg/name.glow, from the cache, url, the lib/
-   folder or the registry, in that order. When Glow.lock has a checksum for
-   it, a file that does not match is refused: it never reaches .glow_pkg/,
-   and a cached or downloaded copy is deleted. Returns 0 on success. */
-int install_package(const char *name, const char *version, const char *url) {
-    need_name(name, "install");
-    need_version(version, "install");
-    if (url && url[0]) need_url(url, "install");
-    ensure_pkg_dirs(); /* works without `gdu init` */
-    char pkg_path[MAX_PATH], cache_path[MAX_PATH], lib_path[MAX_PATH];
-    const char *tmp_path = CACHE_DIR "/download.tmp";
-    snprintf(pkg_path, sizeof(pkg_path), ".glow_pkg/%s.glow", name);
-    snprintf(cache_path, sizeof(cache_path), CACHE_DIR "/%s_%s.glow", name, version);
-    snprintf(lib_path, sizeof(lib_path), "lib/%s.glow", name);
-
-    const char *src = NULL;
-    unlink(tmp_path);
-    if (file_exists(cache_path)) {
-        printf("  Using cached: %s@%s\n", name, version);
-        src = cache_path;
-    } else if (url && url[0]) {
-        printf("  Downloading %s from %s...\n", name, url);
-        if (download(url, tmp_path) == 0 && file_size(tmp_path) > 0) src = tmp_path;
-    }
-    if (!src && file_exists(lib_path)) {
-        printf("  Linking from standard library: %s\n", name);
-        src = lib_path;
-    }
-    if (!src) {
-        /* shortcut: the registry keeps one file per package, not one per
-           version, so Glow.lock's checksum is what pins the content. */
-        char reg_url[MAX_URL];
-        if (registry_has(name, version) != 0) return 1;
-        printf("  Fetching %s@%s from the registry...\n", name, version);
-        snprintf(reg_url, sizeof(reg_url), "%s/packages/%s/%s.glow", registry(), name, name);
-        if (download(reg_url, tmp_path) == 0 && file_size(tmp_path) > 0) src = tmp_path;
-    }
-    if (!src) {
-        unlink(tmp_path);
-        fprintf(stderr, "  Error: Package '%s' (version %s) not found in standard library or remote registry.\n", name, version);
-        return 1;
-    }
-
-    char want[65], got[65];
-    locked_hash(name, want);
-    if (want[0] && (sha256_file(src, got) != 0 || strcmp(got, want) != 0)) {
-        fprintf(stderr, "  Error: %s does not match Glow.lock, so it was not installed.\n"
-                        "    Expected: sha256:%s\n    Got:      sha256:%s\n"
-                        "  If the change is expected, check the new file, delete its line in Glow.lock,\n"
-                        "  run 'gdu install' and then 'gdu resolve'.\n", name, want, got);
-        if (src != lib_path) unlink(src);
-        return 1;
-    }
-    if (copy_file(src, pkg_path) != 0) {
-        fprintf(stderr, "  Error: could not write %s\n", pkg_path);
-        return 1;
-    }
-    if (src == tmp_path) {
-        unlink(cache_path);
-        if (rename(tmp_path, cache_path) != 0) unlink(tmp_path);
-    }
-    return 0;
-}
-
-/* ================================================================
- *  TOOLCHAIN INSTALLER
- * ================================================================ */
-/* Releases come with SHA256SUMS and SHA256SUMS.sig, an Ed25519 signature
-   of it made in release.yml with the private half of this key. gdu unpacks
-   an archive only when the signature and the archive's hash both match.
-   GDU_RELEASES and GDU_PUBLIC_KEY point gdu at another copy and its key:
-   a mirror, or a folder given as a file:// URL, as the test does. */
+/* Releases and the registry come with SHA256SUMS and SHA256SUMS.sig, an
+   Ed25519 signature of it made with the private half of this key: by
+   release.yml for a release, and by the registry's sign workflow on every
+   push to its main branch. gdu uses a download only when the signature and
+   the download's hash both match. GDU_RELEASES and GDU_PUBLIC_KEY point
+   gdu at another copy and its key: a mirror, or a folder given as a file://
+   URL, as the tests do. */
 #define RELEASE_KEY "d60651e88d89eedc504ca15f94bd4a786f1a99a6ccc90bb22ce9d96b46e53fc3"
 
 static const char *releases(void) {
@@ -825,34 +760,128 @@ static int sums_hash(const char *sums, const char *name, char *out) {
     return -1;
 }
 
+/* Downloads base/SHA256SUMS and its signature into dir and returns the
+   text of SHA256SUMS once the signature checks (the caller frees it), or
+   NULL with the reason in *why. */
+static char *signed_sums(const char *base, const char *dir, const char **why) {
+    char url[MAX_URL + 64], sums_path[MAX_PATH + 32], sig_path[MAX_PATH + 32];
+    snprintf(sums_path, sizeof(sums_path), "%s/SHA256SUMS", dir);
+    snprintf(sig_path, sizeof(sig_path), "%s/SHA256SUMS.sig", dir);
+    *why = NULL;
+    snprintf(url, sizeof(url), "%s/SHA256SUMS", base);
+    if (download_within(url, sums_path, "60") != 0) *why = "could not download SHA256SUMS";
+    snprintf(url, sizeof(url), "%s/SHA256SUMS.sig", base);
+    if (!*why && download_within(url, sig_path, "60") != 0) *why = "could not download SHA256SUMS.sig, its signature";
+    size_t sums_len = 0, sig_len = 0;
+    char *sums = *why ? NULL : file_read(sums_path, &sums_len);
+    char *sig = *why ? NULL : file_read(sig_path, &sig_len);
+    if (!*why && (!sums || !sig)) *why = "could not read SHA256SUMS or its signature";
+    if (!*why && release_signature_ok(sums, sums_len, sig, sig_len) != 0)
+        *why = "SHA256SUMS is not signed by the GlowLang release key";
+    free(sig);
+    unlink(sums_path);
+    unlink(sig_path);
+    if (*why) { free(sums); return NULL; }
+    return sums;
+}
+
+/* Installs name into .glow_pkg/name.glow, from the cache, url, the lib/
+   folder or the registry, in that order. When Glow.lock has a checksum for
+   it, a file that does not match is refused: it never reaches .glow_pkg/,
+   and a cached or downloaded copy is deleted. Returns 0 on success. */
+int install_package(const char *name, const char *version, const char *url) {
+    need_name(name, "install");
+    need_version(version, "install");
+    if (url && url[0]) need_url(url, "install");
+    ensure_pkg_dirs(); /* works without `gdu init` */
+    char pkg_path[MAX_PATH], cache_path[MAX_PATH], lib_path[MAX_PATH];
+    const char *tmp_path = CACHE_DIR "/download.tmp";
+    snprintf(pkg_path, sizeof(pkg_path), ".glow_pkg/%s.glow", name);
+    snprintf(cache_path, sizeof(cache_path), CACHE_DIR "/%s_%s.glow", name, version);
+    snprintf(lib_path, sizeof(lib_path), "lib/%s.glow", name);
+
+    const char *src = NULL;
+    unlink(tmp_path);
+    if (file_exists(cache_path)) {
+        printf("  Using cached: %s@%s\n", name, version);
+        src = cache_path;
+    } else if (url && url[0]) {
+        printf("  Downloading %s from %s...\n", name, url);
+        if (download(url, tmp_path) == 0 && file_size(tmp_path) > 0) src = tmp_path;
+    }
+    if (!src && file_exists(lib_path)) {
+        printf("  Linking from standard library: %s\n", name);
+        src = lib_path;
+    }
+    if (!src) {
+        /* shortcut: the registry keeps one file per package, not one per
+           version, so Glow.lock's checksum is what pins the content. */
+        char reg_url[MAX_URL + MAX_PATH], entry[MAX_PATH], signed_hash[65], got_hash[65];
+        const char *why = NULL;
+        if (registry_has(name, version) != 0) return 1;
+        printf("  Fetching %s@%s from the registry...\n", name, version);
+        snprintf(entry, sizeof(entry), "packages/%s/%s.glow", name, name);
+        char *sums = signed_sums(registry(), CACHE_DIR, &why);
+        if (!why && sums_hash(sums, entry, signed_hash) != 0) why = "it is not in the registry's SHA256SUMS";
+        free(sums);
+        snprintf(reg_url, sizeof(reg_url), "%s/%s", registry(), entry);
+        if (!why && (download(reg_url, tmp_path) != 0 || file_size(tmp_path) <= 0)) why = "the download failed";
+        if (!why && (sha256_file(tmp_path, got_hash) != 0 || strcmp(got_hash, signed_hash) != 0))
+            why = "it does not match the registry's signed SHA256SUMS (if the registry changed in the last\n"
+                  "  few minutes, try again: GitHub may still serve the old list)";
+        if (why) {
+            unlink(tmp_path);
+            fprintf(stderr, "  Error: %s was not installed: %s.\n", name, why);
+            return 1;
+        }
+        src = tmp_path;
+    }
+    if (!src) {
+        unlink(tmp_path);
+        fprintf(stderr, "  Error: Package '%s' (version %s) not found in standard library or remote registry.\n", name, version);
+        return 1;
+    }
+
+    char want[65], got[65];
+    locked_hash(name, want);
+    if (want[0] && (sha256_file(src, got) != 0 || strcmp(got, want) != 0)) {
+        fprintf(stderr, "  Error: %s does not match Glow.lock, so it was not installed.\n"
+                        "    Expected: sha256:%s\n    Got:      sha256:%s\n"
+                        "  If the change is expected, check the new file, delete its line in Glow.lock,\n"
+                        "  run 'gdu install' and then 'gdu resolve'.\n", name, want, got);
+        if (src != lib_path) unlink(src);
+        return 1;
+    }
+    if (copy_file(src, pkg_path) != 0) {
+        fprintf(stderr, "  Error: could not write %s\n", pkg_path);
+        return 1;
+    }
+    if (src == tmp_path) {
+        unlink(cache_path);
+        if (rename(tmp_path, cache_path) != 0) unlink(tmp_path);
+    }
+    return 0;
+}
+
+/* ================================================================
+ *  TOOLCHAIN INSTALLER
+ * ================================================================ */
 /* Downloads the release archive for this platform into dir and checks it.
    Returns 0 with the archive's path in path, or prints why and returns 1
    with nothing left behind. */
 static int fetch_release(const char *dir, const char *asset, char *path, size_t path_size) {
-    char url[MAX_URL + 64], sums_path[MAX_PATH + 32], sig_path[MAX_PATH + 32], want[65], got[65];
-    snprintf(path, path_size, "%s/%s", dir, asset);
-    snprintf(sums_path, sizeof(sums_path), "%s/SHA256SUMS", dir);
-    snprintf(sig_path, sizeof(sig_path), "%s/SHA256SUMS.sig", dir);
-    const char *files[][2] = {{asset, path}, {"SHA256SUMS", sums_path}, {"SHA256SUMS.sig", sig_path}};
+    char url[MAX_URL + 64], want[65], got[65];
     const char *why = NULL;
-    for (int i = 0; i < 3 && !why; i++) {
-        snprintf(url, sizeof(url), "%s/%s", releases(), files[i][0]);
-        printf("Downloading %s...\n", url);
-        if (download_within(url, files[i][1], "600") != 0) why = "a download failed (the release may be missing this file)";
-    }
-    size_t sums_len = 0, sig_len = 0;
-    char *sums = why ? NULL : file_read(sums_path, &sums_len);
-    char *sig = why ? NULL : file_read(sig_path, &sig_len);
-    if (!why && (!sums || !sig)) why = "could not read SHA256SUMS or its signature";
-    if (!why && release_signature_ok(sums, sums_len, sig, sig_len) != 0)
-        why = "SHA256SUMS is not signed by the GlowLang release key";
+    snprintf(path, path_size, "%s/%s", dir, asset);
+    snprintf(url, sizeof(url), "%s/%s", releases(), asset);
+    printf("Downloading %s...\n", url);
+    char *sums = NULL;
+    if (download_within(url, path, "600") != 0) why = "the download failed (the release may be missing it)";
+    else sums = signed_sums(releases(), dir, &why);
     if (!why && sums_hash(sums, asset, want) != 0) why = "SHA256SUMS has no line for this download";
     if (!why && (sha256_file(path, got) != 0 || strcmp(got, want) != 0))
         why = "the download does not match its checksum in SHA256SUMS";
     free(sums);
-    free(sig);
-    unlink(sums_path);
-    unlink(sig_path);
     if (why) {
         unlink(path);
         fprintf(stderr, "\033[31mNot installed:\033[0m %s.\n", why);
