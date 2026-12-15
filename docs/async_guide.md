@@ -264,11 +264,12 @@ end
 
 func fetch_config():
     show "Fetching config from Redis..."
-    let r = redis.connect("127.0.0.1", 6379)
-    when r is not none:
-        let config = redis.get(r, "app_config")
-        show "Config fetched:", config
-    otherwise:
+    try:
+        with redis.connect("127.0.0.1", 6379, 2) as r:
+            let config = redis.get(r, "app_config")
+            show "Config fetched:", config
+        end
+    catch e:
         show "Redis unavailable, using defaults"
     end
 end

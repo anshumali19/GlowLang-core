@@ -1,0 +1,26 @@
+set -> true
+set 2000 bytes -> true
+set odd bytes -> true
+set refused -> redis.set: OOM command not allowed
+get -> hello
+get in parts -> 0123456789
+get 2000 bytes -> 2000 bytes, right: true
+get odd bytes -> the odd bytes
+get empty -> 
+get missing -> none
+get wrong type -> redis.get: WRONGTYPE Operation against a key holding the wrong kind of value
+negative length -> redis.get: the server sent a malformed reply
+huge length -> redis.get: the server announced a value over 512 MB
+over 512 MB -> redis.get: the server announced a value over 512 MB
+no CRLF after value -> redis.get: the server sent a malformed reply
+cut short -> redis.get: no reply within the time limit
+integer reply -> redis.get: the server sent a reply of a kind GET and SET do not give
+two replies -> redis.set: the server sent more than one reply
+endless line -> redis.get: a reply line is over 64 KB
+no reply -> redis.get: no reply within the time limit
+used after a bad reply -> redis.get: the server sent a malformed reply
+used after a bad reply -> redis.get: the connection is closed
+server got every request whole: [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]
+no server -> redis.connect: cannot connect to 127.0.0.1:PORT
+redis.get(conn, key) needs a connection from redis.connect and text
+redis.set(conn, key, value) needs a connection from redis.connect and text

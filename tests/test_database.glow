@@ -15,12 +15,15 @@ end
 
 sqlite.close(db)
 
-# Redis Test (requires local redis-server)
-# Verifies the client can be called; the live part depends on the machine.
+# Redis Test (uses a local redis-server when there is one; test_redis.glow
+# covers the client against a fake server)
 show "Attempting Redis connection..."
-let r = redis.connect("127.0.0.1", 6379)
-when r is not none:
-    redis.set(r, "version", "1.0")
-    let v = redis.get(r, "version")
+try:
+    with redis.connect("127.0.0.1", 6379, 2) as r:
+        redis.set(r, "version", "1.0")
+        let v = redis.get(r, "version")
+    end
+catch e:
+    # No server on this machine: connecting is an error, not none.
 end
 show "Redis check complete."
