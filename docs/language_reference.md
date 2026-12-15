@@ -1424,7 +1424,10 @@ host), `env:NAME` (`env:*` for all), `listen`, `run` and `ffi`. Anything else
 raises `permission denied: report.glow may not ...`. Every limited module
 whose code is on the call stack must allow the action, so a limited module
 cannot get around its limits through the program's own functions. Modules
-loaded without `with`, and the program itself, are not limited. See
+loaded without `with`, and the program itself, are not limited, unless it
+is run as `glowlang run --allow read:data/ --allow run app.glow`: then the
+whole program gets those limits, and on Linux the kernel (Landlock) holds
+the process and the programs it starts to them as well. See
 [module_permissions.md](module_permissions.md) for what each entry allows
 and the limits of the design.
 

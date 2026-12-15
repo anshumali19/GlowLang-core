@@ -1,0 +1,56 @@
+# glowlang run --allow ENTRY ... gives the whole program the limits a
+# `with` list gives a module. On Linux the kernel (Landlock) holds the
+# process to them too, so the programs it starts are limited as well: a
+# `cat` cannot read outside the allowed folders, and without net: no TCP
+# connection can be opened.
+use "lib/web.glow"
+
+let root = fs.join(os.temp_dir(), "glow_sandbox_" + str(os.pid()))
+let data = fs.join(root, "data")
+let secret = fs.join(root, "secret.txt")
+fs.mkdirs(data)
+fs.write(fs.join(data, "a.txt"), "hello\n")
+fs.write(secret, "TOPSECRET\n")
+
+let server = Server(0)
+let port = str(server.bind())
+spawn server.start()
+
+func child(allow, connects):
+    let args = [process.executable, "run"]
+    for each a in allow:
+        args.push("--allow")
+        args.push(a)
+    end
+    args = args + ["tests/modules/sandbox_child.glow", data, secret, port, connects]
+    let r = process.run(args)
+    show "exit:", r["code"]
+    for each line in r["stdout"].lines():
+        show " ", line
+    end
+    for each line in r["stderr"].lines():
+        when not line.starts_with("Note: this system cannot enforce"):
+            show "  stderr:", line
+        end
+    end
+end
+
+try:
+    show "--- read:data and run"
+    child(["read:" + data + "/", "run"], "no")
+    show "--- with net:127.0.0.1 as well"
+    child(["read:" + data, "run", "net:127.0.0.1"], "yes")
+    show "--- a path that does not exist"
+    child(["write:" + fs.join(root, "missing")], "-")
+    show "--- not a permission"
+    child(["bogus"], "-")
+finally:
+    server.running = false
+    # The accept loop sees running = false after its next connection.
+    try:
+        http.request("GET", "http://127.0.0.1:" + port + "/")
+    catch e:
+        let stopped = true
+    end
+    fs.remove_all(root)
+end
