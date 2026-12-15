@@ -8,3 +8,4 @@ unsigned: 1 could not download SHA256SUMS.sig, its signature.
   left: ["bin"] unpacked: -
 good: 1 SHA256SUMS is not signed by the GlowLang release key.
   left: ["bin"] unpacked: -
+path: [0, 0] on PATH once: true

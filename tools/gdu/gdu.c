@@ -38,6 +38,7 @@ extern char **environ;
 
 #ifdef _WIN32
 #include <windows.h>
+#include <wchar.h>
 #undef MAX_PATH
 #define MAX_PATH 1024
 
@@ -891,6 +892,81 @@ static int fetch_release(const char *dir, const char *asset, char *path, size_t 
     return 0;
 }
 
+#ifdef _WIN32
+/* Adds bin to the user's PATH in the registry (HKCU\Environment), the value
+   Windows builds new programs' PATH from. Only the user part is read and
+   written, it keeps its type (an unexpanded %VAR% stays one), there is no
+   length limit, and a folder already listed is not added twice. Programs
+   that are running are told the environment changed. Returns 0 on success. */
+static int add_to_user_path(const char *bin) {
+    wchar_t wbin[MAX_PATH];
+    if (!MultiByteToWideChar(CP_UTF8, 0, bin, -1, wbin, MAX_PATH)) return 1;
+    for (wchar_t *c = wbin; *c; c++) if (*c == L'/') *c = L'\\';
+    HKEY key;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Environment", 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &key, NULL) != ERROR_SUCCESS) return 1;
+    DWORD type = REG_EXPAND_SZ, size = 0;
+    LONG got = RegQueryValueExW(key, L"Path", NULL, &type, NULL, &size);
+    if (got != ERROR_SUCCESS && got != ERROR_FILE_NOT_FOUND) { RegCloseKey(key); return 1; }
+    if (got == ERROR_FILE_NOT_FOUND) { type = REG_EXPAND_SZ; size = 0; }
+    if (type != REG_SZ && type != REG_EXPAND_SZ) { RegCloseKey(key); return 1; }
+    size_t old_len = size / sizeof(wchar_t), bin_len = wcslen(wbin);
+    wchar_t *path = calloc(old_len + bin_len + 2, sizeof(wchar_t));
+    if (!path) { RegCloseKey(key); return 1; }
+    if (size && RegQueryValueExW(key, L"Path", NULL, NULL, (BYTE *)path, &size) != ERROR_SUCCESS) {
+        free(path); RegCloseKey(key); return 1;
+    }
+    path[old_len] = 0;
+    old_len = wcslen(path);
+    int present = 0;
+    for (wchar_t *entry = path; *entry && !present;) {
+        wchar_t *end = wcschr(entry, L';');
+        size_t n = end ? (size_t)(end - entry) : wcslen(entry);
+        wchar_t raw[MAX_PATH], expanded[MAX_PATH];
+        if (n && n < MAX_PATH) {
+            wmemcpy(raw, entry, n);
+            raw[n] = 0;
+            DWORD m = ExpandEnvironmentStringsW(raw, expanded, MAX_PATH);
+            if (m && m <= MAX_PATH) {
+                size_t e = wcslen(expanded);
+                while (e > 3 && expanded[e - 1] == L'\\') expanded[--e] = 0;
+                present = _wcsicmp(expanded, wbin) == 0;
+            }
+        }
+        if (!end) break;
+        entry = end + 1;
+    }
+    LONG set = ERROR_SUCCESS;
+    if (!present) {
+        if (old_len && path[old_len - 1] != L';') path[old_len++] = L';';
+        wcscpy(path + old_len, wbin);
+        set = RegSetValueExW(key, L"Path", 0, type, (const BYTE *)path, (DWORD)((wcslen(path) + 1) * sizeof(wchar_t)));
+    }
+    free(path);
+    RegCloseKey(key);
+    if (set != ERROR_SUCCESS) return 1;
+    if (!present)
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"Environment", SMTO_ABORTIFHUNG, 5000, NULL);
+    return 0;
+}
+#else
+/* Adds the line that puts ~/.glowlang/bin on PATH to a shell's startup
+   file, unless the file already has it. Returns 0 on success. */
+static int add_path_line(const char *home, const char *rc) {
+    static const char line[] = "export PATH=\"$HOME/.glowlang/bin:$PATH\"";
+    char file[MAX_PATH + 16];
+    if (snprintf(file, sizeof(file), "%s/%s", home, rc) >= (int)sizeof(file)) return 1;
+    size_t len = 0;
+    char *text = file_read(file, &len);
+    int present = text && strstr(text, line) != NULL;
+    free(text);
+    if (present) return 0;
+    FILE *f = fopen(file, "a");
+    if (!f) return 1;
+    fprintf(f, "\n# GlowLang\n%s\n", line);
+    return fclose(f) == 0 ? 0 : 1;
+}
+#endif
+
 static int install_glowlang_toolchain(int modify_path) {
     printf("\033[36m[GlowLang Installer]\033[0m Starting installation of the GlowLang Toolchain...\n");
 #ifdef _WIN32
@@ -933,12 +1009,15 @@ static int install_glowlang_toolchain(int modify_path) {
     }
     printf("Configuring PATH...\n");
 #ifdef _WIN32
-    (void)system("setx PATH \"%PATH%;%USERPROFILE%\\.glowlang\\bin\"");
-    printf("\033[32mSuccessfully added to PATH!\033[0m\n");
+    if (add_to_user_path(bin) != 0) {
+        printf("Could not change your PATH: add %s to it yourself.\n", bin);
+        return 0;
+    }
+    printf("\033[32m%s is on your PATH.\033[0m\n", bin);
     printf("Please restart your terminal to start using `glowlang`.\n");
 #else
-    int bash_ok = system("echo '\n# GlowLang' >> ~/.bashrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.bashrc") == 0;
-    int zsh_ok = system("echo '\n# GlowLang' >> ~/.zshrc; echo 'export PATH=\"$HOME/.glowlang/bin:$PATH\"' >> ~/.zshrc 2>/dev/null") == 0;
+    int bash_ok = add_path_line(home, ".bashrc") == 0;
+    int zsh_ok = add_path_line(home, ".zshrc") == 0;
     if (bash_ok || zsh_ok) {
         printf("\033[32mAdded to PATH in%s%s!\033[0m\n", bash_ok ? " ~/.bashrc" : "", zsh_ok ? " ~/.zshrc" : "");
         printf("Please run \033[33msource ~/.bashrc\033[0m or restart your terminal to start using `glowlang`.\n");
