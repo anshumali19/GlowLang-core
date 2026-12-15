@@ -2024,6 +2024,12 @@ parents), `copy(src, dst)`, `move(src, dst)`, `list(dir)` / `readdir(dir)`,
 seconds since 1970), and path pieces `join(a, b, ...)`,
 `basename`, `dirname`, `extension`, `abspath`.
 
+`read`, `write`, `append` and `copy` keep a file's bytes exactly as they
+are, on every system: zero bytes, bytes that are not UTF-8, and `\r\n` line
+ends all stay as they are. `read` returns `none` when the file cannot be read, and
+`write` returns `false` when it cannot be written. `lines()` drops the `\r`
+of a `\r\n` line end.
+
 `watch(dir)` asks the system to report changes to files in `dir` and every
 folder below it (inotify on Linux, FSEvents on macOS, ReadDirectoryChangesW
 on Windows). `changes(watcher, timeout_ms = none)` returns the paths that

@@ -1,0 +1,40 @@
+# fs.read and fs.write keep a file's bytes exactly, on every system: zero
+# bytes, bytes that are not UTF-8, and CRLF line ends. They used to stop at
+# the first zero byte and use text mode on Windows, so GlowWeb served images
+# and archives cut short.
+use "lib/web.glow"
+
+let dir = fs.join(os.temp_dir(), "glow_fs_binary_" + str(os.pid()))
+fs.mkdirs(dir)
+try:
+    # A gzip file: it has zero bytes from its fourth byte on.
+    let archive = fs.read("tests/gdu_release/archive")
+    show archive.byte_len(), fs.size("tests/gdu_release/archive"), crypto.sha256(archive)
+
+    let copy = fs.join(dir, "copy.gz")
+    show fs.write(copy, archive), fs.size(copy), fs.read(copy) == archive
+
+    let crlf = fs.join(dir, "crlf.txt")
+    fs.write(crlf, "a\r\nb\r\n")
+    show fs.size(crlf), fs.read(crlf) == "a\r\nb\r\n", fs.read(crlf).lines()
+
+    show fs.read(fs.join(dir, "missing")), fs.write(fs.join(dir, "no", "such", "file"), "x")
+    fs.write(fs.join(dir, "empty"), "")
+    show fs.size(fs.join(dir, "empty")), fs.read(fs.join(dir, "empty")) == ""
+
+    let server = Server(0)
+    server.set_static(dir)
+    let base = "http://127.0.0.1:" + str(server.bind())
+    spawn server.start()
+    let r = http.request("GET", base + "/copy.gz")
+    show r["status"], r["body"].byte_len(), r["body"] == archive
+    server.running = false
+    # The accept loop sees running = false after its next connection.
+    try:
+        http.request("GET", base + "/")
+    catch e:
+        let stopped = true
+    end
+finally:
+    fs.remove_all(dir)
+end

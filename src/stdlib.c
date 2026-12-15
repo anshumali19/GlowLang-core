@@ -7569,32 +7569,6 @@ static Value native_fs_remove(int argc, Value *args) {
     }
 }
 
-static Value native_fs_write(int argc, Value *args) {
-    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) return value_bool(0);
-    FILE *f = fopen(AS_STRING(args[0]), "w");
-    if (!f) return value_bool(0);
-    fputs(AS_STRING(args[1]), f);
-    fclose(f);
-    return value_bool(1);
-}
-
-static Value native_fs_read(int argc, Value *args) {
-    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_none();
-    FILE *f = fopen(AS_STRING(args[0]), "r");
-    if (!f) return value_none();
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz < 0) { fclose(f); return value_none(); }
-    char *buf = malloc(sz + 1);
-    size_t read_bytes = fread(buf, 1, sz, f);
-    buf[read_bytes] = '\0';
-    fclose(f);
-    Value res = value_string_copy(buf);
-    free(buf);
-    return res;
-}
-
 static Value native_os_getenv(int argc, Value *args) {
     if (argc < 1) return value_none();
     char *v = getenv(AS_STRING(args[0]));
@@ -8563,8 +8537,6 @@ void std_init(void) {
     dict_set(fs, "size", native_func_new("size", native_fs_size));
     dict_set(fs, "mkdir", native_func_new("mkdir", native_fs_mkdir));
     dict_set(fs, "remove", native_func_new("remove", native_fs_remove));
-    dict_set(fs, "write", native_func_new("write", native_fs_write));
-    dict_set(fs, "read", native_func_new("read", native_fs_read));
     dict_set(fs, "list", native_func_new("list", native_fs_readdir));
     glow_fswatch_register(fs);
     var_set("fs", value_dict(fs));

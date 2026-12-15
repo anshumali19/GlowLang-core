@@ -1725,6 +1725,46 @@ static FILE *fopen_utf8(const char *path, const char *mode) {
 #endif
 }
 
+/* fs.read(path): the file's bytes, exactly as stored, or none when it cannot
+   be read. Like fs.write, fs.append and fs.copy it uses binary mode, so a
+   file reads the same on every system and may hold any bytes. */
+static Value fs_read(int argc, Value *args) {
+    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_none();
+    FILE *f = fopen_utf8(AS_STRING(args[0]), "rb");
+    if (!f) return value_none();
+    size_t cap = 65536, n = 0, got;
+    char *buf = malloc(cap);
+    /* Read to the end instead of trusting the size: pipes and /proc files
+       report 0. */
+    while (buf && (got = fread(buf + n, 1, cap - n, f)) > 0) {
+        n += got;
+        if (n == cap) {
+            char *bigger = realloc(buf, cap * 2);
+            if (!bigger) { free(buf); buf = NULL; break; }
+            buf = bigger;
+            cap *= 2;
+        }
+    }
+    int failed = !buf || ferror(f);
+    fclose(f);
+    if (failed) { free(buf); return value_none(); }
+    Value res = value_string_copy_len(buf, n);
+    free(buf);
+    return res;
+}
+
+/* fs.write(path, text): replaces the file with text's bytes; false when the
+   file cannot be written. */
+static Value fs_write(int argc, Value *args) {
+    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) return value_bool(0);
+    FILE *f = fopen_utf8(AS_STRING(args[0]), "wb");
+    if (!f) return value_bool(0);
+    size_t n = rope_length(args[1]);
+    size_t w = fwrite(AS_STRING(args[1]), 1, n, f);
+    int closed = fclose(f) == 0;
+    return value_bool(w == n && closed);
+}
+
 /* fs.append(path, text): adds text to the end of a file (creating it). */
 static Value fs_append(int argc, Value *args) {
     const char *path;
@@ -2234,6 +2274,8 @@ void glow_scripting_init(void) {
         Dict *fs = AS_DICT(fsv);
         dict_set(fs, "is_dir", native_func_new("is_dir", fs_is_dir));
         dict_set(fs, "is_file", native_func_new("is_file", fs_is_file));
+        dict_set(fs, "read", native_func_new("read", fs_read));
+        dict_set(fs, "write", native_func_new("write", fs_write));
         dict_set(fs, "append", native_func_new("append", fs_append));
         dict_set(fs, "copy", native_func_new("copy", fs_copy));
         dict_set(fs, "move", native_func_new("move", fs_move));
