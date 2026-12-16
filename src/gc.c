@@ -350,18 +350,31 @@ void gc_register_constant_root(Value v) {
    its mmap threshold, so later ones come from the main heap), and the
    process kept the memory of every block it ever had at once. (Windows'
    heap hands allocations this large back on its own.)
-   Freed blocks first go to a pool shared by every heap, up to
-   GC_POOL_BLOCKS, so a worker's transfer heap reuses memory another heap
-   just freed instead of faulting in a fresh block page by page. */
-#define GC_POOL_BLOCKS 64
+   Freed blocks first go to a pool shared by every heap, so a heap reuses
+   memory another heap (or a worker's transfer heap) just freed instead of
+   faulting in a fresh block page by page. The heaps and the pool together
+   keep at most the most blocks the heaps held at once lately. That peak
+   halves every second, and the pool gives back what no longer fits when a
+   heap next gives up a block: within seconds while a program runs, and
+   when its idle workers end (after 10 seconds) once it waits. A pool of a
+   fixed 64 blocks was too small for four workers: the rest went back to
+   the system and were faulted in again, five to eight times the page
+   faults of this pool (150 rounds of parallel workers building dicts). */
 static pthread_mutex_t gc_pool_lock = PTHREAD_MUTEX_INITIALIZER;
-static void *gc_pool[GC_POOL_BLOCKS];
-static int gc_pool_count;
+static void *gc_pool;             /* free blocks, each holding the next's address */
+static size_t gc_pool_count;
+static size_t gc_blocks_used;     /* blocks the heaps hold */
+static size_t gc_blocks_peak;     /* the most they held lately */
+static double gc_peak_time;       /* when the peak last halved */
 
 static void *gc_block_os_alloc(void) {
-    void *p = NULL;
     pthread_mutex_lock(&gc_pool_lock);
-    if (gc_pool_count) p = gc_pool[--gc_pool_count];
+    void *p = gc_pool;
+    if (p) {
+        gc_pool = *(void **)p;
+        gc_pool_count--;
+    }
+    if (++gc_blocks_used > gc_blocks_peak) gc_blocks_peak = gc_blocks_used;
     pthread_mutex_unlock(&gc_pool_lock);
     if (p) return p;
 #ifdef _WIN32
@@ -378,11 +391,40 @@ static void gc_block_system_free(void *p) {
     munmap(p, GC_BLOCK_BYTES);
 #endif
 }
-static void gc_block_os_free(void *p) {
+/* A heap gives block p up: to the pool if `keep` and the pool has room,
+   else to the system, with any blocks the pool no longer has room for. */
+static void gc_block_os_free(void *p, int keep) {
+    void *spare = NULL;
+    double now = glow_monotonic_s();
     pthread_mutex_lock(&gc_pool_lock);
-    if (gc_pool_count < GC_POOL_BLOCKS) { gc_pool[gc_pool_count++] = p; p = NULL; }
+    gc_blocks_used--;
+    if (now - gc_peak_time >= 1.0) {
+        double gone = now - gc_peak_time;
+        gc_blocks_peak >>= gone >= 63 ? 63 : (int)gone;   /* halved per second */
+        gc_peak_time = now;
+    }
+    if (gc_blocks_peak < gc_blocks_used) gc_blocks_peak = gc_blocks_used;
+    size_t room = gc_blocks_peak - gc_blocks_used;
+    if (keep && gc_pool_count < room) {
+        *(void **)p = gc_pool;
+        gc_pool = p;
+        gc_pool_count++;
+        p = NULL;
+    }
+    while (gc_pool_count > room) {
+        void *b = gc_pool;
+        gc_pool = *(void **)b;
+        gc_pool_count--;
+        *(void **)b = spare;
+        spare = b;
+    }
     pthread_mutex_unlock(&gc_pool_lock);
     if (p) gc_block_system_free(p);
+    while (spare) {
+        void *next = *(void **)spare;
+        gc_block_system_free(spare);
+        spare = next;
+    }
 }
 
 static GCBlock* gc_block_new(void) {
@@ -482,7 +524,7 @@ static void gc_reclaim_empty_blocks(void) {
             if (b == glow_heap->current_block) glow_heap->current_block = NULL;
             *pp = b->next;
             addr_index_remove(&glow_heap->block_index, (uintptr_t)b);
-            gc_block_os_free(b);
+            gc_block_os_free(b, 1);
             changed = 1;
         } else {
             pp = &b->next;
@@ -1379,7 +1421,7 @@ void gc_heap_free(void) {
                 gc_free_object_payload((GCObject*)(b->data + (w * 64 + (size_t)bit) * GC_GRANULE));
             }
         }
-        gc_block_system_free(b);
+        gc_block_os_free(b, 0);
     }
     for (GCObject *o = h->large_objects, *next; o; o = next) {
         next = o->next;
