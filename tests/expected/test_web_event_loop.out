@@ -1,0 +1,12 @@
+[GlowWeb] Listening on a free port (this computer only)
+new client past 105 silent ones, under a second: true
+keep-alive clients answered: 105
+new client past 105 idle ones, under a second: true
+second request on a kept connection: true
+[GlowWeb] Server stopped
+nothing sent: []
+sent: true
+read: x
+
+no sockets: []
+http.wait(sockets, ms): sockets must be a list

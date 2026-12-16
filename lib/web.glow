@@ -1,16 +1,23 @@
 # GlowWeb — a small web framework: router, middleware, request/response
 # objects, JSON helpers and static files (with path traversal blocked).
-# Each connection gets a thread, and threads take turns under the GIL; a
-# connection stays open for the client's next request (keep-alive). It
+# One loop waits on every open connection at once, and a request that has
+# begun to arrive is answered in a thread of its own; threads take turns
+# under the GIL. A connection stays open for the client's next request
+# (keep-alive) without holding a thread. It
 # speaks plain HTTP: in production put it behind a reverse proxy (nginx,
 # Caddy) for TLS, compression and load balancing.
 # A slow or oversized client cannot tie the server up: a request must
-# arrive within server.timeout seconds, a body may be at most
+# begin within server.timeout seconds of connecting and its headers arrive
+# within as many again, a body may be at most
 # server.max_body bytes, and at most server.max_connections connections
 # are open at once (see Server).
 # String methods: .split() .contains() .find() .slice()
 
 use "websocket"
+
+# Requests and WebSockets a Server answers at once, a thread each: the
+# interpreter has 128 threads in all.
+let _WEB_THREADS = 100
 
 # ─── String Helpers ───
 func _ends_with(s, suffix):
@@ -601,12 +608,17 @@ blueprint Server:
     # to every network (a deployed server, a container).
     #
     # Limits, which a program may change before start():
-    #   timeout          seconds a client has to send a request's headers,
-    #                    and the longest pause while it sends the body (10)
+    #   timeout          seconds a new connection has to begin its request,
+    #                    then to send the headers, and the longest pause
+    #                    while it sends the body (10)
     #   max_body         the largest request body in bytes; a larger one is
     #                    answered with 413 (10 MB)
-    #   max_connections  connections open at once, WebSockets included; more
-    #                    wait to be accepted until one closes (100)
+    #   max_connections  connections open at once, WebSockets and ones
+    #                    waiting for a request included; more wait to be
+    #                    accepted until one closes (500)
+    # At most 100 requests and WebSockets are answered at once, each in its
+    # own thread; a connection with a request waiting gets its turn when one
+    # of them ends.
     # Headers over 64 KB are answered with 431.
     action init(port, host = none):
         self.port = port
@@ -619,8 +631,10 @@ blueprint Server:
         self.ws_routes = {}
         self.timeout = 10
         self.max_body = 10 * 1024 * 1024
-        self.max_connections = 100
+        self.max_connections = 500
         self.connections = 0
+        self.busy = 0
+        self.wake = none
         self.slots = threads.lock()
     end
 
@@ -787,56 +801,162 @@ blueprint Server:
         end
         show "[GlowWeb] Listening on " + where + " (" + who + ")"
         self.running = true
-
-        while self.running:
-            # A connection is accepted only when one may be open; until then
-            # clients wait in the system's queue of the listening socket.
+        self.wake = http.pair()
+        # Open connections waiting for a request, by socket: [socket, the
+        # os.time() it is closed at if none has begun, seconds the rest of
+        # the request may take]. One http.wait watches them, the listener and
+        # the wake socket; a thread is taken only when a request arrives.
+        self.waiting = {}
+        self.accept_failed = false
+        # Once running is false (shutdown() wakes the loop to see it) no
+        # connection is taken, and the loop ends when the open ones are
+        # answered and closed.
+        let serving = true
+        while serving:
             self.slots.acquire()
-            while self.connections >= self.max_connections:
+            while self.busy >= _WEB_THREADS:
                 self.slots.wait()
             end
-            self.connections = self.connections + 1
+            let watch = [self.wake[0]]
+            when self.running and self.connections < self.max_connections and not self.accept_failed:
+                watch.push(self.listener)
+            end
+            let next = none
+            for each key in self.waiting.keys():
+                let w = self.waiting[key]
+                watch.push(w[0])
+                when next is none or w[1] < next:
+                    next = w[1]
+                end
+            end
             self.slots.release()
-            let client = http.accept(self.listener)
-            when client < 0:
-                self._close_slot()
-                skip
+            let ms = none
+            when next is not none:
+                ms = (next - os.time()) * 1000
+                when ms < 0:
+                    ms = 0
+                end
             end
-            try:
-                spawn self.handle_client(client)
-            catch err:
-                # No thread for it: the program's own threads use up the
-                # interpreter's limit.
-                show "[GlowWeb] Error: " + str(err)
-                self._refuse(client, 503, "Service Unavailable")
-                http.close(client)
-                self._close_slot()
+            let ready = http.wait(watch, ms)
+            let now = os.time()
+            for each s in ready:
+                when s == self.wake[0]:
+                    # The line ends drained at once: http.read returns text
+                    # that is not HTTP as soon as a line has arrived.
+                    http.read(s, 1)
+                eif s == self.listener:
+                    self._accept(now)
+                otherwise:
+                    self._start(s)
+                end
             end
+            self._expire(now)
+            self.slots.acquire()
+            serving = self.running or self.busy > 0 or len(self.waiting) > 0
+            when not serving:
+                # A client that connects from now on is refused, not left
+                # waiting; start() listens again.
+                http.close(self.listener)
+                self.listener = none
+                http.close(self.wake[0])
+                http.close(self.wake[1])
+                self.wake = none
+            end
+            self.slots.release()
         end
     end
 
-    # One connection fewer is open: the accept loop may take another.
-    action _close_slot():
+    # Takes a connection: it waits, without a thread, until its request
+    # begins to arrive or the timeout passes.
+    action _accept(now):
+        let client = http.accept(self.listener)
         self.slots.acquire()
-        self.connections = self.connections - 1
-        self.slots.notify()
+        when client < 0:
+            # Out of file descriptors, say: accept again once one closes.
+            self.accept_failed = true
+        otherwise:
+            self.connections = self.connections + 1
+            self.waiting[str(client)] = [client, now + self.timeout, self.timeout]
+        end
         self.slots.release()
     end
 
-    # Answers requests on one connection while the client keeps it open
-    # (HTTP keep-alive), closing it after 5 idle seconds.
-    action handle_client(client):
+    # A request has begun to arrive on a waiting connection: answer it in
+    # a thread.
+    action _start(client):
+        self.slots.acquire()
+        let w = self.waiting[str(client)]
+        self.waiting.remove(str(client))
+        self.busy = self.busy + 1
+        self.slots.release()
         try:
-            let raw = self._read(client, self.timeout)
-            while raw is not none:
-                when not self._respond(client, raw):
-                    return none
-                end
-                raw = self._read(client, 5)
-            end
+            spawn self.handle_client(client, w[2])
+        catch err:
+            # No thread for it: the program's own threads use up the
+            # interpreter's limit.
+            show "[GlowWeb] Error: " + str(err)
+            self._refuse(client, 503, "Service Unavailable")
             http.close(client)
+            self._done(false)
+        end
+    end
+
+    # Closes the waiting connections whose time has run out.
+    action _expire(now):
+        self.slots.acquire()
+        for each key in self.waiting.keys():
+            let w = self.waiting[key]
+            when w[1] <= now:
+                http.close(w[0])
+                self.waiting.remove(key)
+                self.connections = self.connections - 1
+                self.accept_failed = false
+            end
+        end
+        self.slots.release()
+    end
+
+    # A thread has finished with a connection: it stays open (`kept`) for the
+    # next request, unless the server is stopping, or it has been closed.
+    # The loop is woken when its http.wait must watch something new: this
+    # connection, or the listener it left out while no connection could be
+    # taken.
+    action _done(kept, client = none):
+        self.slots.acquire()
+        self.busy = self.busy - 1
+        let wake = not self.running
+        when kept and self.running:
+            # Idle for 5 seconds, it is closed.
+            self.waiting[str(client)] = [client, os.time() + 5, self.timeout]
+            wake = true
+        otherwise:
+            when kept:
+                http.close(client)
+            end
+            wake = wake or self.accept_failed or self.connections >= self.max_connections
+            self.connections = self.connections - 1
+            self.accept_failed = false
+        end
+        self.slots.notify()
+        when wake:
+            http.send(self.wake[1], "\n")
+        end
+        self.slots.release()
+    end
+
+    # Answers one request on the connection; with keep-alive it goes back to
+    # wait for the next one.
+    action handle_client(client, seconds):
+        let kept = false
+        try:
+            let raw = self._read(client, seconds)
+            when raw is none:
+                http.close(client)
+            otherwise:
+                kept = self._respond(client, raw)
+            end
         finally:
-            self._close_slot()
+            self._done(kept, client)
         end
     end
 
@@ -957,7 +1077,12 @@ blueprint Server:
     end
 
     action shutdown():
+        self.slots.acquire()
         self.running = false
+        when self.wake is not none:
+            http.send(self.wake[1], "\n")
+        end
+        self.slots.release()
         show "[GlowWeb] Server stopped"
     end
 end

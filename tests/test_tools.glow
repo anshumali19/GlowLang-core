@@ -86,9 +86,7 @@ try:
         base + "/user json=data.email\n" +
         base + "/missing\n")
     r = tool("apicheck", [fs.join(dir, "checks.txt"), "--timeout", "5"])
-    # Stop: the accept loop sees running = false after its next connection.
-    server.running = false
-    http.request("GET", base + "/health")
+    server.shutdown()
     show r[0]
     # The time column changes from run to run: show the others.
     for each line in r[1].split("\n"):

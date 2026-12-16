@@ -48,7 +48,18 @@ check("GET /echo body", echo["body"], "you sent GET /echo")
 let missing = http.request("GET", base + "/nowhere")
 check("GET /nowhere status", missing["status"], 404)
 
-# Stop: the accept loop sees running = false after its next connection.
-server.running = false
-http.request("GET", base + "/hello")
+# Stop: the loop ends and closes the listener, so a new client is refused.
+server.shutdown()
+let refused = false
+tries = 0
+while not refused and tries < 100:
+    try:
+        http.request("GET", base + "/hello")
+        os.sleep(20)
+        tries = tries + 1
+    catch e:
+        refused = true
+    end
+end
+check("refused once stopped", refused, true)
 show "=== GlowWeb Integration Test Passed ==="

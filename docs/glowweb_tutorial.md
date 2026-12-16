@@ -52,11 +52,14 @@ changed before `start()`:
 
 | Field | Default | What it limits |
 |---|---|---|
-| `app.timeout` | 10 | seconds a client has to send a request's headers, and the longest pause while it sends the body; then the connection is closed |
+| `app.timeout` | 10 | seconds a new connection has to begin its request, then to send the headers, and the longest pause while it sends the body; then the connection is closed |
 | `app.max_body` | 10 MB | the largest request body in bytes; a larger one is answered with 413 before it is read |
-| `app.max_connections` | 100 | connections served at once, WebSockets included; more wait to be accepted until one closes |
+| `app.max_connections` | 500 | connections open at once, WebSockets and idle keep-alive ones included; more wait to be accepted until one closes |
 
-Headers over 64 KB are answered with 431.
+Headers over 64 KB are answered with 431. A connection holds a thread only
+while a request on it is answered (at most 100 at once, WebSockets
+included): one that has sent nothing yet, or is idle between requests, waits
+without one.
 
 A server only accepts connections from this computer unless you ask for more:
 `Server(8080, "0.0.0.0")` lets every network reach it. Do that for a server

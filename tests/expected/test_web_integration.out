@@ -4,4 +4,6 @@ GET /hello status: ok
 GET /hello body: ok
 GET /echo body: ok
 GET /nowhere status: ok
+[GlowWeb] Server stopped
+refused once stopped: ok
 === GlowWeb Integration Test Passed ===
