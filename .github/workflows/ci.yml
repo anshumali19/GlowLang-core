@@ -77,12 +77,17 @@ jobs:
       - name: Fuzz whole programs for 5 minutes
         run: make fuzz-program FUZZ_SECONDS=300
 
+      - name: Fuzz the TOML, YAML, CSV and INI readers for 2 minutes
+        run: make fuzz-formats FORMAT_SECONDS=120
+
       - name: Keep the inputs that crashed
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: fuzz-crashes
-          path: crash-*
+          path: |
+            crash-*
+            fuzz-formats-*.txt
           if-no-files-found: ignore
 
       - name: Run C embedding test

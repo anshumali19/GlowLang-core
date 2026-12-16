@@ -163,7 +163,14 @@ fuzz-program: $(DEPS)
 	if ls crash-* >/dev/null 2>&1; then echo "fuzz-program: found a crash, saved as $$(ls crash-*)"; exit 1; fi; \
 	case $$code in 0|70|71) ;; *) echo "fuzz-program: the fuzzer exited with $$code"; exit $$code;; esac
 
-fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program
+# The TOML, YAML, CSV and INI readers in lib/, given valid files changed at
+# random for FORMAT_SECONDS. A failing input is saved as
+# fuzz-formats-<format>.txt and fails the run.
+FORMAT_SECONDS ?= 120
+fuzz-formats: $(GLOWLANG_BIN)
+	./$(GLOWLANG_BIN) tools/fuzz/formats.glow $(FORMAT_SECONDS)
+
+fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats
 	@echo "All fuzzers completed successfully."
 
 # Standalone tools
@@ -228,4 +235,4 @@ wasm: $(DEPS)
 	emcc $(filter-out $(SRC_DIR)/ffi.c,$(ALL_SRC)) -o $(BIN_DIR)/glowlang.js $(WASM_FLAGS)
 	$(clean-generated)
 
-.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-all tools verify clean wasm
+.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-all tools verify clean wasm

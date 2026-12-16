@@ -541,8 +541,9 @@ func _yaml_unquote(text):
     return [out.join(""), none]
 end
 
+# Each part of a number starts with a digit, so "._" or "0x_" stays text.
 let _YAML_INT = "[-+]?[0-9][0-9_]*"
-let _YAML_FLOAT = "[-+]?(?:[0-9][0-9_]*)?\\.[0-9_]+(?:[eE][-+]?[0-9]+)?|[-+]?[0-9][0-9_]*(?:\\.[0-9_]*)?[eE][-+]?[0-9]+"
+let _YAML_FLOAT = "[-+]?(?:[0-9][0-9_]*)?\\.[0-9][0-9_]*(?:[eE][-+]?[0-9]+)?|[-+]?[0-9][0-9_]*(?:\\.[0-9_]*)?[eE][-+]?[0-9]+"
 
 # The value of a plain (unquoted) scalar.
 func _yaml_plain(text):
@@ -562,9 +563,9 @@ func _yaml_plain(text):
     when re.fullmatch(_YAML_INT, text) is not none:
         return int(text.replace("_", "").trim_start("+"))
     end
-    when re.fullmatch("0x[0-9A-Fa-f_]+", text) is not none:
+    when re.fullmatch("0x[0-9A-Fa-f][0-9A-Fa-f_]*", text) is not none:
         return int(text.slice(2).replace("_", ""), 16)
-    eif re.fullmatch("0o[0-7_]+", text) is not none:
+    eif re.fullmatch("0o[0-7][0-7_]*", text) is not none:
         return int(text.slice(2).replace("_", ""), 8)
     end
     when re.fullmatch(_YAML_FLOAT, text) is not none:

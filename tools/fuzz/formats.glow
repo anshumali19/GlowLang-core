@@ -1,0 +1,196 @@
+# Fuzzes the TOML, YAML, CSV and INI readers in lib/ by changing valid files
+# at random. For every input a reader must either return a value or raise its
+# own error ("toml: ..."); any other error is a bug in the reader. A value it
+# returns must come back the same through stringify and parse again.
+#
+#   glowlang tools/fuzz/formats.glow SECONDS [SEED]
+#
+# A failing input is printed and saved to fuzz-formats-<format>.txt. An input
+# that runs for more than 10 seconds is saved the same way, and the run stops.
+use "lib/toml.glow"
+use "lib/yaml.glow"
+use "lib/csv.glow"
+use "lib/ini.glow"
+
+let SEEDS = {
+    "toml": [
+        "title = \"x\"\n[owner]\nname = 'Tom'\ndob = 1979-05-27T07:32:00-08:00\n",
+        "a = [1, 2.5, \"s\", [true, false]]\nb = { c = 1, d.e = \"f\" }\n[[items]]\nn = 1\n[[items]]\nn = 2\n",
+        "s = \"\"\"\nmulti\\tline \\u00e9\n\"\"\"\nl = '''raw\\n'''\nh = 0xff\no = 0o17\nb = 0b101\nf = -1e10\ni = inf\nn = nan\n",
+        "\"quoted key\" = 1\na.b.c = 2\n[x.y]\nz = 1979-05-27\nt = 07:32:00\n"
+    ],
+    "yaml": [
+        "name: app\nversion: 1.2\nlist:\n  - a\n  - b: 1\n    c: [1, 2, {d: e}]\n",
+        "a: |\n  line one\n  line two\nb: >\n  folded\n  text\nc: \"q\\n\\\"x\"\nd: 'it''s'\n",
+        "- 1\n- -2.5e3\n- true\n- null\n- ~\n- {a: 1, b: [x, y]}\n- \"\"\n",
+        "# comment\nk: v # trailing\nnested:\n  deeper:\n    deepest: 0x1f\n"
+    ],
+    "csv": [
+        "a,b,c\n1,2,3\n",
+        "name,quote\n\"Smith, J\",\"he said \"\"hi\"\"\"\n\"multi\nline\",x\n",
+        "x;y\r\n1;2\r\n,\r\n"
+    ],
+    "ini": [
+        "[server]\nhost = example.com\nport = 8080\n\n[client]\n; comment\nname: me\n",
+        "top = 1\n[a b]\nk=v\n# c\nempty =\n"
+    ]
+}
+
+let PARSE = {"toml": toml.parse, "yaml": yaml.parse, "csv": csv.parse, "ini": ini.parse}
+let DUMP = {"toml": toml.stringify, "yaml": yaml.stringify, "csv": csv.stringify, "ini": ini.stringify}
+let PIECES = ["\"", "'", "[", "]", "{", "}", "=", ":", ",", ";", "#", "\n", "\r\n", "\t", " ", "  ",
+    "-", ".", "0", "9", "e", "+", "_", "\\", "\\u", "|", ">", "&", "*", "!", "?", "%", "~",
+    "\"\"\"", "'''", "[[", "]]", "- ", ": ", "x", "é", "\u0000", "1979-05-27", "inf", "nan", "true"]
+
+let current = ""
+let current_format = ""
+let done_count = 0
+
+func save(format, text, why):
+    let path = "fuzz-formats-" + format + ".txt"
+    fs.write(path, text)
+    show format + ": " + why
+    show "  input saved to " + path + ": " + json.stringify(text)
+end
+
+# The parsers run on the main thread; this one notices an input that does
+# not finish.
+func watchdog():
+    let seen = -1
+    while true:
+        os.sleep(10)
+        when done_count == seen:
+            save(current_format, current, "no result after 10 seconds")
+            os.exit(2)
+        end
+        seen = done_count
+    end
+end
+
+func mutate(text, seeds):
+    let n = random_int(1, 4)
+    for each k in range(n):
+        let i = random_int(0, len(text))
+        let pick = random_int(0, 5)
+        when pick <= 1:
+            text = text[0:i] + PIECES[random_int(0, len(PIECES) - 1)] + text[i:]
+        eif pick == 2 and len(text) > 0:
+            text = text[0:i] + text[min(len(text), i + random_int(1, 8)):]
+        eif pick == 3:
+            let j = random_int(i, len(text))
+            text = text[0:j] + text[i:j] + text[j:]
+        eif pick == 4:
+            let other = seeds[random_int(0, len(seeds) - 1)]
+            let j = random_int(0, len(other))
+            text = text[0:i] + other[j:]
+        otherwise:
+            text = text[0:i]
+        end
+    end
+    return text
+end
+
+# a == b, except that nan equals nan (TOML and YAML can hold it).
+func same(a, b):
+    when type(a) == "float" and type(b) == "float" and a != a and b != b:
+        return true
+    eif type(a) == "dict" and type(b) == "dict":
+        when len(a) != len(b):
+            return false
+        end
+        for each k in a.keys():
+            when not b.has(k) or not same(a[k], b[k]):
+                return false
+            end
+        end
+        return true
+    eif type(a) == "list" and type(b) == "list":
+        when len(a) != len(b):
+            return false
+        end
+        for each i in range(len(a)):
+            when not same(a[i], b[i]):
+                return false
+            end
+        end
+        return true
+    end
+    return type(a) == type(b) and a == b
+end
+
+# Returns "" when the reader behaved, or what went wrong.
+func check(format, text):
+    let prefix = format + ":"
+    let value = none
+    try:
+        value = PARSE[format](text)
+    catch e:
+        when str(e).starts_with(prefix):
+            return ""
+        end
+        return "parse raised " + str(e)
+    end
+    let again = ""
+    try:
+        again = DUMP[format](value)
+    catch e:
+        return "stringify of a parsed value raised " + str(e)
+    end
+    try:
+        let back = PARSE[format](again)
+        when not same(back, value):
+            return "round trip changed " + json.stringify(value) + " into " + json.stringify(back)
+        end
+    catch e:
+        return "parsing its own stringify raised " + str(e)
+    end
+    return ""
+end
+
+# Runs `count` inputs per format from `seed`; returns the problems found,
+# at most one per format.
+func fuzz_formats(seed, count):
+    random_seed(seed)
+    let found = []
+    for each format in ["toml", "yaml", "csv", "ini"]:
+        current_format = format
+        let seeds = SEEDS[format]
+        for each k in range(count):
+            current = mutate(seeds[random_int(0, len(seeds) - 1)], seeds)
+            let why = check(format, current)
+            done_count = done_count + 1
+            when why != "":
+                found.push([format, current, why])
+                stop
+            end
+        end
+    end
+    return found
+end
+
+# Run as a program it takes the seconds to run; imported without arguments
+# (as tests/test_formats_fuzz.glow does) it only defines fuzz_formats.
+when len(os.args) > 0:
+    let seconds = int(os.args[0])
+    let seed = int(time())
+    when len(os.args) > 1:
+        seed = int(os.args[1])
+    end
+    spawn watchdog()
+    let started = time()
+    let rounds = 0
+    let failed = false
+    while time() - started < seconds and not failed:
+        for each f in fuzz_formats(seed + rounds, 200):
+            save(f[0], f[1], f[2])
+            show "  replay: glowlang tools/fuzz/formats.glow 1 " + str(seed + rounds)
+            failed = true
+        end
+        rounds = rounds + 1
+    end
+    show "formats: " + str(done_count) + " inputs from seed " + str(seed)
+    when failed:
+        os.exit(1)
+    end
+    os.exit(0)
+end

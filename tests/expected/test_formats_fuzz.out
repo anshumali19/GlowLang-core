@@ -1,0 +1,18 @@
+--- toml
+toml: line 2: expected a key, found the end
+toml: line 2: expected a key, found the end
+toml: line 1: expected a key, found the end
+toml: line 1: bad date or time 07:3
+toml: line 1: bad date or time ab:cd
+toml: line 1: bad date or time 1979-05-27x
+{"a": "1979-05-27T07:32:00Z", "b": "1979-05-27 07:32:00.5", "c": "07:32:00", "d": "1979-05-27t07:32:00-08:00"}
+--- yaml
+["._", "0x_", "0o_", 0.5, 31, 15, 1000]
+--- csv
+"a\n\"\"\nb\n"
+[["a"], [""], ["b"]]
+true
+--- ini
+ini: line 1: a section name is missing in []
+--- fuzzing from seed 1
+[]

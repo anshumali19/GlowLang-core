@@ -42,6 +42,11 @@ func ini_parse(text):
                 _ini_fail(n, "a section header must end with ]")
             end
             name = line.slice(1, -1).trim()
+            # "" holds the keys before the first section, as configparser
+            # also refuses [].
+            when name == "":
+                _ini_fail(n, "a section name is missing in []")
+            end
             when out.has(name):
                 _ini_fail(n, "the section [" + name + "] appears twice")
             end
