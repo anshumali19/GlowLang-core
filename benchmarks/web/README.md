@@ -33,9 +33,9 @@ one.
 | Node.js (http) | 8 | 16,588 | 0.45 ms | 0.85 ms |
 
 With one client GlowWeb and Node answer at the same rate, about three
-times Python's. With 8 clients Node pulls ahead: GlowWeb runs a thread per
-connection and the threads share the GIL, so more clients do not add
-throughput.
+times Python's. With 8 clients Node pulls ahead: GlowWeb answers each
+request in a thread, and the threads share the GIL, so more clients do not
+add throughput.
 
 FastAPI is not in the table: it needs `pip`, which this machine's Python
 does not have, and installing it would have meant changing the system.

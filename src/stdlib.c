@@ -6166,6 +6166,105 @@ static Value http_write(int argc, Value *args) {
 
 static Value http_close(int argc, Value *args) { if (argc < 1) return value_int(-1); close(AS_INT(args[0])); return value_none(); }
 
+static Value http_raise(const char *msg) {
+    pending_exception = value_string_copy(msg);
+    has_exception = 1;
+    return value_none();
+}
+
+/* http.wait(sockets, ms): the sockets of the list that have data to read, a
+   connection to accept, or were closed by the peer, after waiting up to ms
+   milliseconds for one (none: no limit). An empty list when the time runs
+   out, or at once for an empty list. GlowWeb waits here for all of its
+   connections at once, so one waiting for a request holds no thread. */
+#ifdef _WIN32
+#define http_poll WSAPoll
+#else
+#define http_poll poll
+#endif
+static Value http_wait(int argc, Value *args) {
+    if (argc < 1 || GET_TYPE(args[0]) != VAL_LIST) return http_raise("http.wait(sockets, ms): sockets must be a list");
+    List *l = AS_LIST(args[0]);
+    double ms = argc >= 2 && GET_TYPE(args[1]) != VAL_NONE ? val_to_double(args[1]) : -1;
+    int n = l->size;
+    if (n == 0) return value_list(list_new(0));
+    struct pollfd *p = calloc((size_t)n, sizeof *p);
+    if (!p) return http_raise("http.wait: out of memory");
+    for (int i = 0; i < n; i++) {
+        if (GET_TYPE(l->items[i]) != VAL_INT) { free(p); return http_raise("http.wait: a socket must be an int"); }
+        p[i].fd = (http_sock_t)AS_INT(l->items[i]);
+        p[i].events = POLLIN;
+    }
+    glow_gil_release();
+    double end = glow_monotonic_s() + ms / 1000;
+    int r;
+    for (;;) {
+        int wait = -1;
+        if (ms >= 0) {
+            double left = (end - glow_monotonic_s()) * 1000;
+            wait = left <= 0 ? 0 : left >= INT_MAX ? INT_MAX : (int)ceil(left);
+        }
+        r = http_poll(p, (unsigned long)n, wait);
+#ifndef _WIN32
+        if (r < 0 && errno == EINTR) continue;
+#endif
+        break;
+    }
+    glow_gil_acquire();
+    if (r < 0) { free(p); return http_raise("http.wait: a socket is not open"); }
+    /* Made only now: while the GIL was free, a collection in another thread
+       would have freed a list nothing refers to yet. */
+    List *out = list_new(0);
+    for (int i = 0; i < n && r > 0; i++)
+        if (p[i].revents) list_push(out, value_int((int64_t)p[i].fd));
+    free(p);
+    return value_list(out);
+}
+
+/* http.pair(): two sockets connected to each other, as a list [a, b]: what
+   is sent on one can be read on the other. GlowWeb's threads wake its
+   http.wait through one. */
+static Value http_pair(int argc, Value *args) {
+    (void)argc; (void)args;
+    http_sock_t s[2];
+#ifdef _WIN32
+    /* Windows has no socketpair(): connect through a listener on 127.0.0.1,
+       and take only the connection whose address is our own socket's. */
+    s[0] = s[1] = HTTP_BAD_SOCK;
+    SOCKET lis = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a, mine, peer;
+    int alen = sizeof a, mlen = sizeof mine, plen = sizeof peer;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (lis != INVALID_SOCKET && bind(lis, (struct sockaddr *)&a, sizeof a) == 0 && listen(lis, 1) == 0 &&
+        getsockname(lis, (struct sockaddr *)&a, &alen) == 0 &&
+        (s[0] = socket(AF_INET, SOCK_STREAM, 0)) != INVALID_SOCKET &&
+        connect(s[0], (struct sockaddr *)&a, sizeof a) == 0 &&
+        getsockname(s[0], (struct sockaddr *)&mine, &mlen) == 0) {
+        s[1] = accept(lis, (struct sockaddr *)&peer, &plen);
+        if (s[1] != INVALID_SOCKET && (peer.sin_port != mine.sin_port || peer.sin_addr.s_addr != mine.sin_addr.s_addr)) {
+            closesocket(s[1]);
+            s[1] = INVALID_SOCKET;
+        }
+    }
+    if (lis != INVALID_SOCKET) closesocket(lis);
+    if (s[1] == INVALID_SOCKET) {
+        if (s[0] != INVALID_SOCKET) closesocket(s[0]);
+        return http_raise("http.pair: cannot connect two sockets");
+    }
+#else
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return http_raise("http.pair: cannot connect two sockets");
+    s[0] = sv[0];
+    s[1] = sv[1];
+#endif
+    List *out = list_new(2);
+    list_push(out, value_int((int64_t)s[0]));
+    list_push(out, value_int((int64_t)s[1]));
+    return value_list(out);
+}
+
 static Value native_packed_int(int argc, Value *args) { int sz = argc > 0 ? (int)AS_INT(args[0]) : 0; return value_packed(packed_array_new(PACKED_INT64, sz)); }
 static Value native_packed_float(int argc, Value *args) { int sz = argc > 0 ? (int)AS_INT(args[0]) : 0; return value_packed(packed_array_new(PACKED_FLOAT64, sz)); }
 
@@ -8569,6 +8668,8 @@ void std_init(void) {
     dict_set(http, "read", native_func_new("read", http_read));
     dict_set(http, "send", native_func_new("send", http_write));
     dict_set(http, "close", native_func_new("close", http_close));
+    dict_set(http, "wait", native_func_new("wait", http_wait));
+    dict_set(http, "pair", native_func_new("pair", http_pair));
     dict_set(http, "request", native_func_new("request", http_request_native));
     dict_set(http, "url_decode", native_func_new("url_decode", http_url_decode));
     dict_set(http, "url_encode", native_func_new("url_encode", http_url_encode));

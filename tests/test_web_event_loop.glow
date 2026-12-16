@@ -1,0 +1,74 @@
+# GlowWeb waits for all its connections in one http.wait, and takes a
+# thread only for a request that has begun to arrive. Before, every open
+# connection held a thread, and at most 100 were open: 100 clients that
+# sent nothing, or sat idle between keep-alive requests, kept every new
+# client waiting until their time ran out.
+use "lib/web.glow"
+
+let server = Server(0)
+server.timeout = 3
+let port = server.bind()
+server.route("/hi", lambda(req):
+    return "hi"
+end)
+spawn server.start()
+
+let GET = "GET /hi HTTP/1.1\r\nHost: x\r\n\r\n"
+
+# The time a new client waits for its answer, in seconds.
+func new_client():
+    let began = os.time()
+    let c = tcp.connect("127.0.0.1", port)
+    c.send("GET /hi HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    let text = c.recv(4096, 10) ?? ""
+    c.close()
+    when not text.ends_with("hi"):
+        return "no answer"
+    end
+    return os.time() - began
+end
+
+# 105 clients (more than threads answer at once) that send nothing.
+let silent = []
+for each i in range(105):
+    silent.push(tcp.connect("127.0.0.1", port))
+end
+os.sleep(200)
+show "new client past 105 silent ones, under a second:", new_client() < 1
+for each c in silent:
+    c.close()
+end
+
+# 105 keep-alive clients, each idle after one answer.
+let idle = []
+for each i in range(105):
+    let c = tcp.connect("127.0.0.1", port)
+    c.send(GET)
+    when (c.recv(4096, 5) ?? "").ends_with("hi"):
+        idle.push(c)
+    end
+end
+show "keep-alive clients answered:", len(idle)
+show "new client past 105 idle ones, under a second:", new_client() < 1
+# A kept connection is watched again: its next request is answered.
+idle[0].send(GET)
+show "second request on a kept connection:", (idle[0].recv(4096, 5) ?? "").ends_with("hi")
+for each c in idle:
+    c.close()
+end
+server.shutdown()
+
+# http.wait and http.pair on their own.
+let pair = http.pair()
+show "nothing sent:", http.wait([pair[0]], 50)
+http.send(pair[1], "x\n")
+show "sent:", http.wait([pair[0], pair[1]], 1000) == [pair[0]]
+show "read:", http.read(pair[0], 1)
+show "no sockets:", http.wait([], none)
+try:
+    http.wait("x")
+catch e:
+    show e
+end
+http.close(pair[0])
+http.close(pair[1])
