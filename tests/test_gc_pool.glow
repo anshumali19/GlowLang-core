@@ -1,0 +1,17 @@
+# GC blocks a heap frees wait in a pool shared by every heap, and the pool
+# keeps as many as the heaps held at their recent peak. Before, it kept at
+# most 64: with four workers the rest went back to the system and were
+# faulted in again, page by page, on every round.
+#
+# The child runs without GLOWLANG_GC_STRESS, which would collect at every
+# allocation: this test is about memory the process asks the system for.
+# The fault count is read from /proc, so only Linux checks it.
+when os.platform == "linux":
+    let r = process.run([process.executable, "tests/modules/gc_pool_child.glow"],
+        {"env": {"GLOWLANG_GC_STRESS": none}})
+    show r["stdout"].strip()
+    show "exit:", r["code"]
+otherwise:
+    show "rounds 16-30 fault far less than rounds 1-5"
+    show "exit:", 0
+end

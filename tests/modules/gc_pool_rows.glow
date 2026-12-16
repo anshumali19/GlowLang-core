@@ -1,0 +1,13 @@
+# Used by tests/modules/gc_pool_child.glow: work for parallel workers.
+func rows(n):
+    let out = []
+    for each i in range(n):
+        out.push({"id": i, "name": "row " + str(i)})
+    end
+    return out
+end
+
+# Builds the rows and returns only their count.
+func count(n):
+    return len(rows(n))
+end
