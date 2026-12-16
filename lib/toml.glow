@@ -28,6 +28,10 @@ import "re"
 let _TOML_B = chr(92)
 let _TOML_TOKEN = "\"\"\"[" + _TOML_B + "s" + _TOML_B + "S]*?\"\"\"|'''[" + _TOML_B + "s" + _TOML_B + "S]*?'''|\"(?:[^\"" + _TOML_B + _TOML_B + _TOML_B + "n]|" + _TOML_B + _TOML_B + ".)*\"|'[^'" + _TOML_B + "n]*'|#[^" + _TOML_B + "n]*|" + _TOML_B + "r?" + _TOML_B + "n|[ " + _TOML_B + "t]+|[A-Za-z0-9_+:.-]+|."
 let _TOML_GIVE_UP = "toml: the quick reader gives up here"
+# The dates and times TOML 1.0 allows: a date, a date and time (T, t or a
+# space between them) with an optional offset, or a time.
+let _TOML_TIME = "[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]+)?"
+let _TOML_DATE = "[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[Tt ]" + _TOML_TIME + "(?:[Zz]|[+-][0-9]{2}:[0-9]{2})?)?|" + _TOML_TIME
 
 # The characters a word token starts with.
 func _toml_word_chars():
@@ -465,6 +469,9 @@ blueprint _TomlParser:
             return math.nan
         end
         when t.contains(":") or (len(t) >= 10 and t[4] == "-" and t[7] == "-"):
+            when re.fullmatch(_TOML_DATE, t) is none:
+                self.fail("bad date or time " + t)
+            end
             return t
         end
         return self.number(t)
@@ -608,7 +615,7 @@ blueprint _TomlParser:
         otherwise:
             # A word token holds only A-Z a-z 0-9 _ + : . -; a key may not
             # hold + or :.
-            when not _TOML_WORD.has(x[0]) or x.contains("+") or x.contains(":"):
+            when x == "" or not _TOML_WORD.has(x[0]) or x.contains("+") or x.contains(":"):
                 self.fail("")
             end
             for each part in x.split("."):

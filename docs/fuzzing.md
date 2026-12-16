@@ -53,6 +53,36 @@ that store passed libFuzzer's 2 GB limit after about 622,000 inputs. With
 5 frames, a 10-minute run (about 690,000 inputs) stayed under 600 MB.
 Without a sanitizer, the same inputs leave GlowLang's own memory flat.
 
+## File formats: `make fuzz-formats`
+
+`tools/fuzz/formats.glow` fuzzes the TOML, YAML, CSV and INI readers in
+`lib/`, which are written in GlowLang. It takes valid files and changes
+them at random: it inserts syntax characters, deletes, repeats and cuts
+pieces, and splices in parts of other files. For each input the reader
+must return a value or raise its own error (`toml: line 3: ...`). Any
+other error is a bug in the reader. A value it returns must come back the
+same through `stringify` and `parse`. An input that takes more than 10
+seconds stops the run.
+
+```bash
+make fuzz-formats                     # 2 minutes
+glowlang tools/fuzz/formats.glow 600  # 10 minutes
+glowlang tools/fuzz/formats.glow 1 42 # replay the inputs from seed 42
+```
+
+A failing input is printed and saved as `fuzz-formats-<format>.txt`,
+along with the seed that replays it. CI runs it for 2 minutes on every
+push, and `tests/test_formats_fuzz.glow` runs a short run from a fixed
+seed. Its first runs, about 24 million inputs, found six bugs, now fixed:
+
+- TOML: input ending in `[`, `[[` or `{` read past the end.
+- TOML: any word with a `:` was taken as a time.
+- YAML: `._`, `0x_` and `0o_` failed to convert to a number.
+- CSV: a row with one empty cell was written as an empty line, which is
+  read as no row; a `\r\n` inside quotes came back as `\n`.
+- INI: `[]` named the section that holds the keys before the first
+  section.
+
 ## Differential fuzzer: `tools/fuzz/difffuzz.py`
 
 The C harnesses look for crashes and memory errors. `fuzz_inputs` accepts `FUZZ_SEED` and `FUZZ_ITERS` environment variables to replay or lengthen runs, and compiles as a libFuzzer target when built with `clang -fsanitize=fuzzer,address -DGLOW_LIBFUZZER`. Most of GlowLang's

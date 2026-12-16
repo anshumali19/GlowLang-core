@@ -8,8 +8,9 @@
 #   csv.write(path, rows, sep = ",")
 #
 # A cell in double quotes may hold the separator, line breaks and "" for one
-# quote. Lines may end in \n or \r\n; a line break inside quotes is read as
-# \n. Empty lines are skipped. parse_dicts gives "" for a cell missing at the
+# quote. Lines may end in \n or \r\n; a line break inside quotes is kept as
+# written, so stringify and parse give back the same text. Empty lines are
+# skipped. parse_dicts gives "" for a cell missing at the
 # end of a short row and leaves out cells past the header's length.
 # stringify quotes the cells that need it, writes none as an empty cell and
 # ends every line with \n.
@@ -23,6 +24,8 @@ func _csv_sep(sep):
 end
 
 # One record that has quotes, starting at lines[i]. Returns [cells, next i].
+# A \r at the end of a line is part of the line break: kept inside quotes,
+# dropped after the record.
 func _csv_quoted(lines, i, sep):
     let cells = []
     let cell = []
@@ -52,6 +55,8 @@ func _csv_quoted(lines, i, sep):
                 cells.push(cell.join(""))
                 cell = []
                 was_quoted = false
+            eif c == "\r" and j == n - 1:
+                stop
             otherwise:
                 cell.push(c)
             end
@@ -67,9 +72,6 @@ func _csv_quoted(lines, i, sep):
         end
         cell.push("\n")
         line = lines[i]
-        when line.ends_with("\r"):
-            line = line.slice(0, -1)
-        end
     end
 end
 
@@ -124,7 +126,6 @@ func csv_parse(text, sep = ","):
         let line = lines[i]
         when line.ends_with("\r"):
             line = line.slice(0, -1)
-            lines[i] = line
         end
         when line == "":
             i = i + 1
@@ -205,6 +206,10 @@ func csv_stringify(rows, sep = ","):
                 quoted.push(_csv_cell(cell, sep))
             end
             line = quoted.join(sep)
+        end
+        # An empty line is read as no row, so one empty cell is written "".
+        when line == "" and len(cells) == 1:
+            line = "\"\""
         end
         out.push(line)
         out.push("\n")

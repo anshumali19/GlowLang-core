@@ -108,6 +108,7 @@ tests/stability/crashes/
 fuzz-corpus/
 fuzz-*.log
 crash-*
+fuzz-formats-*.txt
 timeout-*
 oom-*
 

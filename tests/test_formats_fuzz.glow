@@ -1,0 +1,43 @@
+# The inputs tools/fuzz/formats.glow found that the TOML, YAML, CSV and INI
+# readers got wrong, and a short fuzzing run from a fixed seed. A bad input
+# must raise the reader's own error; a value read must come back the same
+# through stringify and parse.
+use "tools/fuzz/formats.glow"
+
+func error_of(f, text):
+    try:
+        f(text)
+        return "no error"
+    catch e:
+        return str(e)
+    end
+end
+
+show "--- toml"
+# The quick reader read past the end after a [, [[ or {.
+show error_of(toml.parse, "a = 1\n[")
+show error_of(toml.parse, "a = 1\n[[")
+show error_of(toml.parse, "b = {")
+# Anything holding a : was taken as a time.
+show error_of(toml.parse, "t = 07:3")
+show error_of(toml.parse, "t = ab:cd")
+show error_of(toml.parse, "d = 1979-05-27x")
+show toml.parse("a = 1979-05-27T07:32:00Z\nb = 1979-05-27 07:32:00.5\nc = 07:32:00\nd = 1979-05-27t07:32:00-08:00")
+
+show "--- yaml"
+# Numbers made only of _ after the dot or prefix stay text.
+show yaml.parse("[._, 0x_, 0o_, .5, 0x1f, 0o17, 1_000]")
+
+show "--- csv"
+# One empty cell is written "", or the row would be read as no row.
+show json.stringify(csv.stringify([["a"], [""], ["b"]]))
+show csv.parse(csv.stringify([["a"], [""], ["b"]]))
+# A line break inside quotes is kept as written.
+let cells = [["one\r\ntwo", "x\ry"]]
+show csv.parse(csv.stringify(cells)) == cells
+
+show "--- ini"
+show error_of(ini.parse, "[]\nk = v")
+
+show "--- fuzzing from seed 1"
+show fuzz_formats(1, 150)
