@@ -1,3 +1,8 @@
+import os
+
+# BENCH_REPEAT repeats the work in one process (the energy runs use it).
+reps = int(os.environ.get("BENCH_REPEAT", "1"))
+
 class NQueens:
     def __init__(self, n):
         self.n = n
@@ -28,5 +33,6 @@ class NQueens:
                 return False
         return True
 
-nq = NQueens(10)
-print(nq.solve())
+for _ in range(reps):
+    result = NQueens(10).solve()
+print(result)

@@ -1,3 +1,8 @@
+import os
+
+# BENCH_REPEAT repeats the work in one process (the energy runs use it).
+reps = int(os.environ.get("BENCH_REPEAT", "1"))
+
 V = 1000
 INF = 999999
 
@@ -24,13 +29,14 @@ def dijkstra(graph, src):
             if not sptSet[v] and graph[u][v] != 0 and dist[u] != INF and dist[u] + graph[u][v] < dist[v]:
                 dist[v] = dist[u] + graph[u][v]
 
-graph = [[0] * V for _ in range(V)]
-for i in range(V):
-    for j in range(V):
-        if i == j:
-            graph[i][j] = 0
-        else:
-            graph[i][j] = (i * j + 1) % 100
+for _ in range(reps):
+    graph = [[0] * V for _ in range(V)]
+    for i in range(V):
+        for j in range(V):
+            if i == j:
+                graph[i][j] = 0
+            else:
+                graph[i][j] = (i * j + 1) % 100
 
-dijkstra(graph, 0)
+    dijkstra(graph, 0)
 print("Done")

@@ -1,9 +1,16 @@
 
 # Loop Cross-Bench
-i = 0
+# BENCH_REPEAT repeats the work in one process (the energy runs use it).
+let reps = int(os.getenv("BENCH_REPEAT", "1"))
 total = 0
-while i < 1000000:
-    total = total + i
-    i = i + 1
+r = 0
+while r < reps:
+    i = 0
+    total = 0
+    while i < 1000000:
+        total = total + i
+        i = i + 1
+    end
+    r = r + 1
 end
 print total

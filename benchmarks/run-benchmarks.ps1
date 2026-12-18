@@ -11,9 +11,13 @@
   in the docs always come from this script, never from hand edits.
 
   Where Windows has the "Energy Meter" counters (the CPU's RAPL counters,
-  on most Intel and AMD machines), it also reports the energy one run takes.
-  The counter covers the whole CPU package, idle draw and other programs
-  included, so each program runs back to back for at least 10 seconds, and
+  on most Intel and AMD machines), it also reports the energy one pass of
+  each program's work takes. Each program repeats its work BENCH_REPEAT
+  times in one process; the script doubles that until a run takes at least
+  2 seconds, so the work, not the start of the process, is what draws the
+  power. The counter covers the whole CPU package, idle draw and other
+  programs included, so each program runs back to back for at least 10
+  seconds, and
   the package's idle draw, read for 5 seconds just before and just after,
   is taken off. This is done twice. When the two results, or the idle
   readings around either, differ by more than 15%, other programs changed
@@ -82,15 +86,28 @@ function Measure-Batch([string]$cmd, [string[]]$argv) {
     return $j
 }
 
-# Two batches' mean, or none when either is unsteady or they differ by
-# more than 15%.
+# Joules for one pass of the work: two batches' mean, divided by the
+# BENCH_REPEAT that makes a run last 2 seconds. None when either batch is
+# unsteady or they differ by more than 15%.
 function Measure-Energy([string]$cmd, [string[]]$argv) {
-    $a = Measure-Batch $cmd $argv
-    $b = Measure-Batch $cmd $argv
+    $reps = 1
+    try {
+        while ($true) {
+            $env:BENCH_REPEAT = $reps
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            & $cmd @argv *> $null
+            if ($sw.Elapsed.TotalSeconds -ge 2 -or $reps -ge 4096) { break }
+            $reps *= 2
+        }
+        $a = Measure-Batch $cmd $argv
+        $b = Measure-Batch $cmd $argv
+    } finally {
+        Remove-Item Env:BENCH_REPEAT -ErrorAction SilentlyContinue
+    }
     if ($null -eq $a -or $null -eq $b) { return $null }
     $mean = ($a + $b) / 2
     if ([Math]::Abs($a - $b) -gt 0.15 * $mean) { return $null }
-    return $mean
+    return $mean / $reps
 }
 
 function Get-Median($values) {
@@ -143,7 +160,7 @@ $md = @("# Benchmark results", "",
         "", "- Machine: $cpu", "- GlowLang: ``$Binary``, $glowVer (commit $commit + working tree)", "- Python: $pyVer")
 if ($energy) {
     $idleSorted = $idleWatts | Sort-Object
-    $md += ('- Energy: one run''s share of the CPU package''s energy (RAPL, Windows "Energy Meter") over two batches of at least 10 seconds of back-to-back runs that agreed within 15%, less the idle draw read around them ({0:N1} to {1:N1} W)' -f $idleSorted[0], $idleSorted[-1])
+    $md += ('- Energy: one pass of the work (each run repeats it until the run lasts 2 seconds), from the CPU package''s energy (RAPL, Windows "Energy Meter") over two batches of at least 10 seconds of back-to-back runs that agreed within 15%, less the idle draw read around them ({0:N1} to {1:N1} W)' -f $idleSorted[0], $idleSorted[-1])
     $md += "", "| Benchmark | GlowLang | Python | Python time / GlowLang time | GlowLang energy | Python energy | Python energy / GlowLang energy |", "|---|---:|---:|---:|---:|---:|---:|"
     foreach ($r in $rows) { $md += "| $($r.Benchmark) | $($r.GlowLang) | $($r.Python) | $($r.Speedup) | $($r.GlowLangJ) | $($r.PythonJ) | $($r.Saving) |" }
 } else {
