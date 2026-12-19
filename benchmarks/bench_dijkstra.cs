@@ -16,7 +16,7 @@ class DijkstraBench {
         return min_index;
     }
 
-    static void dijkstra(int[,] graph, int src) {
+    static long dijkstra(int[,] graph, int src) {
         int[] dist = new int[V];
         bool[] sptSet = new bool[V];
         for (int i = 0; i < V; i++) dist[i] = INF;
@@ -29,6 +29,9 @@ class DijkstraBench {
                 if (!sptSet[v] && graph[u, v] != 0 && dist[u] != INF && dist[u] + graph[u, v] < dist[v])
                     dist[v] = dist[u] + graph[u, v];
         }
+        long total = 0;
+        foreach (int d in dist) total += d;
+        return total;
     }
 
     static void Main() {
@@ -41,9 +44,9 @@ class DijkstraBench {
         }
 
         Stopwatch sw = Stopwatch.StartNew();
-        dijkstra(graph, 0);
+        long total = dijkstra(graph, 0);
         sw.Stop();
 
-        Console.WriteLine($"C# Time: {sw.Elapsed.TotalSeconds} s");
+        Console.WriteLine($"C# Time: {sw.Elapsed.TotalSeconds} s, distance sum {total}");
     }
 }

@@ -30,6 +30,9 @@ local function dijkstra(graph, src)
             end
         end
     end
+    local total = 0
+    for v = 0, V - 1 do total = total + dist[v] end
+    return total
 end
 
 local graph = {}
@@ -40,5 +43,4 @@ for i = 0, V - 1 do
         else graph[i][j] = (i * j + 1) % 100 end
     end
 end
-dijkstra(graph, 0)
-print("Done")
+print(dijkstra(graph, 0))

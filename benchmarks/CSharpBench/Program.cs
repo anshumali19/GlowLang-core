@@ -47,7 +47,7 @@ class Program {
         }
         return min_index;
     }
-    static void Dijkstra(int[,] graph, int src) {
+    static long Dijkstra(int[,] graph, int src) {
         int[] dist = new int[V];
         bool[] sptSet = new bool[V];
         for (int i = 0; i < V; i++) dist[i] = INF;
@@ -60,6 +60,9 @@ class Program {
                     dist[v] = dist[u] + graph[u, v];
             }
         }
+        long total = 0;
+        foreach (int d in dist) total += d;
+        return total;
     }
     static void Main(string[] args) {
         if (args.Length == 0) return;
@@ -87,8 +90,7 @@ class Program {
                     else graph[i, j] = (i * j + 1) % 100;
                 }
             }
-            Dijkstra(graph, 0);
-            Console.WriteLine("Done");
+            Console.WriteLine(Dijkstra(graph, 0));
         }
     }
 }

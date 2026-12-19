@@ -23,6 +23,7 @@ function dijkstra(graph, src) {
             }
         }
     }
+    return dist.reduce((a, b) => a + b, 0);
 }
 let graph = new Array(V);
 for (let i = 0; i < V; i++) {
@@ -32,5 +33,4 @@ for (let i = 0; i < V; i++) {
         else graph[i][j] = (i * j + 1) % 100;
     }
 }
-dijkstra(graph, 0);
-console.log("Done");
+console.log(dijkstra(graph, 0));

@@ -12,7 +12,7 @@ int minDistance(int *dist, int *sptSet) {
     }
     return min_index;
 }
-void dijkstra(int graph[V][V], int src) {
+long long dijkstra(int graph[V][V], int src) {
     int dist[V];
     int sptSet[V];
     for (int i = 0; i < V; i++) {
@@ -29,6 +29,9 @@ void dijkstra(int graph[V][V], int src) {
             }
         }
     }
+    long long total = 0;
+    for (int k = 0; k < V; k++) total += dist[k];
+    return total;
 }
 int graph[V][V];
 int main() {
@@ -38,7 +41,6 @@ int main() {
             else graph[i][j] = (i * j + 1) % 100;
         }
     }
-    dijkstra(graph, 0);
-    printf("Done\n");
+    printf("%lld\n", dijkstra(graph, 0));
     return 0;
 }

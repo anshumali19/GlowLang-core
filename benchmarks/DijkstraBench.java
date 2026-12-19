@@ -11,7 +11,7 @@ public class DijkstraBench {
         }
         return min_index;
     }
-    static void dijkstra(int[][] graph, int src) {
+    static long dijkstra(int[][] graph, int src) {
         int[] dist = new int[V];
         boolean[] sptSet = new boolean[V];
         for (int i = 0; i < V; i++) {
@@ -28,6 +28,9 @@ public class DijkstraBench {
                 }
             }
         }
+        long total = 0;
+        for (int d : dist) total += d;
+        return total;
     }
     public static void main(String[] args) {
         int[][] graph = new int[V][V];
@@ -37,7 +40,6 @@ public class DijkstraBench {
                 else graph[i][j] = (i * j + 1) % 100;
             }
         }
-        dijkstra(graph, 0);
-        System.out.println("Done");
+        System.out.println(dijkstra(graph, 0));
     }
 }

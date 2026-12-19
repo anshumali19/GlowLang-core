@@ -12,7 +12,7 @@ public class BenchDijkstra {
         return min_index;
     }
 
-    static void dijkstra(int graph[][], int src) {
+    static long dijkstra(int graph[][], int src) {
         int dist[] = new int[V];
         boolean sptSet[] = new boolean[V];
         for (int i = 0; i < V; i++) {
@@ -28,6 +28,9 @@ public class BenchDijkstra {
                 if (!sptSet[v] && row[v] != 0 && dist[u] != INF && dist[u] + row[v] < dist[v])
                     dist[v] = dist[u] + row[v];
         }
+        long total = 0;
+        for (int d : dist) total += d;
+        return total;
     }
 
     public static void main(String[] args) {
@@ -39,7 +42,7 @@ public class BenchDijkstra {
             }
         }
         long start = System.nanoTime();
-        dijkstra(graph, 0);
-        System.out.printf("Java Dijkstra: %.6fs\n", (System.nanoTime() - start) / 1e9);
+        long total = dijkstra(graph, 0);
+        System.out.printf("Java Dijkstra: %.6fs, distance sum %d\n", (System.nanoTime() - start) / 1e9, total);
     }
 }
