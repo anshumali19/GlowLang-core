@@ -26,6 +26,7 @@ jobs:
         with:
           languages: c-cpp
           build-mode: manual
+          queries: security-extended
 
       # The same build as CI, so CodeQL sees every file that goes into glowlang and gdu.
       - name: Build GlowLang
