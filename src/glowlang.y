@@ -1494,7 +1494,7 @@ int glow_main(int argc, char **argv) {
                 int os = limits ? glow_perms_enforce_os(limits, filename, err, sizeof(err)) : -1;
                 if (os < 0) { fprintf(stderr, "glowlang run --allow: %s\n", err); return 1; }
                 if (os == 0)
-                    fprintf(stderr, "Note: this system cannot enforce --allow for the whole process "
+                    fprintf(stderr, "Note: this system cannot enforce the file and network limits of --allow for the whole process "
                                     "(Landlock needs Linux 5.13 or later); GlowLang checks it in its own code.\n");
                 glow_compiling_perms = limits;
             }
