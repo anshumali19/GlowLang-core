@@ -783,7 +783,9 @@ Value glow_index_jit(Value coll, Value v_idx) {
     } else if (GET_TYPE(coll) == VAL_DICT) {
         /* Number keys and errors go through the interpreter. */
         if (GET_TYPE(v_idx) != VAL_STRING) return VAL_DEOPT_SENTINEL;
-        Value v = dict_get(AS_DICT(coll), AS_STRING(v_idx));
+        Dict *d = AS_DICT(coll);
+        int e = dict_get_idx_h(d, AS_STRING(v_idx), glow_string_key_hash(v_idx));
+        Value v = e >= 0 ? d->values[e] : value_none();
         /* Missing keys that name dict methods produce bound methods in the
            interpreter; let it handle those. */
         if (GET_TYPE(v) == VAL_NONE && GET_TYPE(v_idx) == VAL_STRING) return VAL_DEOPT_SENTINEL;
@@ -813,7 +815,7 @@ Value glow_store_index_jit(Value coll, Value v_idx, Value v_val) {
     } else if (GET_TYPE(coll) == VAL_OBJECT && (coll & MASK_PAYLOAD) && GET_OBJ_TYPE(coll) == OBJ_PACKED_ARRAY) {
         packed_array_set_jit(coll, v_idx, v_val);
     } else if (GET_TYPE(coll) == VAL_DICT && GET_TYPE(v_idx) == VAL_STRING) {
-        dict_set(AS_DICT(coll), AS_STRING(v_idx), v_val);
+        dict_set_h(AS_DICT(coll), AS_STRING(v_idx), glow_string_key_hash(v_idx), v_val);
     } else {
         return VAL_DEOPT_SENTINEL;
     }
@@ -920,6 +922,15 @@ int64_t glow_str_len(Value v) {
     GCString *g = str_flat_object(v);
     if (!g->nchars1) g->nchars1 = (int)glow_utf8_count(g->chars, (size_t)g->size) + 1;
     return g->nchars1 - 1;
+}
+
+/* The dict-key hash of string s, kept in the string, so a string used as a
+   key again is not hashed again. */
+uint32_t glow_string_key_hash(Value s) {
+    if (!(s & MASK_PAYLOAD)) return glow_key_hash("");
+    GCString *g = str_flat_object(s);
+    if (!g->key_hash) g->key_hash = glow_key_hash(g->chars);
+    return g->key_hash;
 }
 
 /* Is v known to be pure ASCII (counted, and as many characters as bytes)? */
@@ -1553,9 +1564,11 @@ static void dict_grow(Dict *d) {
 
 static void dict_append(Dict *d, const char *interned, uint32_t h, Value val);
 void dict_set(Dict *d, const char *key, Value val) {
-    if (!key) return;
+    if (key) dict_set_h(d, key, glow_key_hash(key), val);
+}
+
+void dict_set_h(Dict *d, const char *key, uint32_t h, Value val) {
     gc_write_barrier((GCObject*)d, val);
-    uint32_t h = glow_key_hash(key);
     int s = dict_find_text(d, key, h);
     if (s >= 0) { d->values[d->index[s]] = val; return; }
     dict_append(d, intern_key(key, h), h, val);
@@ -1668,15 +1681,23 @@ Value dict_get(Dict *d, const char *key) {
 
 /* The entry number of key (stable until the dict next grows), or -1. */
 int dict_get_idx(Dict *d, const char *key) {
-    if (!d || d->capacity == 0 || !key) return -1;
-    int s = dict_find_text(d, key, glow_key_hash(key));
+    return key ? dict_get_idx_h(d, key, glow_key_hash(key)) : -1;
+}
+
+int dict_get_idx_h(Dict *d, const char *key, uint32_t h) {
+    if (!d || d->capacity == 0) return -1;
+    int s = dict_find_text(d, key, h);
     return s >= 0 ? d->index[s] : -1;
 }
 
 /* Remove key; returns 1 and its value in *out if it was there. */
 int dict_remove(Dict *d, const char *key, Value *out) {
-    if (!d || d->capacity == 0 || !key) return 0;
-    int s = dict_find_text(d, key, glow_key_hash(key));
+    return key ? dict_remove_h(d, key, glow_key_hash(key), out) : 0;
+}
+
+int dict_remove_h(Dict *d, const char *key, uint32_t h, Value *out) {
+    if (!d || d->capacity == 0) return 0;
+    int s = dict_find_text(d, key, h);
     if (s < 0) return 0;
     int e = d->index[s];
     if (out) *out = d->values[e];
@@ -3731,10 +3752,11 @@ Value native_dict_values(int argc, Value *args) {
 Value native_dict_remove(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[0]) != VAL_DICT) return value_none();
     char *owned;
-    const char *key = glow_dict_key(args[1], &owned);
+    uint32_t h;
+    const char *key = glow_dict_key(args[1], &owned, &h);
     if (!key) return value_none();
     Value val = value_none();
-    dict_remove(AS_DICT(args[0]), key, &val);
+    dict_remove_h(AS_DICT(args[0]), key, h, &val);
     free(owned);
     return val;
 }

@@ -724,9 +724,10 @@ static Value d_get(int argc, Value *args) {
     if (argc < 2) return raise("get() needs a key");
     Dict *d = AS_DICT(args[0]);
     char *owned;
-    const char *key = glow_dict_key(args[1], &owned);
+    uint32_t h;
+    const char *key = glow_dict_key(args[1], &owned, &h);
     if (!key) return value_none();
-    int i = dict_get_idx(d, key);
+    int i = dict_get_idx_h(d, key, h);
     free(owned);
     if (i >= 0) return d->values[i];
     return argc >= 3 ? args[2] : value_none();
@@ -922,9 +923,10 @@ static Value core_dict_from_pairs(int argc, Value *args) {
     for (int i = 0; i < l->size; i++) {
         List *pair = AS_LIST(l->items[i]);
         char *owned;
-        const char *key = glow_dict_key(pair->items[0], &owned);
+        uint32_t h;
+        const char *key = glow_dict_key(pair->items[0], &owned, &h);
         if (!key) return value_none();
-        dict_set(AS_DICT(out), key, pair->items[1]);
+        dict_set_h(AS_DICT(out), key, h, pair->items[1]);
         free(owned);
     }
     return out;

@@ -1834,8 +1834,9 @@ Value jit_dict_literal(Value *regs, int n) {
     Dict *d = dict_alloc(n, 0);
     for (int i = 0; i < n; i++) {
         char *owned_key;
-        const char *key = glow_dict_key(regs[2 * i], &owned_key);   /* raises for a bad key */
-        if (key) dict_set(d, key, regs[2 * i + 1]);
+        uint32_t h;
+        const char *key = glow_dict_key(regs[2 * i], &owned_key, &h);   /* raises for a bad key */
+        if (key) dict_set_h(d, key, h, regs[2 * i + 1]);
         free(owned_key);
     }
     return value_dict(d);
@@ -2185,14 +2186,19 @@ int glow_arity_error(const char *name, int given, int params) {
    key (none, a list, a dict, an object) raises. Returns the key text, or
    NULL with the error raised; *owned is a malloc'd copy for the caller to
    free (NULL for a string key). */
-const char *glow_dict_key(Value k, char **owned) {
+const char *glow_dict_key(Value k, char **owned, uint32_t *hash) {
     *owned = NULL;
     int t = GET_TYPE(k);
-    if (t == VAL_STRING) return (k & MASK_PAYLOAD) ? AS_STRING(k) : "";
+    if (t == VAL_STRING) {
+        *hash = glow_string_key_hash(k);
+        return (k & MASK_PAYLOAD) ? AS_STRING(k) : "";
+    }
     if (t == VAL_INT || t == VAL_FLOAT || t == VAL_BOOL ||
         (t == VAL_OBJECT && (k & MASK_PAYLOAD) && GET_OBJ_TYPE(k) == OBJ_BIGINT)) {
         *owned = value_to_new_cstring(k);
-        return *owned ? *owned : "";
+        const char *s = *owned ? *owned : "";
+        *hash = glow_key_hash(s);
+        return s;
     }
     char msg[160];
     snprintf(msg, sizeof msg, "a dictionary key must be text, a number or true/false (got %s)", glow_type_name(k));
@@ -2215,8 +2221,9 @@ Value glow_in(Value elem, Value coll) {
         if (t == VAL_STRING || t == VAL_INT || t == VAL_FLOAT || t == VAL_BOOL ||
             (t == VAL_OBJECT && (elem & MASK_PAYLOAD) && GET_OBJ_TYPE(elem) == OBJ_BIGINT)) {
             char *owned;
-            const char *key = glow_dict_key(elem, &owned);
-            if (key && dict_get_idx(AS_DICT(coll), key) >= 0) found = 1;
+            uint32_t h;
+            const char *key = glow_dict_key(elem, &owned, &h);
+            if (key && dict_get_idx_h(AS_DICT(coll), key, h) >= 0) found = 1;
             free(owned);
         }
     } else if (GET_TYPE(coll) == VAL_STRING) {
@@ -3817,9 +3824,11 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             } else R(pc->r0) = value_none();
         } else if (GET_TYPE(coll) == VAL_DICT) {
             char *owned_key;
-            const char *key = glow_dict_key(idx_arg, &owned_key);
+            uint32_t h;
+            const char *key = glow_dict_key(idx_arg, &owned_key, &h);
             if (!key) goto l_OP_THROW;
-            Value v = dict_get(AS_DICT(coll), key);
+            int e = dict_get_idx_h(AS_DICT(coll), key, h);
+            Value v = e >= 0 ? AS_DICT(coll)->values[e] : value_none();
             free(owned_key);
             if (GET_TYPE(v) == VAL_NONE && GET_TYPE(idx_arg) == VAL_STRING) {
                 const char *mname = AS_STRING(idx_arg);
@@ -3887,9 +3896,10 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             }
         } else if (GET_TYPE(coll) == VAL_DICT) {
             char *owned_key;
-            const char *key = glow_dict_key(idx, &owned_key);
+            uint32_t h;
+            const char *key = glow_dict_key(idx, &owned_key, &h);
             if (!key) goto l_OP_THROW;
-            dict_set(AS_DICT(coll), key, val);
+            dict_set_h(AS_DICT(coll), key, h, val);
             free(owned_key);
         }
         pc++; goto l_DISPATCH;
@@ -4105,9 +4115,10 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             Value k = R(pc->r1 + i * 2);
             Value v = R(pc->r1 + i * 2 + 1);
             char *owned_key;
-            const char *key = glow_dict_key(k, &owned_key);
+            uint32_t h;
+            const char *key = glow_dict_key(k, &owned_key, &h);
             if (!key) goto l_OP_THROW;
-            dict_set(d, key, v);
+            dict_set_h(d, key, h, v);
             free(owned_key);
         }
         R(pc->r0) = value_dict(d); pc++; goto l_DISPATCH;

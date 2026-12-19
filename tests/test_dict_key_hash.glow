@@ -1,0 +1,45 @@
+# A string keeps its dict-key hash once used as a key. The same string
+# object must find its entry in every dict and through every way in:
+# d[k], d[k] = v, k in d, get, remove, dict literals and comprehensions.
+let k = "na" + "me"
+let a = {}
+let b = {"name": 1}
+a[k] = "first"
+print a[k]
+print b[k]
+print k in a
+print a.get(k, "none")
+let lit = {k: 2}
+print lit["name"]
+let comp = {k: x for each x in [3]}
+print comp["name"]
+a.remove(k)
+print k in a
+print a.get(k, "none")
+# A rope (a long concatenation) and number keys.
+let parts = []
+let i = 0
+while i < 40:
+    parts.push("ab")
+    i = i + 1
+end
+let long = "x"
+for each p in parts:
+    long = long + p
+end
+let r = {}
+r[long] = 7
+print r["x" + "ab" * 40]
+r[5] = "five"
+print r["5"]
+print 5 in r
+# One key object reused across many dicts.
+let total = 0
+i = 0
+while i < 500:
+    let d = {}
+    d[k] = i
+    total = total + d["name"]
+    i = i + 1
+end
+print total

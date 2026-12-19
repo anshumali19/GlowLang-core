@@ -206,6 +206,7 @@ typedef struct {
     GCObject obj;
     int size;
     int nchars1;
+    uint32_t key_hash;  /* glow_key_hash(chars) once used as a dict key; 0: not yet */
     char chars[];
 } GCString;
 
@@ -1302,6 +1303,11 @@ extern Trait *last_compiling_trait;
  * ================================================================ */
 Dict* dict_new(int sz);
 void dict_set(Dict *d, const char *key, Value val);
+/* The same, for a key whose hash h (glow_key_hash) the caller has. */
+void dict_set_h(Dict *d, const char *key, uint32_t h, Value val);
+int dict_get_idx_h(Dict *d, const char *key, uint32_t h);
+int dict_remove_h(Dict *d, const char *key, uint32_t h, Value *out);
+uint32_t glow_string_key_hash(Value s);
 /* key made by intern_key_place: see there. */
 void dict_set_key(Dict *d, const char *key, Value val);
 void dict_intern_keys(Dict *d);
@@ -1378,7 +1384,7 @@ void gc_gen_pending_add(Generator *g);
 Generator *gc_gen_pending_peek(void);
 void gc_gen_pending_pop(void);
 void gc_gen_for_each_registered(void (*fn)(Generator *));
-const char *glow_dict_key(Value k, char **owned);
+const char *glow_dict_key(Value k, char **owned, uint32_t *hash);
 int glow_arity_error(const char *name, int given, int params);
 Value native_tensor_shape(int argc, Value *args);
 Value glow_get_property(Value o, const char *n, Instruction *pc, int *missing);
