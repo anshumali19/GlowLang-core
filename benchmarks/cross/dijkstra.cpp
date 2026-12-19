@@ -15,7 +15,7 @@ int minDistance(const std::vector<int>& dist, const std::vector<bool>& sptSet) {
     return min_index;
 }
 
-void dijkstra(const std::vector<std::vector<int>>& graph, int src) {
+long long dijkstra(const std::vector<std::vector<int>>& graph, int src) {
     std::vector<int> dist(V, INF);
     std::vector<bool> sptSet(V, false);
 
@@ -31,6 +31,9 @@ void dijkstra(const std::vector<std::vector<int>>& graph, int src) {
             }
         }
     }
+    long long total = 0;
+    for (int d : dist) total += d;
+    return total;
 }
 
 int main() {
@@ -42,7 +45,6 @@ int main() {
         }
     }
 
-    dijkstra(graph, 0);
-    std::cout << "Done" << std::endl;
+    std::cout << dijkstra(graph, 0) << std::endl;
     return 0;
 }

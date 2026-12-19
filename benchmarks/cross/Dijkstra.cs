@@ -15,7 +15,7 @@ class Dijkstra {
         return min_index;
     }
 
-    private static void RunDijkstra(int[][] graph, int src) {
+    private static long RunDijkstra(int[][] graph, int src) {
         int[] dist = new int[V];
         bool[] sptSet = new bool[V];
 
@@ -36,6 +36,9 @@ class Dijkstra {
                 }
             }
         }
+        long total = 0;
+        foreach (int d in dist) total += d;
+        return total;
     }
 
     static void Main() {
@@ -48,7 +51,6 @@ class Dijkstra {
             }
         }
 
-        RunDijkstra(graph, 0);
-        Console.WriteLine("Done");
+        Console.WriteLine(RunDijkstra(graph, 0));
     }
 }
