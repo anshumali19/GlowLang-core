@@ -49,6 +49,14 @@ blueprint NQueens:
         return true
     end
 end
-let nq = NQueens()
-nq.init(10)
-print nq.solve()
+# BENCH_REPEAT repeats the work in one process (the energy runs use it).
+let reps = int(os.getenv("BENCH_REPEAT", "1"))
+let result = 0
+let r = 0
+while r < reps:
+    let nq = NQueens()
+    nq.init(10)
+    result = nq.solve()
+    r = r + 1
+end
+print result

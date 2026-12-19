@@ -43,22 +43,28 @@ func dijkstra(graph, src, V):
     end
 end
 
-let V = 1000
-let graph = range(V)
-let i = 0
-while i < V:
-    graph[i] = range(V)
-    let j = 0
-    while j < V:
-        if i == j:
-            graph[i][j] = 0
-        otherwise:
-            graph[i][j] = (i * j + 1) % 100
+# BENCH_REPEAT repeats the work in one process (the energy runs use it).
+let reps = int(os.getenv("BENCH_REPEAT", "1"))
+let r = 0
+while r < reps:
+    let V = 1000
+    let graph = range(V)
+    let i = 0
+    while i < V:
+        graph[i] = range(V)
+        let j = 0
+        while j < V:
+            if i == j:
+                graph[i][j] = 0
+            otherwise:
+                graph[i][j] = (i * j + 1) % 100
+            end
+            j = j + 1
         end
-        j = j + 1
+        i = i + 1
     end
-    i = i + 1
-end
 
-dijkstra(graph, 0, V)
+    dijkstra(graph, 0, V)
+    r = r + 1
+end
 print "Done"

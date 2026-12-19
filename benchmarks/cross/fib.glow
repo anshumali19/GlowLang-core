@@ -6,10 +6,17 @@ func fib(n):
     end
     return fib(n - 1) + fib(n - 2)
 end
-i = 0
+# BENCH_REPEAT repeats the work in one process (the energy runs use it).
+let reps = int(os.getenv("BENCH_REPEAT", "1"))
 total = 0
-while i < 30:
-    total = total + fib(i)
-    i = i + 1
+r = 0
+while r < reps:
+    i = 0
+    total = 0
+    while i < 30:
+        total = total + fib(i)
+        i = i + 1
+    end
+    r = r + 1
 end
 print total
