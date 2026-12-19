@@ -107,3 +107,77 @@ It succeeds only for a file that GlowLang-core's release workflow built.
 This is a second check, not a replacement for the signature above: it shows
 where the archive came from, while the signature is what `gdu` checks.
 Releases up to 1.16.5 were made before this and have no provenance records.
+
+## Changing the release key
+
+One Ed25519 key signs both the releases (`release.yml` in GlowLang-core) and
+the package registry (`sign.yml` in GlowLang-packages). Each repository
+keeps the private key in its own `GDU_SIGNING_KEY` secret, and checks it
+against the public half it expects: `RELEASE_KEY` in `tools/gdu/gdu.c` here,
+and the `RELEASE_KEY` line of `sign.yml` there. `gdu` trusts exactly one
+key, the one built into it, so after a change every older `gdu` refuses new
+releases and the registry until it is replaced (see the last step).
+
+Change the key when the private key may have been seen by anyone else, and
+otherwise only when there is a reason to; each change costs `gdu` users a
+manual update.
+
+1. **Make the new key** on a trusted machine, outside any repository:
+
+   ```bash
+   umask 077
+   openssl genpkey -algorithm ed25519 -out gdu-release-key-new.pem
+   openssl pkey -in gdu-release-key-new.pem -pubout -out release-key.pem
+   openssl pkey -in gdu-release-key-new.pem -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n'
+   ```
+
+   The last command prints the public key as 64 hex digits. Keep
+   `gdu-release-key-new.pem` offline (an encrypted backup, never a
+   repository, chat or issue), and delete the old private key once step 4
+   is done, unless it has to be kept to investigate a leak.
+
+2. **Publish the public key** in one pull request to GlowLang-core: the hex
+   digits as `RELEASE_KEY` in `tools/gdu/gdu.c`, and `release-key.pem` in
+   place of the public key under "How releases are signed" above. Say in
+   the pull request why the key changed. A second pull request to
+   GlowLang-packages puts the same hex digits on the `RELEASE_KEY` line of
+   `.github/workflows/sign.yml`. Merge both together, after step 3, so that
+   neither repository's check fails between them.
+
+3. **Replace the secret** in both repositories. Only the repository owner
+   does this, from the machine that holds the key:
+
+   ```bash
+   gh secret set GDU_SIGNING_KEY --repo anshumali19/GlowLang-core < gdu-release-key-new.pem
+   gh secret set GDU_SIGNING_KEY --repo anshumali19/GlowLang-packages < gdu-release-key-new.pem
+   ```
+
+   Both workflows refuse to sign when the secret is not the key their
+   `RELEASE_KEY` names, so a mismatch stops them instead of publishing a
+   signature `gdu` would reject.
+
+4. **Re-sign.** Run the registry's "Sign the registry" workflow by hand (or
+   push to its main branch); it signs `SHA256SUMS` again because the old
+   signature no longer checks against the new key. Then make a release in
+   the usual way (a new patch version, as in AGENTS.md): it is signed
+   with the new key and carries a `gdu` that trusts it. `gdu install
+   glowlang` always fetches the latest release, so older releases need no
+   new signature for `gdu`. They keep their old `SHA256SUMS.sig`; someone
+   checking one of them by hand uses the old public key, which the release
+   notes of the new version should give, with the date of the change.
+
+5. **Tell users.** The release notes, the README and the GlowLang-docs
+   repository say that the key changed, why, and what users do:
+
+   * Microsoft Store and `winget` installs update themselves; nothing to do.
+   * Built from source: update the source and rebuild.
+   * Everyone else: an older `gdu` now stops with "SHA256SUMS is not signed
+     by the GlowLang release key". Download the new archive from the
+     releases page as in the README, check it by hand with the new
+     `release-key.pem` above (the `openssl` and `sha256sum` commands) and
+     with `gh attestation verify`, and unpack it over the old install.
+     From then on `gdu install glowlang` works again.
+
+   If the key was changed because it leaked, say so plainly: an older
+   `gdu` still trusts the old key, so it should not be used to install
+   anything until it is replaced.
