@@ -1457,7 +1457,7 @@ const char *intern_string(const char *s);
    (NUL-terminated). Returns its length, or -1 when it is not known. */
 int glow_self_exe_path(char *out, size_t outsz);
 const char *intern_string_hash(const char *s, uint32_t *out_hash);
-const char *intern_string_find(const char *s, uint32_t *out_hash);
+const char *intern_key(const char *s, uint32_t h);
 uint32_t intern_cached_hash(const char *interned);
 size_t intern_key_size(const char *s);
 const char *intern_key_place(void *mem, const char *s);

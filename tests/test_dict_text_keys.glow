@@ -1,0 +1,35 @@
+# Dicts find computed keys by their text. "costarring" and "liquid" have
+# the same hash, so only the text tells them apart.
+let d = {}
+let a = "costar" + "ring"
+let b = "liq" + "uid"
+d[a] = 1
+d[b] = 2
+print d["costarring"]
+print d["liquid"]
+d["liq" + "uid"] = d[b] + 10
+print d["liquid"]
+print d.has("liquid")
+print d.has("liquids")
+print d.get("zinke", "none")
+d["zinke"] = 3
+print d.get("altar" + "age", "none")
+d.remove("costar" + "ring")
+print d.has("costarring")
+print d["liquid"]
+print d.keys()
+let many = {}
+let i = 0
+while i < 1000:
+    many["k" + i] = i
+    i = i + 1
+end
+i = 0
+let ok = 0
+while i < 1000:
+    if many["k" + i] == i:
+        ok = ok + 1
+    end
+    i = i + 1
+end
+print ok
