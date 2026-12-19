@@ -104,11 +104,11 @@ static void intern_rehash(GlowInterns *t, uint32_t new_cap) {
 
 static void intern_grow(GlowInterns *t) { intern_rehash(t, t->cap ? t->cap * 2 : 4096); }
 
-/* mode 0: find only; 1: intern permanently; 2: intern as a dict key. */
+/* mode 1: intern permanently; 2: intern as a dict key. */
 static const char *intern_lookup(const char *s, uint32_t h, int mode) {
     GlowInterns *t = &glow_vm->interns;
     if (!t->slots) intern_grow(t);
-    if (mode && (t->count + 1) * 2 > t->cap) intern_grow(t);
+    if ((t->count + 1) * 2 > t->cap) intern_grow(t);
     uint32_t mask = t->cap - 1;
     uint32_t i = h & mask;
     while (t->slots[i].str) {
@@ -122,7 +122,6 @@ static const char *intern_lookup(const char *s, uint32_t h, int mode) {
         }
         i = (i + 1) & mask;
     }
-    if (!mode) return NULL;
     char *dup = intern_new_string(t, s, h, mode == 2);
     t->slots[i].str = dup;
     t->slots[i].hash = h;
@@ -142,12 +141,9 @@ const char *intern_string_hash(const char *s, uint32_t *out_hash) {
     return intern_lookup(s, h, 2);
 }
 
-/* Look a string up without interning it: NULL means no dict can contain it
-   as a key, so lookups of missing keys never grow the table. */
-const char *intern_string_find(const char *s, uint32_t *out_hash) {
-    uint32_t h = intern_hash(s);
-    *out_hash = h;
-    return intern_lookup(s, h, 0);
+/* Intern a dict key whose hash h the caller has already computed. */
+const char *intern_key(const char *s, uint32_t h) {
+    return intern_lookup(s, h, 2);
 }
 
 /* The hash of a string returned by one of the functions above. */

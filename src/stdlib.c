@@ -1446,6 +1446,22 @@ static int dict_find_slot(Dict *d, const char *k, uint32_t h) {
     }
 }
 
+/* The index slot holding a key with the text of k (hash h), or -1. k need
+   not be interned, so a computed key skips the global intern table. */
+static int dict_find_text(Dict *d, const char *k, uint32_t h) {
+    uint32_t mask = (uint32_t)(d->index_cap - 1);
+    uint32_t s = h & mask;
+    for (;;) {
+        int32_t e = d->index[s];
+        if (e == DICT_EMPTY) return -1;
+        if (e >= 0) {
+            const char *dk = DICT_KEY_PTR(d, e);
+            if (dk == k || (intern_cached_hash(dk) == h && strcmp(dk, k) == 0)) return (int)s;
+        }
+        s = (s + 1) & mask;
+    }
+}
+
 /* Put entry e (key hash h) into the index. */
 static void dict_index_insert(Dict *d, int e, uint32_t h) {
     uint32_t mask = (uint32_t)(d->index_cap - 1);
@@ -1484,18 +1500,25 @@ static void dict_grow(Dict *d) {
     for (int e=0; e<n; e++) dict_index_insert(d, e, intern_cached_hash(DICT_KEY_PTR(d, e)));
 }
 
-static void dict_set_interned(Dict *d, const char *interned, uint32_t h, Value val);
+static void dict_append(Dict *d, const char *interned, uint32_t h, Value val);
 void dict_set(Dict *d, const char *key, Value val) {
     if (!key) return;
-    uint32_t h;
-    const char *interned = intern_string_hash(key, &h);
-    dict_set_interned(d, interned, h, val);
+    gc_write_barrier((GCObject*)d, val);
+    uint32_t h = hash_string(key);
+    int s = dict_find_text(d, key, h);
+    if (s >= 0) { d->values[d->index[s]] = val; return; }
+    dict_append(d, intern_key(key, h), h, val);
 }
 
 static void dict_set_interned(Dict *d, const char *interned, uint32_t h, Value val) {
     gc_write_barrier((GCObject*)d, val);
     int s = dict_find_slot(d, interned, h);
     if (s >= 0) { d->values[d->index[s]] = val; return; }
+    dict_append(d, interned, h, val);
+}
+
+/* Add a key the dict does not have. */
+static void dict_append(Dict *d, const char *interned, uint32_t h, Value val) {
     if (d->used >= d->capacity) dict_grow(d);
     int e = d->used++;
     d->keys[e] = make_value(VAL_STRING, (uintptr_t)interned);
@@ -1595,20 +1618,14 @@ Value dict_get(Dict *d, const char *key) {
 /* The entry number of key (stable until the dict next grows), or -1. */
 int dict_get_idx(Dict *d, const char *key) {
     if (!d || d->capacity == 0 || !key) return -1;
-    uint32_t h;
-    const char *interned = intern_string_find(key, &h);
-    if (!interned) return -1;
-    int s = dict_find_slot(d, interned, h);
+    int s = dict_find_text(d, key, hash_string(key));
     return s >= 0 ? d->index[s] : -1;
 }
 
 /* Remove key; returns 1 and its value in *out if it was there. */
 int dict_remove(Dict *d, const char *key, Value *out) {
     if (!d || d->capacity == 0 || !key) return 0;
-    uint32_t h;
-    const char *interned = intern_string_find(key, &h);
-    if (!interned) return 0;
-    int s = dict_find_slot(d, interned, h);
+    int s = dict_find_text(d, key, hash_string(key));
     if (s < 0) return 0;
     int e = d->index[s];
     if (out) *out = d->values[e];
