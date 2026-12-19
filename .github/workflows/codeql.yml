@@ -1,0 +1,36 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '17 4 * * 1'
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get -o Acquire::Retries=2 install -y flex bison libfl-dev libsqlite3-dev libssl-dev
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: c-cpp
+          build-mode: manual
+
+      # The same build as CI, so CodeQL sees every file that goes into glowlang and gdu.
+      - name: Build GlowLang
+        run: make clean && make
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:c-cpp
