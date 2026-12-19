@@ -30,11 +30,16 @@ function dijkstra(graph, src) {
     return dist.reduce((a, b) => a + b, 0);
 }
 
-const graph = [];
-for (let i = 0; i < V; i++) {
-    const row = new Array(V).fill(0);
-    for (let j = 0; j < V; j++) row[j] = i === j ? 0 : (i * j + 1) % 100;
-    graph.push(row);
+// BENCH_REPEAT repeats the work in one process (the energy runs use it).
+const reps = Number(process.env.BENCH_REPEAT || "1");
+let result = 0;
+for (let r = 0; r < reps; r++) {
+    const graph = [];
+    for (let i = 0; i < V; i++) {
+        const row = new Array(V).fill(0);
+        for (let j = 0; j < V; j++) row[j] = i === j ? 0 : (i * j + 1) % 100;
+        graph.push(row);
+    }
+    result = dijkstra(graph, 0);
 }
-
-console.log(dijkstra(graph, 0));
+console.log(result);

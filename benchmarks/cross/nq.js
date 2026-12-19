@@ -34,4 +34,8 @@ class NQueens {
     }
 }
 
-console.log(new NQueens(10).solve());
+// BENCH_REPEAT repeats the work in one process (the energy runs use it).
+const reps = Number(process.env.BENCH_REPEAT || "1");
+let result = 0;
+for (let r = 0; r < reps; r++) result = new NQueens(10).solve();
+console.log(result);
