@@ -401,7 +401,10 @@ static void emit_zero_locals(JITBuffer *buf, Bytecode *bc, FuncEntry *fe) {
     int end = bc->local_count;
     if (start >= end) return;
     emit_mov_rax_imm64(buf, value_none());
-    if (end - start <= 16) {
+    /* rep stosq is slow to start: on every call, recursive functions of 26,
+       51 and 111 locals ran faster with plain stores (40%, 34%, 6%), one
+       of 211 locals slower. */
+    if (end - start <= 128) {
         for (int i = start; i < end; i++) emit_mov_reg_rax(buf, i);
         return;
     }
