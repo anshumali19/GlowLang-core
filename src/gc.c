@@ -389,6 +389,16 @@ static size_t gc_pool_count;
 static size_t gc_blocks_used;     /* blocks the heaps hold */
 static size_t gc_blocks_peak;     /* the most they held lately */
 static double gc_peak_time;       /* when the peak last halved */
+static size_t gc_blocks_from_system;   /* blocks not taken from the pool, ever */
+
+/* For os.gc_info(): how many GC blocks every heap together has taken from
+   the system rather than from the pool of freed ones. */
+size_t gc_system_blocks(void) {
+    pthread_mutex_lock(&gc_pool_lock);
+    size_t n = gc_blocks_from_system;
+    pthread_mutex_unlock(&gc_pool_lock);
+    return n;
+}
 #ifndef _WIN32
 static void *gc_spare_block;      /* the second block of the last pair mapped */
 
@@ -424,6 +434,7 @@ static void *gc_block_os_alloc(void) {
         gc_pool = *(void **)p;
         gc_pool_count--;
     }
+    if (!p) gc_blocks_from_system++;
 #ifndef _WIN32
     if (!p && gc_spare_block) { p = gc_spare_block; gc_spare_block = NULL; }
 #endif
