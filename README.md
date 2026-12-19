@@ -16,7 +16,8 @@
 **GlowLang** is a general-purpose programming language with a syntax close to Python and English
 (`show`, `when` / `otherwise`, `every`, `blueprint`), written in C. Programs run on a register
 bytecode virtual machine with JIT compilers for x86-64 and ARM64 and a generational garbage
-collector, and on the benchmarks below they finish 1.3× to 7.6× faster than CPython.
+collector, and on the benchmarks below they finish 1.3× to 7.6× faster than CPython and, where
+both were measured, use less CPU energy.
 It ships with what scripts, tools and web services need: an HTTP server and client, PostgreSQL and
 SQLite, WebSockets, JSON, TOML, YAML, JWT / OAuth logins, single-file packaging (`glowlang package`)
 and its own package manager, `gdu`.
@@ -303,6 +304,28 @@ Store. What the test PC has and the runner does not is Smart App Control, and `g
 code-signed (Python's is): Windows checks an unsigned program each time it starts. `gdu.exe`, also
 unsigned and in the same package, is just as slow. Signing the executables should remove the
 difference; that has not been done or measured yet.
+
+### Energy
+
+CPU energy for one pass of each program's work, GlowLang 1.16.5 (Store) and Python 3.13.15 on
+the same Windows PC, from [`benchmarks/run-benchmarks.ps1`](benchmarks/run-benchmarks.ps1). It
+reads the CPU package's RAPL energy counter and takes off the idle draw read around each batch.
+Each program repeats its work until a run lasts 2 seconds, so the Store's start-up is spread over
+many passes.
+
+| Benchmark | GlowLang 1.16.5 | CPython 3.13 | Python uses |
+|---|---:|---:|---:|
+| Fibonacci (sum fib 0..29) | unsteady | 2.66 J | - |
+| Loop (1M additions) | 0.07 J | 1.81 J | 26.7× |
+| Ackermann(3, 8) | 0.76 J | 4.17 J | 5.50× |
+| N-Queens (N=10, objects) | 0.52 J | 2.15 J | 4.12× |
+| Dijkstra (1000 nodes) | 0.96 J | 4.34 J | 4.54× |
+| Lists + dict (1M push, 200k keys) | 0.78 J | 5.90 J | 7.55× |
+| Strings (200k concat + split) | 0.46 J | 1.27 J | 2.75× |
+
+"Unsteady" means other programs changed the PC's draw too much during that reading. The report
+is [benchmarks/RESULTS-energy-windows.md](benchmarks/RESULTS-energy-windows.md). Repeated runs on
+this laptop agree within about 27%, so read the ratios as rough.
 
 In 1.15.0, flat text `<` and `==` run in 7.6 ns in compiled loops (from 18.0 and 13.8 ns; sorting
 200,000 strings drops from 67 to 48 ms), `url.parse` reaches 352,284 calls/s (ahead of Python's
