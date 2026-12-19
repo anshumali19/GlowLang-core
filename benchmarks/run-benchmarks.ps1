@@ -17,12 +17,12 @@
   2 seconds, so the work, not the start of the process, is what draws the
   power. The counter covers the whole CPU package, idle draw and other
   programs included, so each program runs back to back for at least 10
-  seconds, and
-  the package's idle draw, read for 5 seconds just before and just after,
-  is taken off. This is done twice. When the two results, or the idle
-  readings around either, differ by more than 15%, other programs changed
-  the draw meanwhile and the row says "unsteady" rather than show a number:
-  close them and run again.
+  seconds, and the package's idle draw, read for 5 seconds just before and
+  just after, is taken off. This is done twice. When the two results differ
+  by more than 15%, or the idle readings around either differ enough to move
+  its result by more than 10%, other programs changed the draw meanwhile and
+  the row says "unsteady" rather than show a number: close them and run
+  again.
 
 .EXAMPLE
   .\benchmarks\run-benchmarks.ps1 -Binary bin\glowlang.exe
@@ -65,9 +65,11 @@ function Get-IdleWatts {
 }
 
 # Joules one run of the command takes above idle: runs it back to back for
-# at least 10 seconds, between two idle readings. None when those readings
-# differ by more than 15% (or the result is below zero): something else
-# drew power meanwhile, and the difference would be its, not the run's.
+# at least 10 seconds, between two idle readings. The idle draw during the
+# batch is only known to lie between those readings, so half their
+# difference over the batch is how far the result can be off. None when
+# that is more than 10% of the result, or the result is not above zero:
+# something else drew power meanwhile.
 function Measure-Batch([string]$cmd, [string[]]$argv) {
     $before = Get-IdleWatts
     $n = 0
@@ -82,7 +84,8 @@ function Measure-Batch([string]$cmd, [string[]]$argv) {
     $idle = ($before + $after) / 2
     $script:idleWatts += $before, $after
     $j = ($used - $idle * $sw.Elapsed.TotalSeconds) / $n
-    if ([Math]::Abs($before - $after) -gt 0.15 * $idle -or $j -le 0) { return $null }
+    $err = [Math]::Abs($before - $after) / 2 * $sw.Elapsed.TotalSeconds / $n
+    if ($j -le 0 -or $err -gt 0.10 * $j) { return $null }
     return $j
 }
 
