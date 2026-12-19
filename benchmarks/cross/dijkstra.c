@@ -16,7 +16,7 @@ int minDistance(int dist[], bool sptSet[]) {
     return min_index;
 }
 
-void dijkstra(int** graph, int src) {
+long long dijkstra(int** graph, int src) {
     int* dist = (int*)malloc(V * sizeof(int));
     bool* sptSet = (bool*)malloc(V * sizeof(bool));
 
@@ -37,8 +37,11 @@ void dijkstra(int** graph, int src) {
             }
         }
     }
+    long long total = 0;
+    for (int k = 0; k < V; k++) total += dist[k];
     free(dist);
     free(sptSet);
+    return total;
 }
 
 int main() {
@@ -51,8 +54,7 @@ int main() {
         }
     }
 
-    dijkstra(graph, 0);
-    printf("Done\n");
+    printf("%lld\n", dijkstra(graph, 0));
 
     for (int i = 0; i < V; i++) free(graph[i]);
     free(graph);

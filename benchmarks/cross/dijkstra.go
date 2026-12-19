@@ -17,7 +17,7 @@ func minDistance(dist []int, sptSet []bool) int {
 	return minIndex
 }
 
-func dijkstra(graph [][]int, src int) {
+func dijkstra(graph [][]int, src int) int {
 	dist := make([]int, V)
 	sptSet := make([]bool, V)
 
@@ -40,6 +40,11 @@ func dijkstra(graph [][]int, src int) {
 			}
 		}
 	}
+	total := 0
+	for _, d := range dist {
+		total += d
+	}
+	return total
 }
 
 func main() {
@@ -55,6 +60,5 @@ func main() {
 		}
 	}
 
-	dijkstra(graph, 0)
-	fmt.Println("Done")
+	fmt.Println(dijkstra(graph, 0))
 }
