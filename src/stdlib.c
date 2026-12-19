@@ -1377,6 +1377,57 @@ static uint32_t hash_string(const char *s) {
     return hash;
 }
 
+/* The dict-key hash: SipHash-1-3 with a random key, so nobody outside the
+   process can choose keys that collide and make inserts quadratic (JSON
+   bodies and headers become dict keys). One key for the whole process:
+   workers hand hashed keys to other interpreters. */
+#include <openssl/rand.h>
+static uint64_t key_hash_k0, key_hash_k1;
+static int key_hash_ready;
+static pthread_mutex_t key_hash_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Called as each interpreter starts, before it hashes a key. */
+void glow_key_hash_init(void) {
+    pthread_mutex_lock(&key_hash_lock);
+    if (!key_hash_ready) {
+        unsigned char k[16];
+        if (RAND_bytes(k, sizeof k) != 1) {
+            fprintf(stderr, "Fatal: no secure random source for the dict hash key\n");
+            abort();
+        }
+        memcpy(&key_hash_k0, k, 8);
+        memcpy(&key_hash_k1, k + 8, 8);
+        key_hash_ready = 1;
+    }
+    pthread_mutex_unlock(&key_hash_lock);
+}
+
+#define SIP_ROTL(x, b) (uint64_t)(((x) << (b)) | ((x) >> (64 - (b))))
+#define SIP_ROUND do { \
+    v0 += v1; v1 = SIP_ROTL(v1, 13); v1 ^= v0; v0 = SIP_ROTL(v0, 32); \
+    v2 += v3; v3 = SIP_ROTL(v3, 16); v3 ^= v2; \
+    v0 += v3; v3 = SIP_ROTL(v3, 21); v3 ^= v0; \
+    v2 += v1; v1 = SIP_ROTL(v1, 17); v1 ^= v2; v2 = SIP_ROTL(v2, 32); } while (0)
+
+uint32_t glow_key_hash(const char *s) {
+    const unsigned char *in = (const unsigned char *)s;
+    size_t len = strlen(s);
+    uint64_t v0 = 0x736f6d6570736575ULL ^ key_hash_k0, v1 = 0x646f72616e646f6dULL ^ key_hash_k1;
+    uint64_t v2 = 0x6c7967656e657261ULL ^ key_hash_k0, v3 = 0x7465646279746573ULL ^ key_hash_k1;
+    uint64_t b = (uint64_t)len << 56;
+    const unsigned char *end = in + (len & ~(size_t)7);
+    for (; in != end; in += 8) {
+        uint64_t m;
+        memcpy(&m, in, 8);
+        v3 ^= m; SIP_ROUND; v0 ^= m;
+    }
+    for (int i = (int)(len & 7) - 1; i >= 0; i--) b |= (uint64_t)in[i] << (8 * i);
+    v3 ^= b; SIP_ROUND; v0 ^= b;
+    v2 ^= 0xff; SIP_ROUND; SIP_ROUND; SIP_ROUND;
+    uint64_t h = v0 ^ v1 ^ v2 ^ v3;
+    return (uint32_t)(h ^ (h >> 32));
+}
+
 /* A dict's keys, values and index live in one block: cap keys, cap values,
    then 2*cap int32 index slots. Small dicts keep that block inside the Dict
    object itself (DICT_INLINE_CAP entries), so `{}` or a two-field instance
@@ -1504,7 +1555,7 @@ static void dict_append(Dict *d, const char *interned, uint32_t h, Value val);
 void dict_set(Dict *d, const char *key, Value val) {
     if (!key) return;
     gc_write_barrier((GCObject*)d, val);
-    uint32_t h = hash_string(key);
+    uint32_t h = glow_key_hash(key);
     int s = dict_find_text(d, key, h);
     if (s >= 0) { d->values[d->index[s]] = val; return; }
     dict_append(d, intern_key(key, h), h, val);
@@ -1618,14 +1669,14 @@ Value dict_get(Dict *d, const char *key) {
 /* The entry number of key (stable until the dict next grows), or -1. */
 int dict_get_idx(Dict *d, const char *key) {
     if (!d || d->capacity == 0 || !key) return -1;
-    int s = dict_find_text(d, key, hash_string(key));
+    int s = dict_find_text(d, key, glow_key_hash(key));
     return s >= 0 ? d->index[s] : -1;
 }
 
 /* Remove key; returns 1 and its value in *out if it was there. */
 int dict_remove(Dict *d, const char *key, Value *out) {
     if (!d || d->capacity == 0 || !key) return 0;
-    int s = dict_find_text(d, key, hash_string(key));
+    int s = dict_find_text(d, key, glow_key_hash(key));
     if (s < 0) return 0;
     int e = d->index[s];
     if (out) *out = d->values[e];

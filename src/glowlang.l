@@ -75,15 +75,10 @@ static char *intern_new_string(GlowInterns *t, const char *s, uint32_t h, int dy
     return str;
 }
 
-/* FNV-1a; the same hash that hash_string() in stdlib.c produces, so dict
-   callers can reuse it instead of hashing twice. */
+/* The dict-key hash (glow_key_hash in stdlib.c), so a dict reuses a key's
+   hash from its header instead of hashing it again. */
 static uint32_t intern_hash(const char *s) {
-    uint32_t h = 2166136261u;
-    for (int i = 0; s[i]; i++) {
-        h ^= (unsigned char)s[i];
-        h *= 16777619u;
-    }
-    return h;
+    return glow_key_hash(s);
 }
 
 static void intern_rehash(GlowInterns *t, uint32_t new_cap) {
@@ -228,6 +223,7 @@ void intern_cleanup(void) {
 }
 
 void intern_table_init(void) {
+    glow_key_hash_init();
     if (!glow_vm->interns.slots) intern_grow(&glow_vm->interns);
 }
 

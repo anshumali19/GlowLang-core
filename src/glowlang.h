@@ -1459,6 +1459,8 @@ int glow_self_exe_path(char *out, size_t outsz);
 const char *intern_string_hash(const char *s, uint32_t *out_hash);
 const char *intern_key(const char *s, uint32_t h);
 uint32_t intern_cached_hash(const char *interned);
+void glow_key_hash_init(void);
+uint32_t glow_key_hash(const char *s);
 size_t intern_key_size(const char *s);
 const char *intern_key_place(void *mem, const char *s);
 void intern_mark(const char *interned);
