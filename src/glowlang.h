@@ -1111,6 +1111,7 @@ void gc_register_constant_root(Value v);
 /* Call when object o (or the Instance owning an embedded Dict) gets storage
    of its own outside the GC heap, so the sweep frees it when o dies. */
 void gc_note_external_storage(GCObject *o);
+void glow_advise_huge_pages(void *p, size_t n);
 /* Everything one garbage-collected heap owns (gc.c works on it). A thread
    allocates in, and collects, the heap glow_heap points to; a spawned
    thread shares its parent's. The comments in gc.c's header say how the

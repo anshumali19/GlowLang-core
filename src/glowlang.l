@@ -89,6 +89,7 @@ static uint32_t intern_hash(const char *s) {
 static void intern_rehash(GlowInterns *t, uint32_t new_cap) {
     InternSlot *ns = calloc(new_cap, sizeof(InternSlot));
     if (!ns) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    glow_advise_huge_pages(ns, (size_t)new_cap * sizeof(InternSlot));
     uint32_t mask = new_cap - 1;
     for (uint32_t i = 0; i < t->cap; i++) {
         if (!t->slots[i].str) continue;
