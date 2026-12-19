@@ -1,20 +1,18 @@
-# Run by tests/test_gc_pool.glow on Linux: four workers build lists of
-# dicts for 30 rounds. Freed GC blocks should be reused, so once the heaps
-# have grown, later rounds take few page faults.
+# Run by tests/test_gc_pool.glow: four workers build lists of dicts for 30
+# rounds. Freed GC blocks should be reused, so once the heaps have grown,
+# later rounds take few blocks from the system.
 use "lib/parallel.glow"
 
-# Minor page faults of this process so far (/proc/self/stat field 10).
-func faults():
-    let s = fs.read("/proc/self/stat")
-    return int(s.slice(s.find(") ") + 2).split(" ")[7])
+func system_blocks():
+    return os.gc_info()["system_blocks"]
 end
 
 let pool = parallel.Pool("tests/modules/gc_pool_rows.glow", "count", 4)
 let per = []
 for each r in range(30):
-    let before = faults()
+    let before = system_blocks()
     pool.map([20000, 20000, 20000, 20000])
-    per.push(faults() - before)
+    per.push(system_blocks() - before)
 end
 pool.close()
 let first = 0
@@ -25,11 +23,10 @@ end
 for each r in range(15, 30):
     last = last + per[r]
 end
-# Per round, later rounds fault under a quarter as much: last / 15 * 4 <
-# first / 5. (Under AddressSanitizer its own allocator adds a steady few
-# hundred faults a round.)
+# Per round, later rounds take under a quarter as many: last / 15 * 4 <
+# first / 5.
 when last * 4 < first * 3:
-    show "rounds 16-30 fault far less than rounds 1-5"
+    show "rounds 16-30 take far fewer blocks than rounds 1-5"
 otherwise:
-    show "rounds 1-5:", first, "faults; rounds 16-30:", last, per
+    show "rounds 1-5:", first, "blocks; rounds 16-30:", last, per
 end

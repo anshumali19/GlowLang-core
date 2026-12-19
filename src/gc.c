@@ -11,6 +11,10 @@
 #include <pthread.h>
 #include <sys/mman.h>
 #endif
+#ifdef __linux__
+#include <malloc.h>
+#include <unistd.h>
+#endif
 #include <sqlite3.h>
 
 /* ================================================================
@@ -345,6 +349,25 @@ void gc_register_constant_root(Value v) {
     pthread_mutex_unlock(&gc_mutex);
 }
 
+/* Fresh memory is faulted in on first touch, one 4 KB page at a time, and a
+   fault costs about 2 microseconds on WSL 2: programs that fill a few tens
+   of MB of new blocks and tables spent a quarter of their time there. Large
+   regions ask Linux for 2 MB pages instead, one fault each (it gives them
+   when transparent huge pages are "madvise" or "always"). p is from malloc;
+   the advice covers its whole chunk, so a chunk that is its own mapping is
+   not split and realloc can still move it with mremap. */
+void glow_advise_huge_pages(void *p, size_t n) {
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+    if (!p || n < ((size_t)2 << 20)) return;
+    uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
+    uintptr_t a = (uintptr_t)p & ~(page - 1);
+    uintptr_t b = ((uintptr_t)p + malloc_usable_size(p) + page - 1) & ~(page - 1);
+    madvise((void*)a, b - a, MADV_HUGEPAGE);
+#else
+    (void)p; (void)n;
+#endif
+}
+
 /* Blocks come straight from the system and go straight back to it. Through
    malloc, glibc keeps freed blocks (after the first one is freed it raises
    its mmap threshold, so later ones come from the main heap), and the
@@ -366,6 +389,43 @@ static size_t gc_pool_count;
 static size_t gc_blocks_used;     /* blocks the heaps hold */
 static size_t gc_blocks_peak;     /* the most they held lately */
 static double gc_peak_time;       /* when the peak last halved */
+static size_t gc_blocks_from_system;   /* blocks not taken from the pool, ever */
+
+/* For os.gc_info(): how many GC blocks every heap together has taken from
+   the system rather than from the pool of freed ones. */
+size_t gc_system_blocks(void) {
+    pthread_mutex_lock(&gc_pool_lock);
+    size_t n = gc_blocks_from_system;
+    pthread_mutex_unlock(&gc_pool_lock);
+    return n;
+}
+#ifndef _WIN32
+static void *gc_spare_block;      /* the second block of the last pair mapped */
+
+/* Two blocks mapped as one 2 MB-aligned region, which Linux can back with
+   one huge page (see glow_advise_huge_pages): the first is returned, the
+   second kept in gc_spare_block. The first pair stays in 4 KB pages, so a
+   small program does not hold 2 MB it never touches. */
+static void *gc_block_map_pair(int huge) {
+    size_t pair = 2 * GC_BLOCK_BYTES;
+    char *raw = mmap(NULL, 2 * pair, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (raw == MAP_FAILED) return NULL;
+    char *p = (char*)(((uintptr_t)raw + pair - 1) & ~(uintptr_t)(pair - 1));
+    if (p > raw) munmap(raw, (size_t)(p - raw));
+    munmap(p + pair, (size_t)(raw + 2 * pair - (p + pair)));
+#ifdef MADV_HUGEPAGE
+    if (huge) madvise(p, pair, MADV_HUGEPAGE);
+#else
+    (void)huge;
+#endif
+    pthread_mutex_lock(&gc_pool_lock);
+    void *old = gc_spare_block;
+    gc_spare_block = p + GC_BLOCK_BYTES;
+    pthread_mutex_unlock(&gc_pool_lock);
+    if (old) munmap(old, GC_BLOCK_BYTES);   /* another thread mapped a pair meanwhile */
+    return p;
+}
+#endif
 
 static void *gc_block_os_alloc(void) {
     pthread_mutex_lock(&gc_pool_lock);
@@ -374,14 +434,19 @@ static void *gc_block_os_alloc(void) {
         gc_pool = *(void **)p;
         gc_pool_count--;
     }
+    if (!p) gc_blocks_from_system++;
+#ifndef _WIN32
+    if (!p && gc_spare_block) { p = gc_spare_block; gc_spare_block = NULL; }
+#endif
     if (++gc_blocks_used > gc_blocks_peak) gc_blocks_peak = gc_blocks_used;
+    size_t used = gc_blocks_used;
     pthread_mutex_unlock(&gc_pool_lock);
     if (p) return p;
 #ifdef _WIN32
+    (void)used;
     return malloc(GC_BLOCK_BYTES);
 #else
-    p = mmap(NULL, GC_BLOCK_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
+    return gc_block_map_pair(used > 2);
 #endif
 }
 static void gc_block_system_free(void *p) {

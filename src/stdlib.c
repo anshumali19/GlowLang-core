@@ -1385,7 +1385,10 @@ static uint32_t hash_string(const char *s) {
 #define DICT_BLOCK_SIZE(cap) ((size_t)(cap) * 2 * sizeof(Value) + (size_t)(cap) * 2 * sizeof(int32_t))
 
 static void dict_set_block(Dict *d, void *block, int cap) {
-    if (block != (void*)(d + 1)) gc_note_external_storage(&d->obj);
+    if (block != (void*)(d + 1)) {
+        gc_note_external_storage(&d->obj);
+        glow_advise_huge_pages(block, DICT_BLOCK_SIZE(cap));
+    }
     d->keys = (Value*)block;
     d->values = d->keys + cap;
     d->index = (int32_t*)(d->values + cap);
@@ -1633,6 +1636,7 @@ List* list_alloc(int sz, int stack) {
         l = stack ? gc_alloc_stack(sizeof(List), OBJ_LIST) : gc_alloc(sizeof(List), OBJ_LIST);
         l->items = calloc((size_t)sz, sizeof(Value));
         if (!l->items) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+        glow_advise_huge_pages(l->items, (size_t)sz * sizeof(Value));
         gc_note_external_storage(&l->obj);
         l->capacity = sz;
     }
@@ -1660,6 +1664,7 @@ void list_push(List *l, Value v) {
             items = realloc(l->items, sizeof(Value) * (size_t)cap);
         }
         if (!items) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+        glow_advise_huge_pages(items, sizeof(Value) * (size_t)cap);
         l->items = items; l->capacity = cap;
     }
     l->items[l->size++] = v;
@@ -2611,9 +2616,10 @@ static Value native_range(int argc, Value *args) {
 }
 static Value native_os_gc_info(int argc, Value *args) {
     (void)argc; (void)args;
-    Dict *d = dict_new(2);
+    Dict *d = dict_new(3);
     dict_set(d, "allocated", value_int(glow_heap->allocated));
     dict_set(d, "threshold", value_int(glow_heap->threshold));
+    dict_set(d, "system_blocks", value_int((int64_t)gc_system_blocks()));
     return value_dict(d);
 }
 
