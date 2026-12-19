@@ -49,6 +49,11 @@ blueprint Dijkstra:
             end
             count = count + 1
         end
+        let total = 0
+        for each x in dist:
+            total = total + x
+        end
+        return total
     end
 end
 let V = 1000
@@ -71,5 +76,4 @@ while i < V:
 end
 let d = Dijkstra()
 d.init(V)
-d.solve(graph, 0)
-show "Done"
+show d.solve(graph, 0)

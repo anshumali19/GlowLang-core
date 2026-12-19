@@ -27,6 +27,9 @@ sub dijkstra {
             }
         }
     }
+    my $total = 0;
+    $total += $_ for @dist;
+    return $total;
 }
 my @graph;
 for (my $i = 0; $i < $V; $i++) {
@@ -40,5 +43,4 @@ for (my $i = 0; $i < $V; $i++) {
     }
     $graph[$i] = \@row;
 }
-dijkstra(\@graph, 0);
-print "Done\n";
+print dijkstra(\@graph, 0), "\n";
