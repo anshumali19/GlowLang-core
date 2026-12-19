@@ -282,6 +282,11 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-latest
+    # id-token and attestations: write for the provenance step only.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       # Only the archives; the Store package stays a workflow artifact.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -292,6 +297,13 @@ jobs:
 
       - name: Checksums
         run: cd assets && sha256sum glowlang-* > SHA256SUMS && cat SHA256SUMS
+
+      # A signed record (Sigstore) that each archive was built by this
+      # workflow from this commit; `gh attestation verify` checks it
+      # (SECURITY.md). It is stored with GlowLang-core, not the release.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: assets/glowlang-*
 
       # gdu install glowlang unpacks an archive only when SHA256SUMS carries
       # this Ed25519 signature. The key must be the one whose public half is
@@ -334,6 +346,7 @@ jobs:
           Each archive contains \`glowlang\`, \`gdu\`, the standard library (\`lib/\`), LICENSE and NOTICE.
           Every build passed the full test suite on its platform before packaging.
           Verify downloads with SHA256SUMS; SHA256SUMS.sig is its Ed25519 signature, which \`gdu install glowlang\` checks.
+          \`gh attestation verify <archive> --repo ${GITHUB_REPOSITORY}\` checks that an archive was built by GlowLang-core's release workflow.
           EOF
           gh release create "$TAG" assets/glowlang-* assets/SHA256SUMS assets/SHA256SUMS.sig \
             --repo anshumali19/GlowLang-packages \

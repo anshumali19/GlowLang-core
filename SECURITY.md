@@ -90,3 +90,20 @@ To check a download by hand (OpenSSL 3), from the folder that holds it:
 openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
 sha256sum --ignore-missing -c SHA256SUMS
 ```
+
+## Where a download was built
+
+The release workflow also records build provenance for each archive: a
+statement, signed through Sigstore with the workflow's own identity, that
+names the archive's SHA-256, the GlowLang-core commit and the workflow run
+that built it. The records are kept with GlowLang-core, not with the
+release. To check a download with the GitHub CLI:
+
+```bash
+gh attestation verify glowlang-linux-x64.tar.gz --repo anshumali19/GlowLang-core
+```
+
+It succeeds only for a file that GlowLang-core's release workflow built.
+This is a second check, not a replacement for the signature above: it shows
+where the archive came from, while the signature is what `gdu` checks.
+Releases up to 1.16.5 were made before this and have no provenance records.
