@@ -1,0 +1,49 @@
+# Dict keys are string objects: a new key is the program's own string, and
+# keys(), items(), copy() and iteration hand those strings on.
+let d = {}
+let i = 0
+while i < 1000:
+    d["k" + str(i)] = i
+    i = i + 1
+end
+let sum = 0
+for each k in d.keys():
+    sum = sum + d[k]
+end
+print sum
+print d.keys()[10] == "k10"
+let c = d.copy()
+c["k10"] = -1
+print d["k10"], c["k10"], len(c)
+let n = 0
+for each pair in d.items():
+    if pair[0] == "k" + str(pair[1]):
+        n = n + 1
+    end
+end
+print n
+# Keys made, dropped and made again while objects with the same field names
+# come and go: field reads must find each object's own field.
+class P:
+    func init(a, b):
+        self.a = a
+        self.b = b
+    end
+end
+let total = 0
+i = 0
+while i < 20000:
+    let tmp = {}
+    tmp["x" + str(i)] = i
+    let p = P(i, tmp)
+    total = total + p.a + len(p.b)
+    i = i + 1
+end
+print total
+# JSON rows share their field names and keep their values.
+let rows = json.parse("[" + ", ".join(["{\"id\": 1, \"name\": \"a\"}", "{\"id\": 2, \"name\": \"b\"}", "{\"name\": \"c\", \"id\": 3}"]) + "]")
+let ids = 0
+for each r in rows:
+    ids = ids + r["id"]
+end
+print ids, rows[2]["name"], rows[2].keys()

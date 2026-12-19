@@ -12,71 +12,22 @@
 #include <unistd.h>
 #endif
 
-/* String interning: identifiers and dict keys map to one canonical char* so
-   dicts can compare keys by pointer. Open addressing with the hash stored per
-   slot; the table doubles at 50% load, so lookups stay O(1) however many
-   distinct keys a program creates. Each interpreter has its own table
-   (GlowVM.interns): its collector sweeps the keys only its dicts use, and
-   its threads reach the table only while they hold its GIL. */
-/* Every interned string carries a header: its hash (so dicts never hash a
-   key twice) and two flags. Strings interned by the lexer, the compiler or
-   any other C code are permanent: code and caches hold on to those
-   pointers. Strings that only ever became dict keys at run time (JSON
-   keys, d[k] = v with computed k) are "dynamic": a full collection marks
-   the keys of every live dict (intern_mark) and then frees the dynamic
-   strings nobody marked (intern_sweep), so a program that builds and drops
-   dicts with millions of distinct keys no longer keeps every key forever.
-   Interning a dynamic string again from C makes it permanent. */
-typedef struct { uint32_t hash; uint8_t dynamic; uint8_t marked; uint16_t pad; } InternHeader;
-#define INTERN_HEADER(s) ((InternHeader*)((char*)(s) - sizeof(InternHeader)))
-
-/* Dynamic strings come from free lists by size (8-byte steps up to
-   INTERN_POOL_MAX bytes, carved from 64 KB pages); a swept string goes back
-   on its list for the next key of that size. Cheaper than malloc/free per
-   key, and memory stays bounded by the most keys alive at once. */
-#define INTERN_POOL_PAGE 65536
-
-static size_t intern_pool_size(size_t n) { return (n + 7) & ~(size_t)7; }
-
-static void *intern_pool_alloc(GlowInterns *t, size_t n) {
-    n = intern_pool_size(n);
-    if (n > INTERN_POOL_MAX) return malloc(n);
-    void **slot = &t->pool_free[n / 8];
-    if (*slot) { void *p = *slot; *slot = *(void**)p; return p; }
-    if (!t->pool_cur || t->pool_cur + n > t->pool_end) {
-        void **page = malloc(INTERN_POOL_PAGE);
-        if (!page) return NULL;
-        *page = t->pool_pages;
-        t->pool_pages = page;
-        t->pool_cur = (char*)(page + 1);
-        t->pool_end = (char*)page + INTERN_POOL_PAGE;
-    }
-    void *p = t->pool_cur;
-    t->pool_cur += n;
-    return p;
-}
-
-static void intern_pool_release(GlowInterns *t, void *p, size_t n) {
-    n = intern_pool_size(n);
-    if (n > INTERN_POOL_MAX) { free(p); return; }
-    *(void**)p = t->pool_free[n / 8];
-    t->pool_free[n / 8] = p;
-}
-
-static char *intern_new_string(GlowInterns *t, const char *s, uint32_t h, int dynamic) {
+/* String interning: the program's names and literals map to one canonical
+   char*, kept for good (code and caches hold on to the pointers). Open
+   addressing with the hash stored per slot; the table doubles at 50% load.
+   Each interpreter has its own table (GlowVM.interns), which its threads
+   reach only while they hold its GIL. Dict keys are string objects, so
+   run-time text never enters the table. */
+static char *intern_new_string(const char *s) {
     size_t len = strlen(s) + 1;
-    InternHeader *hdr = dynamic ? intern_pool_alloc(t, sizeof(InternHeader) + len)
-                                : arena_alloc(sizeof(InternHeader) + len);
-    if (!hdr) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
-    if (dynamic) t->dynamic_bytes += intern_pool_size(sizeof(InternHeader) + len);
-    hdr->hash = h; hdr->dynamic = (uint8_t)dynamic; hdr->marked = 0; hdr->pad = 0;
-    char *str = (char*)(hdr + 1);
+    char *str = arena_alloc(len);
+    if (!str) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
     memcpy(str, s, len);
     return str;
 }
 
-/* The dict-key hash (glow_key_hash in stdlib.c), so a dict reuses a key's
-   hash from its header instead of hashing it again. */
+/* The dict-key hash (glow_key_hash in stdlib.c), so a name's hash is the
+   one a dict key with its text has. */
 static uint32_t intern_hash(const char *s) {
     return glow_key_hash(s);
 }
@@ -99,125 +50,39 @@ static void intern_rehash(GlowInterns *t, uint32_t new_cap) {
 
 static void intern_grow(GlowInterns *t) { intern_rehash(t, t->cap ? t->cap * 2 : 4096); }
 
-/* mode 1: intern permanently; 2: intern as a dict key. */
-static const char *intern_lookup(const char *s, uint32_t h, int mode) {
-    GlowInterns *t = &glow_vm->interns;
-    if (!t->slots) intern_grow(t);
-    if ((t->count + 1) * 2 > t->cap) intern_grow(t);
+/* The slot holding s (hash h), or the empty one where it would go. */
+static uint32_t intern_slot(GlowInterns *t, const char *s, uint32_t h) {
     uint32_t mask = t->cap - 1;
     uint32_t i = h & mask;
-    while (t->slots[i].str) {
-        if (t->slots[i].hash == h && strcmp(t->slots[i].str, s) == 0) {
-            InternHeader *hdr = INTERN_HEADER(t->slots[i].str);
-            if (mode == 1 && hdr->dynamic) {
-                hdr->dynamic = 0;
-                t->dynamic_bytes -= intern_pool_size(sizeof(InternHeader) + strlen(t->slots[i].str) + 1);
-            }
-            return t->slots[i].str;
-        }
-        i = (i + 1) & mask;
-    }
-    char *dup = intern_new_string(t, s, h, mode == 2);
-    t->slots[i].str = dup;
-    t->slots[i].hash = h;
-    t->count++;
-    return dup;
+    while (t->slots[i].str && !(t->slots[i].hash == h && strcmp(t->slots[i].str, s) == 0)) i = (i + 1) & mask;
+    return i;
 }
 
+/* s, interned for good (names, literals: text the program itself has). */
 const char *intern_string(const char *s) {
-    return intern_lookup(s, intern_hash(s), 1);
-}
-
-/* Intern a dict key (collectable once no live dict uses it) and return
-   its hash. */
-const char *intern_string_hash(const char *s, uint32_t *out_hash) {
-    uint32_t h = intern_hash(s);
-    *out_hash = h;
-    return intern_lookup(s, h, 2);
-}
-
-/* Intern a dict key whose hash h the caller has already computed. */
-const char *intern_key(const char *s, uint32_t h) {
-    return intern_lookup(s, h, 2);
-}
-
-/* The hash of a string returned by one of the functions above. */
-uint32_t intern_cached_hash(const char *interned) {
-    return INTERN_HEADER(interned)->hash;
-}
-
-/* A dict key in no table: s with the header an interned string has,
-   written into mem (intern_key_size(s) bytes, 4-byte aligned, owned by the
-   caller). A dict built with such keys (dict_set_key) can be handed to
-   another interpreter, which puts them in its own table (dict_intern_keys)
-   before anything else reads the dict. */
-size_t intern_key_size(const char *s) {
-    return sizeof(InternHeader) + strlen(s) + 1;
-}
-
-const char *intern_key_place(void *mem, const char *s) {
-    InternHeader *hdr = mem;
-    hdr->hash = intern_hash(s); hdr->dynamic = 1; hdr->marked = 0; hdr->pad = 0;
-    char *str = (char*)(hdr + 1);
-    memcpy(str, s, strlen(s) + 1);
-    return str;
-}
-
-/* Counted by the collector: only a full collection frees these keys, so
-   they decide when one is due, like the heap's own footprint. */
-size_t intern_dynamic_bytes(void) {
-    return glow_vm->interns.dynamic_bytes;
-}
-
-/* A live dict still uses this key (called during a full collection). */
-void intern_mark(const char *interned) {
-    INTERN_HEADER(interned)->marked = 1;
-}
-
-/* After a full collection: free the dynamic strings no live dict marked,
-   clear the marks, and rebuild the table without them. */
-void intern_sweep(void) {
     GlowInterns *t = &glow_vm->interns;
-    if (!t->slots) return;
-    uint32_t live = 0, freed = 0;
-    for (uint32_t i = 0; i < t->cap; i++) {
-        const char *str = t->slots[i].str;
-        if (!str) continue;
-        InternHeader *hdr = INTERN_HEADER(str);
-        if (hdr->dynamic && !hdr->marked) {
-            t->dynamic_bytes -= intern_pool_size(sizeof(InternHeader) + strlen(str) + 1);
-            intern_pool_release(t, hdr, sizeof(InternHeader) + strlen(str) + 1);
-            t->slots[i].str = NULL;
-            freed++;
-        } else {
-            hdr->marked = 0;
-            live++;
-        }
+    if (!t->slots || (t->count + 1) * 2 > t->cap) intern_grow(t);
+    uint32_t h = intern_hash(s);
+    uint32_t i = intern_slot(t, s, h);
+    if (!t->slots[i].str) {
+        t->slots[i].str = intern_new_string(s);
+        t->slots[i].hash = h;
+        t->count++;
     }
-    t->count = live;
-    if (!freed) return;
-    /* Rebuild (deleting in place would break the probe chains), shrinking
-       when most of the table is now empty. */
-    uint32_t cap = 4096;
-    while (cap < live * 4) cap *= 2;
-    if (cap > t->cap) cap = t->cap;
-    intern_rehash(t, cap);
+    return t->slots[i].str;
+}
+
+/* The interned string with the text of s (hash h), or NULL: run-time text
+   is never added, so the table only holds the program's own names. */
+const char *intern_find(const char *s, uint32_t h) {
+    GlowInterns *t = &glow_vm->interns;
+    if (!t->slots) return NULL;
+    return t->slots[intern_slot(t, s, h)].str;
 }
 
 void intern_cleanup(void) {
-    /* Permanent strings live in the arena (freed by arena_free_all);
-       dynamic ones in the pool pages, or malloc'd when larger. */
+    /* The strings live in the arena (freed by arena_free_all). */
     GlowInterns *t = &glow_vm->interns;
-    for (uint32_t i = 0; i < t->cap; i++) {
-        const char *str = t->slots[i].str;
-        size_t n = str ? sizeof(InternHeader) + strlen(str) + 1 : 0;
-        if (str && INTERN_HEADER(str)->dynamic && intern_pool_size(n) > INTERN_POOL_MAX) free(INTERN_HEADER(str));
-    }
-    while (t->pool_pages) {
-        void *next = *(void**)t->pool_pages;
-        free(t->pool_pages);
-        t->pool_pages = next;
-    }
     free(t->slots);
     *t = (GlowInterns){0};
 }

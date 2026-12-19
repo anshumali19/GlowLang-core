@@ -664,11 +664,10 @@ static inline void gc_mark_value(Value v) {
     if (value_is_heap_ref(v)) push_grey((GCObject*)(uintptr_t)(v & MASK_PAYLOAD));
 }
 
-/* A live dict's (or instance's) keys stay interned; intern_sweep frees the
-   dict keys nothing uses any more. */
+/* A dict's (or instance's) keys are string objects. */
 static inline void gc_mark_dict_keys(Dict *d) {
     for (int i = 0; i < d->used; i++)
-        if (GET_TYPE(d->keys[i]) == VAL_STRING) intern_mark((const char*)(uintptr_t)(d->keys[i] & MASK_PAYLOAD));
+        if (GET_TYPE(d->keys[i]) == VAL_STRING) gc_mark_value(d->keys[i]);
 }
 
 /* Root slots (VM registers, globals) can hold stale or non-heap payloads, so
@@ -1181,7 +1180,6 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     gc_sweep_blocks();
     gc_unmark_aged();
     gc_sweep_large(major);
-    if (major) intern_sweep();   /* a minor collection does not see old dicts' keys */
     glow_heap->str_cursor.g = NULL;
     gc_reclaim_empty_blocks();
     if (major) {
@@ -1189,7 +1187,7 @@ GC_NOINLINE static void gc_collect_impl(int major) {
         /* The next major once the footprint doubles the live data (and grows
            by half from now, so a fragmented heap does not collect fully
            every time). */
-        size_t fp = glow_heap->footprint + intern_dynamic_bytes();
+        size_t fp = glow_heap->footprint;
         size_t next = glow_heap->old_bytes * 2;
         if (next < fp + fp / 2) next = fp + fp / 2;
         glow_heap->major_threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
@@ -1223,13 +1221,13 @@ static void gc_collect(int major) {
 
 void gc_full_collect(void) { gc_collect(1); }
 
-/* The collection gc_alloc starts: minor, unless the heap's footprint (with
-   the dict keys only a full collection frees) has doubled the live data
+/* The collection gc_alloc starts: minor, unless the heap's footprint has
+   doubled the live data
    since the last major one (or generations are off).
    Under GLOWLANG_GC_STRESS every fourth one is major, so both kinds run
    often. */
 static void gc_collect_auto(void) {
-    int major = !gc_generational || glow_heap->footprint + intern_dynamic_bytes() > glow_heap->major_threshold ||
+    int major = !gc_generational || glow_heap->footprint > glow_heap->major_threshold ||
                 (gc_stress && glow_heap->collections % 4 == 3);
     gc_collect(major);
 }

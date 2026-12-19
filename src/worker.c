@@ -44,14 +44,12 @@
    MOVE_MIN bytes or more move; items, which the workers rebuild at the
    same time as each other, and smaller results are packed.
 
-   Dict keys are interned per interpreter, and the sender's table may free
-   a key once no dict of the sender uses it, so a moved dict carries its
-   own copy of each key (intern_key_place), which the receiver interns in
-   its table (dict_intern_keys). */
+   Dict keys are string objects, so a moved dict's keys are copied with it,
+   once per distinct key string (Transfer.key_cache). */
 #define MAX_DEPTH 1000
 #define WORKER_IDLE_MS 10000
 #define MOVE_MIN ((size_t)64 * 1024)
-#define KEY_CHUNK 65536
+#define KEY_CACHE 256
 
 static void *must(void *p) {
     if (!p) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
@@ -77,7 +75,7 @@ static int measure(Value v, int depth, size_t *bytes) {
         *bytes += 64 + 32 * (size_t)d->size;
         for (int e = 0; e < d->used; e++) {
             if (GET_TYPE(d->keys[e]) != VAL_STRING) continue;
-            *bytes += strlen((const char *)(uintptr_t)(d->keys[e] & MASK_PAYLOAD));
+            *bytes += strlen(DICT_KEY_TEXT(d->keys[e]));
             if (!measure(d->values[e], depth + 1, bytes)) return 0;
         }
         return 1;
@@ -138,7 +136,7 @@ static void pack(Packed *b, Value v) {
         pk_tag(b, 'm'); pk_u64(b, (uint64_t)d->size);
         for (int e = 0; e < d->used; e++) {
             if (GET_TYPE(d->keys[e]) != VAL_STRING) continue;
-            const char *key = (const char *)(uintptr_t)(d->keys[e] & MASK_PAYLOAD);
+            const char *key = DICT_KEY_TEXT(d->keys[e]);
             pk_text(b, key, strlen(key) + 1);
             pack(b, d->values[e]);
         }
@@ -194,29 +192,23 @@ static Value unpack(const unsigned char **p) {
 }
 
 /* -- moved -- */
-typedef struct KeyChunk { struct KeyChunk *next; size_t used, size; char data[]; } KeyChunk;
-
 typedef struct {
     Packed packed;                /* a packed value */
     GlowHeap *heap;               /* or a moved one's objects, until adopted */
-    KeyChunk *keys;
-    Dict **dicts; size_t ndicts, dicts_cap;   /* the dicts using those keys */
+    struct { Value from, to; } key_cache[KEY_CACHE];   /* keys copied so far */
     Value value;
 } Transfer;
 
-static const char *transfer_key(Transfer *t, const char *s) {
-    size_t n = (intern_key_size(s) + 7) & ~(size_t)7;
-    if (!t->keys || t->keys->used + n > t->keys->size) {
-        size_t size = n > KEY_CHUNK ? n : KEY_CHUNK;
-        KeyChunk *c = must(malloc(sizeof(KeyChunk) + size));
-        c->next = t->keys;
-        c->used = 0;
-        c->size = size;
-        t->keys = c;
-    }
-    void *mem = t->keys->data + t->keys->used;
-    t->keys->used += n;
-    return intern_key_place(mem, s);
+/* Key k of a dict being copied, as a string in t's heap. */
+static Value transfer_key(Transfer *t, Value k) {
+    uintptr_t p = (uintptr_t)(k & MASK_PAYLOAD);
+    size_t slot = (p >> 4) % KEY_CACHE;
+    if (t->key_cache[slot].from == k) return t->key_cache[slot].to;
+    Value out = value_string_copy_of(k);
+    ((GCString*)(uintptr_t)(out & MASK_PAYLOAD))->key_hash = glow_string_key_hash(k);
+    t->key_cache[slot].from = k;
+    t->key_cache[slot].to = out;
+    return out;
 }
 
 /* Copies v into t's heap, which must be the current one: v's objects are
@@ -248,15 +240,10 @@ static Value copy(Transfer *t, Value v) {
     case VAL_DICT: {
         Dict *from = AS_DICT(v);
         Dict *d = dict_new(from->size);
-        if (t->ndicts == t->dicts_cap) {
-            t->dicts_cap = t->dicts_cap ? t->dicts_cap * 2 : 64;
-            t->dicts = must(realloc(t->dicts, sizeof(Dict *) * t->dicts_cap));
-        }
-        t->dicts[t->ndicts++] = d;
         for (int e = 0; e < from->used; e++) {
             if (GET_TYPE(from->keys[e]) != VAL_STRING) continue;
             Value item = copy(t, from->values[e]);
-            dict_set_key(d, transfer_key(t, (const char *)(uintptr_t)(from->keys[e] & MASK_PAYLOAD)), item);
+            dict_set_v(d, transfer_key(t, from->keys[e]), item);
         }
         return value_dict(d);
     }
@@ -283,9 +270,6 @@ static Value transfer_take(Transfer *t) {
     Value v = value_none();
     if (t->heap) {
         gc_heap_adopt(t->heap);
-        for (size_t i = 0; i < t->ndicts; i++) dict_intern_keys(t->dicts[i]);
-        while (t->keys) { KeyChunk *next = t->keys->next; free(t->keys); t->keys = next; }
-        free(t->dicts);
         v = t->value;
     } else if (t->packed.p) {
         const unsigned char *p = t->packed.p;

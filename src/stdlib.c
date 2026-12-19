@@ -815,7 +815,7 @@ Value glow_store_index_jit(Value coll, Value v_idx, Value v_val) {
     } else if (GET_TYPE(coll) == VAL_OBJECT && (coll & MASK_PAYLOAD) && GET_OBJ_TYPE(coll) == OBJ_PACKED_ARRAY) {
         packed_array_set_jit(coll, v_idx, v_val);
     } else if (GET_TYPE(coll) == VAL_DICT && GET_TYPE(v_idx) == VAL_STRING) {
-        dict_set_h(AS_DICT(coll), AS_STRING(v_idx), glow_string_key_hash(v_idx), v_val);
+        dict_set_v(AS_DICT(coll), v_idx, v_val);
     } else {
         return VAL_DEOPT_SENTINEL;
     }
@@ -1494,22 +1494,14 @@ Dict* dict_alloc(int sz, int stack) {
 
 Dict* dict_new(int sz) { return dict_alloc(sz, 0); }
 
-#define DICT_KEY_PTR(d, e) ((const char*)(uintptr_t)((d)->keys[e] & MASK_PAYLOAD))
+#define DICT_KEY_PTR(d, e) DICT_KEY_TEXT((d)->keys[e])
 
-/* The index slot holding interned key k (hash h), or -1. */
-static int dict_find_slot(Dict *d, const char *k, uint32_t h) {
-    uint32_t mask = (uint32_t)(d->index_cap - 1);
-    uint32_t s = h & mask;
-    for (;;) {
-        int32_t e = d->index[s];
-        if (e == DICT_EMPTY) return -1;
-        if (e >= 0 && DICT_KEY_PTR(d, e) == k) return (int)s;
-        s = (s + 1) & mask;
-    }
-}
+/* A key is a flat string; its hash is kept in it (GCString.key_hash). */
+#define DICT_KEY_HASH(d, e) (((GCString*)(uintptr_t)((d)->keys[e] & MASK_PAYLOAD))->key_hash)
 
-/* The index slot holding a key with the text of k (hash h), or -1. k need
-   not be interned, so a computed key skips the global intern table. */
+/* The index slot holding the key with the text of k (hash h), or -1. The
+   same text can be two string objects, so a pointer match is only a quick
+   way out before comparing text. */
 static int dict_find_text(Dict *d, const char *k, uint32_t h) {
     uint32_t mask = (uint32_t)(d->index_cap - 1);
     uint32_t s = h & mask;
@@ -1518,7 +1510,7 @@ static int dict_find_text(Dict *d, const char *k, uint32_t h) {
         if (e == DICT_EMPTY) return -1;
         if (e >= 0) {
             const char *dk = DICT_KEY_PTR(d, e);
-            if (dk == k || (intern_cached_hash(dk) == h && strcmp(dk, k) == 0)) return (int)s;
+            if (dk == k || (DICT_KEY_HASH(d, e) == h && strcmp(dk, k) == 0)) return (int)s;
         }
         s = (s + 1) & mask;
     }
@@ -1559,58 +1551,52 @@ static void dict_grow(Dict *d) {
     }
     if (!was_inline) free(old_keys);
     d->used = n; d->size = n;
-    for (int e=0; e<n; e++) dict_index_insert(d, e, intern_cached_hash(DICT_KEY_PTR(d, e)));
+    for (int e=0; e<n; e++) dict_index_insert(d, e, DICT_KEY_HASH(d, e));
 }
 
-static void dict_append(Dict *d, const char *interned, uint32_t h, Value val);
+/* Add key, a flat string with its key_hash set, which d does not have. */
+static void dict_append(Dict *d, Value key, Value val) {
+    gc_write_barrier((GCObject*)d, key);
+    if (d->used >= d->capacity) dict_grow(d);
+    int e = d->used++;
+    d->keys[e] = key;
+    d->values[e] = val;
+    d->size++;
+    dict_index_insert(d, e, DICT_KEY_HASH(d, e));
+}
+
 void dict_set(Dict *d, const char *key, Value val) {
     if (key) dict_set_h(d, key, glow_key_hash(key), val);
 }
 
+/* A new key given as text gets the interpreter's shared string when the
+   text is an interned name, else a string of its own. */
 void dict_set_h(Dict *d, const char *key, uint32_t h, Value val) {
     gc_write_barrier((GCObject*)d, val);
     int s = dict_find_text(d, key, h);
     if (s >= 0) { d->values[d->index[s]] = val; return; }
-    dict_append(d, intern_key(key, h), h, val);
+    const char *name = intern_find(key, h);
+    Value k = name ? jit_const_string(name) : value_string_copy(key);
+    ((GCString*)(uintptr_t)(k & MASK_PAYLOAD))->key_hash = h;
+    dict_append(d, k, val);
 }
 
-static void dict_set_interned(Dict *d, const char *interned, uint32_t h, Value val) {
+/* d[key] = val for a string value: a new key is that string itself. */
+void dict_set_v(Dict *d, Value key, Value val) {
+    if (!(key & MASK_PAYLOAD)) { dict_set(d, "", val); return; }
+    uint32_t h = glow_string_key_hash(key);
+    GCString *g = str_flat_object(key);
     gc_write_barrier((GCObject*)d, val);
-    int s = dict_find_slot(d, interned, h);
+    int s = dict_find_text(d, g->chars, h);
     if (s >= 0) { d->values[d->index[s]] = val; return; }
-    dict_append(d, interned, h, val);
-}
-
-/* Add a key the dict does not have. */
-static void dict_append(Dict *d, const char *interned, uint32_t h, Value val) {
-    if (d->used >= d->capacity) dict_grow(d);
-    int e = d->used++;
-    d->keys[e] = make_value(VAL_STRING, (uintptr_t)interned);
-    d->values[e] = val;
-    d->size++;
-    dict_index_insert(d, e, h);
-}
-
-void dict_set_key(Dict *d, const char *key, Value val) {
-    dict_set_interned(d, key, intern_cached_hash(key), val);
-}
-
-/* Replaces each key with the same text interned in this interpreter's
-   table. The hash is the same, so the index stays as it is. */
-void dict_intern_keys(Dict *d) {
-    for (int e = 0; e < d->used; e++) {
-        if (GET_TYPE(d->keys[e]) != VAL_STRING) continue;
-        uint32_t h;
-        const char *k = intern_string_hash(DICT_KEY_PTR(d, e), &h);
-        d->keys[e] = make_value(VAL_STRING, (uintptr_t)k);
-    }
+    dict_append(d, make_value(VAL_STRING, (uintptr_t)g), val);
 }
 
 /* inst.n = v for OP_SET_PROPERTY, shared by the interpreter and compiled
    code. pc->cache[0] remembers the entry number the field had last time
-   (fields of one class usually sit at the same entry in every instance);
-   pc->cache[1].key holds the interned name, looked up once, so adding a
-   field to a new object hashes nothing. */
+   (fields of one class usually sit at the same entry in every instance)
+   and its key string; pc->cache[1].key holds the shared string of the
+   name, made once, so adding a field to a new object hashes nothing. */
 static GLOW_NOINLINE void instance_set_cached_miss(Instance *inst, const char *n, Value v, Instruction *pc);
 void instance_set_cached(Instance *inst, const char *n, Value v, Instruction *pc) {
     Dict *d = inst->properties;
@@ -1627,39 +1613,36 @@ static GLOW_NOINLINE void instance_set_cached_miss(Instance *inst, const char *n
     Dict *d = inst->properties;
     if (!pc || !n) { instance_set(inst, n, v); return; }
     if (!pc->cache[1].key || pc->cache[1].val != (intptr_t)n) {
-        pc->cache[1].key = (void*)intern_string(n);
+        Value name = jit_const_string(intern_string(n));
+        glow_string_key_hash(name);
+        pc->cache[1].key = (void*)(uintptr_t)(name & MASK_PAYLOAD);
         pc->cache[1].val = (intptr_t)n;
     }
-    const char *k = (const char*)pc->cache[1].key;
-    uint32_t h = intern_cached_hash(k);
-    int s = d->capacity ? dict_find_slot(d, k, h) : -1;
+    Value k = make_value(VAL_STRING, (uintptr_t)pc->cache[1].key);
+    GCString *g = (GCString*)pc->cache[1].key;
+    int s = d->capacity ? dict_find_text(d, g->chars, g->key_hash) : -1;
     int e;
     if (s >= 0) {
         e = d->index[s];
         d->values[e] = v;
     } else {
-        if (d->used >= d->capacity) dict_grow(d);
-        e = d->used++;
-        d->keys[e] = make_value(VAL_STRING, (uintptr_t)k);
-        d->values[e] = v;
-        d->size++;
-        dict_index_insert(d, e, h);
+        dict_append(d, k, v);
+        e = d->used - 1;
         if (d->size > inst->klass->field_hint) inst->klass->field_hint = d->size;
     }
     pc->cache[0].val = e + 1;
-    pc->cache[0].key = (void*)k;
+    pc->cache[0].key = (void*)(uintptr_t)(d->keys[e] & MASK_PAYLOAD);
     gc_write_barrier((GCObject*)inst, v);
 }
 
 /* coll["name"] and coll["name"] = v from compiled code, where the key is a
-   string literal: ikey is that literal, interned when the code was compiled,
-   so nothing is hashed or compared here. Anything that is not a dict, and a
-   missing key, goes the general way. */
-Value glow_index_key_jit(Value coll, Value v_idx, const char *ikey) {
+   string literal, so v_idx is its shared string and its hash is kept in it.
+   Anything that is not a dict, and a missing key, goes the general way. */
+Value glow_index_key_jit(Value coll, Value v_idx) {
     if (GET_TYPE(coll) != VAL_DICT) return glow_index_jit(coll, v_idx);
     Dict *d = AS_DICT(coll);
     if (d->capacity) {
-        int s = dict_find_slot(d, ikey, intern_cached_hash(ikey));
+        int s = dict_find_text(d, AS_STRING(v_idx), glow_string_key_hash(v_idx));
         if (s >= 0) {
             Value v = d->values[d->index[s]];
             if (GET_TYPE(v) != VAL_NONE) return v;
@@ -1668,9 +1651,9 @@ Value glow_index_key_jit(Value coll, Value v_idx, const char *ikey) {
     return VAL_DEOPT_SENTINEL;
 }
 
-Value glow_store_index_key_jit(Value coll, Value v_idx, Value v_val, const char *ikey) {
+Value glow_store_index_key_jit(Value coll, Value v_idx, Value v_val) {
     if (GET_TYPE(coll) != VAL_DICT) return glow_store_index_jit(coll, v_idx, v_val);
-    dict_set_interned(AS_DICT(coll), ikey, intern_cached_hash(ikey), v_val);
+    dict_set_v(AS_DICT(coll), v_idx, v_val);
     return value_none();
 }
 
@@ -2009,7 +1992,10 @@ Value instance_get(Instance *inst, const char *name) {
 
 void instance_set(Instance *inst, const char *name, Value val) {
     if (trace_mode) printf("DEBUG: instance_set(%s) on Inst %p, Props %p, val 0x%lx\n", name, (void*)inst, (void*)inst->properties, (unsigned long)val);
-    dict_set(inst->properties, name, val);
+    /* Fields are keyed by the name's shared string, which lives for good,
+       so the field caches (compared by key pointer) never match a freed
+       key's reused address. */
+    dict_set_v(inst->properties, jit_const_string(intern_string(name)), val);
     if (inst->properties->size > inst->klass->field_hint) inst->klass->field_hint = inst->properties->size;
     gc_write_barrier((GCObject*)inst, val);
 }
@@ -2286,7 +2272,7 @@ static void ds_value(DStr *d, Value v, int depth) {
         for (int i = 0; i < dict->capacity; i++) {
             if (GET_TYPE(dict->keys[i]) != VAL_NONE) {
                 if (printed > 0) ds_puts(d, ", ");
-                const char *key = (const char*)(uintptr_t)(dict->keys[i] & MASK_PAYLOAD);
+                const char *key = DICT_KEY_TEXT(dict->keys[i]);
                 ds_quoted(d, key, strlen(key));
                 ds_puts(d, ": ");
                 ds_value(d, dict->values[i], depth + 1);
@@ -2402,7 +2388,7 @@ static Value native_pairs(int argc, Value *args) {
         for (int i = 0; i < d->capacity; i++) {
             if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
             List *p = list_new(2); Value pv = value_list(p);
-            list_push(p, value_string_copy((const char*)(uintptr_t)(d->keys[i] & MASK_PAYLOAD)));
+            list_push(p, d->keys[i]);
             list_push(p, d->values[i]);
             list_push(out, pv);
         }
@@ -2453,7 +2439,7 @@ static Value native_pairs_flat(int argc, Value *args) {
         Value out_v = value_list(out);
         for (int i = 0; i < d->capacity; i++) {
             if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
-            Value k = value_string_copy((const char*)(uintptr_t)(d->keys[i] & MASK_PAYLOAD));
+            Value k = d->keys[i];
             list_push(out, k);
             list_push(out, d->values[i]);
         }
@@ -3480,7 +3466,7 @@ static void json_write(Value v, JsonBuf *b, int depth) {
         for (int i = 0; i < d->capacity && !b->failed; i++) {
             if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
             if (printed++) jb_add(b, ", ", 2);
-            const char *key = (const char *)(uintptr_t)(d->keys[i] & MASK_PAYLOAD);
+            const char *key = DICT_KEY_TEXT(d->keys[i]);
             json_write_string(b, key, strlen(key));
             jb_add(b, ": ", 2);
             json_write(d->values[i], b, depth + 1);
@@ -3491,7 +3477,40 @@ static void json_write(Value v, JsonBuf *b, int depth) {
     }
 }
 
-typedef struct { const char *start, *p, *end; const char *err; int depth; } JsonIn;
+/* keys: the key strings this document used so far (open addressing by
+   key_hash), so rows with the same field names share them. They need no
+   rooting: each is in a dict of the document being built. */
+typedef struct { const char *start, *p, *end; const char *err; int depth; Value *keys; uint32_t keys_cap, keys_len; } JsonIn;
+
+/* The key string with the text of s, from this document's keys. */
+static Value json_key(JsonIn *in, const char *s) {
+    uint32_t h = glow_key_hash(s);
+    if ((in->keys_len + 1) * 2 > in->keys_cap) {
+        uint32_t ncap = in->keys_cap ? in->keys_cap * 2 : 64;
+        Value *nk = calloc(ncap, sizeof(Value));
+        if (!nk) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+        for (uint32_t i = 0; i < in->keys_cap; i++) {
+            if (!in->keys[i]) continue;
+            uint32_t j = ((GCString*)(uintptr_t)(in->keys[i] & MASK_PAYLOAD))->key_hash & (ncap - 1);
+            while (nk[j]) j = (j + 1) & (ncap - 1);
+            nk[j] = in->keys[i];
+        }
+        free(in->keys);
+        in->keys = nk; in->keys_cap = ncap;
+    }
+    uint32_t j = h & (in->keys_cap - 1);
+    while (in->keys[j]) {
+        GCString *g = (GCString*)(uintptr_t)(in->keys[j] & MASK_PAYLOAD);
+        if (g->key_hash == h && strcmp(g->chars, s) == 0) return in->keys[j];
+        j = (j + 1) & (in->keys_cap - 1);
+    }
+    const char *name = intern_find(s, h);
+    Value k = name ? jit_const_string(name) : value_string_copy(s);
+    ((GCString*)(uintptr_t)(k & MASK_PAYLOAD))->key_hash = h;
+    in->keys[j] = k;
+    in->keys_len++;
+    return k;
+}
 
 static void json_ws(JsonIn *in) {
     while (in->p < in->end && (*in->p == ' ' || *in->p == '\t' || *in->p == '\n' || *in->p == '\r')) in->p++;
@@ -3625,18 +3644,16 @@ static Value json_read_value(JsonIn *in, JsonBuf *tmp) {
                 json_ws(in);
                 if (in->p >= in->end || *in->p != '"') { in->err = "expected a string key"; return value_none(); }
                 if (!json_read_string(in, tmp)) return value_none();
-                /* The key goes in at once, so the dict keeps it alive (a
-                   collection while the value is read would free a key no
-                   dict holds), and tmp is free for the value. */
-                uint32_t h;
-                const char *key = intern_string_hash(tmp->p, &h);
-                dict_set_interned(d, key, h, value_none());
+                /* The key goes in at once, so the dict keeps it alive (the
+                   key memo does not), and tmp is free for the value. */
+                Value key = json_key(in, tmp->p);
+                dict_set_v(d, key, value_none());
                 json_ws(in);
                 if (in->p >= in->end || *in->p != ':') { in->err = "expected ':'"; return value_none(); }
                 in->p++;
                 Value item = json_read_value(in, tmp);
                 if (in->err) return value_none();
-                dict_set_interned(d, key, h, item);
+                dict_set_v(d, key, item);
                 json_ws(in);
                 if (in->p < in->end && *in->p == ',') { in->p++; continue; }
                 if (in->p < in->end && *in->p == '}') { in->p++; break; }
@@ -3687,12 +3704,14 @@ static Value native_json_parse(int argc, Value *args) {
     in.end = in.start + rope_length(args[0]);
     in.err = NULL;
     in.depth = 0;
+    in.keys = NULL; in.keys_cap = in.keys_len = 0;
     /* Skip a UTF-8 byte-order mark. */
     if (in.end - in.p >= 3 && (unsigned char)in.p[0] == 0xEF && (unsigned char)in.p[1] == 0xBB && (unsigned char)in.p[2] == 0xBF) in.p += 3;
     JsonBuf tmp = { 0 };
     Value v = json_read_value(&in, &tmp);
     if (!in.err) { json_ws(&in); if (in.p < in.end) in.err = "unexpected text after the JSON value"; }
     free(tmp.p);
+    free(in.keys);
     if (in.err) {
         int line = 1, col = 1;
         for (const char *q = in.start; q < in.p; q++) { if (*q == '\n') { line++; col = 1; } else col++; }
@@ -3729,7 +3748,7 @@ Value native_dict_keys(int argc, Value *args) {
     List *l = list_new(d->size);
     for (int i = 0; i < d->capacity; i++) {
         if (GET_TYPE(d->keys[i]) != VAL_NONE) {
-            list_push(l, value_string_copy((const char*)(uintptr_t)(d->keys[i] & MASK_PAYLOAD)));
+            list_push(l, d->keys[i]);
         }
     }
     return value_list(l);
@@ -3769,7 +3788,7 @@ Value native_dict_merge(int argc, Value *args) {
     Dict *d2 = AS_DICT(args[1]);
     for (int i = 0; i < d2->capacity; i++) {
         if (GET_TYPE(d2->keys[i]) != VAL_NONE) {
-            dict_set(d1, (const char*)(uintptr_t)(d2->keys[i] & MASK_PAYLOAD), d2->values[i]);
+            dict_set_v(d1, d2->keys[i], d2->values[i]);
         }
     }
     return value_dict(d1);
@@ -4450,7 +4469,7 @@ static Value http_request_native(int argc, Value *args) {
             Dict *h = AS_DICT(v);
             for (int i = 0; i < h->capacity; i++) {
                 if (GET_TYPE(h->keys[i]) != VAL_STRING) continue;
-                const char *k = (const char*)(uintptr_t)(h->keys[i] & MASK_PAYLOAD);
+                const char *k = DICT_KEY_TEXT(h->keys[i]);
                 char *val = value_to_new_cstring(h->values[i]);
                 if (strpbrk(k, "\r\n:") || (val && strpbrk(val, "\r\n"))) {   /* no header injection */
                     free(val); free(hdrs.p);
@@ -8087,7 +8106,7 @@ static Value native_glow_callv(int argc, Value *args) {
                 if (GET_TYPE(key) == VAL_NONE) continue;   /* a removed entry */
                 if (nkw >= 128) return glow_call_fail("A call can pass at most 128 name = value arguments");
                 /* A key holds its interned text directly (see dict_set). */
-                knames[nkw] = value_string_copy((const char*)(uintptr_t)(key & MASK_PAYLOAD));
+                knames[nkw] = key;
                 kvals[nkw] = dd->values[i]; nkw++;
             }
             continue;
