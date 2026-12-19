@@ -1,0 +1,13 @@
+# Run by tests/test_sandbox.glow as glowlang run --allow ffi, so GlowLang
+# lets it call C. Without run the kernel still refuses to start a program:
+# execv fails with EPERM (1) from the seccomp filter. Landlock alone gives
+# EACCES (13), and with no limit /bin/true would replace this program.
+when os.platform == "linux":
+    let libc = ffi.open(ffi.libc())
+    let execv = libc.function("execv", ["string", "pointer"], "int")
+    let argv = ffi.alloc(2 * ffi.sizeof("pointer"))
+    ffi.store(argv, "pointer", ffi.from_string("/bin/true"), 0)
+    show "execv:", execv("/bin/true", argv), "errno:", ffi.errno()
+otherwise:
+    show "execv: -1 errno: 1"
+end

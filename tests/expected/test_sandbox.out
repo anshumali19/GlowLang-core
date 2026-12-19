@@ -11,6 +11,8 @@ exit: 0
   GlowLang refuses the secret: true
   cat reads the secret: false
   a started glowlang connects: yes
+--- ffi without run
+exit: 0 execv: -1 errno: 1
 --- a path that does not exist
 exit: 1
   stderr: glowlang run --allow: {{ANY}} does not exist (a folder or file given to --allow must exist)

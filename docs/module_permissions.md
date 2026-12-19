@@ -85,7 +85,8 @@ by host, so the kernel's rules are:
 | `net:HOST` (any) | TCP connections to any host; GlowLang still checks the host for its own code |
 | `listen` | binding TCP ports |
 | `run` | starting programs from the system folders (`/usr`, `/bin`, `/lib`, ...) and `glowlang` itself |
-| `env:NAME`, `ffi` | nothing more: GlowLang checks these itself |
+| `env:NAME` | nothing more: GlowLang checks this itself |
+| `ffi` | loading C libraries (see below) |
 
 Without a `net:` entry no TCP connection can be opened, and without
 `listen` no TCP port can be bound. Without `run` no program can be
@@ -96,9 +97,19 @@ the standard library. So keep secrets out of the program's folder.
 Landlock needs kernel 6.7 or later for the TCP rules, and older kernels
 enforce only the file rules.
 
+A seccomp filter adds two rules, with or without Landlock. Without `run`, starting a program fails (`execve` and
+`execveat` return EPERM), even from C code loaded with `ffi`. Without `ffi`
+and without `run`, mapping a file as code fails, so no C library can be
+loaded (`dlopen` reports "failed to map segment"); the JIT's code is not a
+file, so it still runs. With `run` the second rule is left off, because the
+programs the program starts are held to the same filter and must load their
+own libraries; `ffi` is then GlowLang's check only. The filter covers
+x86-64 and ARM64.
+
 On macOS and Windows, and on Linux without Landlock, GlowLang applies the
 same limits to the GlowLang code. It also prints a note to stderr saying
-that the OS does not enforce them.
+that the OS does not enforce them (on Linux, the seccomp rules above still
+hold).
 
 ## Limits of this design
 

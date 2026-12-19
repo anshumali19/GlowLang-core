@@ -40,6 +40,9 @@ try:
     child(["read:" + data + "/", "run"], "no")
     show "--- with net:127.0.0.1 as well"
     child(["read:" + data, "run", "net:127.0.0.1"], "yes")
+    show "--- ffi without run"
+    let r = process.run([process.executable, "run", "--allow", "ffi", "tests/modules/sandbox_exec.glow"])
+    show "exit:", r["code"], r["stdout"].strip()
     show "--- a path that does not exist"
     child(["write:" + fs.join(root, "missing")], "-")
     show "--- not a permission"

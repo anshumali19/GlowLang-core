@@ -346,11 +346,17 @@ const GlowPerms *glow_perms_from_list(Value list, const char *module, const Glow
    net:H    TCP connections to any port (GlowLang checks the host)
    listen   binding TCP ports
    run      starting programs from the system folders and GlowLang itself
-   env, ffi GlowLang's checks only
+   env, ffi GlowLang's checks (and the seccomp rules below)
 
    The process may also always read what running needs: the system folders
    (/usr, /lib, /bin, /etc/ssl, the resolver and time zone files), the
-   program's folder, the standard library and .glow_pkg. */
+   program's folder, the standard library and .glow_pkg.
+
+   A seccomp filter adds two limits that hold even without Landlock: without
+   run, execve and execveat fail; without ffi and without run, mapping a file
+   as code fails, which is how dlopen loads a library. The second rule is
+   left off with run, because started programs inherit the filter and must
+   load their own libraries. */
 #ifdef __linux__
 #include <fcntl.h>
 #include <stdint.h>
@@ -395,6 +401,47 @@ static int ll_allow(int ruleset, const char *path, uint64_t rights, uint64_t han
     close(fd);
     return rc == 0;
 }
+
+#include <stddef.h>
+#include <sys/mman.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+
+/* Installs the seccomp filter described above; NO_NEW_PRIVS must be set.
+   JIT code is anonymous memory, so the map rule leaves it alone. A refused
+   call fails with EPERM (Landlock's refusals give EACCES). */
+static int seccomp_limit(int run, int ffi) {
+#if defined(__x86_64__)
+    const uint32_t arch = AUDIT_ARCH_X86_64;
+#elif defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    const uint32_t arch = AUDIT_ARCH_AARCH64;
+#else
+    const uint32_t arch = 0;   /* shortcut: no filter on other CPUs; add their AUDIT_ARCH when one is built */
+#endif
+    if (!arch || run) return 1;
+    /* With ffi the map rule compares with -1, which is no call. */
+    uint32_t mmap_nr = ffi ? (uint32_t)-1 : __NR_mmap;
+    /* Jumps count instructions after the next one. args[] are 64-bit; on
+       little-endian their low half, which holds the bits tested, comes first. */
+    struct sock_filter f[] = {
+        /* 0 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+        /* 1 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, arch, 0, 10),
+        /* 2 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        /* 3 */ BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000 /* x32 calls */, 8, 0),
+        /* 4 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_execve, 7, 0),
+        /* 5 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_execveat, 6, 0),
+        /* 6 */ BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, mmap_nr, 0, 4),
+        /* 7 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])),
+        /* 8 */ BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, PROT_EXEC, 0, 2),
+        /* 9 */ BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[3])),
+        /* 10 */ BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, MAP_ANONYMOUS, 0, 1),
+        /* 11 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        /* 12 */ BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+    };
+    struct sock_fprog prog = { (unsigned short)(sizeof(f) / sizeof(*f)), f };
+    return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog, 0, 0) == 0;
+}
 #endif
 
 /* The folder of path, with a trailing separator ("" for a bare name). */
@@ -420,6 +467,17 @@ int glow_perms_enforce_os(const GlowPerms *p, const char *script, char *err, siz
         }
     }
 #ifdef __linux__
+    int net = 0, listen = 0, run = 0, ffi = 0;
+    for (int i = 0; i < p->count; i++) {
+        net |= p->kinds[i] == PERM_NET;
+        listen |= p->kinds[i] == PERM_LISTEN;
+        run |= p->kinds[i] == PERM_RUN;
+        ffi |= p->kinds[i] == PERM_FFI;
+    }
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || !seccomp_limit(run, ffi)) {
+        snprintf(err, errsz, "the kernel refused the seccomp filter (%s)", strerror(errno));
+        return -1;
+    }
     long abi = syscall(444 /* landlock_create_ruleset */, NULL, 0, 1 /* version */);
     if (abi < 1) return 0;
     struct ll_ruleset attr = {0, 0, 0};
@@ -428,12 +486,6 @@ int glow_perms_enforce_os(const GlowPerms *p, const char *script, char *err, siz
     if (abi >= 2) attr.fs |= LL_REFER;
     if (abi >= 3) attr.fs |= LL_TRUNCATE;
     if (abi >= 5) attr.fs |= LL_IOCTL_DEV;
-    int net = 0, listen = 0, run = 0;
-    for (int i = 0; i < p->count; i++) {
-        net |= p->kinds[i] == PERM_NET;
-        listen |= p->kinds[i] == PERM_LISTEN;
-        run |= p->kinds[i] == PERM_RUN;
-    }
     if (abi >= 4) attr.net = (net ? 0 : LL_NET_CONNECT) | (listen ? 0 : LL_NET_BIND);
     if (abi >= 6) attr.scoped = LL_SCOPE_UNIX | LL_SCOPE_SIGNAL;
     int rs = (int)syscall(444, &attr, sizeof(attr), 0);
@@ -471,7 +523,7 @@ int glow_perms_enforce_os(const GlowPerms *p, const char *script, char *err, siz
         snprintf(buf, sizeof(buf), "%s../lib", dir);
         ll_allow(rs, buf, LL_READ, attr.fs);
     }
-    if (!ok || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || syscall(446 /* landlock_restrict_self */, rs, 0) != 0) {
+    if (!ok || syscall(446 /* landlock_restrict_self */, rs, 0) != 0) {
         snprintf(err, errsz, "the kernel refused the Landlock rules (%s)", strerror(errno));
         close(rs);
         return -1;
