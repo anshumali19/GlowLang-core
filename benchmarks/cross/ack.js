@@ -4,4 +4,8 @@ function ack(m, n) {
     return ack(m - 1, ack(m, n - 1));
 }
 
-console.log(ack(3, 8));
+// BENCH_REPEAT repeats the work in one process (the energy runs use it).
+const reps = Number(process.env.BENCH_REPEAT || "1");
+let result = 0;
+for (let r = 0; r < reps; r++) result = ack(3, 8);
+console.log(result);
