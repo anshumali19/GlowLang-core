@@ -197,7 +197,9 @@ lib: $(DEPS) $(CUDA_OBJ)
 	rm -rf build/embed_obj
 	$(clean-generated)
 
-test-embed: lib tests/embed/embed_test.c
+test-embed: lib $(FFI_TESTLIB) tests/embed/embed_test.c tests/embed/sandbox_test.c
+	$(CC) -O2 -I$(SRC_DIR) tests/embed/sandbox_test.c $(GLOWLANG_LIB) -o $(BIN_DIR)/sandbox_test $(CFLAGS) $(LDFLAGS)
+	./$(BIN_DIR)/sandbox_test
 	$(CC) -O2 -I$(SRC_DIR) tests/embed/embed_test.c $(GLOWLANG_LIB) -o $(BIN_DIR)/embed_test $(CFLAGS) $(LDFLAGS)
 	./$(BIN_DIR)/embed_test 2>$(BIN_DIR)/embed_test.err; rc=$$?; \
 	if [ -s $(BIN_DIR)/embed_test.err ]; then cat $(BIN_DIR)/embed_test.err >&2; rm -f $(BIN_DIR)/embed_test.err; exit 1; fi; \
