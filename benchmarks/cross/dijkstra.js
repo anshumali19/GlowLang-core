@@ -27,6 +27,7 @@ function dijkstra(graph, src) {
             }
         }
     }
+    return dist.reduce((a, b) => a + b, 0);
 }
 
 const graph = [];
@@ -36,5 +37,4 @@ for (let i = 0; i < V; i++) {
     graph.push(row);
 }
 
-dijkstra(graph, 0);
-console.log("Done");
+console.log(dijkstra(graph, 0));

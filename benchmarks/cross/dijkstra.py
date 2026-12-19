@@ -28,6 +28,7 @@ def dijkstra(graph, src):
         for v in range(V):
             if not sptSet[v] and graph[u][v] != 0 and dist[u] != INF and dist[u] + graph[u][v] < dist[v]:
                 dist[v] = dist[u] + graph[u][v]
+    return sum(dist)
 
 for _ in range(reps):
     graph = [[0] * V for _ in range(V)]
@@ -38,5 +39,5 @@ for _ in range(reps):
             else:
                 graph[i][j] = (i * j + 1) % 100
 
-    dijkstra(graph, 0)
-print("Done")
+    result = dijkstra(graph, 0)
+print(result)

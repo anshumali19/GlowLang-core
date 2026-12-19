@@ -16,7 +16,7 @@
 **GlowLang** is a general-purpose programming language with a syntax close to Python and English
 (`show`, `when` / `otherwise`, `every`, `blueprint`), written in C. Programs run on a register
 bytecode virtual machine with JIT compilers for x86-64 and ARM64 and a generational garbage
-collector, and on the benchmarks below they finish 1.3× to 7.6× faster than CPython and, where
+collector, and on the benchmarks below they finish 1.4× to 8.4× faster than CPython and, where
 both were measured, use less CPU energy.
 It ships with what scripts, tools and web services need: an HTTP server and client, PostgreSQL and
 SQLite, WebSockets, JSON, TOML, YAML, JWT / OAuth logins, single-file packaging (`glowlang package`)
@@ -249,25 +249,36 @@ PostgreSQL is built in too: see [postgres.md](docs/postgres.md).
 
 ## ⚡ Performance
 
-GlowLang against CPython on the same programs, measured with
+GlowLang against ten other languages on the same seven programs, measured with
 [`benchmarks/run-benchmarks.sh`](benchmarks/run-benchmarks.sh): whole-process wall time
-(startup included), median of 7 runs, and both languages must print the same answer.
-GlowLang 1.16.0 and Python 3.14.4 on Linux (WSL 2), Intel Core i7-14650HX.
+(startup included), median of 15 runs, and every language must print the same answer as GlowLang.
+C, Go and Rust are compiled first, and the build is not timed. GlowLang 1.16.5 on Linux (WSL 2),
+Intel Core i7-14650HX.
 
-| Benchmark | GlowLang 1.16.0 | CPython 3.14 | GlowLang is faster by |
-|---|---:|---:|---:|
-| Fibonacci (sum fib 0..29) | 30 ms | 85 ms | 2.85× |
-| Loop (1M additions) | 7 ms | 61 ms | 8.81× |
-| Ackermann(3, 8) | 38 ms | 141 ms | 3.75× |
-| N-Queens (N=10, objects) | 24 ms | 63 ms | 2.62× |
-| Dijkstra (1000 nodes) | 39 ms | 119 ms | 3.05× |
-| Lists + dict (1M push, 200k keys) | 64 ms | 181 ms | 2.82× |
-| Strings (200k concat + split) | 33 ms | 47 ms | 1.43× |
+| Benchmark | GlowLang 1.16.5 | CPython 3.14 | Node.js 22 | PyPy 3.11 | Lua 5.4 | LuaJIT 2.1 | Ruby 3.3 | PHP 8.5 | Go 1.26 | Rust 1.93 | C (gcc -O2) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Fibonacci (sum fib 0..29) | 31 ms | 88 ms | 72 ms | 53 ms | 59 ms | 12 ms | 120 ms | 49 ms | 9 ms | 6 ms | 5 ms |
+| Loop (1M additions) | 8 ms | 64 ms | 73 ms | 22 ms | 8 ms | 3 ms | 51 ms | 14 ms | 4 ms | 3 ms | 3 ms |
+| Ackermann(3, 8) | 37 ms | 141 ms | 81 ms | 71 ms | 33 ms | 8 ms | 91 ms | 44 ms | 13 ms | 11 ms | 4 ms |
+| N-Queens (N=10, objects) | 24 ms | 61 ms | 68 ms | 51 ms | 43 ms | 12 ms | 127 ms | 33 ms | 6 ms | 6 ms | 5 ms |
+| Dijkstra (1000 nodes) | 41 ms | 118 ms | 85 ms | 45 ms | 44 ms | 14 ms | 149 ms | 53 ms | 9 ms | 7 ms | 7 ms |
+| Lists + dict (1M push, 200k keys) | 69 ms | 175 ms | 141 ms | 101 ms | 140 ms | 48 ms | 195 ms | 42 ms | 49 ms | 45 ms | 36 ms |
+| Strings (200k concat + split) | 36 ms | 48 ms | 91 ms | 40 ms | 108 ms | 59 ms | 102 ms | 21 ms | 25 ms | 16 ms | 16 ms |
 
-The report with the machine details is [benchmarks/RESULTS-linux.md](benchmarks/RESULTS-linux.md);
-[benchmarks/RESULTS.md](benchmarks/RESULTS.md) has an older run on Windows
-(`benchmarks/run-benchmarks.ps1`). GlowLang is far slower than compiled languages such as C, Go
-or Rust. The loop takes 7 or 8 ms from run to run, which moves its row between 7.6× and 8.8×.
+In short:
+
+- GlowLang finished first against CPython (1.4× to 8.4×), Node.js (2.0× to 9.7×) and Ruby
+  (2.5× to 6.7×) on all seven programs. Most of Node.js's time here is its 63 ms start-up.
+- PyPy was slower on all seven, but Dijkstra (1.1×) and Strings (1.1×) are within run-to-run
+  noise. Lua 5.4 was slower on six (the loop and Dijkstra only just) and faster on Ackermann.
+- PHP was faster on Lists + dict and Strings, GlowLang on the other five.
+- LuaJIT, Go, Rust and C were faster on nearly everything, by 1.4× to 8×; GlowLang beat LuaJIT
+  only on Strings.
+
+The report with each language's ratios and the machine details is
+[benchmarks/RESULTS-linux.md](benchmarks/RESULTS-linux.md); [benchmarks/RESULTS.md](benchmarks/RESULTS.md)
+has an older run on Windows (`benchmarks/run-benchmarks.ps1`). On this machine a single time can
+move by 20% from one run to the next under WSL, so treat rows within that of each other as even.
 
 ### Why Windows is slower to start
 
@@ -415,7 +426,7 @@ under [Install](#-install).
 `glowlang run file.glow`. With no file, `glowlang` opens an interactive REPL.
 
 **Is GlowLang faster than Python?**
-On the benchmarks above it finishes 1.3× to 7.6× sooner than CPython 3.14, startup included. It
+On the benchmarks above it finishes 1.4× to 8.4× sooner than CPython 3.14, startup included. It
 is not as fast as compiled languages like C, Go or Rust.
 
 **Is GlowLang like Python?**

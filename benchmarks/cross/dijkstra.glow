@@ -41,10 +41,16 @@ func dijkstra(graph, src, V):
         end
         count = count + 1
     end
+    let total = 0
+    for each d in dist:
+        total = total + d
+    end
+    return total
 end
 
 # BENCH_REPEAT repeats the work in one process (the energy runs use it).
 let reps = int(os.getenv("BENCH_REPEAT", "1"))
+let result = 0
 let r = 0
 while r < reps:
     let V = 1000
@@ -64,7 +70,7 @@ while r < reps:
         i = i + 1
     end
 
-    dijkstra(graph, 0, V)
+    result = dijkstra(graph, 0, V)
     r = r + 1
 end
-print "Done"
+print result

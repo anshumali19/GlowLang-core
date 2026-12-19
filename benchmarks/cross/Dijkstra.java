@@ -13,7 +13,7 @@ public class Dijkstra {
         return min_index;
     }
 
-    private static void dijkstra(int[][] graph, int src) {
+    private static long dijkstra(int[][] graph, int src) {
         int[] dist = new int[V];
         boolean[] sptSet = new boolean[V];
 
@@ -34,6 +34,9 @@ public class Dijkstra {
                 }
             }
         }
+        long total = 0;
+        for (int d : dist) total += d;
+        return total;
     }
 
     public static void main(String[] args) {
@@ -45,7 +48,6 @@ public class Dijkstra {
             }
         }
 
-        dijkstra(graph, 0);
-        System.out.println("Done");
+        System.out.println(dijkstra(graph, 0));
     }
 }
