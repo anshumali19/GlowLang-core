@@ -55,7 +55,7 @@ Every fenced `glow` code block in this book is checked by the test suite:
 3. **[Functions, Scoping, Closures, Decorators, and Generators](chapters/03_functions_closures_and_generators.md)**
    Function definitions (`func`, `action`, `can`) · parameter defaults, `...rest`, `**opts`, spreads, and keyword arguments · single-line vs. block `lambda` expressions · function-level local hoisting · global mutation rules · closure value capture semantics · `@decorator` evaluation order · lazy `yield` and `yield from` coroutines.
 4. **[Collections, Blueprints, Traits, Enums, and Pattern Matching](chapters/04_collections_blueprints_and_matching.md)**
-   Lists, slices, slice assignment, and functional methods · insertion-ordered dicts and interned keys · sets and set algebra · list, dict, and set comprehensions · classes (`blueprint` / `class`), inline instance layout, `extends`, `super`, and `to_string()` · traits (`trait` and `use`) · `enum` types · `match` / `case` destructuring, capture rules, and guards · optional chaining (`?.`, `?.[`) and `??`.
+   Lists, slices, slice assignment, and functional methods · insertion-ordered dicts and their string keys · sets and set algebra · list, dict, and set comprehensions · classes (`blueprint` / `class`), inline instance layout, `extends`, `super`, and `to_string()` · traits (`trait` and `use`) · `enum` types · `match` / `case` destructuring, capture rules, and guards · optional chaining (`?.`, `?.[`) and `??`.
 5. **[Errors, Context Managers, Modules, and Testing](chapters/05_errors_contexts_and_testing.md)**
    Runtime errors and stack traces · `try`, `catch`, `finally`, and `throw` · the `with` statement and the `enter()` / `exit(error)` / `close()` protocol · how `import` and `use` locate and execute modules · `gdu` (`Glow.deps` and `Glow.lock`) · writing and running test suites with `glowlang test` and `lib/testing.glow`.
 
@@ -75,7 +75,7 @@ Every fenced `glow` code block in this book is checked by the test suite:
 ### Part III — Inside the GlowLang Runtime
 
 11. **[Inside the Compiler, Virtual Machine, and Garbage Collector](chapters/11_inside_the_compiler_vm_and_gc.md)**
-    64-bit NaN-boxing bit layout · rope strings, inline-capacity lists and dicts, and single-allocation instances · arena AST allocation and two-tier FNV-1a string interning · the 129-opcode register instruction format · the eight bytecode optimization passes (`src/opt.c`) · zero-C-recursion `VMFrame` dispatch and inline caches · the non-moving bitmap generational garbage collector (`src/gc.c`).
+    64-bit NaN-boxing bit layout · rope strings, inline-capacity lists and dicts, and single-allocation instances · arena AST allocation, interned names and SipHash-keyed dicts · the 129-opcode register instruction format · the eight bytecode optimization passes (`src/opt.c`) · zero-C-recursion `VMFrame` dispatch and inline caches · the non-moving bitmap generational garbage collector (`src/gc.c`).
 12. **[Native JIT Compilation, Profiling, and Performance](chapters/12_jit_profiling_and_performance.md)**
     Function tier-up thresholds (6th and 51st calls) and On-Stack Replacement (1,001st loop iteration) · how the x86-64 System V, x86-64 Windows, and ARM64 backends map VM registers and ABI calls · shifted 48-bit integer overflow guards and zero-copy `VAL_DEOPT_SENTINEL` deoptimization · `glowlang profile`, `glowlang debug`, `--dump-bc`, diagnostic environment variables, and measured benchmarks against CPython 3.14.
 
