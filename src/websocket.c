@@ -783,7 +783,7 @@ static Value ws_connect_native(int argc, Value *args) {
             Dict *h = AS_DICT(hv);
             for (int i = 0; i < h->capacity; i++) {
                 if (GET_TYPE(h->keys[i]) != VAL_STRING) continue;
-                const char *k = (const char*)(uintptr_t)(h->keys[i] & MASK_PAYLOAD);
+                const char *k = DICT_KEY_TEXT(h->keys[i]);
                 char *val = value_to_new_cstring(h->values[i]);
                 if (strpbrk(k, "\r\n:") || (val && strpbrk(val, "\r\n"))) {
                     free(val); free(req); free(key);

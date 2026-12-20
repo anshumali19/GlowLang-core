@@ -303,6 +303,12 @@ Dict keys are hashed with SipHash-1-3 under a random key chosen when the process
 (`glow_key_hash` in `src/stdlib.c`). Someone who sends a program data, such as a JSON body,
 cannot pick keys that collide, so building a dict from that data stays linear in its size.
 
+A dict key is a string object. A new key is the program's own string (`d[k] = v` keeps `k`), and
+the string keeps its hash, so a key used again is not hashed again. The collector frees keys like
+any other string. Instance fields are keyed by the shared string of the field name, which lives
+for good, so the field caches can compare keys by address. `json.parse` gives the rows of one
+document the same key strings.
+
 ---
 
 ## 7. Data Structures

@@ -743,7 +743,7 @@ static Value d_copy(int argc, Value *args) {
     Value out = value_dict(dict_new(src->size > 4 ? src->size * 2 : 8));
     for (int i = 0; i < src->capacity; i++) {
         if (GET_TYPE(src->keys[i]) == VAL_NONE) continue;
-        dict_set(AS_DICT(out), (const char*)(uintptr_t)(src->keys[i] & MASK_PAYLOAD), src->values[i]);
+        dict_set_v(AS_DICT(out), src->keys[i], src->values[i]);
     }
     return out;
 }
@@ -851,7 +851,7 @@ int glow_set_eq(Value a, Value b) {
     Dict *d = AS_DICT(AS_SET(a)->map), *e = AS_DICT(AS_SET(b)->map);
     for (int i = 0; i < d->capacity; i++) {
         if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
-        if (dict_get_idx(e, (const char*)(uintptr_t)(d->keys[i] & MASK_PAYLOAD)) < 0) return 0;
+        if (dict_get_idx(e, DICT_KEY_TEXT(d->keys[i])) < 0) return 0;
     }
     return 1;
 }
@@ -861,14 +861,14 @@ Value glow_set_op(Value a, Value b, char op) {
     Dict *da = AS_DICT(AS_SET(a)->map), *db = AS_DICT(AS_SET(b)->map), *dout = AS_DICT(AS_SET(out)->map);
     for (int i = 0; i < da->capacity; i++) {
         if (GET_TYPE(da->keys[i]) == VAL_NONE) continue;
-        const char *k = (const char*)(uintptr_t)(da->keys[i] & MASK_PAYLOAD);
+        const char *k = DICT_KEY_TEXT(da->keys[i]);
         int in_b = dict_get_idx(db, k) >= 0;
         if (op == '|' || (op == '&' && in_b) || ((op == '-' || op == '^') && !in_b)) dict_set(dout, k, da->values[i]);
     }
     if (op == '|' || op == '^') {
         for (int i = 0; i < db->capacity; i++) {
             if (GET_TYPE(db->keys[i]) == VAL_NONE) continue;
-            const char *k = (const char*)(uintptr_t)(db->keys[i] & MASK_PAYLOAD);
+            const char *k = DICT_KEY_TEXT(db->keys[i]);
             if (dict_get_idx(da, k) < 0) dict_set(dout, k, db->values[i]);
         }
     }
@@ -922,12 +922,7 @@ static Value core_dict_from_pairs(int argc, Value *args) {
     Value out = value_dict(dict_new(l->size > 4 ? l->size * 2 : 8));
     for (int i = 0; i < l->size; i++) {
         List *pair = AS_LIST(l->items[i]);
-        char *owned;
-        uint32_t h;
-        const char *key = glow_dict_key(pair->items[0], &owned, &h);
-        if (!key) return value_none();
-        dict_set_h(AS_DICT(out), key, h, pair->items[1]);
-        free(owned);
+        if (!glow_dict_store(AS_DICT(out), pair->items[0], pair->items[1])) return value_none();
     }
     return out;
 }
@@ -1420,7 +1415,7 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, Instruction *pc, Val
             intptr_t e = pc ? pc->cache[3].val - 1 : -1;
             if (!(pc && pc->cache[3].key == (void*)d && e >= 0 && e < d->capacity &&
                   GET_TYPE(d->keys[e]) == VAL_STRING &&
-                  (const char*)(uintptr_t)(d->keys[e] & MASK_PAYLOAD) == name)) {
+                  strcmp(DICT_KEY_TEXT(d->keys[e]), name) == 0)) {
                 e = dict_get_idx(d, name);
                 if (e >= 0 && pc) { pc->cache[3].key = (void*)d; pc->cache[3].val = e + 1; }
             }

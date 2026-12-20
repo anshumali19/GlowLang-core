@@ -540,7 +540,7 @@ int val_eq(Value a, Value b) {
         int same = 1;
         for (int i = 0; i < da->capacity && same; i++) {
             if (GET_TYPE(da->keys[i]) == VAL_NONE) continue;
-            const char *k = (const char*)(uintptr_t)(da->keys[i] & MASK_PAYLOAD);
+            const char *k = DICT_KEY_TEXT(da->keys[i]);
             int j = dict_get_idx(db, k);
             same = (j >= 0) && val_eq(da->values[i], db->values[j]);
         }
@@ -1832,13 +1832,7 @@ Value jit_list_literal(Value *regs, int n) {
 /* Keys at regs[2i], values at regs[2i+1]; non-string keys are skipped. */
 Value jit_dict_literal(Value *regs, int n) {
     Dict *d = dict_alloc(n, 0);
-    for (int i = 0; i < n; i++) {
-        char *owned_key;
-        uint32_t h;
-        const char *key = glow_dict_key(regs[2 * i], &owned_key, &h);   /* raises for a bad key */
-        if (key) dict_set_h(d, key, h, regs[2 * i + 1]);
-        free(owned_key);
-    }
+    for (int i = 0; i < n; i++) glow_dict_store(d, regs[2 * i], regs[2 * i + 1]);   /* raises for a bad key */
     return value_dict(d);
 }
 
@@ -1870,7 +1864,7 @@ Value jit_iter_next(Value vit) {
         } else if (type == VAL_DICT) {
             Dict *d = AS_DICT(coll);
             while (it->index < d->capacity && (d->keys[it->index] == 0 || GET_TYPE(d->keys[it->index]) == VAL_NONE)) it->index++;
-            if (it->index < d->capacity) return value_string_copy((const char*)(uintptr_t)(d->keys[it->index++] & MASK_PAYLOAD));
+            if (it->index < d->capacity) return d->keys[it->index++];
         } else if (is_set(coll)) {
             /* The items in the order they were added. */
             Dict *d = AS_DICT(AS_SET(coll)->map);
@@ -2205,6 +2199,19 @@ const char *glow_dict_key(Value k, char **owned, uint32_t *hash) {
     pending_exception = value_string_copy(msg);
     has_exception = 1;
     return NULL;
+}
+
+/* d[k] = v: a string key that is new becomes the key itself; a number or
+   bool goes in as its text. Returns 0 with the error raised for a bad key. */
+int glow_dict_store(Dict *d, Value k, Value v) {
+    if (GET_TYPE(k) == VAL_STRING) { dict_set_v(d, k, v); return 1; }
+    char *owned;
+    uint32_t h;
+    const char *key = glow_dict_key(k, &owned, &h);
+    if (!key) return 0;
+    dict_set_h(d, key, h, v);
+    free(owned);
+    return 1;
 }
 
 Value glow_in(Value elem, Value coll) {
@@ -3895,12 +3902,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                 }
             }
         } else if (GET_TYPE(coll) == VAL_DICT) {
-            char *owned_key;
-            uint32_t h;
-            const char *key = glow_dict_key(idx, &owned_key, &h);
-            if (!key) goto l_OP_THROW;
-            dict_set_h(AS_DICT(coll), key, h, val);
-            free(owned_key);
+            if (!glow_dict_store(AS_DICT(coll), idx, val)) goto l_OP_THROW;
         }
         pc++; goto l_DISPATCH;
     }
@@ -4097,7 +4099,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             Trait *t = AS_TRAIT(tv);
             for (int i = 0; i < t->methods->capacity; i++) {
                 if (t->methods->keys[i] != 0 && GET_TYPE(t->methods->keys[i]) != VAL_NONE) {
-                    dict_set(vm->last_class->methods, (const char*)(uintptr_t)(t->methods->keys[i] & MASK_PAYLOAD), t->methods->values[i]);
+                    dict_set_v(vm->last_class->methods, t->methods->keys[i], t->methods->values[i]);
                     vm->method_epoch++;
                 }
             }
@@ -4114,12 +4116,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         for (int i=0; i<n; i++) {
             Value k = R(pc->r1 + i * 2);
             Value v = R(pc->r1 + i * 2 + 1);
-            char *owned_key;
-            uint32_t h;
-            const char *key = glow_dict_key(k, &owned_key, &h);
-            if (!key) goto l_OP_THROW;
-            dict_set_h(d, key, h, v);
-            free(owned_key);
+            if (!glow_dict_store(d, k, v)) goto l_OP_THROW;
         }
         R(pc->r0) = value_dict(d); pc++; goto l_DISPATCH;
     }

@@ -330,6 +330,8 @@ static inline const char* AS_STRING(Value v) {
     if (GET_TYPE(v) != VAL_STRING) return "";
     return rope_flatten(v);
 }
+/* The text of a dict key (keys[e]). */
+static inline const char *DICT_KEY_TEXT(Value k) { return ((GCString*)(uintptr_t)(k & MASK_PAYLOAD))->chars; }
 static inline List* AS_LIST(Value v) { return (List*)(uintptr_t)(v & MASK_PAYLOAD); }
 static inline Dict* AS_DICT(Value v) { return (Dict*)(uintptr_t)(v & MASK_PAYLOAD); }
 static inline Closure* AS_CLOSURE(Value v) { return (Closure*)(uintptr_t)(v & MASK_PAYLOAD); }
@@ -447,8 +449,8 @@ extern Value packed_array_get_jit(Value v_pa, Value v_idx);
 extern void packed_array_set_jit(Value v_pa, Value v_idx, Value v_val);
 extern Value glow_index_jit(Value coll, Value v_idx);
 extern Value glow_store_index_jit(Value coll, Value v_idx, Value v_val);
-extern Value glow_index_key_jit(Value coll, Value v_idx, const char *ikey);
-extern Value glow_store_index_key_jit(Value coll, Value v_idx, Value v_val, const char *ikey);
+extern Value glow_index_key_jit(Value coll, Value v_idx);
+extern Value glow_store_index_key_jit(Value coll, Value v_idx, Value v_val);
 /* Wide-integer helpers used by the JIT so integer arithmetic matches the
    interpreter (promote to double on overflow / cross-type compare). */
 extern Value jit_int_add(Value a, Value b);
@@ -1305,12 +1307,11 @@ Dict* dict_new(int sz);
 void dict_set(Dict *d, const char *key, Value val);
 /* The same, for a key whose hash h (glow_key_hash) the caller has. */
 void dict_set_h(Dict *d, const char *key, uint32_t h, Value val);
+/* d[key] = val for a string value key, which becomes the key if new. */
+void dict_set_v(Dict *d, Value key, Value val);
 int dict_get_idx_h(Dict *d, const char *key, uint32_t h);
 int dict_remove_h(Dict *d, const char *key, uint32_t h, Value *out);
 uint32_t glow_string_key_hash(Value s);
-/* key made by intern_key_place: see there. */
-void dict_set_key(Dict *d, const char *key, Value val);
-void dict_intern_keys(Dict *d);
 Value dict_get(Dict *d, const char *key);
 int dict_get_idx(Dict *d, const char *key);
 int dict_remove(Dict *d, const char *key, Value *out);
@@ -1385,6 +1386,7 @@ Generator *gc_gen_pending_peek(void);
 void gc_gen_pending_pop(void);
 void gc_gen_for_each_registered(void (*fn)(Generator *));
 const char *glow_dict_key(Value k, char **owned, uint32_t *hash);
+int glow_dict_store(Dict *d, Value k, Value v);
 int glow_arity_error(const char *name, int given, int params);
 Value native_tensor_shape(int argc, Value *args);
 Value glow_get_property(Value o, const char *n, Instruction *pc, int *missing);
@@ -1462,16 +1464,9 @@ const char *intern_string(const char *s);
 /* Full path of the running glowlang executable, written to out
    (NUL-terminated). Returns its length, or -1 when it is not known. */
 int glow_self_exe_path(char *out, size_t outsz);
-const char *intern_string_hash(const char *s, uint32_t *out_hash);
-const char *intern_key(const char *s, uint32_t h);
-uint32_t intern_cached_hash(const char *interned);
+const char *intern_find(const char *s, uint32_t h);
 void glow_key_hash_init(void);
 uint32_t glow_key_hash(const char *s);
-size_t intern_key_size(const char *s);
-const char *intern_key_place(void *mem, const char *s);
-void intern_mark(const char *interned);
-void intern_sweep(void);
-size_t intern_dynamic_bytes(void);
 void intern_table_init(void);
 void intern_cleanup(void);
 void lexer_cleanup(void);
@@ -1507,9 +1502,6 @@ extern const char *compiling_file;
 /* Spawns waiting for a thread to pick them up. */
 #define MAX_PENDING_SPAWNS 1024
 
-/* One interpreter's interned strings (glowlang.l). Dynamic dict keys come
-   from free lists by size, in 8-byte steps up to INTERN_POOL_MAX bytes. */
-#define INTERN_POOL_MAX 256
 /* Compiled regular expressions one interpreter keeps by pattern (regex.c). */
 #define GLOW_REGEX_CACHE 64
 struct GlowRegex;
@@ -1528,10 +1520,6 @@ typedef struct { const char *str; uint32_t hash; } InternSlot;
 typedef struct {
     InternSlot *slots;
     uint32_t cap, count;
-    size_t dynamic_bytes;   /* held by dict keys a full collection can free */
-    void *pool_free[INTERN_POOL_MAX / 8 + 1];
-    char *pool_cur, *pool_end;
-    void *pool_pages;       /* the pages, each linked to the one before by its first word */
 } GlowInterns;
 
 /* What one interpreter owns: its global names, functions and classes, the

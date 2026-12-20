@@ -175,13 +175,12 @@ static int jit_reg_dead_from(const Bytecode *bc, int from, int x) {
 
 /* Instructions some jump can land on (instruction 0 counts: a tail call
    jumps back to the start). The caller frees the array. */
-/* If instruction i indexes with a string literal loaded by the instruction
-   just before it (and nothing jumps in between), the literal, interned for
-   good; otherwise NULL. */
-static const char *jit_const_key(const Instruction *pc, int i, const unsigned char *targets, int key_reg) {
-    if (i < 1 || !targets || targets[i]) return NULL;
-    if (pc[-1].op != OP_CONST_STRING || pc[-1].r0 != key_reg || !pc[-1].ptr) return NULL;
-    return intern_string((const char*)pc[-1].ptr);
+/* Does instruction i index with a string literal loaded by the instruction
+   just before it (with nothing jumping in between)? The key register then
+   holds that literal's shared string. */
+static int jit_const_key(const Instruction *pc, int i, const unsigned char *targets, int key_reg) {
+    if (i < 1 || !targets || targets[i]) return 0;
+    return pc[-1].op == OP_CONST_STRING && pc[-1].r0 == key_reg && pc[-1].ptr;
 }
 
 static unsigned char *jit_jump_targets(const Bytecode *bc) {
@@ -1892,10 +1891,9 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 break;
             }
             case OP_INDEX: {
-                const char *ikey = jit_const_key(pc, i, targets, pc->r2);
-                if (ikey) {
+                int literal_key = jit_const_key(pc, i, targets, pc->r2);
+                if (literal_key) {
                     emit_mov_arg1_reg(&buf, pc->r1); emit_mov_arg2_reg(&buf, pc->r2);
-                    emit_mov_arg3_imm64(&buf, (uintptr_t)ikey);
                     emit_mov_rax_imm64(&buf, (uintptr_t)glow_index_key_jit);
                     emit_call_rax(&buf);
                     emit_deopt_check(&buf, i);
@@ -1904,10 +1902,9 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 break;
             }
             case OP_STORE_INDEX: {
-                const char *ikey = jit_const_key(pc, i, targets, pc->r1);
-                if (ikey) {
+                int literal_key = jit_const_key(pc, i, targets, pc->r1);
+                if (literal_key) {
                     emit_mov_arg1_reg(&buf, pc->r0); emit_mov_arg2_reg(&buf, pc->r1); emit_mov_arg3_reg(&buf, pc->r2);
-                    emit_mov_arg4_imm64(&buf, (uintptr_t)ikey);
                     emit_mov_rax_imm64(&buf, (uintptr_t)glow_store_index_key_jit);
                     emit_call_rax(&buf);
                     emit_deopt_check(&buf, i);
@@ -2375,10 +2372,9 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 break;
             }
             case OP_INDEX: {
-                const char *ikey = jit_const_key(pc, i, targets, pc->r2);
-                if (ikey) {
+                int literal_key = jit_const_key(pc, i, targets, pc->r2);
+                if (literal_key) {
                     emit_mov_arg1_reg(&buf, pc->r1); emit_mov_arg2_reg(&buf, pc->r2);
-                    emit_mov_arg3_imm64(&buf, (uintptr_t)ikey);
                     emit_mov_rax_imm64(&buf, (uintptr_t)glow_index_key_jit);
                     emit_call_rax(&buf);
                     emit_deopt_check(&buf, i);
@@ -2387,10 +2383,9 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 break;
             }
             case OP_STORE_INDEX: {
-                const char *ikey = jit_const_key(pc, i, targets, pc->r1);
-                if (ikey) {
+                int literal_key = jit_const_key(pc, i, targets, pc->r1);
+                if (literal_key) {
                     emit_mov_arg1_reg(&buf, pc->r0); emit_mov_arg2_reg(&buf, pc->r1); emit_mov_arg3_reg(&buf, pc->r2);
-                    emit_mov_arg4_imm64(&buf, (uintptr_t)ikey);
                     emit_mov_rax_imm64(&buf, (uintptr_t)glow_store_index_key_jit);
                     emit_call_rax(&buf);
                     emit_deopt_check(&buf, i);
@@ -3377,11 +3372,10 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 break;
             }
             case OP_INDEX: {
-                const char *ikey = jit_const_key(pc, i, targets, pc->r2);
-                if (ikey) {
+                int literal_key = jit_const_key(pc, i, targets, pc->r2);
+                if (literal_key) {
                     a64_load_reg(A, 0, pc->r1);
                     a64_load_reg(A, 1, pc->r2);
-                    a64_mov_imm(A, 2, (uintptr_t)ikey);
                     a64_call(A, (const void*)glow_index_key_jit);
                 } else a64_call_binop(A, pc->r1, pc->r2, (const void*)glow_index_jit);
                 a64_deopt_check(A, i);
@@ -3389,11 +3383,11 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 break;
             }
             case OP_STORE_INDEX: {
-                const char *ikey = jit_const_key(pc, i, targets, pc->r1);
+                int literal_key = jit_const_key(pc, i, targets, pc->r1);
                 a64_load_reg(A, 0, pc->r0);
                 a64_load_reg(A, 1, pc->r1);
                 a64_load_reg(A, 2, pc->r2);
-                if (ikey) { a64_mov_imm(A, 3, (uintptr_t)ikey); a64_call(A, (const void*)glow_store_index_key_jit); }
+                if (literal_key) a64_call(A, (const void*)glow_store_index_key_jit);
                 else a64_call(A, (const void*)glow_store_index_jit);
                 a64_deopt_check(A, i);
                 break;

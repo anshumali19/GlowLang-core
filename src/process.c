@@ -224,7 +224,7 @@ static int parse_args(const char *fn, int argc, Value *args, int started, Opts *
         o->env_vals = calloc((size_t)e->size + 1, sizeof(char *));
         for (int i = 0; i < e->capacity; i++) {
             if (GET_TYPE(e->keys[i]) == VAL_NONE) continue;
-            const char *k = (const char *)(uintptr_t)(e->keys[i] & MASK_PAYLOAD);
+            const char *k = DICT_KEY_TEXT(e->keys[i]);
             Value ev = e->values[i];
             if (!k[0] || strchr(k, '=')) { proc_error("%s: bad environment variable name \"%s\"", fn, k); opts_free(o); return 0; }
             char *val = NULL;
