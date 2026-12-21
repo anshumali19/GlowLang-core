@@ -296,17 +296,18 @@ median of 9 to 11 runs):
 About 98 ms of the 131 pass between Windows creating the process and GlowLang running the
 program's first line. Once that line runs, the program ends in about 2 ms, as Python's does. The
 benchmarks above run for well under a second, so on Windows that start-up time decides most of
-each row. The same benchmarks with the Store build and Python 3.13.15, median of 7 runs:
+each row. The same benchmarks with the Store build of 1.16.5, Python 3.13.15 and Node.js 24.21,
+median of 7 runs ([benchmarks/RESULTS-energy-windows.md](benchmarks/RESULTS-energy-windows.md)):
 
-| Benchmark | GlowLang 1.16.0 (Store) | CPython 3.13 |
-|---|---:|---:|
-| Fibonacci (sum fib 0..29) | 170 ms | 129 ms |
-| Loop (1M additions) | 67 ms | 84 ms |
-| Ackermann(3, 8) | 196 ms | 197 ms |
-| N-Queens (N=10, objects) | 193 ms | 117 ms |
-| Dijkstra (1000 nodes) | 231 ms | 192 ms |
-| Lists + dict (1M push, 200k keys) | 244 ms | 256 ms |
-| Strings (200k concat + split) | 191 ms | 84 ms |
+| Benchmark | GlowLang 1.16.5 (Store) | CPython 3.13 | Node.js 24 |
+|---|---:|---:|---:|
+| Fibonacci (sum fib 0..29) | 107 ms | 140 ms | 49 ms |
+| Loop (1M additions) | 102 ms | 98 ms | 47 ms |
+| Ackermann(3, 8) | 123 ms | 188 ms | 57 ms |
+| N-Queens (N=10, objects) | 156 ms | 96 ms | 48 ms |
+| Dijkstra (1000 nodes) | 112 ms | 188 ms | 57 ms |
+| Lists + dict (1M push, 200k keys) | 136 ms | 236 ms | 107 ms |
+| Strings (200k concat + split) | 126 ms | 85 ms | 64 ms |
 
 The time is not GlowLang's own start-up. On a GitHub Actions Windows runner the same build starts
 in about 10 ms (`glowlang --version`, median of 41 runs; `cmd /c exit` takes 5 ms there), and on the

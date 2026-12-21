@@ -171,7 +171,7 @@ show evens_squared
 GlowLang builds three core collection types directly into the syntax:
 
 - **Lists (`[1, 2, 3]`)** — ordered, resizable arrays supporting negative indexes, step slices (`xs[::-1]`), unpacking, and chainable methods.
-- **Dicts (`{"host": "localhost", "port": 8080}`)** — insertion-ordered hash maps backed by interned string keys. Note that `{}` is always an empty dict.
+- **Dicts (`{"host": "localhost", "port": 8080}`)** — insertion-ordered hash maps with string keys. Note that `{}` is always an empty dict.
 - **Sets (`{"read", "write"}` or `set()`)** — insertion-ordered unique collections supporting union (`|`), intersection (`&`), difference (`-`), and symmetric difference (`^`).
 
 All three support comprehensions with optional `when` filters:

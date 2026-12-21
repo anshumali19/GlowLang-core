@@ -10,7 +10,7 @@ When you run `glowlang run app.glow`, the runtime moves through seven stages ins
 
 ```
 Source (.glow)
-  ──▶ Flex Lexer (src/glowlang.l)        # Two-tier FNV-1a string interning
+  ──▶ Flex Lexer (src/glowlang.l)        # Interns the program's names
   ──▶ Bison Parser (src/glowlang.y)      # Builds AST in 1 MB Arena chunks
   ──▶ Compiler (src/compiler.c)          # Hoists locals; 129-op register IR
   ──▶ Optimizer (src/opt.c)              # 7 passes: types, TCO, PICs
@@ -53,13 +53,14 @@ Heap objects (`VAL_STRING`, `VAL_LIST`, `VAL_DICT`, `VAL_OBJECT`) begin with a 3
 1. **Inline Small Lists (`LIST_INLINE_CAP = 4`):**
    Allocating a list of $\le 4$ elements (`[x, y]`, `[k, v]` pairs, RGB tuples) places the 4 `Value` slots directly inside the `GCObject` block right after `struct List` (`l->items = (Value *)(l + 1)`). Zero `malloc` calls occur unless the list grows past 4 items.
 2. **Inline Small Dicts (`DICT_INLINE_CAP = 4`) & Single-Allocation Instances:**
-   A `Dict` stores `keys[0..used)` and `values[0..used)` contiguously in insertion order alongside an open-addressed FNV-1a `int32_t index[]` table. For dicts of $\le 4$ entries, all three arrays sit inline after `struct Dict`. Furthermore, `struct Instance` embeds `struct Dict fields` as its final member, allocating the object and its initial property table (sized to `Class.field_hint`) in **one single bump allocation**.
+   A `Dict` stores `keys[0..used)` and `values[0..used)` contiguously in insertion order alongside an open-addressed `int32_t index[]` table. Keys are hashed with SipHash-1-3 under a random key chosen when the process starts (`glow_key_hash`), so data sent to a program cannot be built to make its keys collide. For dicts of $\le 4$ entries, all three arrays sit inline after `struct Dict`. Furthermore, `struct Instance` embeds `struct Dict fields` as its final member, allocating the object and its initial property table (sized to `Class.field_hint`) in **one single bump allocation**.
 3. **Strings and Lazy Ropes (`GCString` + `RopeNode`):**
    Each `GCString` caches `(codepoint_count + 1)` in `nchars1` — when `nchars1 - 1 == size`, the string is pure ASCII and character indexing becomes $O(1)$ byte indexing! Concatenating strings whose combined length exceeds `CONCAT_FLAT_MAX` (`256` bytes) allocates a lightweight `RopeNode` in $O(1)$ time. When flattened later (`rope_flatten`), the root `RopeNode` mutates in place into a leaf pointing at the flat `GCString` so it is never flattened twice.
-4. **Arena AST & Two-Tier FNV-1a String Interning (`src/arena.c`, `src/glowlang.l`):**
-   AST nodes bump-allocate out of 1 MB `ArenaChunk` pages freed in bulk at shutdown. Every interned string is preceded by an 8-byte `InternHeader { uint32_t hash; uint8_t dynamic; uint8_t marked; }` storing its precomputed FNV-1a hash:
-   - *Permanent keys* (identifiers, literals) live in the arena (`dynamic = 0`).
-   - *Dynamic keys* (runtime JSON and dict keys) come from 64 KB size-segregated pools (`dynamic = 1`) and are marked and swept during major GCs (`intern_sweep`) so dynamic JSON keys never leak memory! Because keys are interned, `Dict` lookup compares two `char*` pointers (`==`) with zero `strcmp` calls.
+4. **Arena AST, Interned Names and Dict Keys (`src/arena.c`, `src/glowlang.l`, `src/stdlib.c`):**
+   AST nodes bump-allocate out of 1 MB `ArenaChunk` pages freed in bulk at shutdown. The intern table holds only the program's own names and literals, which live in the arena for good; text made while the program runs never enters it.
+   - A dict key is a string object: `d[k] = v` keeps the program's string `k`, and the string keeps its key hash, so a key used again is not hashed again. The collector frees keys like any other string.
+   - Instance fields are keyed by the interned string of the field name, so the field caches can compare keys by address.
+   - `json.parse` gives the rows of one document the same key strings.
 
 ---
 
@@ -143,7 +144,7 @@ Objects smaller than ~256 KB bump-allocate in 8-byte granules (`GC_GRANULE = 8`)
 2. **Write barriers (`gc_remset` and `List.dirty_from`):**
    When an old object (`generation == 1`) is mutated (`gc_write_barrier`), it is added to the object remembered set `gc_remset`. For large old `List`s, `gc_write_barrier_list(list, index)` records the **lowest modified index `dirty_from`**, so a minor GC appending to a 1-million-element old list scans **only the newly appended tail** `items[dirty_from .. size - 1]` instead of all 1 million elements!
 3. **Thresholds:**
-   Minor GC runs every **32 MB** of new allocations (`GC_MIN_THRESHOLD = 32 MB`). A full major GC runs only when total live block footprint exceeds `gc_major_threshold` ($\max(2 \times \text{old\_bytes},\; 1.5 \times \text{footprint},\; 32\text{ MB})$), sweeping old objects and dynamic interned dict keys (`intern_sweep`).
+   Minor GC runs every **32 MB** of new allocations (`GC_MIN_THRESHOLD = 32 MB`). A full major GC runs only when total live block footprint exceeds `gc_major_threshold` ($\max(2 \times \text{old\_bytes},\; 1.5 \times \text{footprint},\; 32\text{ MB})$), sweeping old objects.
 
 ```glow
 let before = os.gc_info()
@@ -159,5 +160,5 @@ show "Allocated bytes tracked:    ", after["allocated"] >= 0, len(temp_lists)
 ## 11.7 Summary
 
 - Every GlowLang value fits in 64 bits via NaN-boxing (`0x7FF8` 48-bit ints, raw IEEE-754 floats, 48-bit heap pointers).
-- Inline 4-slot lists/dicts, single-allocation instances, lazy string ropes, and pre-hashed interned dict keys keep heap churn low.
+- Inline 4-slot lists/dicts, single-allocation instances, lazy string ropes, and dict keys that keep their hash keep heap churn low.
 - The register VM avoids C stack recursion via `VMFrame` windowing, optimizes bytecode in 7 passes, and reclaims memory with 1 MB bitmap-swept sticky-mark generational blocks.

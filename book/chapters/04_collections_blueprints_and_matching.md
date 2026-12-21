@@ -57,11 +57,11 @@ show "Reduced:", sum_even
 
 ## 4.2 Insertion-Ordered Dictionaries (`dict`)
 
-A `dict` maps string keys to arbitrary values while **preserving exact insertion order**. Like small lists, dicts of up to four entries (`DICT_INLINE_CAP = 4`) keep their `keys`, `values`, and open-addressed hash `index` inline inside the `Dict` allocation itself, comparing interned key pointers in a single machine-word check without rehashing strings (`src/stdlib.c:1347-1569`).
+A `dict` maps string keys to arbitrary values while **preserving exact insertion order**. Like small lists, dicts of up to four entries (`DICT_INLINE_CAP = 4`) keep their `keys`, `values`, and open-addressed hash `index` inline inside the `Dict` allocation itself. Each key is a string that keeps its own hash once it has been used as a key, so a lookup compares that hash and then the text, and a key used again is not hashed again.
 
 ### Keys, Missing Lookups, and `dict` Methods
 
-1. **Key coercion:** Dict keys are stored as interned strings. String, integer, float, `BigInt`, and boolean keys are accepted in literals and `d[k]`; numeric and boolean keys convert to their canonical text form, so `{1: "one"}["1"] == "one"`. Using `none`, a list, a dict, a set, or an instance as a dict key raises a runtime error.
+1. **Key coercion:** Dict keys are stored as strings. String, integer, float, `BigInt`, and boolean keys are accepted in literals and `d[k]`; numeric and boolean keys convert to their canonical text form, so `{1: "one"}["1"] == "one"`. Using `none`, a list, a dict, a set, or an instance as a dict key raises a runtime error.
 2. **Missing-key reads return `none`:** Reading `d["missing"]` (or `d.missing`) on a `dict` returns **`none`** rather than throwing a `KeyError`! To distinguish a missing key from a key mapped to `none`, use `d.has(key)` or `key in d`, or supply a fallback with `d.get(key, default)`:
 
 ```glow
@@ -300,7 +300,7 @@ show payload_b?.user?.profile?.tags?.[0]?.upper() ?? "FREE"
 ## 4.10 Summary
 
 - Lists store up to 4 items inline, support slices and slice assignment, return `none` on empty `.pop()`, and sort with `sort(key, descending)` / `sorted(xs, key, descending)`.
-- Dicts preserve insertion order with interned string keys; `d["missing"]` returns `none`, while `d.has(key)` tests presence.
+- Dicts preserve insertion order with string keys; `d["missing"]` returns `none`, while `d.has(key)` tests presence.
 - Sets are written `{a, b}` (`set()` when empty) and support `|`, `&`, `-`, and `^`.
 - Blueprints allocate instances and their fields in a single GC block, pass `self` implicitly, format via `to_string()`, inherit via `extends` + `super`, and mix in `trait` methods via `use TraitName` at the top of the class body.
 - `match` / `case` destructures lists with `...rest` spreads and `when` guards; bare names capture, while dotted `Enum.MEMBER` expressions and literals compare by value.
