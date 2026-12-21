@@ -1,0 +1,11 @@
+# Adding, subtracting or multiplying by an empty tensor broadcasts nothing:
+# the result is none, as for any other sizes that do not divide. It used to
+# divide by zero and crash.
+let a = tensor.zeros(4)
+let e = tensor.zeros(0)
+show tensor.add(a, e)
+show tensor.sub(a, e)
+show tensor.mul(a, e)
+# Two empty tensors still combine, and a dividing size still broadcasts.
+show tensor.shape(tensor.add(e, e))
+show tensor.shape(tensor.mul(a, tensor.ones(2)))

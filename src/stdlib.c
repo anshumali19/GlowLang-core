@@ -6383,6 +6383,12 @@ static Value http_pair(int argc, Value *args) {
 static Value native_packed_int(int argc, Value *args) { int sz = argc > 0 ? (int)AS_INT(args[0]) : 0; return value_packed(packed_array_new(PACKED_INT64, sz)); }
 static Value native_packed_float(int argc, Value *args) { int sz = argc > 0 ? (int)AS_INT(args[0]) : 0; return value_packed(packed_array_new(PACKED_FLOAT64, sz)); }
 
+/* Whether b repeats evenly across a, so a op b can broadcast it: an empty b
+   cannot be repeated (and would divide by zero). */
+static int packed_broadcasts(PackedArray *pa, PackedArray *pb) {
+    return pb->size > 0 && pa->size % pb->size == 0;
+}
+
 static Value native_packed_add(int argc, Value *args) {
     if (argc < 2) return value_none();
     Value a = args[0], b = args[1];
@@ -6406,7 +6412,7 @@ static Value native_packed_add(int argc, Value *args) {
                 res->ndims = pa->ndims;
                 for (int d=0; d<pa->ndims; d++) { res->shape[d] = pa->shape[d]; res->strides[d] = pa->strides[d]; }
                 return value_packed(res);
-            } else if (pa->size % pb->size == 0) { // Broadcast bias to tensor
+            } else if (packed_broadcasts(pa, pb)) { // Broadcast bias to tensor
                 PackedArray *res = packed_array_new_uninit(pa->type, pa->size);
                 int sz = pa->size;
                 int bsz = pb->size;
@@ -6420,14 +6426,8 @@ static Value native_packed_add(int argc, Value *args) {
                 res->ndims = pa->ndims;
                 for (int d=0; d<pa->ndims; d++) { res->shape[d] = pa->shape[d]; res->strides[d] = pa->strides[d]; }
                 return value_packed(res);
-            } else {
-                printf("tensor.add fail: pa->size = %d, pb->size = %d\n", pa->size, pb->size);
             }
-        } else {
-            printf("tensor.add fail: pa->type = %d, pb->type = %d\n", pa->type, pb->type);
         }
-    } else {
-        printf("tensor.add fail: arg type mismatch. a=%d, b=%d\n", GET_TYPE(a), GET_TYPE(b));
     }
     return value_none();
 }
@@ -6454,7 +6454,7 @@ static Value native_packed_sub(int argc, Value *args) {
                 res->ndims = pa->ndims;
                 for (int d=0; d<pa->ndims; d++) { res->shape[d] = pa->shape[d]; res->strides[d] = pa->strides[d]; }
                 return value_packed(res);
-            } else if (pa->size % pb->size == 0) {
+            } else if (packed_broadcasts(pa, pb)) {
                 PackedArray *res = packed_array_new_uninit(pa->type, pa->size);
                 int sz = pa->size;
                 int bsz = pb->size;
@@ -6497,7 +6497,7 @@ static Value native_packed_mul(int argc, Value *args) {
                 res->ndims = pa->ndims;
                 for (int d=0; d<pa->ndims; d++) { res->shape[d] = pa->shape[d]; res->strides[d] = pa->strides[d]; }
                 return value_packed(res);
-            } else if (pa->size % pb->size == 0) {
+            } else if (packed_broadcasts(pa, pb)) {
                 PackedArray *res = packed_array_new_uninit(pa->type, pa->size);
                 int sz = pa->size;
                 int bsz = pb->size;
