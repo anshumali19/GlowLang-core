@@ -1080,6 +1080,10 @@ show counter()   # 2
 The enclosing function does not see the closure's changes, and a variable
 declared with `let` inside the closure is a new local.
 
+A nested function belongs to the function it is defined in, even when it has
+the name of a top-level function or of a function it is inside: inside, the
+name means the nested function; everywhere else it does not.
+
 ### Lambdas in Collections
 ```glow
 let ops = [lambda(x): x * 2, lambda(x): x * x]
