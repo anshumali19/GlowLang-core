@@ -1661,22 +1661,6 @@ static void compile_stmt(Node *n) {
                 func_name = nested_func_name(compiling_func, n->name);
             }
             FuncEntry *fe = func_table_add(func_name);
-            /* A function defined inside its own body (or inside one it
-               encloses) would share the entry being compiled: compiling it
-               frees that function's locals and replaces its code. Raise an
-               error where the inner definition runs instead. */
-            int enclosing = fe == compiling_func;
-            for (int k = 0; k < outer_func_count && k < 64; k++) if (outer_funcs[k] == fe) enclosing = 1;
-            if (enclosing) {
-                char msg[600];
-                snprintf(msg, sizeof msg, "func %s is defined inside itself: give the inner function another name", n->name ? n->name : "?");
-                int r = next_free_reg++;
-                int idx = bc_emit(compiling_bc, OP_CONST_STRING, 0, (intptr_t)intern_string(msg));
-                compiling_bc->code[idx].r0 = r;
-                idx = bc_emit(compiling_bc, OP_THROW, 0, 0);
-                compiling_bc->code[idx].r0 = r;
-                break;
-            }
             if (!is_method) named_def_compiled(func_name, n);
             else if (n->name) {
                 named_def_compiled(keyed(".", n->name), n);

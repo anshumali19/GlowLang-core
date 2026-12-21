@@ -1080,9 +1080,6 @@ show counter()   # 2
 The enclosing function does not see the closure's changes, and a variable
 declared with `let` inside the closure is a new local.
 
-A nested function cannot have the name of a function it is inside: running
-that definition raises an error.
-
 ### Lambdas in Collections
 ```glow
 let ops = [lambda(x): x * 2, lambda(x): x * x]
