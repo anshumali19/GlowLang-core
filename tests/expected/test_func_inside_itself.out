@@ -1,0 +1,4 @@
+6
+func pick is defined inside itself: give the inner function another name
+5
+no error until helper runs
