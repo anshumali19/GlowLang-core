@@ -1,0 +1,62 @@
+# A function defined inside another belongs to it: it must not replace a
+# top-level function of the same name, nor the function it is defined in.
+func helper():
+    return "top"
+end
+
+func g(k):
+    func helper(n):
+        when n == 0:
+            return "nested " + k
+        end
+        return helper(n - 1)
+    end
+    return helper(3)
+end
+
+show helper()
+show g("a")
+show helper()
+
+# A nested function named like the function it is in.
+func f(a):
+    func f(b):
+        return "inner " + b
+    end
+    return "outer " + f(a)
+end
+show f("x")
+show f("y")
+
+# Siblings call each other, also one defined after its caller.
+func pair(n):
+    func is_even(i):
+        when i == 0:
+            return true
+        end
+        return is_odd(i - 1)
+    end
+    func is_odd(i):
+        when i == 0:
+            return false
+        end
+        return is_even(i - 1)
+    end
+    return [is_even(n), is_odd(n)]
+end
+show pair(7)
+
+# Two functions with nested functions of the same name keep their own.
+func one():
+    func part():
+        return 1
+    end
+    return part()
+end
+func two():
+    func part():
+        return 2
+    end
+    return part()
+end
+show one(), two(), one()
