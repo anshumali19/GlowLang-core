@@ -629,6 +629,34 @@ static Node *make_generator(Node *f, const char *label) {
     return ret;
 }
 
+/* A function defined inside another is registered as "<outer>/<name>": under
+   its bare name it replaced any top-level function of that name, and a
+   nested function named like its own enclosing one replaced that one while
+   it was still being compiled. */
+static const char *nested_func_name(FuncEntry *outer, const char *name) {
+    char buf[512];
+    snprintf(buf, sizeof buf, "%s/%s", outer->name, name);
+    return intern_string(buf);
+}
+
+/* The function `name` means where it is not a local: the nested function of
+   the innermost enclosing function that has a local of that name, or the
+   top-level one. */
+static const char *scoped_func_name(const char *name) {
+    int top = outer_func_count < 64 ? outer_func_count : 64;
+    for (int k = top - 1; k >= 0; k--) {
+        FuncEntry *o = outer_funcs[k];
+        if (!o) break;
+        for (int i = 0; i < o->local_count; i++) {
+            if (strcmp(o->local_names[i], name) != 0) continue;
+            char buf[512];
+            snprintf(buf, sizeof buf, "%s/%s", o->name, name);
+            return func_get(buf) ? intern_string(buf) : name;
+        }
+    }
+    return name;
+}
+
 static void hoist_locals(FuncEntry *fe, Node *n) {
     if (!n) return;
     if (n->type == NODE_SEQ) {
@@ -649,8 +677,10 @@ static void hoist_locals(FuncEntry *fe, Node *n) {
     }
     switch (n->type) {
         case NODE_FUNC_DEF:
-            /* A nested function is a closure held in a local of this name. */
+            /* A nested function is a closure held in a local of this name.
+               Its entry exists before any code that names it is compiled. */
             if (n->name && get_local_reg(n->name) == -1) func_add_local(fe, n->name);
+            if (n->name) func_table_add(nested_func_name(fe, n->name));
             return;
         case NODE_LAMBDA: case NODE_CLASS: case NODE_TRAIT: case NODE_WHENEVER:
             return;
@@ -1627,6 +1657,8 @@ static void compile_stmt(Node *n) {
                 char buf[512];
                 snprintf(buf, sizeof(buf), "%s::%s", compiling_trait_name, n->name);
                 func_name = intern_string(buf);
+            } else if (compiling_func && !is_method) {
+                func_name = nested_func_name(compiling_func, n->name);
             }
             FuncEntry *fe = func_table_add(func_name);
             /* A function defined inside its own body (or inside one it
@@ -1713,7 +1745,7 @@ static void compile_stmt(Node *n) {
                when the definition runs, and the enclosing code calls it
                through the local of the same name. */
             if (pf && !is_method) {
-                int lreg = get_local_reg(func_name);
+                int lreg = get_local_reg(n->name);
                 if (lreg != -1) {
                     int li = bc_emit(compiling_bc, OP_LAMBDA, 0, (intptr_t)func_name);
                     compiling_bc->code[li].r0 = lreg;
@@ -2163,7 +2195,7 @@ static int compile_expr(Node *n, int target_reg) {
             if (src != -1) {
                 if (reg != src) bc_emit_reg(compiling_bc, OP_MOVE, reg, src, 0);
             } else {
-                int slot = global_get_slot(n->name);
+                int slot = global_get_slot(scoped_func_name(n->name));
                 int idx = bc_emit(compiling_bc, OP_LOAD_VAR, slot, 0);
                 compiling_bc->code[idx].r0 = (unsigned short)reg;
             }
