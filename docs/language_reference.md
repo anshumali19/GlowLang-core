@@ -2136,7 +2136,8 @@ seconds since 1970), and path pieces `join(a, b, ...)`,
 `read`, `write`, `append` and `copy` keep a file's bytes exactly as they
 are, on every system: zero bytes, bytes that are not UTF-8, and `\r\n` line
 ends all stay as they are. `read` returns `none` when the file cannot be read, and
-`write` returns `false` when it cannot be written. `lines()` drops the `\r`
+`write` returns `false` when it cannot be written. `copy` raises an error when `src` and
+`dst` are the same file, also through a link. `lines()` drops the `\r`
 of a `\r\n` line end.
 
 `watch(dir)` asks the system to report changes to files in `dir` and every

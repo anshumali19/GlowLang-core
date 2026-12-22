@@ -1,0 +1,8 @@
+fs.copy: DIR/a.txt and DIR/a.txt are the same file keep
+fs.copy: DIR/a.txt and DIR/a.txt are the same file keep
+fs.copy: DIR/a.txt and DIR/./a.txt are the same file keep
+fs.copy: DIR/a.txt and DIR/hard are the same file keep
+fs.copy: DIR/a.txt and DIR/soft are the same file keep
+copied keep
+copied keep
+keep

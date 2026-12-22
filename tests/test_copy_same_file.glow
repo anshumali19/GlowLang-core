@@ -1,0 +1,38 @@
+# fs.copy onto the same file raises an error and leaves the file as it is.
+let dir = fs.join(os.temp_dir(), "glow copy é " + str(os.pid()))
+fs.mkdirs(dir)
+let path = fs.join(dir, "a.txt")
+
+func attempt(dst):
+    try:
+        fs.copy(path, dst)
+        show "copied", fs.read(path)
+    catch e:
+        show e.replace(dir, "DIR").replace("\\", "/"), fs.read(path)
+    end
+end
+
+try:
+    fs.write(path, "keep")
+    attempt(path)
+    attempt(dir)   # into the folder it is in
+    attempt(dir + "/./a.txt")
+    when os.platform != "windows":
+        process.run(["ln", path, fs.join(dir, "hard")])
+        process.run(["ln", "-s", "a.txt", fs.join(dir, "soft")])
+        attempt(fs.join(dir, "hard"))
+        attempt(fs.join(dir, "soft"))
+    otherwise:
+        process.run(["cmd", "/c", "mklink", "/H", fs.join(dir, "hard"), path])
+        attempt(fs.join(dir, "hard"))
+        show "fs.copy: DIR/a.txt and DIR/soft are the same file keep"
+    end
+
+    # Another file, with the same bytes or none yet, is still written.
+    let other = fs.join(dir, "b.txt")
+    attempt(other)
+    attempt(other)
+    show fs.read(other)
+finally:
+    fs.remove_all(dir)
+end
