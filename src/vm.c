@@ -1082,6 +1082,8 @@ typedef struct {
 static THREAD_LOCAL VMFrame *frame_pool;
 static THREAD_LOCAL int frame_pool_used = 0;
 
+static THREAD_LOCAL ThreadStack thread_stack;   /* this thread's entry in threads.stacks */
+
 void vm_stack_init(void) {
     glow_init_debug_flags();
     glow_thread_ctx_init();
@@ -1097,23 +1099,19 @@ void vm_stack_init(void) {
     vm_stack_top = 0;
     GlowVM *vm = glow_vm;
     pthread_mutex_lock(&vm->threads.mutex);
-    if (vm->threads.count < GLOW_MAX_THREADS) {
-        ThreadStack *s = &vm->threads.stacks[vm->threads.count++];
-        s->vm_stack_ptr = &vm_stack;
-        s->sp_ptr = &sp;
-        s->top_ptr = &vm_stack_top;
-        s->pending_exc_ptr = &pending_exception;
-        s->ctx = &glow_thread_ctx;
-    }
+    thread_stack = (ThreadStack){ vm->threads.stacks, &vm_stack, &vm_stack_top, &pending_exception, &glow_thread_ctx };
+    vm->threads.stacks = &thread_stack;
+    vm->threads.count++;
     pthread_mutex_unlock(&vm->threads.mutex);
 }
 
 void vm_stack_cleanup(void) {
     GlowVM *vm = glow_vm;
     pthread_mutex_lock(&vm->threads.mutex);
-    for (int i = 0; i < vm->threads.count; i++) {
-        if (vm->threads.stacks[i].vm_stack_ptr == &vm_stack) {
-            vm->threads.stacks[i] = vm->threads.stacks[--vm->threads.count];
+    for (ThreadStack **s = &vm->threads.stacks; *s; s = &(*s)->next) {
+        if (*s == &thread_stack) {
+            *s = thread_stack.next;
+            vm->threads.count--;
             break;
         }
     }
@@ -3966,7 +3964,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         pthread_mutex_unlock(&vm->threads.done_mutex);
         if (spawn_reuse(td)) { pc++; goto l_DISPATCH; }
         pthread_t t;
-        int full = vm->threads.count >= GLOW_MAX_THREADS - 8;
+        int full = vm->threads.count >= GLOW_MAX_THREADS;
         if (full || pthread_create(&t, NULL, thread_wrapper, td) != 0) {
             pending_spawn_remove(td);
             free(td->perms); free(td->args); free(td);

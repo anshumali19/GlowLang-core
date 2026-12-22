@@ -1256,7 +1256,7 @@ typedef struct GlowThreadCtx {
        error instead of overflowing the machine stack (limit plus a margin). */
     void *stack_limit;
 } GlowThreadCtx;
-typedef struct { Value **vm_stack_ptr; int *sp_ptr; int *top_ptr; Value *pending_exc_ptr; GlowThreadCtx *ctx; } ThreadStack;
+typedef struct ThreadStack { struct ThreadStack *next; Value **vm_stack_ptr; int *top_ptr; Value *pending_exc_ptr; GlowThreadCtx *ctx; } ThreadStack;
 extern THREAD_LOCAL GlowThreadCtx glow_thread_ctx;
 
 /* True when the current thread is close to the end of its machine stack.
@@ -1527,7 +1527,8 @@ extern const char *compiling_file;
 
 /* Slots GlowVM.funcs starts with; it doubles when half full. */
 #define FUNC_TABLE_INITIAL 1024
-/* Threads one interpreter can have at once (GlowVM.threads.stacks). */
+/* spawn raises an error once an interpreter has this many threads. A thread
+   counts from when it first runs, so a burst of spawns can make more. */
 #define GLOW_MAX_THREADS 128
 /* Spawns waiting for a thread to pick them up. */
 #define MAX_PENDING_SPAWNS 1024
@@ -1595,9 +1596,11 @@ typedef struct GlowVM {
         unsigned long switches;      /* how many times the lock was taken */
     } gil;
     struct {
-        /* Every thread's stacks, which the GC scans; guarded by mutex. */
+        /* Every thread's stacks, which the GC scans; guarded by mutex. A
+           list, so that no thread can be left out: the GC would free what
+           it is using. */
         pthread_mutex_t mutex;
-        ThreadStack stacks[GLOW_MAX_THREADS];
+        ThreadStack *stacks;
         int count;
         /* Spawned threads still running, for threads.join_all(). */
         pthread_mutex_t done_mutex;
