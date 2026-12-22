@@ -1,0 +1,38 @@
+# sum, min, max and `in` read a buffer's numbers where they are; each answer
+# must be the one the same numbers give as a list.
+func whole(n):
+    return n
+end
+func minus(n):
+    return -n
+end
+let inf = 1e308 * 10
+let nan = inf - inf
+let cases = [["float32", [0.1, -2.5, 3, 3, -2.5]], ["float32", [nan, 1, 2]], ["float32", [1, nan, 2]], ["float32", [inf, 1, -inf]], ["float32", [-0.0, 0.0]],
+    ["float32", [16777216, 1, -16777216]], ["float16", [0.1, 65504, -65504, 2]], ["float16", [2, nan, -inf]],
+    ["int32", [-2147483648, 2147483647, -2147483648, 5]], ["int8", [-128, 127, 0]], ["uint8", [255, 0, 255, 17]], ["uint8", [9]]]
+every c in cases:
+    let b = buffer.from_list(c[1], c[0])
+    let l = b.to_list()
+    let same = str([sum(b), min(b), max(b), min(b, minus), max(b, whole)]) == str([sum(l), min(l), max(l), min(l, minus), max(l, whole)])
+    every v in [0, 1, 2, 2.0, 255, -128, 2147483647, 0.1, 0.10000000149011612, nan, inf, true, "1", none, 100000000000000000000, [1]]:
+        when (v in b) != (v in l):
+            show "differs:", c[0], v
+        end
+    end
+    show c[0], b, same, sum(b), min(b), max(b), type(sum(b)), type(max(b))
+end
+# Past what a double counts exactly.
+let big = buffer.zeros(5000000, "int32")
+every i from 0 to len(big) - 1:
+    big[i] = 2147483647
+end
+show sum(big), sum(big) == 2147483647 * 5000000, sum(big.slice(4999998, 2))
+show sum(buffer.zeros(0, "int32")), sum(buffer.zeros(0, "float32")), 0 in buffer.zeros(0, "uint8")
+every f in [min, max]:
+    try:
+        f(buffer.zeros(0, "int8"))
+    catch e:
+        show str(e)
+    end
+end

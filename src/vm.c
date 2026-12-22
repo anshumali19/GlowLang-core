@@ -2249,7 +2249,8 @@ Value glow_in(Value elem, Value coll) {
         found = glow_set_has(coll, elem);
     } else if (is_buffer(coll)) {
         GlowBuffer *b = AS_BUFFER(coll);
-        for (int64_t i = 0; i < b->count && !found; i++) found = val_eq(glow_buffer_at(b, i), elem);
+        if (GET_TYPE(elem) == VAL_INT || GET_TYPE(elem) == VAL_FLOAT) found = glow_buffer_has(b, val_to_double(elem));
+        else for (int64_t i = 0; i < b->count && !found; i++) found = val_eq(glow_buffer_at(b, i), elem);
     }
     return value_bool(found);
 }
