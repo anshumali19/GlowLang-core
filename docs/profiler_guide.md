@@ -68,6 +68,44 @@ lines), so it is slower than `glowlang run`, and the times are best compared
 with each other, not with a normal run. In VS Code, **GlowLang: Profile
 Current File** runs the same command.
 
+## Energy
+
+`glowlang profile --energy` runs a program at full speed, with the JIT on, and
+then shows how much energy the CPU used:
+
+```bash
+glowlang profile --energy program.glow
+```
+
+```
+--- Energy ---
+  Time:               4.56 s
+  Whole CPU:        132.31 J (29.0 W)
+  Idle:               27.7 W before, 26.1 W after
+  This program:       9.54 J above idle, give or take 3.58 J
+--------------
+```
+
+The numbers come from the processor's own counters (RAPL), which cover the
+whole CPU and not the memory, the screen or a graphics card. Every other
+running program is in **Whole CPU** too. GlowLang therefore reads the idle
+power for 2 seconds before and after the run and takes it off; the
+difference between the two readings gives the "give or take". Another program
+that is busy only during the run is not noticed, so close other programs,
+give yours a few seconds of work, and compare several runs. A program that ends
+with an error or with `os.exit` gets no report.
+
+- **Windows:** works without administrator rights where Windows has the
+  "Energy Meter" counters, as on most Intel and AMD computers.
+- **Linux:** needs an Intel or AMD processor. Most systems let only root read
+  the counter, because its values can tell one program about another's work.
+  On a computer of your own you can allow every program to read it until the
+  next restart: `sudo chmod a+r /sys/class/powercap/intel-rapl:*/energy_uj`.
+  A run that uses more than the counter holds (262 kJ on most processors, 44
+  minutes at 100 W) shows too little.
+- **macOS, and most virtual machines (WSL too):** there is no counter to
+  read; GlowLang says so and does not run the program.
+
 ## Trace Mode
 
 `glowlang trace` prints every bytecode instruction as it runs, with the

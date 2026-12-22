@@ -1,0 +1,12 @@
+# glowlang profile --energy: a report of the CPU's energy, or, where the
+# computer has no counter that may be read, one line that says so.
+let r = process.run([process.executable, "profile", "--energy", "tests/modules/energy_demo.glow", "an arg"], {})
+let out = r["stdout"].replace("\r\n", "\n").split("\n")
+when r["code"] == 0:
+    let idle = float(out[5].split(":")[1].split(" W")[0])
+    show out[0] == "ran an arg", out[2] == "--- Energy ---", idle > 0 and idle < 5000
+otherwise:   # the program must not have run
+    show r["stdout"] == "", r["code"] == 1, r["stderr"].starts_with("glowlang profile --energy: ")
+end
+let none_given = process.run([process.executable, "profile", "--energy"], {})
+show none_given["code"], none_given["stderr"].trim()
