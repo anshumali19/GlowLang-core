@@ -761,29 +761,27 @@ static int values_comparable(Value a, Value b) {
     return 0;
 }
 int glow_values_comparable(Value a, Value b) { return values_comparable(a, b); }
-/* Lists are ordered by their first items that differ, which may be lists too:
-   puts those items in *a and *b, or the two lengths if one list ends first.
-   Returns 0 for lists that are equal or cannot be ordered. */
-static GLOW_NOINLINE int list_order(Value *a, Value *b) {
+/* Lists are ordered by their first items that differ, which may be lists too,
+   or by length if one list ends first. 0 also for lists that cannot be
+   ordered. */
+static GLOW_NOINLINE int deep_list_cmp(Value a, Value b) {
+    return first_difference(&a, &b, 1) && values_comparable(a, b) ? value_cmp(a, b) : 0;
+}
+static GLOW_NOINLINE int list_cmp(Value a, Value b) {
     do {
-        List *x = AS_LIST(*a), *y = AS_LIST(*b);
+        List *x = AS_LIST(a), *y = AS_LIST(b);
         int n = x->size < y->size ? x->size : y->size, i = 0;
         eq_deep = 0;
         while (i < n && ((x->items[i] == y->items[i] && x->items[i] != CANON_NAN) || val_eq(x->items[i], y->items[i]))) i++;
-        if (eq_deep) return first_difference(a, b, 1) && values_comparable(*a, *b);
-        *a = i < n ? x->items[i] : value_int(x->size);
-        *b = i < n ? y->items[i] : value_int(y->size);
-        if (!values_comparable(*a, *b)) return 0;
-    } while (GET_TYPE(*a) == VAL_LIST);
-    return 1;
+        if (eq_deep) return deep_list_cmp(a, b);
+        a = i < n ? x->items[i] : value_int(x->size);
+        b = i < n ? y->items[i] : value_int(y->size);
+        if (!values_comparable(a, b)) return 0;
+    } while (GET_TYPE(a) == VAL_LIST);
+    return value_cmp(a, b);
 }
-static inline int value_cmp(Value a, Value b) {
+static GLOW_NOINLINE int number_cmp(Value a, Value b) {
     int64_t ia, ib;
-    if (GET_TYPE(a) == VAL_STRING && GET_TYPE(b) == VAL_STRING) return str_cmp(a, b);
-    if (GET_TYPE(a) == VAL_LIST && GET_TYPE(b) == VAL_LIST) {
-        if (!list_order(&a, &b)) return 0;
-        if (GET_TYPE(a) == VAL_STRING) return str_cmp(a, b);
-    }
     if (GET_TYPE(a) == VAL_BOOL) a = value_int(AS_BOOL(a));
     if (GET_TYPE(b) == VAL_BOOL) b = value_int(AS_BOOL(b));
     if (value_exact_int64(a, &ia) && value_exact_int64(b, &ib))
@@ -794,6 +792,17 @@ static inline int value_cmp(Value a, Value b) {
         return bigint_cmp(value_to_bigint(a), value_to_bigint(b));
     double da = val_to_double(a), db = val_to_double(b);
     return (da > db) ? 1 : (da < db) ? -1 : 0;
+}
+/* Deep lists and the other numbers are compared in functions of their own, so
+   that comparing two small integers, texts or lists needs no stack. */
+static inline int value_cmp(Value a, Value b) {
+    if (GET_TYPE(a) == VAL_STRING && GET_TYPE(b) == VAL_STRING) return str_cmp(a, b);
+    if (GET_TYPE(a) == VAL_LIST && GET_TYPE(b) == VAL_LIST) return list_cmp(a, b);
+    if (IS_INT(a) && IS_INT(b)) {
+        int64_t ia = num_payload_int(a), ib = num_payload_int(b);
+        return (ia > ib) - (ia < ib);
+    }
+    return number_cmp(a, b);
 }
 /* <= and >= are false when either side is NaN (value_cmp says "equal" for
    values it cannot order). */
