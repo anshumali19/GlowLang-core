@@ -1,3 +1,5 @@
+  delta goes to C
+  exact goes to C
   fib goes to C
   gcd goes to C
   sum_to goes to C

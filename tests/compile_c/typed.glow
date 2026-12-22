@@ -1,6 +1,17 @@
 # tests/compile_c/run.sh builds this program with `glowlang build --c` and
 # checks that the built program prints what `glowlang run` prints.
 
+func delta(x: int, y: float) -> float:
+    return (x * x + 1) - y
+end
+show delta(134217728, 18014398509481984.0)
+
+func exact(x: float) -> bool:
+    let y = (x + x) * 100000000000000
+    return y + 1 == y
+end
+show exact(50.5)
+
 func fib(n: int) -> int:
     when n < 2:
         return n
