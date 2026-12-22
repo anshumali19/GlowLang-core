@@ -170,8 +170,10 @@ def run(glow, folder, first, last, seconds):
     done = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     text = done.stderr.decode('utf-8', 'replace')
-    # 124 and 137: out of time, which is not a crash.
-    crashed = done.returncode not in (0, 124, 137) or 'ERROR: AddressSanitizer' in text
+    # 124 and 137: out of time. That, or asking for more memory than there is
+    # (a long list times 65536), is not a crash.
+    stopped = done.returncode in (0, 124, 137) or 'Fatal: out of memory' in text
+    crashed = not stopped or 'ERROR: AddressSanitizer' in text
     return crashed, text
 
 
