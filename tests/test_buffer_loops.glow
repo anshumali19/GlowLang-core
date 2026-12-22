@@ -95,15 +95,37 @@ every n from 1 to 200:
 end
 show tails[0], tails[199]
 
+# len in a compiled loop, for a buffer and for everything else.
+func lens(x, n):
+    let s = 0
+    every i from 1 to n:
+        s = s + len(x)
+    end
+    return s
+end
+let floats = buffer.zeros(9, "float32")
+every x in [floats, floats.slice(2, 5), buffer.zeros(0, "uint8"), buffer.zeros(70000, "int8"), [1, 2], [], "abc", {"a": 1}, {1, 2, 3}, none, 5, 1.5]:
+    show lens(x, 3000)
+end
+func hundred(x):
+    return 100
+end
+let builtin_len = len
+len = hundred
+show lens(floats, 3000)
+len = builtin_len
+show lens(floats, 3000)
+
 # One function with more index operations than its other code has room for.
-let lines = ["func many(b, c):"]
+let lines = ["func many(b, c):", "    let s = 0"]
 every n from 0 to 2999:
     lines.push("    b[" + str(n % 7) + "] = c[" + str(n % 5) + "]")
+    lines.push("    s = s + len(c)")
 end
-lines.push("    return b")
+lines.push("    return s")
 lines.push("end")
 let path = fs.join(os.temp_dir(), "glow_many_" + str(os.pid()) + ".glow")
-fs.write(path, "\n".join(lines) + "\nlet b = buffer.zeros(7, \"int32\")\nlet c = buffer.from_list([5, 6, 7, 8, 9], \"uint8\")\nevery n from 1 to 300:\n    many(b, c)\nend\nshow b\n")
+fs.write(path, "\n".join(lines) + "\nlet b = buffer.zeros(7, \"int32\")\nlet c = buffer.from_list([5, 6, 7, 8, 9], \"uint8\")\nlet s = 0\nevery n from 1 to 300:\n    s = many(b, c)\nend\nshow b, s\n")
 try:
     show process.run([process.executable, path], {})["stdout"].strip()
 finally:
