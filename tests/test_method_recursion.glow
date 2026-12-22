@@ -1,0 +1,62 @@
+# A method that calls itself without end from compiled code raises the
+# recursion error, which the program can catch, and the program goes on.
+# It runs again with a small VM stack, which then fills before the machine stack.
+blueprint Runaway:
+    can init(n):
+        self.n = n
+    end
+    # The locals make each call take more of the VM stack.
+    can runaway(row):
+        let v0 = row
+        let v1 = row
+        let v2 = row
+        let v3 = row
+        let v4 = row
+        let v5 = row
+        let v6 = row
+        let v7 = row
+        let i = 0
+        while i < self.n:
+            i = i + 1
+        end
+        self.runaway(row)
+    end
+    can ping(row):
+        let i = 0
+        while i < self.n:
+            i = i + 1
+        end
+        self.pong(row)
+    end
+    can pong(row):
+        self.ping(row)
+        return true
+    end
+    can down(n):
+        when n == 0:
+            return 0
+        end
+        return self.down(n - 1) + 1
+    end
+end
+
+let r = Runaway(2)
+func attempt(name, f):
+    every round from 1 to 3:
+        try:
+            f(0)
+            show name, "ended"
+        catch e:
+            show name, e
+        end
+    end
+    show "still works:", r.down(1000)
+end
+attempt("runaway:", r.runaway)
+attempt("ping and pong:", r.ping)
+
+when os.getenv("GLOW_VM_STACK") == none:
+    let small = process.run([process.executable, "run", "tests/test_method_recursion.glow"], {"env": {"GLOW_VM_STACK": "65536"}})
+    show "small VM stack:", small["code"]
+    show small["stdout"].replace("\r", "")
+end

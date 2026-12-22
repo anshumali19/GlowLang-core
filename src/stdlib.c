@@ -602,6 +602,16 @@ Value jit_set_property_helper(Value o, const char *n, Value v, Instruction *pc) 
     return v;
 }
 
+/* A method called from compiled code runs in its caller's argument window.
+   Nonzero, with the recursion error raised, when the machine stack or the
+   VM stack has no room for it. */
+static int method_stack_full(FuncEntry *fe, Value *args) {
+    if (!glow_stack_low() && (args - vm_stack) + fe->body->local_count + 512 < vm_stack_size) return 0;
+    pending_exception = value_string_copy("Maximum recursion depth exceeded");
+    has_exception = 1;
+    return 1;
+}
+
 GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc, Value *args, Instruction *pc) {
     extern THREAD_LOCAL Bytecode *g_dbg_bc;
     extern THREAD_LOCAL Instruction *g_dbg_pc;
@@ -628,6 +638,7 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
                 if (arity_fe->rest_param) return VAL_DEOPT_SENTINEL;
                 if (argc > arity_fe->param_count) { glow_arity_error(arity_fe->name, argc, arity_fe->param_count); return value_none(); }
                 if (call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
+                if (method_stack_full(arity_fe, args)) return value_none();
                 g_dbg_pc = pc;
                 int old_top = vm_stack_top;
                 int curr_offset = (int)(args - vm_stack);
@@ -683,6 +694,7 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
     }
 
     if (pc && call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
+    if (fe && fe->body && method_stack_full(fe, args)) return value_none();
     g_dbg_pc = pc;
     int old_top = vm_stack_top;
     int curr_offset = (int)(args - vm_stack);
