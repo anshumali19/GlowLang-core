@@ -1993,9 +1993,30 @@ static Value fs_append(int argc, Value *args) {
     return value_bool(1);
 }
 
+/* Whether path names the file open as f, also through a link. */
+static int is_open_file(FILE *f, const char *path) {
+#ifdef _WIN32
+    BY_HANDLE_FILE_INFORMATION a, b;
+    wchar_t *w = to_wide(path);
+    HANDLE h = w ? CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int ok = GetFileInformationByHandle(h, &a) && GetFileInformationByHandle((HANDLE)_get_osfhandle(_fileno(f)), &b);
+    CloseHandle(h);
+    /* A file system without file numbers gives 0 for every file. */
+    return ok && (a.nFileIndexHigh || a.nFileIndexLow) && a.nFileIndexHigh == b.nFileIndexHigh &&
+           a.nFileIndexLow == b.nFileIndexLow && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber;
+#else
+    struct stat a, b;
+    return stat(path, &a) == 0 && fstat(fileno(f), &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+#endif
+}
+
 static int copy_file(const char *src, const char *dst, char *err, size_t errsz) {
     FILE *in = fopen_utf8(src, "rb");
     if (!in) { snprintf(err, errsz, "cannot read %s", src); return 0; }
+    /* Opening dst would empty the file before it is read. */
+    if (is_open_file(in, dst)) { fclose(in); snprintf(err, errsz, "%s and %s are the same file", src, dst); return 0; }
     char *tmp;
     FILE *out = open_new(dst, &tmp);
     if (!out) { fclose(in); snprintf(err, errsz, "cannot write %s", dst); return 0; }
