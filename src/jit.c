@@ -3321,9 +3321,12 @@ static void a64_buffer_load(A64 *a, BufferDtype t) {
         a64_emit(a, a64_ldr_s_reg(0, 2, 1));
         a64_emit(a, a64_fcvt_d_s(0, 0));
         a64_emit(a, a64_fmov_x_d(0, 0));
-        a64_emit(a, a64_movz(10, CANON_NAN >> 48, 3));
+        /* NaN has one stored form. A branch and not a conditional select,
+           which would make every number wait for the compare. */
         a64_emit(a, a64_fcmp(0, 0));
-        a64_emit(a, a64_csel(0, 0, 10, A64_VC));     /* NaN has one stored form */
+        uint32_t number = a64_bcond_fwd(a, A64_VC);
+        a64_emit(a, a64_movz(0, CANON_NAN >> 48, 3));
+        a64_link_here(a, number);
         return;
     }
     a64_emit(a, t == BUF_INT32 ? a64_ldrsw_reg(0, 2, 1) : t == BUF_UINT8 ? a64_ldrb_reg(0, 2, 1) : a64_ldrsb_reg(0, 2, 1));
