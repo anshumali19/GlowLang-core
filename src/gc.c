@@ -94,6 +94,7 @@
 #else
 #define GC_NO_SANITIZE
 #define GC_NOINLINE
+#define GC_INLINE static inline
 #endif
 
 static void gc_mark_value(Value v);
