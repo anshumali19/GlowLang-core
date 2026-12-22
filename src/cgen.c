@@ -555,8 +555,10 @@ int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path
     snprintf(lib, sizeof lib, "%s/libglowlang.a", lib_dir);
     snprintf(inc, sizeof inc, "-I%s", lib_dir);
     /* The libraries libglowlang.a itself uses (Makefile: CFLAGS, LDFLAGS).
-       On macOS it holds OpenSSL (CMakeLists.txt). */
-    char *argv[] = { (char *)cc, "-O2", inc, (char *)c_path, lib, "-o", (char *)exe_path,
+       On macOS it holds OpenSSL (CMakeLists.txt). Without the second option
+       GCC may round a * b + c once instead of twice where the CPU can, as
+       every ARM64 one can, and glowlang run prints other digits. */
+    char *argv[] = { (char *)cc, "-O2", "-ffp-contract=off", inc, (char *)c_path, lib, "-o", (char *)exe_path,
                      "-lm", "-pthread", "-lsqlite3",
 #ifdef __APPLE__
                      "-framework", "CoreServices",

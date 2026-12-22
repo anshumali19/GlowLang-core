@@ -172,3 +172,14 @@ func countup(n: int) -> int:
     return total
 end
 show countup(4), countup(1), countup(0)
+
+# Rounded once instead of twice, x * 0.7 + 0.1 gives other digits here.
+func rounded_steps(x: float, n: int) -> float:
+    every i from 1 to n:
+        x = x * 0.7 + 0.1
+    end
+    return x
+end
+every n from 1 to 12:
+    show rounded_steps(0.3, n)
+end
