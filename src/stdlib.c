@@ -8547,16 +8547,16 @@ Value native_type(int argc, Value *args) {
 }
 
 static Value native_dump_stack(int argc, Value *args) {
-    int start = 0;
-    if (argc > 0) start = (int)AS_INT(args[0]);
-    int count = 20;
-    if (argc > 1) count = (int)AS_INT(args[1]);
-    printf("DEBUG STACK [abs %d to %d]:\n", start, start + count);
-    for (int i=0; i<count; i++) {
-        int idx = start + i;
-        if (idx >= vm_stack_size) break;
+    int64_t start = argc > 0 && GET_TYPE(args[0]) == VAL_INT ? AS_INT(args[0]) : 0;
+    int64_t count = argc > 1 && GET_TYPE(args[1]) == VAL_INT ? AS_INT(args[1]) : 20;
+    if (start < 0) start = 0;
+    /* The slots the collector marks: past them a slot may hold a freed object. */
+    int64_t end = (int64_t)vm_stack_top + 65536;
+    if (end > vm_stack_size) end = vm_stack_size;
+    printf("DEBUG STACK [abs %lld to %lld]:\n", (long long)start, (long long)(start + count));
+    for (int64_t idx = start; idx < start + count && idx < end; idx++) {
         Value v = vm_stack[idx];
-        printf("  [%d]: ", idx);
+        printf("  [%lld]: ", (long long)idx);
         if (IS_FLOAT_BITS(v)) printf("float(%g)\n", AS_FLOAT(v));
         else {
             uint64_t t = GET_TYPE(v);

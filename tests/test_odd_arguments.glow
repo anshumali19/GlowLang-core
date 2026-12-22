@@ -1,0 +1,48 @@
+# Arguments that used to crash the program: found by calling every built-in
+# with odd values.
+
+# A list that contains itself has no order, but asking for one must end.
+func loop_list():
+    let l = [1]
+    l.push(l)
+    return l
+end
+show loop_list() < loop_list(), loop_list() > loop_list()
+show len(min(loop_list(), loop_list())), len(max(loop_list(), loop_list()))
+
+# Lists are still ordered by the first items that differ, at any depth.
+show [1, [2, 3]] < [1, [2, 4]], [1, [2, 4]] < [1, [2, 3]], [[1], 2] < [[1]], [1, "a"] < [1, "b"]
+show sorted([[2, "b"], [1, "z"], [2, "a"], [1]])
+let a = [1]
+let b = [2]
+repeat 5000 times:
+    a = [a]
+    b = [b]
+end
+show a < b, b < a
+
+# Shifting a big number right by more bits than it has.
+show (2 ** 100) >> 4611686018427387904, (-(2 ** 100)) >> 4611686018427387904
+show (2 ** 100) >> 99, (2 ** 100) >> 100, (2 ** 100) >> 101, (2 ** 100) >> 127, (2 ** 100) >> 128
+show (-(2 ** 100)) >> 100, (-(2 ** 100)) >> 101, (-(2 ** 100)) >> 128
+
+# debug.dump_stack reads only the program's own stack.
+debug.dump_stack(-5, 0)
+debug.dump_stack(2 ** 40, 3)
+debug.dump_stack("x", 0)
+
+# Helpers of the compiler that a program can reach by name.
+func fails(f):
+    try:
+        return f()
+    catch e:
+        return e
+    end
+end
+show fails(lambda(): __glow_dict_from_pairs([1, 2]))
+show fails(lambda(): __glow_dict_from_pairs([[1]]))
+show fails(lambda(): __glow_unpack([1, 2, 3], 2 ** 40, 2 ** 40))
+show fails(lambda(): __glow_unpack([1, 2, 3], 1, -7))
+show {str(k): k * 2 for each k in [1, 2]}
+let first, ...middle, last = [1, 2, 3, 4]
+show first, middle, last

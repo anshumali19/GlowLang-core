@@ -642,15 +642,17 @@ static int values_comparable(Value a, Value b) {
 int glow_values_comparable(Value a, Value b) { return values_comparable(a, b); }
 static inline int value_cmp(Value a, Value b) {
     int64_t ia, ib;
-    if (GET_TYPE(a) == VAL_STRING && GET_TYPE(b) == VAL_STRING) return str_cmp(a, b);
-    if (GET_TYPE(a) == VAL_LIST && GET_TYPE(b) == VAL_LIST) {
+    /* Lists are ordered by their first items that differ, which may be lists
+       too. The limit ends the search in lists that contain themselves. */
+    for (int depth = 0; ; depth++) {
+        if (GET_TYPE(a) == VAL_STRING && GET_TYPE(b) == VAL_STRING) return str_cmp(a, b);
+        if (GET_TYPE(a) != VAL_LIST || GET_TYPE(b) != VAL_LIST) break;
         List *x = AS_LIST(a), *y = AS_LIST(b);
-        int n = x->size < y->size ? x->size : y->size;
-        for (int i = 0; i < n; i++) {
-            if (val_eq(x->items[i], y->items[i])) continue;
-            return values_comparable(x->items[i], y->items[i]) ? value_cmp(x->items[i], y->items[i]) : 0;
-        }
-        return (x->size > y->size) - (x->size < y->size);
+        int n = x->size < y->size ? x->size : y->size, i = 0;
+        while (i < n && val_eq(x->items[i], y->items[i])) i++;
+        if (i == n) return (x->size > y->size) - (x->size < y->size);
+        a = x->items[i]; b = y->items[i];
+        if (depth == 10000 || !values_comparable(a, b)) return 0;
     }
     if (GET_TYPE(a) == VAL_BOOL) a = value_int(AS_BOOL(a));
     if (GET_TYPE(b) == VAL_BOOL) b = value_int(AS_BOOL(b));
@@ -897,7 +899,7 @@ static Value glow_shift(Value a, Value b, int left) {
         if (!small_n || n >= 64) {
             /* Every bit shifted out: what is left is the sign. */
             int neg = small_x ? x < 0 : AS_BIGINT(a)->neg;
-            if (small_x || !small_n) return value_int(neg ? -1 : 0);
+            if (small_x || !small_n || n / 32 >= AS_BIGINT(a)->nlimbs) return value_int(neg ? -1 : 0);
         } else if (small_x) {
             return int64_result(x < 0 ? ~(~x >> n) : (x >> n));
         }
@@ -962,6 +964,7 @@ Value native_glow_unpack(int argc, Value *args) {
         /* let a, ...rest, z = items: the list rearranged so that item r is
            the list of what a and z leave. */
         int64_t r = AS_INT(args[2]), size = AS_LIST(v)->size, others = n - 1;
+        if (GET_TYPE(args[1]) != VAL_INT || GET_TYPE(args[2]) != VAL_INT || r < 0 || r > others) return value_none();
         if (size < others) {
             snprintf(msg, sizeof msg, "Cannot unpack %lld item%s: the names besides ...rest need %lld", (long long)size, size == 1 ? "" : "s", (long long)others);
             pending_exception = value_string_copy(msg); has_exception = 1;

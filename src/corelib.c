@@ -919,6 +919,7 @@ static Value core_dict_from_pairs(int argc, Value *args) {
     List *l = AS_LIST(args[0]);
     Value out = value_dict(dict_new(l->size > 4 ? l->size * 2 : 8));
     for (int i = 0; i < l->size; i++) {
+        if (GET_TYPE(l->items[i]) != VAL_LIST || AS_LIST(l->items[i])->size != 2) return raise("dict comprehension: bad call");
         List *pair = AS_LIST(l->items[i]);
         if (!glow_dict_store(AS_DICT(out), pair->items[0], pair->items[1])) return value_none();
     }
