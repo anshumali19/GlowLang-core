@@ -1368,8 +1368,16 @@ static uint32_t hash_string(const char *s) {
 /* The dict-key hash: SipHash-1-3 with a random key, so nobody outside the
    process can choose keys that collide and make inserts quadratic (JSON
    bodies and headers become dict keys). One key for the whole process:
-   workers hand hashed keys to other interpreters. */
+   workers hand hashed keys to other interpreters. The key comes from the
+   operating system: asking OpenSSL would start that whole library, and on
+   Windows load the DLLs it needs, each time any program starts. */
 #include <openssl/rand.h>
+#ifdef _WIN32
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#else
+#include <sys/random.h>
+#endif
 static uint64_t key_hash_k0, key_hash_k1;
 static int key_hash_ready;
 static pthread_mutex_t key_hash_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1379,7 +1387,12 @@ void glow_key_hash_init(void) {
     pthread_mutex_lock(&key_hash_lock);
     if (!key_hash_ready) {
         unsigned char k[16];
-        if (RAND_bytes(k, sizeof k) != 1) {
+#ifdef _WIN32
+        int ok = BCryptGenRandom(NULL, k, sizeof k, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+#else
+        int ok = getentropy(k, sizeof k) == 0;
+#endif
+        if (!ok) {
             fprintf(stderr, "Fatal: no secure random source for the dict hash key\n");
             abort();
         }
