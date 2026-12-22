@@ -7145,6 +7145,7 @@ static uint64_t energy_began;
    are; with none, says why on stderr. */
 #ifdef _WIN32
 #include <pdh.h>
+#include <pdhmsg.h>
 static int energy_read(double *joules) {
     static PDH_HQUERY query;
     static PDH_HCOUNTER counters[MAX_PACKAGES];
