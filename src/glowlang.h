@@ -184,7 +184,7 @@ typedef struct GlowBuffer {
     void *data;
     int64_t count;
     struct GlowBuffer *owner;
-    size_t mapped;             /* bytes of the file mapped at data, or 0 */
+    struct MappedFile *mapped; /* the file mapped at data (process.c), or NULL */
     BufferDtype dtype;
 } GlowBuffer;
 
@@ -1383,8 +1383,8 @@ Value glow_buffer_slice(int argc, Value *args);
 Value glow_buffer_to_list(int argc, Value *args);
 int glow_buffer_dtype_size(BufferDtype t);
 int glow_buffer_dtype_arg(int argc, Value *args, const char *fn);
-Value glow_buffer_of_mapping(void *data, size_t bytes, BufferDtype dtype);
-void glow_unmap_file(void *data, size_t bytes);
+Value glow_buffer_of_mapping(void *data, size_t bytes, struct MappedFile *mapped, BufferDtype dtype);
+void glow_unmap_file(void *data, struct MappedFile *m);
 void glow_buffer_init(void);
 /* An index or a whole-number argument, and its errors (vm.c). */
 int index_value(Value v, int64_t *out);

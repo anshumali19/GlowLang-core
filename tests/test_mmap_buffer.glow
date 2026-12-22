@@ -1,4 +1,5 @@
 # fs.mmap_buffer: a file's numbers as a buffer, without reading it first.
+import "parallel"
 
 func error_of(f, a, b):
     try:
@@ -67,3 +68,63 @@ finally:
     fs.remove_all(dir)
 end
 show fs.exists(dir)
+
+# --- fs.write and fs.append store a buffer's bytes ---
+fs.mkdirs(dir)
+try:
+    let b = buffer.from_list([1.5, -2, 0, 65504], "float16")
+    show fs.write(path, b), fs.size(path), fs.mmap_buffer(path, "float16")
+    fs.append(path, b.slice(1, 2))
+    show fs.mmap_buffer(path, "float16")
+    let n = buffer.from_list([-1, 0, 2147483647], "int32")
+    show fs.write(path, n), fs.mmap_buffer(path, "int32").to_list() == n.to_list()
+    show fs.mmap_buffer(path, "uint8").slice(0, 6)
+    show fs.write(path, buffer.zeros(0, "int8")), fs.size(path)
+
+    # A file that buffers use is replaced, not emptied: they keep their
+    # numbers, whatever is written there, longer or shorter.
+    fs.write(path, buffer.from_list([1, 2, 3, 4, 5, 6], "uint8"))
+    let first = fs.mmap_buffer(path, "uint8")
+    let m = fs.mmap_buffer(path, "uint8")
+    m[0] = 100
+    show fs.write(path, m), fs.mmap_buffer(path, "uint8")
+    show fs.write(path, m.slice(4, 2)), fs.mmap_buffer(path, "uint8")
+    let third = fs.mmap_buffer(path, "uint8")
+    show fs.write(path, "text"), fs.read(path)
+    let fourth = fs.mmap_buffer(path, "uint8")
+    let other = fs.join(dir, "other")
+    fs.write(other, "abc")
+    show fs.copy(other, path), fs.read(path)
+    fs.append(path, m)
+    show first, m, third, fourth, fs.size(path), sorted(fs.list(dir))
+
+    # A link stays a link and the file keeps its permissions. A file that may
+    # not be written, or with no way to make a new one beside it, stays as it is.
+    when os.platform != "windows" and process.run(["id", "-u"])["stdout"].strip() != "0":
+        let link = fs.join(dir, "link")
+        process.run(["ln", "-s", "data.bin", link])
+        process.run(["chmod", "640", path])
+        show fs.write(link, fs.mmap_buffer(link, "uint8").slice(0, 3)), fs.size(path)
+        show process.run(["ls", "-l", path])["stdout"].slice(0, 10), process.run(["readlink", link])["stdout"].strip()
+        let last = fs.mmap_buffer(path, "uint8")
+        process.run(["chmod", "440", path])
+        show fs.write(path, "no"), fs.read(path)
+        process.run(["chmod", "640", path])
+        process.run(["chmod", "555", dir])
+        show fs.write(path, "no"), fs.read(path), fs.write(other, last), fs.read(other)
+        process.run(["chmod", "755", dir])
+    otherwise:
+        show fs.write(path, "abc"), fs.size(path)
+        show "-rw-r-----", "data.bin"
+        show false, "abc"
+        show false, "abc", true, "abc"
+    end
+
+    show fs.write(fs.join(dir, "no", "file"), m), fs.write(dir, m), fs.write(path, [1]), fs.size(path)
+    show error_of(fs.append, path, [1])
+
+    # Workers that write the file never empty one that another worker reads.
+    show parallel.map("tests/modules/mapped_race.glow", "race", [[path, i] for each i in range(8)], 8)
+finally:
+    fs.remove_all(dir)
+end

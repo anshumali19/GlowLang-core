@@ -16,3 +16,20 @@ fs.mmap_buffer: unknown type 'float64' (float32, float16, int32, int8 or uint8)
 fs.mmap_buffer needs a type: float32, float16, int32, int8 or uint8
 fs.mmap_buffer: expected a string
 false
+true 8 [1.5, -2, 0, 65504]
+[1.5, -2, 0, 65504, -2, 0]
+true true
+[255, 255, 255, 255, 0, 0]
+true 0
+true [100, 2, 3, 4, 5, 6]
+true [5, 6]
+true text
+true abc
+[1, 2, 3, 4, 5, 6] [100, 2, 3, 4, 5, 6] [5, 6] [116, 101, 120, 116] 9 ["data.bin", "other"]
+true 3
+-rw-r----- data.bin
+false abc
+false abc true abc
+false false false 3
+fs.append: the data must be text or a buffer
+["done", "done", "done", "done", "done", "done", "done", "done"]

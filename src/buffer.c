@@ -190,13 +190,13 @@ static Value buffer_from_list(int argc, Value *args) {
 
 /* The numbers in a mapped file; the buffer ends the mapping when it is freed.
    bytes is a whole number of elements. An empty file has no mapping. */
-Value glow_buffer_of_mapping(void *data, size_t bytes, BufferDtype dtype) {
+Value glow_buffer_of_mapping(void *data, size_t bytes, struct MappedFile *mapped, BufferDtype dtype) {
     if (!bytes) { GlowBuffer *b = buffer_new(0, dtype); return b ? buffer_value(b) : value_none(); }
     GlowBuffer *b = gc_alloc(sizeof *b, OBJ_BUFFER);
     b->data = data;
     b->count = (int64_t)(bytes / (size_t)dtypes[dtype].size);
     b->dtype = dtype;
-    b->mapped = bytes;
+    b->mapped = mapped;
     gc_note_external_storage(&b->obj);
     return buffer_value(b);
 }
