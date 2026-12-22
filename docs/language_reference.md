@@ -773,8 +773,13 @@ Such a function changes nothing but its result, so when the C code cannot
 carry on, the GlowLang body runs the same call instead and the program
 behaves exactly as under `glowlang run`. The C code gives up when:
 - an int would pass 64 bits (the GlowLang body then gives a big integer);
+- a float addition, subtraction or multiplication would convert an integer
+  of magnitude greater than 2^53 or give a result of magnitude at least 2^53;
 - it would divide by zero (the GlowLang body raises);
 - the recursion is deeper than 5,000 calls.
+
+One difference is left: a float result of zero may print as `-0` in the built
+program where `glowlang run` prints `0`. The two are equal in comparisons.
 
 A few things keep a function GlowLang:
 - `/` on two ints, whose result is an int or a float depending on the
