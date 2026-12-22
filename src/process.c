@@ -39,6 +39,10 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/mman.h>
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -1753,6 +1757,80 @@ static Value fs_read(int argc, Value *args) {
     return res;
 }
 
+static const char no_room[] = "cannot map";
+
+/* Maps the file at path into memory, private to this process: a write to the
+   memory never reaches the file. NULL, with *err set, when it cannot. An empty
+   file cannot be mapped: NULL, with *err and *bytes 0. */
+static void *map_file(const char *path, size_t *bytes, const char **err) {
+    void *data = NULL;
+    *bytes = 0;
+    *err = NULL;
+#ifdef _WIN32
+    wchar_t *w = to_wide(path);
+    HANDLE f = w ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
+    free(w);
+    if (f == INVALID_HANDLE_VALUE) { *err = "cannot open"; return NULL; }
+    LARGE_INTEGER size;
+    if (GetFileType(f) != FILE_TYPE_DISK || !GetFileSizeEx(f, &size)) *err = "not a file:";
+    else if ((uint64_t)size.QuadPart > SIZE_MAX / 2) *err = no_room;
+    else if (size.QuadPart) {
+        HANDLE m = CreateFileMappingW(f, NULL, PAGE_WRITECOPY, 0, 0, NULL);
+        if (m) { data = MapViewOfFile(m, FILE_MAP_COPY, 0, 0, (size_t)size.QuadPart); CloseHandle(m); }
+        if (data) *bytes = (size_t)size.QuadPart;
+        else *err = no_room;
+    }
+    CloseHandle(f);
+#else
+    /* O_NONBLOCK: opening a pipe must not wait for its other end. */
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) { *err = "cannot open"; return NULL; }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) *err = "not a file:";
+    else if ((uint64_t)st.st_size > SIZE_MAX / 2) *err = no_room;
+    else if (st.st_size) {
+        data = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_NORESERVE, fd, 0);
+        if (data != MAP_FAILED) *bytes = (size_t)st.st_size;
+        else { data = NULL; *err = no_room; }
+    }
+    close(fd);
+#endif
+    return data;
+}
+
+void glow_unmap_file(void *data, size_t bytes) {
+#ifdef _WIN32
+    (void)bytes;
+    UnmapViewOfFile(data);
+#else
+    munmap(data, bytes);
+#endif
+}
+
+/* fs.mmap_buffer(path, dtype): the file's bytes as a buffer of dtype, read
+   from the disk as they are used. */
+static Value fs_mmap_buffer(int argc, Value *args) {
+    const char *path, *err;
+    if (argc < 1) return proc_error("fs.mmap_buffer(path, dtype)");
+    NEED_STR(args[0], "fs.mmap_buffer", &path);
+    int dtype = glow_buffer_dtype_arg(argc, args, "fs.mmap_buffer");
+    if (dtype < 0) return value_none();
+    size_t bytes, size = (size_t)glow_buffer_dtype_size((BufferDtype)dtype);
+    void *data = map_file(path, &bytes, &err);
+    if (err == no_room) {
+        /* The system limits how much a process may map, and buffers that are
+           no longer used may still hold large files. */
+        gc_full_collect();
+        data = map_file(path, &bytes, &err);
+    }
+    if (err) return proc_error("fs.mmap_buffer: %s %s", err, path);
+    if (bytes % size) {
+        glow_unmap_file(data, bytes);
+        return proc_error("fs.mmap_buffer: %s has %llu bytes, which is not a whole number of %s", path, (unsigned long long)bytes, glow_buffer_dtype_name((BufferDtype)dtype));
+    }
+    return glow_buffer_of_mapping(data, bytes, (BufferDtype)dtype);
+}
+
 /* fs.write(path, text): replaces the file with text's bytes; false when the
    file cannot be written. */
 static Value fs_write(int argc, Value *args) {
@@ -2275,6 +2353,7 @@ void glow_scripting_init(void) {
         dict_set(fs, "is_dir", native_func_new("is_dir", fs_is_dir));
         dict_set(fs, "is_file", native_func_new("is_file", fs_is_file));
         dict_set(fs, "read", native_func_new("read", fs_read));
+        dict_set(fs, "mmap_buffer", native_func_new("mmap_buffer", fs_mmap_buffer));
         dict_set(fs, "write", native_func_new("write", fs_write));
         dict_set(fs, "append", native_func_new("append", fs_append));
         dict_set(fs, "copy", native_func_new("copy", fs_copy));

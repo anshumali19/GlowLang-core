@@ -22,7 +22,7 @@ not run until the first `use ... with`.
 
 | Entry | Allows |
 |---|---|
-| `read:PATH` | Reading files and folders at or under PATH: `fs.read`, `fs.list`, `fs.exists`, `fs.stat`, `fs.glob`, `fs.walk`, ... and `os.chdir` |
+| `read:PATH` | Reading files and folders at or under PATH: `fs.read`, `fs.mmap_buffer`, `fs.list`, `fs.exists`, `fs.stat`, `fs.glob`, `fs.walk`, ... and `os.chdir` |
 | `write:PATH` | Writing, creating and removing at or under PATH: `fs.write`, `fs.append`, `fs.mkdirs`, `fs.remove`, ... `fs.copy` needs `read` for the source and `write` for the target; `fs.move` needs `write` for both |
 | `net:HOST` | Connecting to HOST: `http.request`, `websocket` clients, `pg.connect`, `redis.connect`, `tcp.connect`. `net:*` allows every host |
 | `env:NAME` | `os.getenv`, `os.setenv` and `os.unsetenv` for NAME. `env:*` allows all variables, and is needed for `os.env()` |

@@ -176,14 +176,15 @@ typedef struct GlowTcp {
 } GlowTcp;
 
 /* A typed buffer (buffer.zeros(); buffer.c): count numbers of one type side
-   by side at data. owner is NULL when they lie inside this object, and for a
-   slice it is the buffer they lie in. */
+   by side at data. owner is NULL when they lie inside this object or in a
+   mapped file, and for a slice it is the buffer they lie in. */
 typedef enum { BUF_FLOAT32, BUF_FLOAT16, BUF_INT32, BUF_INT8, BUF_UINT8, BUF_DTYPE_COUNT } BufferDtype;
 typedef struct GlowBuffer {
     GCObject obj;
     void *data;
     int64_t count;
     struct GlowBuffer *owner;
+    size_t mapped;             /* bytes of the file mapped at data, or 0 */
     BufferDtype dtype;
 } GlowBuffer;
 
@@ -1380,6 +1381,10 @@ int glow_buffer_put(GlowBuffer *b, int64_t i, Value v);
 void glow_buffer_value_error(const GlowBuffer *b, Value v);
 Value glow_buffer_slice(int argc, Value *args);
 Value glow_buffer_to_list(int argc, Value *args);
+int glow_buffer_dtype_size(BufferDtype t);
+int glow_buffer_dtype_arg(int argc, Value *args, const char *fn);
+Value glow_buffer_of_mapping(void *data, size_t bytes, BufferDtype dtype);
+void glow_unmap_file(void *data, size_t bytes);
 void glow_buffer_init(void);
 /* An index or a whole-number argument, and its errors (vm.c). */
 int index_value(Value v, int64_t *out);
