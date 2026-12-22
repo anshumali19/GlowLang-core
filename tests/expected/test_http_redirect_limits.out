@@ -1,0 +1,14 @@
+--- credentials
+same server: /end ["Authorization: Bearer key", "cookie: id=1", "X-Mine: kept"]
+other server: /end ["X-Mine: kept"]
+there and back: /end ["X-Mine: kept"]
+--- a limited module
+inside: /end []
+redirected outside: http.request: permission denied: a limited module may not connect to localhost
+reached: false
+disguised: http.request: the URL has something other than a path after the host
+disguised websocket: websocket.connect: something other than a path follows the host in ws://localhost:PORT@127.0.0.1/secret
+disguised IPv6: http.request: the URL has something other than a path after the host
+reached: false
+--- the program itself
+/secret

@@ -3992,12 +3992,29 @@ static const char *http_parse_url(const char *url, HttpUrl *u) {
         if (port <= 0 || port > 65535) return "bad port in the URL";
         u->port = (int)port;
     }
+    if (*p && !strchr("/?#", *p)) return "the URL has something other than a path after the host";
     const char *path_end = strchr(p, '#');
     size_t plen = path_end ? (size_t)(path_end - p) : strlen(p);
     int need_slash = plen == 0 || p[0] != '/';
     u->path = malloc(plen + 2);
     snprintf(u->path, plen + 2, "%s%.*s", need_slash ? "/" : "", (int)plen, p);
     return NULL;
+}
+
+/* Takes the headers that prove who the caller is out of h: they are for the
+   server the caller named, not for another one it redirects to. */
+static void http_drop_credentials(HttpBuf *h) {
+    static const char *const names[] = {"Authorization:", "Cookie:", "Proxy-Authorization:"};
+    size_t kept = 0;
+    for (size_t at = 0; at < h->n; ) {
+        size_t len = (size_t)(strstr(h->p + at, "\r\n") + 2 - (h->p + at));
+        int secret = 0;
+        for (int i = 0; i < 3; i++) secret |= strncasecmp(h->p + at, names[i], strlen(names[i])) == 0;
+        if (!secret) { memmove(h->p + kept, h->p + at, len); kept += len; }
+        at += len;
+    }
+    h->n = kept;
+    h->p[kept] = '\0';
 }
 
 /* The URL a Location header points to, made absolute against base. */
@@ -4538,11 +4555,22 @@ static Value http_request_native(int argc, Value *args) {
     HttpResult r;
     memset(&r, 0, sizeof(r));
     int ok = 0, redirects = 0;
+    HttpUrl from = {0};   /* the server that sent the redirect */
     glow_gil_release();
     for (;;) {
         HttpUrl u;
         const char *perr = http_parse_url(url, &u);
         if (perr) { snprintf(err, sizeof(err), "%s", perr); break; }
+        if (__builtin_expect(glow_perms_active, 0)) {   /* the host itself: a redirect may name another one */
+            glow_gil_acquire();
+            int allowed = glow_perm_reaches(PERM_NET, u.host);
+            glow_gil_release();
+            if (!allowed) { snprintf(err, sizeof(err), "permission denied: a limited module may not connect to %s", u.host); ok = 0; free(u.path); break; }
+        }
+        int same = u.port == from.port && u.ssl == from.ssl;
+        int upgrade = u.ssl && u.port == 443 && !from.ssl && from.port == 80;
+        if (redirects && (strcasecmp(u.host, from.host) != 0 || (!same && !upgrade))) http_drop_credentials(&hdrs);
+        from = u;
         free(r.headers_raw.p); free(r.body.p);
         memset(&r, 0, sizeof(r));
         ok = http_exchange(&u, method, hdrs.p, body, body_len, timeout, verify, &r, err, sizeof(err));
