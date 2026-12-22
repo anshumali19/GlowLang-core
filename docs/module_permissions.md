@@ -123,6 +123,9 @@ hold).
 - A module's code is compiled when its `use` line runs. A file loaded both
   by the program and by a limited module gets the limits of the `use` that
   ran last.
+- A socket is a plain number. A limited module can guess the number of a
+  connection the program has open, and read from it, write to it or close it.
+  Files cannot be reached this way.
 - On Windows, symlinks and junctions are not followed when a path is
   checked. A link inside an allowed folder is judged by its own path.
 - The limits apply to GlowLang code. C code loaded with `ffi` is not

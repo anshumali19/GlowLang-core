@@ -944,7 +944,7 @@ static void ws_send_plain(ws_sock_t s, const char *text) {
    for another WebSocket version) and raises; the socket stays the caller's
    to close. */
 static Value ws_accept_native(int argc, Value *args) {
-    if (argc < 1 || GET_TYPE(args[0]) != VAL_INT) return ws_fail("websocket.accept: give the connection from http.accept%s", "");
+    if (argc < 1 || !glow_is_socket(args[0])) return ws_fail("websocket.accept: give the connection from http.accept%s", "");
     ws_sock_t s = (ws_sock_t)AS_INT(args[0]);
     Value options = argc > 2 ? args[2] : value_none();
     char *raw = NULL; size_t rawn = 0;
