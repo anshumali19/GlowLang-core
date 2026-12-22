@@ -1,0 +1,13 @@
+equal at 150, 300 and 200000 levels: true true true
+different at the bottom: false true false
+different depth: false
+order: true false true true
+in: true false
+sorted: true
+dicts: true false
+lists that contain themselves twice: true false true false
+dicts that contain themselves: true false
+true false true false true
+true false false true true true
+true false true false
+false true false

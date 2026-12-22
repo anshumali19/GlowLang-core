@@ -1,0 +1,51 @@
+# ==, <, in and sorted() on lists and dicts nested deeper than the C stack
+# allows, and on ones that contain themselves.
+func nest(depth, last):
+    let l = [last]
+    repeat depth times:
+        l = [l]
+    end
+    return l
+end
+func nest_dict(depth, last):
+    let d = {"v": last}
+    repeat depth times:
+        d = {"v": d, "w": [d]}
+    end
+    return d
+end
+
+show "equal at 150, 300 and 200000 levels:", nest(150, 1) == nest(150, 1), nest(300, 1) == nest(300, 1), nest(200000, 1) == nest(200000, 1)
+show "different at the bottom:", nest(300, 1) == nest(300, 2), nest(300, 1) != nest(300, 2), nest(200000, 1) == nest(200000, 2)
+show "different depth:", nest(300, 1) == nest(301, 1)
+show "order:", nest(300, 1) < nest(300, 2), nest(200000, 2) < nest(200000, 1), nest(300, 1) <= nest(300, 1), nest(300, "a") < nest(300, "b")
+show "in:", nest(300, 1) in [1, nest(300, 2), nest(300, 1)], nest(300, 3) in [nest(300, 1)]
+let s = sorted([nest(400, 3), nest(400, 1), nest(400, 2)])
+show "sorted:", s == [nest(400, 1), nest(400, 2), nest(400, 3)]
+
+# Each level holds the one below it twice.
+show "dicts:", nest_dict(12, 1) == nest_dict(12, 1), nest_dict(12, 1) == nest_dict(12, 2)
+
+func knot(last):
+    let l = []
+    l.push(l)
+    l.push(l)
+    l.push(last)
+    return l
+end
+show "lists that contain themselves twice:", knot(1) == knot(1), knot(1) == knot(2), knot(1) < knot(2), knot(2) < knot(1)
+func dict_knot(last):
+    let d = {}
+    d["a"] = d
+    d["b"] = [d, d]
+    d["last"] = last
+    return d
+end
+show "dicts that contain themselves:", dict_knot(1) == dict_knot(1), dict_knot(1) == dict_knot(2)
+
+# The ordinary cases, which the same code answers.
+show [1, [2, 3]] == [1, [2, 3]], [1, [2, 3]] == [1, [2, 4]], [] == [], [1] == [1, 2], [1, 2.0] == [1.0, 2]
+show [1, 2] < [1, 2, 0], [1, 2, 0] < [1, 2], [2] < [1, 9], [[1, 2], 3] < [[1, 2], 4], [[1], 5] < [[1, 0], 1], [] < [0]
+show {"a": [1, {"b": none}]} == {"a": [1, {"b": none}]}, {"a": 1} == {"b": 1}, {"a": 1, "b": 2} == {"b": 2, "a": 1}, {"a": none} == {"b": none}
+let nan = float("nan")
+show [nan] == [nan], [set([1, 2])] == [set([2, 1])], [{"a": 1}] < [{"a": 2}]
