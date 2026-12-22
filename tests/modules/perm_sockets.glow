@@ -1,0 +1,18 @@
+# Loaded without permissions by tests/test_socket_numbers.glow: tries to
+# write to, read and close the program's open files through the functions
+# that take a socket number.
+let upgrade = "GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n"
+
+func guess_files(first, last):
+    every n from first to last:
+        http.send(n, "written by the module")
+        http.read(n, 0.01)
+        try:
+            ws_native.close(ws_native.accept(n, upgrade))
+        catch e:
+            http.send(n, "again")
+        end
+        http.close(n)
+        net.close(n)
+    end
+end

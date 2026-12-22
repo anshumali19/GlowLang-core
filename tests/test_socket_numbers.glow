@@ -1,0 +1,25 @@
+# A socket is a plain number, and on Linux and macOS open files have such
+# numbers too. The socket functions must not touch a file.
+use "tests/modules/perm_sockets.glow" with []
+
+let path = fs.join(os.temp_dir(), "glow_sockets_" + str(os.pid()) + ".db")
+try:
+    let db = sqlite.open(path)
+    sqlite.exec(db, "create table t(x)")
+    sqlite.exec(db, "insert into t values(1)")
+    guess_files(3, 60)
+    show "in the file:", sqlite.query(db, "select x from t")
+    sqlite.exec(db, "insert into t values(2)")
+    show "still open:", sqlite.query(db, "select x from t")
+    sqlite.close(db)
+finally:
+    when fs.exists(path):
+        fs.remove(path)
+    end
+end
+
+# Sockets work as before.
+let ends = http.pair()
+show "sent:", http.send(ends[0], "hello\n"), http.read(ends[1], 5)
+show "closed:", http.close(ends[0]), net.close(ends[1])
+show "not a socket:", http.close(-1), http.close("1"), http.send("1", "x"), http.read("1")

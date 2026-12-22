@@ -1493,6 +1493,7 @@ void glow_corelib_init(void);
 void glow_datetime_init(void);
 Value glow_os_format_time(int argc, Value *args);
 void glow_websocket_init(void);
+int glow_is_socket(Value v);   /* an int that is an open socket, not a file */
 /* Workers for lib/parallel.glow (worker.c). */
 void glow_worker_init(void);
 /* process module (process.c): run and talk to other programs. */

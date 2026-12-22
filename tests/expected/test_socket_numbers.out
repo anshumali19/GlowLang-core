@@ -1,0 +1,6 @@
+in the file: [{"x": 1}]
+still open: [{"x": 1}, {"x": 2}]
+sent: none hello
+
+closed: none none
+not a socket: -1 -1 -1 none

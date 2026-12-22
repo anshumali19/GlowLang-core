@@ -31,8 +31,6 @@ typedef int socklen_t;
 typedef int ssize_t;
 #endif
 #define close(s) closesocket(s)
-#define read(s, b, n) recv(s, (char*)(b), n, 0)
-#define write(s, b, n) send(s, (const char*)(b), n, 0)
 #ifndef strcasecmp
 #define strcasecmp _stricmp
 #endif
@@ -6116,7 +6114,20 @@ static Value net_listen(int argc, Value *args) {
     if (argc < 1) return value_int(-1);
     return value_int(listen_socket(AS_INT(args[0]), listen_host(argc, args, 1), 10));
 }
-static Value net_close(int argc, Value *args) { if (argc < 1) return value_int(-1); close(AS_INT(args[0])); return value_none(); }
+/* A socket is a plain number in GlowLang code. On Linux and macOS files have
+   such numbers too, so the functions below must work on sockets only: with
+   read(), write() and close() a module without permissions could reach every
+   file the program has open. recv() and send() refuse a file themselves. */
+int glow_is_socket(Value v) {
+    int type;
+    socklen_t len = sizeof type;
+    return GET_TYPE(v) == VAL_INT && getsockopt((int)AS_INT(v), SOL_SOCKET, SO_TYPE, (char *)&type, &len) == 0;
+}
+static Value socket_close(int argc, Value *args) {
+    if (argc < 1 || !glow_is_socket(args[0])) return value_int(-1);
+    close((int)AS_INT(args[0]));
+    return value_none();
+}
 static Value http_listen(int argc, Value *args) {
     if (argc < 1) return value_int(-1);
     return value_int(listen_socket(AS_INT(args[0]), listen_host(argc, args, 1), 1024));
@@ -6192,7 +6203,7 @@ static int http_first_line_is_http(const char *buf, size_t n) {
 #define HTTP_READ_MAX_HEADERS (64 * 1024)
 #define HTTP_READ_MAX_BODY (64LL * 1024 * 1024)
 static Value http_read(int argc, Value *args) {
-    if (argc < 1) return value_none();
+    if (argc < 1 || GET_TYPE(args[0]) != VAL_INT) return value_none();
     int fd = AS_INT(args[0]);
     double secs = -1;
     if (argc > 1 && IS_INT(args[1])) secs = (double)AS_INT(args[1]);
@@ -6226,7 +6237,7 @@ static Value http_read(int argc, Value *args) {
             if (!nb) break;
             buf = nb; cap = ncap;
         }
-        int got = read(fd, buf + n, (int)(cap - n));
+        int got = (int)recv(fd, buf + n, (int)(cap - n), 0);
         if (got <= 0) { closed = 1; break; }
         n += (size_t)got;
         if (want < 0) {
@@ -6265,14 +6276,14 @@ static Value http_read(int argc, Value *args) {
     return r;
 }
 static Value http_write(int argc, Value *args) {
-    if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return value_int(-1);
+    if (argc < 2 || GET_TYPE(args[0]) != VAL_INT || GET_TYPE(args[1]) != VAL_STRING) return value_int(-1);
     int fd = AS_INT(args[0]);
     const char *resp = AS_STRING(args[1]);
     size_t total = rope_length(args[1]), sent = 0;
     glow_gil_release();
     /* A socket write may take only part of the data; keep going. */
     while (sent < total) {
-        int res = write(fd, resp + sent, (int)(total - sent));
+        int res = (int)send(fd, resp + sent, (int)(total - sent), 0);
         if (res <= 0) break;
         sent += (size_t)res;
     }
@@ -6280,8 +6291,6 @@ static Value http_write(int argc, Value *args) {
     if (sent < total) return value_int(-1);
     return value_none();
 }
-
-static Value http_close(int argc, Value *args) { if (argc < 1) return value_int(-1); close(AS_INT(args[0])); return value_none(); }
 
 static Value http_raise(const char *msg) {
     pending_exception = value_string_copy(msg);
@@ -8703,7 +8712,7 @@ void std_init(void) {
     var_set("packed_float", native_func_new("packed_float", native_packed_float));
     var_set("packed_add", native_func_new("packed_add", native_packed_add));
     var_set("packed_sub", native_func_new("packed_sub", native_packed_sub));
-    var_set("net_close", native_func_new("net_close", net_close));
+    var_set("net_close", native_func_new("net_close", socket_close));
     var_set("text_builder", native_func_new("text_builder", native_string_builder_new));
     var_set("append", native_func_new("append", native_string_builder_append));
     var_set("build", native_func_new("build", native_string_builder_build));
@@ -8846,7 +8855,7 @@ void std_init(void) {
     var_set("pg", value_dict(pg));
     glow_websocket_init();
     glow_worker_init();
-    Dict *net = dict_new(4); dict_set(net, "listen", native_func_new("listen", net_listen)); dict_set(net, "close", native_func_new("close", net_close)); var_set("net", value_dict(net));
+    Dict *net = dict_new(4); dict_set(net, "listen", native_func_new("listen", net_listen)); dict_set(net, "close", native_func_new("close", socket_close)); var_set("net", value_dict(net));
     Dict *tcp = dict_new(4); dict_set(tcp, "connect", native_func_new("connect", native_tcp_connect)); var_set("tcp", value_dict(tcp));
     Dict *http = dict_new(4);
     dict_set(http, "listen", native_func_new("listen", http_listen));
@@ -8854,7 +8863,7 @@ void std_init(void) {
     dict_set(http, "accept", native_func_new("accept", http_accept));
     dict_set(http, "read", native_func_new("read", http_read));
     dict_set(http, "send", native_func_new("send", http_write));
-    dict_set(http, "close", native_func_new("close", http_close));
+    dict_set(http, "close", native_func_new("close", socket_close));
     dict_set(http, "wait", native_func_new("wait", http_wait));
     dict_set(http, "pair", native_func_new("pair", http_pair));
     dict_set(http, "request", native_func_new("request", http_request_native));
