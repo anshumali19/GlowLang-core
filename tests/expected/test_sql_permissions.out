@@ -1,0 +1,18 @@
+--- refused
+attach outside: refused
+attach by value: refused
+attach a URL: refused
+vacuum into outside: refused
+vacuum into a value: refused
+left for the program: refused
+on the program's database: refused
+written: false
+--- allowed
+[{"x": "row"}]
+attach memory: allowed
+vacuum: allowed
+vacuum into inside: allowed
+written: true
+--- the program itself
+[{"x": "row"}]
+written: true

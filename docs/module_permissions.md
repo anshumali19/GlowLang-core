@@ -34,7 +34,10 @@ A path is taken relative to the current folder when the `use` line runs,
 and turned into an absolute path. A target is compared the same way after
 `..` and, on Linux and macOS, symlinks are resolved: a link inside `data/`
 that points to `/etc/passwd` is refused. `sqlite.open(":memory:")` needs no
-permission; a database file needs `read` and `write` for its path.
+permission; a database file needs `read` and `write` for its path. SQL that
+opens a file, `ATTACH` or `VACUUM INTO`, needs the same for that file, and a
+limited module must write the file's name in the SQL itself: a name given as
+a `?` value is refused.
 
 The list is an ordinary expression, so it can be built at run time:
 
@@ -123,9 +126,10 @@ hold).
 - A module's code is compiled when its `use` line runs. A file loaded both
   by the program and by a limited module gets the limits of the `use` that
   ran last.
-- A socket is a plain number. A limited module can guess the number of a
-  connection the program has open, and read from it, write to it or close it.
-  Files cannot be reached this way.
+- Sockets, processes started with `process.start` and PostgreSQL connections
+  are plain numbers. A limited module can guess the number of one the program
+  has open and use it: read, write, run a query, or stop the process. Files
+  and SQLite databases cannot be reached this way.
 - On Windows, symlinks and junctions are not followed when a path is
   checked. A link inside an allowed folder is judged by its own path.
 - The limits apply to GlowLang code. C code loaded with `ffi` is not

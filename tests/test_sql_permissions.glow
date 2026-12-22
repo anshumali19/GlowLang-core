@@ -1,0 +1,57 @@
+# SQL opens files too: ATTACH and VACUUM INTO need the permissions that
+# sqlite.open needs for the same file.
+let dir = fs.join(os.temp_dir(), "glow_sql_perm_" + str(os.pid()))
+fs.mkdirs(fs.join(dir, "ok"))
+use "modules/perm_sql.glow" with ["read:" + fs.join(dir, "ok"), "write:" + fs.join(dir, "ok")]
+
+func make(path):
+    let db = sqlite.open(path)
+    sqlite.exec(db, "CREATE TABLE t (x); INSERT INTO t VALUES ('row')")
+    sqlite.close(db)
+end
+
+try:
+    let secret = fs.join(dir, "secret.db")
+    let inside = fs.join(dir, "ok", "data.db")
+    let copy = fs.join(dir, "copy.db")
+    make(secret)
+    make(inside)
+
+    show "--- refused"
+    try_sql("attach outside", "ATTACH '" + secret + "' AS s", none)
+    try_sql("attach by value", "ATTACH ? AS s", [secret])
+    try_sql("attach a URL", "ATTACH 'file:" + secret + "' AS s", none)
+    try_sql("vacuum into outside", "VACUUM INTO '" + copy + "'", none)
+    try_sql("vacuum into a value", "VACUUM INTO ?", [copy])
+    try:
+        for each row in leave_vacuum(copy):
+            show row
+        end
+    catch e:
+        show "left for the program: refused"
+    end
+    let db = sqlite.open(secret)
+    try:
+        attach_to(db, inside + "/../../secret.db")
+    catch e:
+        show "on the program's database: refused"
+    end
+    show "written:", fs.exists(copy)
+
+    show "--- allowed"
+    show read_other(inside)
+    try_sql("attach memory", "ATTACH ':memory:' AS s", none)
+    try_sql("vacuum", "VACUUM", none)
+    try_sql("vacuum into inside", "VACUUM INTO '" + fs.join(dir, "ok", "copy.db") + "'", none)
+    show "written:", fs.exists(fs.join(dir, "ok", "copy.db"))
+
+    show "--- the program itself"
+    sqlite.exec(db, "ATTACH ? AS other", [inside])
+    show sqlite.query(db, "SELECT * FROM other.t")
+    sqlite.exec(db, "DETACH other")
+    sqlite.exec(db, "VACUUM INTO ?", [copy])
+    show "written:", fs.exists(copy)
+    sqlite.close(db)
+finally:
+    fs.remove_all(dir)
+end
