@@ -368,9 +368,12 @@ static int gen_stmt(Node *n) {
             bput(out, "    {\n");
             if (!gen_expr(n->left, &st, s) || !gen_expr(n->right, &et, e)) return 0;
             if (st != GT_INT || et != GT_INT) return fail("a for loop whose bounds are not ints");
+            /* The body can reassign the variable used as the upper bound. */
+            int bound = new_temp();
+            bput(out, "    int64_t t%d = %s;\n", bound, e);
             /* GlowLang goes past the end with a big int; C would overflow. */
-            bput(out, "    if (%s == INT64_MAX) return 1;\n    for (int64_t v_%s = %s; v_%s <= %s; v_%s++) {\n",
-                 e, n->name, s, n->name, e, n->name);
+            bput(out, "    if (t%d == INT64_MAX) return 1;\n    for (int64_t v_%s = %s; v_%s <= t%d; v_%s++) {\n",
+                 bound, n->name, s, n->name, bound, n->name);
             int saved = var_count;
             if (!add_var(n->name, GT_INT, 0, 1)) return 0;
             loop_depth++;

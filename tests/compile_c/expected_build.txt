@@ -17,3 +17,4 @@
   no_return goes to C
   calls_shout stays GlowLang: a call of a function that stays GlowLang
   with_default stays GlowLang: none (a parameter default, or a bare return)
+  countup goes to C
