@@ -1701,7 +1701,7 @@ The first element of a buffer made by `zeros` or `from_list` lies on a 64-byte b
 starts wherever its first element is, and keeps the whole buffer in memory for as long as the
 slice is used.
 
-A C function gets a buffer's memory directly through a `pointer` parameter, without a copy; see
+A C function gets a buffer's memory directly through a parameter such as `float32*`, without a copy; see
 [Passing buffers](ffi_guide.md#passing-buffers).
 
 ### HTTP (`http.`)

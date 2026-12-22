@@ -38,7 +38,13 @@ static Value fail(const char *msg) {
     return value_none();
 }
 
-const char *glow_buffer_dtype_name(const GlowBuffer *b) { return dtypes[b->dtype].name; }
+const char *glow_buffer_dtype_name(BufferDtype t) { return dtypes[t].name; }
+
+/* The type whose name is the first n bytes of s, or -1. */
+int glow_buffer_dtype_find(const char *s, size_t n) {
+    for (int t = 0; t < BUF_DTYPE_COUNT; t++) if (strlen(dtypes[t].name) == n && memcmp(s, dtypes[t].name, n) == 0) return t;
+    return -1;
+}
 
 /* ---- float16 (IEEE binary16): no C type every compiler here has ---- */
 
@@ -131,7 +137,8 @@ static Value buffer_value(GlowBuffer *b) { return make_value(VAL_OBJECT, (uint64
 static int dtype_arg(int argc, Value *args, const char *fn) {
     char msg[200];
     if (argc >= 2 && GET_TYPE(args[1]) == VAL_STRING) {
-        for (int t = 0; t < BUF_DTYPE_COUNT; t++) if (strcmp(AS_STRING(args[1]), dtypes[t].name) == 0) return t;
+        int t = glow_buffer_dtype_find(AS_STRING(args[1]), strlen(AS_STRING(args[1])));
+        if (t >= 0) return t;
         snprintf(msg, sizeof msg, "%s: unknown type '%.40s' (float32, float16, int32, int8 or uint8)", fn, AS_STRING(args[1]));
     } else snprintf(msg, sizeof msg, "%s needs a type: float32, float16, int32, int8 or uint8", fn);
     fail(msg);

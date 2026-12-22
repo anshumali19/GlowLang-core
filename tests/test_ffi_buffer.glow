@@ -5,11 +5,11 @@ func dir_of(p):
     return parts.join("/")
 end
 let lib = ffi.open(dir_of(process.executable) + "/" + ffi.lib_name("ffi_testlib"))
-let sum_f32 = lib.function("t_sum_f32", ["pointer", "int64"], "double")
-let scale = lib.function("t_scale_f32", ["pointer", "int64", "float"], "void")
-let dot = lib.function("t_dot_i8", ["pointer", "pointer", "int64"], "int64")
-let invert = lib.function("t_invert_u8", ["pointer", "int64"], "void")
-let fill = lib.function("t_fill", ["pointer", "int32"], "void")
+let sum_f32 = lib.function("t_sum_f32", ["float32*", "int64"], "double")
+let scale = lib.function("t_scale_f32", ["float32*", "int64", "float"], "void")
+let dot = lib.function("t_dot_i8", ["int8*", "int8*", "int64"], "int64")
+let invert = lib.function("t_invert_u8", ["uint8*", "int64"], "void")
+let fill = lib.function("t_fill", ["int32*", "int32"], "void")
 let is_null = lib.function("t_is_null", ["pointer"], "bool")
 let address = lib.function("t_ptr", ["pointer"], "pointer")
 
@@ -45,6 +45,32 @@ every f in [strlen, half]:
     catch e:
         show "refused:", e
     end
+end
+
+# A typed pointer takes a buffer of its own type, or none.
+let is_null_half = lib.function("t_is_null", ["float16*"], "bool")
+show "float16:", is_null_half(buffer.zeros(1, "float16")), is_null_half(none)
+every v in [buffer.zeros(4, "int32"), x.slice(0, 1).to_list(), address(x), "text"]:
+    try:
+        sum_f32(v, 1)
+        show "not refused"
+    catch e:
+        show "refused:", e
+    end
+end
+every name in ["float*", "*", "float32 *", "float32**"]:
+    try:
+        lib.function("t_ptr", [name], "pointer")
+        show "not refused"
+    catch e:
+        show "refused:", e
+    end
+end
+try:
+    lib.function("t_ptr", ["pointer"], "float32*")
+    show "not refused"
+catch e:
+    show "refused:", e
 end
 
 # The same from compiled code.

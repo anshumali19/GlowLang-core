@@ -1371,7 +1371,8 @@ void glow_tcp_destroy(GlowTcp *t);           /* called by the GC */
 /* Typed buffers (buffer.c). */
 #define AS_BUFFER(v) ((GlowBuffer*)(uintptr_t)((v) & MASK_PAYLOAD))
 static inline int is_buffer(Value v) { return GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_BUFFER; }
-const char *glow_buffer_dtype_name(const GlowBuffer *b);
+const char *glow_buffer_dtype_name(BufferDtype t);
+int glow_buffer_dtype_find(const char *s, size_t n);
 int glow_buffer_pos(const GlowBuffer *b, Value idx, int64_t *i);
 void glow_buffer_index_error(const GlowBuffer *b, Value idx);
 Value glow_buffer_at(const GlowBuffer *b, int64_t i);

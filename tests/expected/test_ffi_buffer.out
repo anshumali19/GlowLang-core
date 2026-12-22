@@ -10,5 +10,15 @@ empty: 0
 null: true false
 refused: t_len: argument 1 must be a string or none (declare it "pointer" to pass C memory)
 refused: t_i32: argument 1 must be a whole number for int32
+float16: false true
+refused: t_sum_f32: argument 1 must be a buffer of float32 or none, not one of int32
+refused: t_sum_f32: argument 1 must be a buffer of float32 or none, not another value
+refused: t_sum_f32: argument 1 must be a buffer of float32 or none, not another value
+refused: t_sum_f32: argument 1 must be a buffer of float32 or none, not another value
+refused: t_ptr: unknown type "float*" for argument 1 (float32*, float16*, int32*, int8* or uint8* for a buffer, "pointer" for any other pointer)
+refused: t_ptr: unknown type "*" for argument 1 (float32*, float16*, int32*, int8* or uint8* for a buffer, "pointer" for any other pointer)
+refused: t_ptr: unknown type "float32 *" for argument 1 (float32*, float16*, int32*, int8* or uint8* for a buffer, "pointer" for any other pointer)
+refused: t_ptr: unknown type "float32**" for argument 1 (float32*, float16*, int32*, int8* or uint8* for a buffer, "pointer" for any other pointer)
+refused: t_ptr: unknown type "float32*" for the return value (structs by value and callbacks are not supported; use "pointer")
 compiled: 4200
 wrong sums: 0 garbage was made: true

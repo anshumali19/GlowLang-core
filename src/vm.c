@@ -1586,7 +1586,7 @@ Value glow_get_property(Value o, const char *n, Instruction *pc, int *missing) {
     if (GET_TYPE(o) == VAL_OBJECT && (o & MASK_PAYLOAD) && GET_OBJ_TYPE(o) == OBJ_PACKED_ARRAY && strcmp(n, "shape") == 0) {
         return native_tensor_shape(1, &o); /* t.shape, as tensor.shape(t) */
     }
-    if (is_buffer(o) && strcmp(n, "dtype") == 0) return value_string_copy(glow_buffer_dtype_name(AS_BUFFER(o)));
+    if (is_buffer(o) && strcmp(n, "dtype") == 0) return value_string_copy(glow_buffer_dtype_name(AS_BUFFER(o)->dtype));
     if (GET_TYPE(o) == VAL_LIST || is_set(o) || is_buffer(o)) {
         NativeFuncPtr bfn = glow_builtin_method(o, n);
         if (bfn) return bound_native_method_new(o, bfn);

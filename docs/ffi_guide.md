@@ -71,6 +71,7 @@ For a bare name (`"sqlite3.dll"`, `"libz.so.1"`):
 | `size_t` `ssize_t` `intptr` `uintptr` | pointer-sized integers | int |
 | `float` `double` | | float |
 | `pointer` | any pointer (`void *`, `int *`, `FILE *` …) | an integer address, `none` for NULL, or a [buffer](#passing-buffers) (in only) |
+| `float32*` `float16*` `int32*` `int8*` `uint8*` | `float *`, `_Float16 *`, `int32_t *`, `int8_t *`, `uint8_t *` (parameters only) | a [buffer](#passing-buffers) of that type, or `none` for NULL |
 | `string` | `const char *` | text. In: a NUL-terminated copy valid during the call. Out: copied into a GlowLang string, with NULL as `none` |
 
 Integers are checked against their C range. `c_abs(5000000000)` raises an
@@ -133,27 +134,23 @@ uses it.
 ## Passing buffers
 
 A [buffer](language_reference.md#buffers-buffer) holds its numbers the way a
-C array does. Give one to a `pointer` parameter and C reads and writes its
-memory directly, with nothing copied:
+C array does. Declare the parameter as the buffer's type and a `*`, and C
+reads and writes its memory directly, with nothing copied:
 
 ```glow
 # void scale(float *x, int64_t n, float by);
-let scale = lib.function("scale", ["pointer", "int64", "float"], "void")
+let scale = lib.function("scale", ["float32*", "int64", "float"], "void")
 let x = buffer.from_list([1, 2, 3, 4], "float32")
 scale(x, len(x), 10)                             # x is now [10, 20, 30, 40]
 scale(x.slice(2, 2), 2, 0)                       # a slice: x is now [10, 20, 0, 0]
 ```
 
-| Buffer | C pointer |
-|---|---|
-| `float32` | `float *` |
-| `float16` | `_Float16 *`, or `uint16_t *` for the raw bits |
-| `int32` | `int32_t *` |
-| `int8` | `int8_t *` |
-| `uint8` | `uint8_t *` |
+A buffer of another type raises an error instead of being misread. A
+`pointer` parameter takes a buffer of any type, unchecked, for C functions
+that take `void *`.
 
-C gets only the address, so pass the length too, and check that the
-buffer's type matches the C parameter. C that writes past the end damages
+C gets only the address, so pass the length too: nothing checks it, or that
+your declaration matches the C function. C that writes past the end damages
 other memory. The buffer stays alive until the call returns; C must not keep
 the pointer after that.
 
