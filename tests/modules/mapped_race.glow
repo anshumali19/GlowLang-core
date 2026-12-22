@@ -1,0 +1,21 @@
+# Reads a file through buffers, or writes it with a new length each time.
+func race(item):
+    let path = item[0]
+    every k from 1 to 100:
+        when item[1] % 2 == 0:
+            try:
+                let total = 0
+                for each x in fs.mmap_buffer(path, "uint8"):
+                    total = total + x
+                end
+            catch e:
+                skip   # on Windows the file is gone while it is replaced
+            end
+        eif k % 2 == 0:
+            fs.write(path, "x" * (1000 + k * 7919 % 60000))
+        otherwise:
+            fs.write(path, buffer.zeros(1000 + k * 104729 % 60000, "uint8"))
+        end
+    end
+    return "done"
+end

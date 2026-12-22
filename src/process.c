@@ -1757,26 +1757,55 @@ static Value fs_read(int argc, Value *args) {
     return res;
 }
 
+/* A file that a buffer maps. */
+struct MappedFile {
+    size_t bytes;
+#ifndef _WIN32
+    dev_t dev;
+    ino_t ino;
+    struct MappedFile *next, **link;   /* link points at what points here */
+#endif
+};
+
+#ifndef _WIN32
+/* All of them, for open_new: when such a file is emptied, the program ends as
+   soon as it reads the buffer. (Windows refuses to empty one.) */
+static struct MappedFile *mapped_files;
+static pthread_mutex_t mapped_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+/* Whether a buffer maps the file st is about; mapped_mutex is held.
+   shortcut: looks through the whole list, about 0.3 ms a write with tens of
+   thousands of files mapped; use a hash table if that ever matters. */
+static int is_mapped(const struct stat *st) {
+    struct MappedFile *m = mapped_files;
+    while (m && (m->dev != st->st_dev || m->ino != st->st_ino)) m = m->next;
+    return m != NULL;
+}
+#endif
+
 static const char no_room[] = "cannot map";
 
 /* Maps the file at path into memory, private to this process: a write to the
    memory never reaches the file. NULL, with *err set, when it cannot. An empty
    file cannot be mapped: NULL, with *err and *bytes 0. */
-static void *map_file(const char *path, size_t *bytes, const char **err) {
+static void *map_file(const char *path, size_t *bytes, struct MappedFile **mapped, const char **err) {
     void *data = NULL;
+    struct MappedFile *m = malloc(sizeof *m);
     *bytes = 0;
+    *mapped = NULL;
     *err = NULL;
+    if (!m) { *err = no_room; return NULL; }
 #ifdef _WIN32
     wchar_t *w = to_wide(path);
     HANDLE f = w ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
     free(w);
-    if (f == INVALID_HANDLE_VALUE) { *err = "cannot open"; return NULL; }
+    if (f == INVALID_HANDLE_VALUE) { free(m); *err = "cannot open"; return NULL; }
     LARGE_INTEGER size;
     if (GetFileType(f) != FILE_TYPE_DISK || !GetFileSizeEx(f, &size)) *err = "not a file:";
     else if ((uint64_t)size.QuadPart > SIZE_MAX / 2) *err = no_room;
     else if (size.QuadPart) {
-        HANDLE m = CreateFileMappingW(f, NULL, PAGE_WRITECOPY, 0, 0, NULL);
-        if (m) { data = MapViewOfFile(m, FILE_MAP_COPY, 0, 0, (size_t)size.QuadPart); CloseHandle(m); }
+        HANDLE h = CreateFileMappingW(f, NULL, PAGE_WRITECOPY, 0, 0, NULL);
+        if (h) { data = MapViewOfFile(h, FILE_MAP_COPY, 0, 0, (size_t)size.QuadPart); CloseHandle(h); }
         if (data) *bytes = (size_t)size.QuadPart;
         else *err = no_room;
     }
@@ -1784,27 +1813,43 @@ static void *map_file(const char *path, size_t *bytes, const char **err) {
 #else
     /* O_NONBLOCK: opening a pipe must not wait for its other end. */
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) { *err = "cannot open"; return NULL; }
+    if (fd < 0) { free(m); *err = "cannot open"; return NULL; }
     struct stat st;
+    /* A worker must not empty the file between here and its place in the list. */
+    pthread_mutex_lock(&mapped_mutex);
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) *err = "not a file:";
     else if ((uint64_t)st.st_size > SIZE_MAX / 2) *err = no_room;
     else if (st.st_size) {
         data = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_NORESERVE, fd, 0);
-        if (data != MAP_FAILED) *bytes = (size_t)st.st_size;
-        else { data = NULL; *err = no_room; }
+        if (data != MAP_FAILED) {
+            *bytes = (size_t)st.st_size;
+            m->dev = st.st_dev;
+            m->ino = st.st_ino;
+            m->next = mapped_files;
+            m->link = &mapped_files;
+            if (m->next) m->next->link = &m->next;
+            mapped_files = m;
+        } else { data = NULL; *err = no_room; }
     }
+    pthread_mutex_unlock(&mapped_mutex);
     close(fd);
 #endif
+    m->bytes = *bytes;
+    if (data) *mapped = m; else free(m);
     return data;
 }
 
-void glow_unmap_file(void *data, size_t bytes) {
+void glow_unmap_file(void *data, struct MappedFile *m) {
 #ifdef _WIN32
-    (void)bytes;
     UnmapViewOfFile(data);
 #else
-    munmap(data, bytes);
+    pthread_mutex_lock(&mapped_mutex);
+    *m->link = m->next;
+    if (m->next) m->next->link = m->link;
+    pthread_mutex_unlock(&mapped_mutex);
+    munmap(data, m->bytes);
 #endif
+    free(m);
 }
 
 /* fs.mmap_buffer(path, dtype): the file's bytes as a buffer of dtype, read
@@ -1816,43 +1861,133 @@ static Value fs_mmap_buffer(int argc, Value *args) {
     int dtype = glow_buffer_dtype_arg(argc, args, "fs.mmap_buffer");
     if (dtype < 0) return value_none();
     size_t bytes, size = (size_t)glow_buffer_dtype_size((BufferDtype)dtype);
-    void *data = map_file(path, &bytes, &err);
+    struct MappedFile *mapped;
+    void *data = map_file(path, &bytes, &mapped, &err);
     if (err == no_room) {
         /* The system limits how much a process may map, and buffers that are
            no longer used may still hold large files. */
         gc_full_collect();
-        data = map_file(path, &bytes, &err);
+        data = map_file(path, &bytes, &mapped, &err);
     }
     if (err) return proc_error("fs.mmap_buffer: %s %s", err, path);
     if (bytes % size) {
-        glow_unmap_file(data, bytes);
+        glow_unmap_file(data, mapped);
         return proc_error("fs.mmap_buffer: %s has %llu bytes, which is not a whole number of %s", path, (unsigned long long)bytes, glow_buffer_dtype_name((BufferDtype)dtype));
     }
-    return glow_buffer_of_mapping(data, bytes, (BufferDtype)dtype);
+    return glow_buffer_of_mapping(data, bytes, mapped, (BufferDtype)dtype);
 }
 
-/* fs.write(path, text): replaces the file with text's bytes; false when the
-   file cannot be written. */
+/* The bytes fs.write and fs.append store for v, a text or a buffer; NULL for
+   any other value. */
+static const char *file_bytes(Value v, size_t *n) {
+    if (is_buffer(v)) {
+        *n = (size_t)AS_BUFFER(v)->count * (size_t)glow_buffer_dtype_size(AS_BUFFER(v)->dtype);
+        return AS_BUFFER(v)->data;
+    }
+    if (GET_TYPE(v) != VAL_STRING) return NULL;
+    *n = rope_length(v);
+    return AS_STRING(v);
+}
+
+static int remove_path(const char *p);
+
+/* Opens the file at path to write it from the start. A file that a buffer maps
+   is not emptied, the buffer needs its bytes: a new one is opened beside it,
+   with its name in *tmp, and close_new puts that in its place. */
+static FILE *open_new(const char *path, char **tmp) {
+    *tmp = NULL;
+#ifdef _WIN32
+    FILE *f = fopen_utf8(path, "wb");
+    if (f || _doserrno != ERROR_USER_MAPPED_FILE) return f;
+    size_t len = strlen(path) + 40;
+    if (!(*tmp = malloc(len))) return NULL;
+    snprintf(*tmp, len, "%s.%lx-%llx", path, (unsigned long)GetCurrentProcessId(), (unsigned long long)(uintptr_t)*tmp);
+    f = fopen_utf8(*tmp, "wbx");
+#else
+    /* Not fopen for a file that is there: it would empty the file before it
+       can be known which one it is, and a worker may put another one there at
+       any time. One that is missing cannot be mapped while the lock is held. */
+    struct stat st;
+    int fd;
+    while ((fd = open(path, O_WRONLY | O_CLOEXEC)) < 0 && errno == ENOENT) {
+        pthread_mutex_lock(&mapped_mutex);
+        int missing = stat(path, &st) != 0;
+        FILE *created = missing ? fopen_utf8(path, "wb") : NULL;
+        pthread_mutex_unlock(&mapped_mutex);
+        if (missing) return created;
+    }
+    if (fd < 0 || fstat(fd, &st) != 0) { if (fd >= 0) close(fd); return NULL; }
+    pthread_mutex_lock(&mapped_mutex);
+    int mapped = is_mapped(&st);
+    int ok = mapped || !S_ISREG(st.st_mode) || ftruncate(fd, 0) == 0;
+    pthread_mutex_unlock(&mapped_mutex);
+    FILE *f = ok && !mapped ? fdopen(fd, "wb") : NULL;
+    if (f) return f;
+    close(fd);
+    if (!mapped) return NULL;
+    char *target = realpath(path, NULL);   /* a link stays a link */
+    size_t len = target ? strlen(target) + 8 : 0;
+    if (!target || !(*tmp = malloc(len))) { free(target); return NULL; }
+    snprintf(*tmp, len, "%s.XXXXXX", target);
+    free(target);
+    fd = mkstemp(*tmp);
+    if (fd >= 0) {
+        /* Only root can give a file to another owner. When it cannot keep its
+           group either, another group must not get that group's rights. */
+        mode_t mode = st.st_mode & 0777;
+        if (fchown(fd, st.st_uid, st.st_gid) != 0 && fchown(fd, (uid_t)-1, st.st_gid) != 0) mode &= ~(mode_t)070;
+        f = fchmod(fd, mode) == 0 ? fdopen(fd, "wb") : NULL;
+        if (!f) { close(fd); unlink(*tmp); }
+    }
+#endif
+    if (!f) { free(*tmp); *tmp = NULL; }
+    return f;
+}
+
+/* Closes a file of open_new; ok says whether all of it was written. */
+static int close_new(FILE *f, const char *path, char *tmp, int ok) {
+    ok = fclose(f) == 0 && ok;
+    if (!tmp) return ok;
+#ifdef _WIN32
+    /* ReplaceFileW keeps the old file's access rules. It can fail with the old
+       file already gone, and then the new one still has to get its name. */
+    wchar_t *ws = to_wide(tmp), *wd = to_wide(path);
+    ok = ok && ws && wd && (ReplaceFileW(wd, ws, NULL, 0, NULL, NULL) || MoveFileExW(ws, wd, 0));
+    free(ws); free(wd);
+#else
+    char *target = realpath(path, NULL);
+    ok = ok && target && rename(tmp, target) == 0;
+    free(target);
+#endif
+    if (!ok) remove_path(tmp);
+    free(tmp);
+    return ok;
+}
+
+/* fs.write(path, data): replaces the file with the bytes of data, a text or a
+   buffer; false when the file cannot be written. */
 static Value fs_write(int argc, Value *args) {
-    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) return value_bool(0);
-    FILE *f = fopen_utf8(AS_STRING(args[0]), "wb");
-    if (!f) return value_bool(0);
-    size_t n = rope_length(args[1]);
-    size_t w = fwrite(AS_STRING(args[1]), 1, n, f);
-    int closed = fclose(f) == 0;
-    return value_bool(w == n && closed);
+    size_t n;
+    const char *data = argc >= 2 ? file_bytes(args[1], &n) : NULL;
+    if (!data || GET_TYPE(args[0]) != VAL_STRING) return value_bool(0);
+    const char *path = AS_STRING(args[0]);
+    char *tmp;
+    FILE *f = open_new(path, &tmp);
+    return value_bool(f && close_new(f, path, tmp, fwrite(data, 1, n, f) == n));
 }
 
-/* fs.append(path, text): adds text to the end of a file (creating it). */
+/* fs.append(path, data): adds the bytes of data, a text or a buffer, to the
+   end of a file (creating it). */
 static Value fs_append(int argc, Value *args) {
     const char *path;
-    if (argc < 2) return proc_error("fs.append(path, text)");
+    if (argc < 2) return proc_error("fs.append(path, data)");
     NEED_STR(args[0], "fs.append", &path);
-    if (GET_TYPE(args[1]) != VAL_STRING) return proc_error("fs.append: the text must be a string");
+    size_t n;
+    const char *data = file_bytes(args[1], &n);
+    if (!data) return proc_error("fs.append: the data must be text or a buffer");
     FILE *f = fopen_utf8(path, "ab");
     if (!f) return proc_error("fs.append: cannot open %s", path);
-    size_t n = rope_length(args[1]);
-    size_t w = fwrite(AS_STRING(args[1]), 1, n, f);
+    size_t w = fwrite(data, 1, n, f);
     fclose(f);
     if (w != n) return proc_error("fs.append: could not write all of %s", path);
     return value_bool(1);
@@ -1861,7 +1996,8 @@ static Value fs_append(int argc, Value *args) {
 static int copy_file(const char *src, const char *dst, char *err, size_t errsz) {
     FILE *in = fopen_utf8(src, "rb");
     if (!in) { snprintf(err, errsz, "cannot read %s", src); return 0; }
-    FILE *out = fopen_utf8(dst, "wb");
+    char *tmp;
+    FILE *out = open_new(dst, &tmp);
     if (!out) { fclose(in); snprintf(err, errsz, "cannot write %s", dst); return 0; }
     char buf[65536];
     size_t n;
@@ -1869,7 +2005,7 @@ static int copy_file(const char *src, const char *dst, char *err, size_t errsz) 
     while ((n = fread(buf, 1, sizeof(buf), in)) > 0) if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
     if (ferror(in)) ok = 0;
     fclose(in);
-    if (fclose(out) != 0) ok = 0;
+    ok = close_new(out, dst, tmp, ok);
     if (!ok) snprintf(err, errsz, "copying %s to %s failed", src, dst);
     return ok;
 }
@@ -1979,7 +2115,6 @@ static char *join2(const char *a, const char *b) {
     return p;
 }
 
-static int remove_path(const char *p);
 static int remove_entry(const char *dir, const char *name, int is_dir, void *ctx) {
     (void)is_dir;
     char *full = join2(dir, name);

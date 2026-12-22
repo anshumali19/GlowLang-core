@@ -1673,6 +1673,7 @@ A buffer holds a fixed number of numbers of one type, side by side in memory. A 
 | `buffer.zeros(count, dtype)` | New buffer of `count` zeros |
 | `buffer.from_list(items, dtype)` | New buffer with the numbers of a list |
 | `fs.mmap_buffer(path, dtype)` | The numbers stored in a file, read from the disk as they are used (see below) |
+| `fs.write(path, b)`, `fs.append(path, b)` | Store the buffer's bytes in a file, or add them to its end |
 | `b[i]`, `b[i] = x` | Element access. A negative `i` counts from the end; one outside the buffer raises an error |
 | `b.slice(offset, count)` | `count` elements from `offset` on, as a view: it shares the memory, so a write through either is seen by both |
 | `b.to_list()` | The numbers, copied into a list |
@@ -1710,16 +1711,21 @@ list too: a buffer arrives in the worker as `none`.
 and only the parts a program uses take up memory:
 
 ```glow
+fs.write("weights.bin", buffer.from_list([0.5, 1.5, 2.5], "float32"))
 let weights = fs.mmap_buffer("weights.bin", "float32")
-show len(weights), weights[0]
-let layer = weights.slice(0, 1000)
+show len(weights), weights[0]       # 3 0.5
+let last = weights.slice(1, 2)      # no copy
 ```
 
 - The file must hold nothing but the numbers, lowest byte first, as `tofile` in NumPy writes them
-  on a PC. Its size must be a whole number of elements.
-- The file is never changed. A write such as `weights[0] = 1` changes only this buffer.
+  on a PC. Its size must be a whole number of elements. The type is not stored in the file.
+- A write such as `weights[0] = 1` changes only this buffer, never the file.
+  `fs.write("weights.bin", weights)` saves it.
+- `fs.write` and `fs.copy` never change a file that a buffer uses. They put a new file in its
+  place, and the buffer keeps its numbers. Where no new file may be made beside it, `fs.write`
+  returns `false` and `fs.copy` raises an error.
 - Another program must not shorten the file while the buffer is in use. Windows refuses that; on
-  Linux and macOS the program stops with a crash when it reads the missing part.
+  Linux and macOS the GlowLang program stops with a crash when it reads the missing part.
 - Windows sets aside memory for the whole file, because every element may be written. A file
   larger than the free memory and page file together cannot be mapped there.
 
@@ -2117,15 +2123,15 @@ written; an unquoted value ends at ` #` and loses its outer spaces. A value
 cannot span several lines.
 
 ### Files (`fs.`)
-`read(path)`, `write(path, text)`, `append(path, text)`, `exists(path)`,
+`read(path)`, `write(path, data)`, `append(path, data)`, `exists(path)`,
 `is_file(path)`, `is_dir(path)`, `remove(path)`, `remove_all(path)`
 (a directory and everything in it), `mkdir(path)`, `mkdirs(path)` (with
 parents), `copy(src, dst)`, `move(src, dst)`, `list(dir)` / `readdir(dir)`,
 `walk(dir)` (every file below dir), `glob(pattern)` (`*`, `?`, `[a-z]`,
 `**`), `size(path)`, `stat(path)` (`{"size", "is_dir", "modified"}`, the last in
 seconds since 1970), and path pieces `join(a, b, ...)`,
-`basename`, `dirname`, `extension`, `abspath`. `mmap_buffer(path, dtype)` opens a file of
-numbers as a [buffer](#buffers-buffer).
+`basename`, `dirname`, `extension`, `abspath`. The `data` to write is text or a
+[buffer](#buffers-buffer), and `mmap_buffer(path, dtype)` opens a file of numbers as a buffer.
 
 `read`, `write`, `append` and `copy` keep a file's bytes exactly as they
 are, on every system: zero bytes, bytes that are not UTF-8, and `\r\n` line
