@@ -779,6 +779,10 @@ Value glow_index_jit(Value coll, Value v_idx) {
         if ((coll & MASK_PAYLOAD) && GET_OBJ_TYPE(coll) == OBJ_PACKED_ARRAY) {
             return packed_array_get_jit(coll, v_idx);
         }
+        if (is_buffer(coll)) {
+            int64_t i;
+            return glow_buffer_pos(AS_BUFFER(coll), v_idx, &i) ? glow_buffer_at(AS_BUFFER(coll), i) : VAL_DEOPT_SENTINEL;
+        }
         return value_none();
     } else if (GET_TYPE(coll) == VAL_DICT) {
         /* Number keys and errors go through the interpreter. */
@@ -814,6 +818,9 @@ Value glow_store_index_jit(Value coll, Value v_idx, Value v_val) {
         gc_write_barrier_list(l, (int)i);
     } else if (GET_TYPE(coll) == VAL_OBJECT && (coll & MASK_PAYLOAD) && GET_OBJ_TYPE(coll) == OBJ_PACKED_ARRAY) {
         packed_array_set_jit(coll, v_idx, v_val);
+    } else if (is_buffer(coll)) {
+        int64_t i;
+        if (!glow_buffer_pos(AS_BUFFER(coll), v_idx, &i) || !glow_buffer_put(AS_BUFFER(coll), i, v_val)) return VAL_DEOPT_SENTINEL;
     } else if (GET_TYPE(coll) == VAL_DICT && GET_TYPE(v_idx) == VAL_STRING) {
         dict_set_v(AS_DICT(coll), v_idx, v_val);
     } else {
@@ -2329,6 +2336,15 @@ static void ds_value(DStr *d, Value v, int depth) {
             }
             ds_puts(d, "}");
         }
+        else if (ot == OBJ_BUFFER) {
+            GlowBuffer *b = AS_BUFFER(v);
+            ds_puts(d, "[");
+            for (int64_t i = 0; i < b->count; i++) {
+                if (i) ds_puts(d, ", ");
+                ds_value(d, glow_buffer_at(b, i), depth + 1);
+            }
+            ds_puts(d, "]");
+        }
         else if (ot == OBJ_LOCK) ds_puts(d, "<lock>");
         else if (ot == OBJ_TCP) {
             GlowTcp *t = (GlowTcp*)(uintptr_t)(v & MASK_PAYLOAD);
@@ -2523,6 +2539,7 @@ Value native_len(int argc, Value *args) {
     if (GET_TYPE(v) == VAL_LIST) return value_int(AS_LIST(v)->size);
     if (GET_TYPE(v) == VAL_DICT) return value_int(AS_DICT(v)->size);
     if (is_set(v)) return value_int(glow_set_size(v));
+    if (is_buffer(v)) return value_int(AS_BUFFER(v)->count);
     if (GET_TYPE(v) == VAL_OBJECT) {
         if ((v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_PACKED_ARRAY) return value_int(AS_PACKED_ARRAY(v)->size);
     }
@@ -3438,6 +3455,7 @@ static void json_write_string(JsonBuf *b, const char *s, size_t n) {
 
 static void json_write(Value v, JsonBuf *b, int depth) {
     if (depth > JSON_MAX_DEPTH) { b->failed = 1; return; }
+    if (is_buffer(v)) v = glow_buffer_to_list(1, &v);
     if (IS_FLOAT_BITS(v)) {
         double d = AS_FLOAT(v);
         if (isnan(d) || isinf(d)) { jb_str(b, "null"); return; }
@@ -7883,6 +7901,7 @@ const char *glow_type_name(Value v) {
         if (ot == OBJ_GENERATOR) return "generator";
         if (ot == OBJ_LOCK) return "lock";
         if (ot == OBJ_TCP) return "tcp";
+        if (ot == OBJ_BUFFER) return "buffer";
         return "object";
     }
     return "none";
@@ -8246,7 +8265,7 @@ static int cache_key_part(DStr *d, Value v) {
         free(bb);
         return 1;
     }
-    if (t == VAL_LIST || t == VAL_DICT || is_set(v)) {
+    if (t == VAL_LIST || t == VAL_DICT || is_set(v) || is_buffer(v)) {
         char msg[200];
         snprintf(msg, sizeof msg, "cache: a %s cannot be an argument of a cached function (it can change after the call); pass numbers, text, true / false, none or objects", glow_type_name(v));
         glow_call_fail(msg);
@@ -8820,6 +8839,7 @@ void std_init(void) {
     var_set("media", value_dict(media));
 
     glow_corelib_init();
+    glow_buffer_init();
     glow_datetime_init();
     glow_perms_tag_builtins();
 }

@@ -1,0 +1,64 @@
+buffer 3 float32 [0, 0, 0]
+[0, 0] [] 0
+[1, 2.5, -3] [1, 2.5, -3] float int
+10 2.5 0.5 10
+true false
+13
+13 0.5 10 {"b": [10, 2.5, 0.5], "none": []}
+false true true false true
+false 0.10000000149011612
+[-128, 127] [0, 255]
+[-2147483648, 2147483647, 4]
+128 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) | same: true | kept: 0
+-129 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) | same: true | kept: 0
+1.5 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) | same: true | kept: 0
+a string does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) | same: true | kept: 0
+a none does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) | same: true | kept: 0
+a bool does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) | same: true | kept: 0
+1180591620717411303424 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) | same: true | kept: 0
+-1 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) | same: true | kept: 0
+256 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) | same: true | kept: 0
+2147483648 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) | same: true | kept: 0
+-2147483649 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) | same: true | kept: 0
+0.5 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) | same: true | kept: 0
+a string does not fit in a buffer of float32 (it holds numbers) | same: true | kept: 0
+a none does not fit in a buffer of float32 (it holds numbers) | same: true | kept: 0
+a list does not fit in a buffer of float32 (it holds numbers) | same: true | kept: 0
+a bool does not fit in a buffer of float16 (it holds numbers) | same: true | kept: 0
+Buffer index out of range (index 4, length 4)
+Buffer index out of range (index -5, length 4)
+Buffer index must be a whole number
+Buffer index must be a whole number
+Buffer index out of range (index 4, length 4)
+buffer.zeros needs a type: float32, float16, int32, int8 or uint8
+buffer.zeros: unknown type 'float64' (float32, float16, int32, int8 or uint8)
+buffer.zeros needs a count: a whole number, 0 or more
+buffer.zeros needs a count: a whole number, 0 or more
+buffer.from_list needs a list of numbers
+not enough memory for a buffer of 1000000000000000 float32
+buffer has no method 'slise'; did you mean 'slice'?
+a buffer has no [start:stop]; use slice(offset, count)
+[2, 3] 2 int32 3
+[1, 20, 30, 4] [20, 30]
+[1, 20, 33, 4] [20, 33] [33]
+[] [1, 20, 33, 4] 0
+slice(3, 2) is outside the buffer (length 4)
+slice(5, 0) is outside the buffer (length 4)
+slice(-1, 1) is outside the buffer (length 4)
+slice(1, 70368744177664) is outside the buffer (length 4)
+slice(offset, count) needs two whole numbers
+Buffer index out of range (index 1, length 1)
+slices that kept their memory: 40
+1.5 2.5
+[1, 0.0999755859375, 65504, 65504, inf, -inf, inf]
+[2048, 2052, 2050]
+1 true
+1 0 1 1024 1023 1024
+inf -inf false
+float16 values that read back: 63488
+166416750
+Buffer index out of range (index 1000, length 1000)
+0.3 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) 0 1 2
+made: 200 true
+1200000000 9 [0, 9]
+[1, 2, 3]

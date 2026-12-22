@@ -37,7 +37,7 @@ RUNTIME_SRC = $(SRC_DIR)/lsp.c $(SRC_DIR)/arena.c $(SRC_DIR)/jit.c $(SRC_DIR)/op
               $(SRC_DIR)/vm.c $(SRC_DIR)/gc.c $(SRC_DIR)/stdlib.c $(SRC_DIR)/bigint.c $(SRC_DIR)/regex.c \
               $(SRC_DIR)/corelib.c $(SRC_DIR)/process.c $(SRC_DIR)/ffi.c $(SRC_DIR)/datetime.c \
               $(SRC_DIR)/blake3.c $(SRC_DIR)/websocket.c $(SRC_DIR)/embed.c $(SRC_DIR)/worker.c $(SRC_DIR)/perms.c \
-              $(SRC_DIR)/fswatch.c $(SRC_DIR)/cgen.c
+              $(SRC_DIR)/fswatch.c $(SRC_DIR)/cgen.c $(SRC_DIR)/buffer.c
 GENERATED_SRC = $(SRC_DIR)/lex.yy.c $(SRC_DIR)/glowlang.tab.c
 LIB_SRC = $(GENERATED_SRC) $(RUNTIME_SRC)
 ALL_SRC = $(SRC_DIR)/main.c $(LIB_SRC)

@@ -127,6 +127,7 @@ typedef enum {
     OBJ_GENERATOR,
     OBJ_LOCK,
     OBJ_TCP,
+    OBJ_BUFFER,
     OBJ_TYPE_COUNT   /* not a type: one past the last, for range checks */
 } ObjType;
 
@@ -173,6 +174,18 @@ typedef struct GlowTcp {
     double wait;               /* seconds a reply may take (redis); 0: no limit */
     char where[272];           /* "host:port", for printing */
 } GlowTcp;
+
+/* A typed buffer (buffer.zeros(); buffer.c): count numbers of one type side
+   by side at data. owner is NULL when they lie inside this object, and for a
+   slice it is the buffer they lie in. */
+typedef enum { BUF_FLOAT32, BUF_FLOAT16, BUF_INT32, BUF_INT8, BUF_UINT8, BUF_DTYPE_COUNT } BufferDtype;
+typedef struct GlowBuffer {
+    GCObject obj;
+    void *data;
+    int64_t count;
+    struct GlowBuffer *owner;
+    BufferDtype dtype;
+} GlowBuffer;
 
 typedef struct {
     GCObject obj;
@@ -241,7 +254,7 @@ typedef struct RopeNode {
 typedef struct {
     GCObject obj;
     Value iterable;
-    int index;
+    int64_t index;
 } Iterator;
 
 /* What calling a function that contains `yield` returns. The function's body
@@ -1083,6 +1096,7 @@ Node* newCallExprNode(Node *e, Node **as, int c);
  *  GC & ALLOCATOR FUNCTIONS (gc.c)
  * ================================================================ */
 void* gc_alloc(size_t sz, ObjType type);
+void* gc_alloc_or_null(size_t sz, ObjType type);   /* NULL, not the end of the program, when memory runs out */
 void* gc_alloc_stack(size_t sz, ObjType type);
 void gc_free_stack_arena_range(size_t old_used, size_t new_used);
 /* Generational write barrier (see gc.c): storing into an object that
@@ -1354,6 +1368,21 @@ Value glow_tcp_send(int argc, Value *args);
 Value glow_tcp_recv(int argc, Value *args);
 Value glow_tcp_close(int argc, Value *args);
 void glow_tcp_destroy(GlowTcp *t);           /* called by the GC */
+/* Typed buffers (buffer.c). */
+#define AS_BUFFER(v) ((GlowBuffer*)(uintptr_t)((v) & MASK_PAYLOAD))
+static inline int is_buffer(Value v) { return GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_BUFFER; }
+const char *glow_buffer_dtype_name(const GlowBuffer *b);
+int glow_buffer_pos(const GlowBuffer *b, Value idx, int64_t *i);
+void glow_buffer_index_error(const GlowBuffer *b, Value idx);
+Value glow_buffer_at(const GlowBuffer *b, int64_t i);
+int glow_buffer_put(GlowBuffer *b, int64_t i, Value v);
+void glow_buffer_value_error(const GlowBuffer *b, Value v);
+Value glow_buffer_slice(int argc, Value *args);
+Value glow_buffer_to_list(int argc, Value *args);
+void glow_buffer_init(void);
+/* An index or a whole-number argument, and its errors (vm.c). */
+int index_value(Value v, int64_t *out);
+void index_error(const char *what, int64_t i, int64_t size);
 Value glow_set_new(void);
 int glow_set_add(Value s, Value x);          /* 0 (with an error) for an item a set cannot hold */
 int glow_set_has(Value s, Value x);

@@ -79,6 +79,7 @@ GlowLang is dynamically typed with the following value types:
 | Set | `{1, 2, 3}` | Unordered collection of distinct items |
 | None | `none` | Null/absent value |
 | Tensor | `tensor.zeros(10)` | SIMD-accelerated numeric array |
+| Buffer | `buffer.zeros(10, "float32")` | Numbers of one type, side by side in memory (see Buffers) |
 | Lambda | `lambda(x): x * 2` | Anonymous function |
 | Generator | `numbers()` (a function that uses `yield`) | Values produced one at a time |
 | Lock | `threads.lock()` | Lets one thread at a time hold it (see Threads) |
@@ -1643,6 +1644,51 @@ and `stats()`. Keys are text, as in every dict. Threads may share a cache.
 | `matmul(A, rA, cA, B, rB, cB)` | Matrix product |
 | `transpose(A, rows, cols)`, `reshape(t, shape)`, `shape(t)` | Shape operations |
 | `to_device(t, "cpu" / "cuda")` | Device placement (CUDA only in builds with nvcc) |
+
+### Buffers (`buffer.`)
+A buffer holds a fixed number of numbers of one type, side by side in memory. A list keeps
+8 bytes for every item; a buffer keeps 1, 2 or 4.
+
+| Function | Description |
+|----------|-------------|
+| `buffer.zeros(count, dtype)` | New buffer of `count` zeros |
+| `buffer.from_list(items, dtype)` | New buffer with the numbers of a list |
+| `b[i]`, `b[i] = x` | Element access. A negative `i` counts from the end; one outside the buffer raises an error |
+| `b.slice(offset, count)` | `count` elements from `offset` on, as a view: it shares the memory, so a write through either is seen by both |
+| `b.to_list()` | The numbers, copied into a list |
+| `b.dtype`, `len(b)` | The type's name and the number of elements |
+
+| `dtype` | Holds |
+|---------|-------|
+| `"float32"` | 32-bit floats, about 7 digits |
+| `"float16"` | 16-bit floats, about 3 digits, up to 65504 |
+| `"int32"` | Whole numbers from -2147483648 to 2147483647 |
+| `"int8"` | Whole numbers from -128 to 127 |
+| `"uint8"` | Whole numbers from 0 to 255 |
+
+```glow
+let b = buffer.from_list([1, 2, 3, 4], "float32")
+let half = b.slice(2, 2)
+half[0] = 30
+show b                      # [1, 2, 30, 4]
+for each x in half:
+    show x
+end
+```
+
+A value the type cannot hold raises an error and changes nothing: `300` or `1.5` in an `int8`
+buffer, text in any buffer. The two float types round to the nearest number they have, so `0.1`
+reads back from `float32` as `0.10000000149011612`, and a number too large for them becomes
+`inf`.
+
+`for each`, `in`, `show`, `sum`, `min`, `max` and `json.stringify` treat a buffer like a list.
+Other functions that take a list need `b.to_list()`. `==` is true only for the same buffer
+object; compare contents with `a.to_list() == b.to_list()`. An item for `parallel.map` must be a
+list too: a buffer arrives in the worker as `none`.
+
+The first element of a buffer made by `zeros` or `from_list` lies on a 64-byte boundary. A slice
+starts wherever its first element is, and keeps the whole buffer in memory for as long as the
+slice is used.
 
 ### HTTP (`http.`)
 Server: `listen(port, host)`, `port(server)`, `accept(server)`, `read(client, seconds, max_body)`, `send(client, data)`, `close(handle)`, `wait(sockets, ms)`, `pair()`.

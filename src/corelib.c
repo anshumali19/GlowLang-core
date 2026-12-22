@@ -148,9 +148,10 @@ static Value extreme(int argc, Value *args, int want, const char *name) {
     List *src = NULL;
     Value key = value_none();
     Value set_items[2];
-    if (argc >= 1 && argc <= 2 && is_set(args[0])) {
-        /* min / max of a set: of its items. */
-        set_items[0] = glow_set_to_list(args[0]);
+    if (argc >= 1 && argc <= 2 && (is_set(args[0]) || is_buffer(args[0]))) {
+        /* min / max of a set or a buffer: of its items. */
+        set_items[0] = is_set(args[0]) ? glow_set_to_list(args[0]) : glow_buffer_to_list(1, args);
+        if (has_exception) return value_none();
         if (argc == 2) set_items[1] = args[1];
         args = set_items;
     }
@@ -180,6 +181,7 @@ static Value core_max(int argc, Value *args) { return extreme(argc, args, 1, "ma
 static Value core_sum(int argc, Value *args) {
     Value as_list;
     if (argc >= 1 && is_set(args[0])) { as_list = glow_set_to_list(args[0]); args = &as_list; }
+    else if (argc >= 1 && is_buffer(args[0])) { as_list = glow_buffer_to_list(1, args); if (has_exception) return value_none(); args = &as_list; }
     if (argc < 1 || GET_TYPE(args[0]) != VAL_LIST) return raise("sum() needs a list");
     List *l = AS_LIST(args[0]);
     int all_int = 1; int64_t isum = 0; double fsum = 0;
@@ -1310,6 +1312,9 @@ static const MethodEntry lock_methods[] = {
 static const MethodEntry tcp_methods[] = {
     {"send", glow_tcp_send}, {"recv", glow_tcp_recv}, {"close", glow_tcp_close}, {NULL, NULL}
 };
+static const MethodEntry buffer_methods[] = {
+    {"slice", glow_buffer_slice}, {"to_list", glow_buffer_to_list}, {NULL, NULL}
+};
 static const MethodEntry dict_methods[] = {
     {"has", native_dict_has}, {"keys", native_dict_keys}, {"values", native_dict_values},
     {"remove", native_dict_remove}, {"merge", native_dict_merge}, {"len", native_len},
@@ -1339,6 +1344,7 @@ NativeFuncPtr glow_builtin_method(Value v, const char *name) {
         default:
             if (is_set(v)) return find_method(set_methods, name);
             if (is_tcp(v)) return find_method(tcp_methods, name);
+            if (is_buffer(v)) return find_method(buffer_methods, name);
             return is_lock(v) ? find_method(lock_methods, name) : NULL;
     }
 }
@@ -1349,7 +1355,7 @@ const char *glow_suggest_method(Value v, const char *name) {
         case VAL_STRING: t = string_methods; break;
         case VAL_LIST: t = list_methods; break;
         case VAL_DICT: t = dict_methods; break;
-        default: t = is_set(v) ? set_methods : is_lock(v) ? lock_methods : is_tcp(v) ? tcp_methods : NULL; break;
+        default: t = is_set(v) ? set_methods : is_lock(v) ? lock_methods : is_tcp(v) ? tcp_methods : is_buffer(v) ? buffer_methods : NULL; break;
     }
     if (!t || !name) return NULL;
     const char *cands[160];
@@ -1377,7 +1383,7 @@ const char *glow_suggest_method(Value v, const char *name) {
    A callable dict member wins over a built-in of the same name (fs.remove,
    os.exit) and is returned in *member (and NULL); so is a
    non-callable member when there is no built-in by that name. */
-static const char kind_string, kind_list, kind_dict, kind_set, kind_lock, kind_tcp;
+static const char kind_string, kind_list, kind_dict, kind_set, kind_lock, kind_tcp, kind_buffer;
 
 static int is_callable_obj(Value m) {
     if (GET_TYPE(m) != VAL_OBJECT || !(m & MASK_PAYLOAD)) return 0;
@@ -1393,13 +1399,14 @@ static NativeFuncPtr cached_find(Instruction *pc, const char *kind, const Method
 }
 
 /* Is name a built-in method of some value (a string, list, dict, set, lock,
-   tcp connection or generator)? Those take no name = value arguments (see resolve_named_call
+   tcp connection, buffer or generator)? Those take no name = value arguments (see resolve_named_call
    in compiler.c). The names glow_get_property adds are included. */
 int glow_is_builtin_method_name(const char *name) {
     static const char *extra[] = { "type", "close", "has", "keys", "values", "remove", "merge", "contains", "find", "slice", "split", NULL };
     if (find_method(string_methods, name) || find_method(list_methods, name) ||
         find_method(set_methods, name) || find_method(dict_methods, name) ||
-        find_method(lock_methods, name) || find_method(tcp_methods, name)) return 1;
+        find_method(lock_methods, name) || find_method(tcp_methods, name) ||
+        find_method(buffer_methods, name)) return 1;
     for (int i = 0; extra[i]; i++) if (strcmp(extra[i], name) == 0) return 1;
     return 0;
 }
@@ -1428,6 +1435,7 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, Instruction *pc, Val
             if (glow_is_generator(v)) return strcmp(name, "close") == 0 ? glow_native_gen_close : NULL;
             if (is_set(v)) return cached_find(pc, &kind_set, set_methods, name);
             if (is_tcp(v)) return cached_find(pc, &kind_tcp, tcp_methods, name);
+            if (is_buffer(v)) return cached_find(pc, &kind_buffer, buffer_methods, name);
             return is_lock(v) ? cached_find(pc, &kind_lock, lock_methods, name) : NULL;
     }
 }
