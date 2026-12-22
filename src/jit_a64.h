@@ -47,6 +47,11 @@ static inline uint32_t a64_sbfx(int rd, int rn, int lsb, int width) { return 0x9
 static inline uint32_t a64_ubfx(int rd, int rn, int lsb, int width) { return 0xD3400000u | ((uint32_t)lsb << 16) | ((uint32_t)(lsb + width - 1) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_asr_imm(int rd, int rn, int sh) { return 0x9340FC00u | ((uint32_t)sh << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_lsr_imm(int rd, int rn, int sh) { return 0xD340FC00u | ((uint32_t)sh << 16) | (A64_R(rn) << 5) | A64_R(rd); }
+/* When cond holds, the flags of a compare; else the flags nzcv (4 is "equal").
+   Joins several checks into one branch: the core takes only two per cycle. */
+static inline uint32_t a64_ccmp(int rn, int rm, int nzcv, int cond) { return 0xFA400000u | (A64_R(rm) << 16) | ((uint32_t)cond << 12) | (A64_R(rn) << 5) | (uint32_t)nzcv; }
+static inline uint32_t a64_ccmp_imm(int rn, uint32_t imm5, int nzcv, int cond) { return 0xFA400800u | ((imm5 & 31u) << 16) | ((uint32_t)cond << 12) | (A64_R(rn) << 5) | (uint32_t)nzcv; }
+static inline uint32_t a64_csel(int rd, int rn, int rm, int cond) { return 0x9A800000u | (A64_R(rm) << 16) | ((uint32_t)cond << 12) | (A64_R(rn) << 5) | A64_R(rd); }
 /* cset xd, cond (csinc xd, xzr, xzr, !cond) */
 static inline uint32_t a64_cset(int rd, int cond) { return 0x9A9F07E0u | ((uint32_t)(cond ^ 1) << 12) | A64_R(rd); }
 
