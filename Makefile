@@ -37,7 +37,7 @@ RUNTIME_SRC = $(SRC_DIR)/lsp.c $(SRC_DIR)/arena.c $(SRC_DIR)/jit.c $(SRC_DIR)/op
               $(SRC_DIR)/vm.c $(SRC_DIR)/gc.c $(SRC_DIR)/stdlib.c $(SRC_DIR)/bigint.c $(SRC_DIR)/regex.c \
               $(SRC_DIR)/corelib.c $(SRC_DIR)/process.c $(SRC_DIR)/ffi.c $(SRC_DIR)/datetime.c \
               $(SRC_DIR)/blake3.c $(SRC_DIR)/websocket.c $(SRC_DIR)/embed.c $(SRC_DIR)/worker.c $(SRC_DIR)/perms.c \
-              $(SRC_DIR)/fswatch.c $(SRC_DIR)/cgen.c
+              $(SRC_DIR)/fswatch.c $(SRC_DIR)/cgen.c $(SRC_DIR)/buffer.c
 GENERATED_SRC = $(SRC_DIR)/lex.yy.c $(SRC_DIR)/glowlang.tab.c
 LIB_SRC = $(GENERATED_SRC) $(RUNTIME_SRC)
 ALL_SRC = $(SRC_DIR)/main.c $(LIB_SRC)
@@ -157,7 +157,9 @@ fuzz-program: $(DEPS)
 	# Fork mode exits with the code of the last program it skipped: 70 for
 	# a timeout, 71 for running out of memory. What fails the run is a
 	# crash-* file, or any other code (the fuzzer itself did not work).
-	ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 ./$(BIN_DIR)/fuzz_program fuzz-corpus \
+	# A request for too much memory gives NULL, as it does outside ASan, so
+	# the error a program gets for it is what runs.
+	ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0:allocator_may_return_null=1 ./$(BIN_DIR)/fuzz_program fuzz-corpus \
 		-fork=2 -ignore_timeouts=1 -ignore_ooms=1 -timeout=5 -max_len=8192 -close_fd_mask=1 -max_total_time=$(FUZZ_SECONDS); \
 	code=$$?; \
 	if ls crash-* >/dev/null 2>&1; then echo "fuzz-program: found a crash, saved as $$(ls crash-*)"; exit 1; fi; \

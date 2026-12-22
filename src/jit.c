@@ -1791,6 +1791,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 emit_mov_arg1_reg(&buf, pc->r1); emit_mov_arg2_reg(&buf, pc->r2); emit_mov_arg3_reg(&buf, pc->r2 + 1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)glow_slice);
                 emit_call_rax(&buf);
+                emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_SKIP: case OP_STOP:
@@ -2271,6 +2272,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_arg1_reg(&buf, pc->r1); emit_mov_arg2_reg(&buf, pc->r2); emit_mov_arg3_reg(&buf, pc->r2 + 1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)glow_slice);
                 emit_call_rax(&buf);
+                emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_SKIP: case OP_STOP:
@@ -3287,6 +3289,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             case OP_SLICE:
                 a64_load_reg(A, 0, pc->r1); a64_load_reg(A, 1, pc->r2); a64_load_reg(A, 2, pc->r2 + 1);
                 a64_call(A, (const void*)glow_slice);
+                a64_deopt_check(A, i);
                 a64_store_reg(A, 0, pc->r0);
                 break;
             case OP_SKIP: case OP_STOP:

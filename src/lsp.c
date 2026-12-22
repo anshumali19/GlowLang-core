@@ -353,6 +353,8 @@ static const ModuleMember modules[] = {
     {"tensor", "zeros",     "tensor.zeros",   "Create a tensor filled with zeros"},
     {"tensor", "ones",      "tensor.ones",    "Create a tensor filled with ones"},
     {"tensor", "dot",       "tensor.dot",     "Compute the dot product of two tensors"},
+    {"buffer", "zeros",     "buffer.zeros",   "Create a typed buffer filled with zeros"},
+    {"buffer", "from_list", "buffer.from_list", "Create a typed buffer from a list of numbers"},
     {NULL, NULL, NULL, NULL}
 };
 
@@ -625,14 +627,15 @@ static void handle_completion(int id, const char *json) {
             first = 0;
         }
         /* Complete module names */
-        const char *mod_names[] = {"os", "math", "fs", "json", "http", "tensor", NULL};
+        const char *mod_names[] = {"os", "math", "fs", "json", "http", "tensor", "buffer", NULL};
         const char *mod_docs[] = {
             "Operating system utilities (time, exit, sleep, system)",
             "Math functions (abs, min, max, round, floor, ceil, sqrt)",
             "File system operations (read, write, exists, size, mkdir, remove, list)",
             "JSON parsing and serialization (parse, stringify)",
             "HTTP client functions (get, post)",
-            "Tensor operations (create, zeros, ones, dot)"
+            "Tensor operations (create, zeros, ones, dot)",
+            "Typed number buffers (zeros, from_list)"
         };
         for (int i = 0; mod_names[i]; i++) {
             if (!first) off += snprintf(result + off, sizeof(result) - off, ",");

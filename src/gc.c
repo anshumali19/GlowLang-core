@@ -86,12 +86,15 @@
 #if defined(__clang__) || defined(__GNUC__)
 #define GC_NO_SANITIZE __attribute__((no_sanitize("address", "thread")))
 #define GC_NOINLINE __attribute__((noinline))
+#define GC_INLINE static inline __attribute__((always_inline))
 #elif defined(_MSC_VER)
 #define GC_NO_SANITIZE
 #define GC_NOINLINE __declspec(noinline)
+#define GC_INLINE static __forceinline
 #else
 #define GC_NO_SANITIZE
 #define GC_NOINLINE
+#define GC_INLINE static inline
 #endif
 
 static void gc_mark_value(Value v);
@@ -771,6 +774,7 @@ static void gc_trace_object(GCObject *obj) {
             if (pa->is_view && pa->base) mark_obj((GCObject*)pa->base);
             break;
         }
+        case OBJ_BUFFER: mark_obj((GCObject*)((GlowBuffer*)obj)->owner); break;
         case OBJ_STRING_BUILDER: break;
         default: break;
     }
@@ -1234,7 +1238,9 @@ static void gc_collect_auto(void) {
 
 void gc_minor_collect(void) { gc_collect_auto(); }
 
-void* gc_alloc(size_t sz, ObjType type) {
+/* gc_alloc and gc_alloc_or_null. Inlined into both: every object made comes
+   through here. NULL when a large object cannot be had. */
+GC_INLINE void* alloc_object(size_t sz, ObjType type) {
     static int gc_env_checked = 0, gc_nogc = 0, gc_forcefull = 0;
     if (!gc_env_checked) {
         gc_env_checked = 1;
@@ -1270,7 +1276,7 @@ void* gc_alloc(size_t sz, ObjType type) {
         if (gc_type_always_final(type)) gc_block_set_final(b, obj);
     } else {
         obj = calloc(1, sz);
-        if (!obj) { fprintf(stderr, "Fatal: out of memory (%zu bytes)\n", sz); abort(); }
+        if (!obj) return NULL;
         obj->is_block_allocated = 0;
         obj->block_ptr = NULL;
         obj->sz = sz;
@@ -1282,6 +1288,14 @@ void* gc_alloc(size_t sz, ObjType type) {
     obj->type = type; obj->sz = sz; h->allocated += sz;
     return obj;
 }
+
+void* gc_alloc(size_t sz, ObjType type) {
+    void *obj = alloc_object(sz, type);
+    if (!obj) { fprintf(stderr, "Fatal: out of memory (%zu bytes)\n", sz); abort(); }
+    return obj;
+}
+
+void* gc_alloc_or_null(size_t sz, ObjType type) { return alloc_object(sz, type); }
 
 /* Escape-analysed "stack" allocation is disabled: the analysis did not prove
    that every use keeps the object frame-local (method-call arguments, for
@@ -1327,7 +1341,7 @@ static void gc_verify_one(GCObject *curr) {
             fprintf(stderr, "Heap Corruption Detected: Invalid object type %d at %p\n", curr->type, (void*)curr);
             abort();
         }
-        if (curr->sz <= 0 || curr->sz > 1024 * 1024 * 1024) {
+        if (curr->sz <= 0 || (curr->is_block_allocated && curr->sz > GC_BLOCK_DATA_SIZE)) {
             fprintf(stderr, "Heap Corruption Detected: Invalid size %zu for object type %d at %p\n", curr->sz, curr->type, (void*)curr);
             abort();
         }

@@ -145,6 +145,7 @@ set(GLOW_SOURCES
     src/perms.c
     src/fswatch.c
     src/cgen.c
+    src/buffer.c
 )
 
 if(CUDAToolkit_FOUND)

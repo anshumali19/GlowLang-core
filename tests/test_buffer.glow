@@ -1,0 +1,277 @@
+# Typed buffers: buffer.zeros, buffer.from_list, indexing, slices, limits.
+
+func error_of(f):
+    try:
+        f()
+    catch e:
+        return e
+    end
+    return "no error"
+end
+
+# Allocates enough for the collector to run more than once.
+func collect():
+    every i from 1 to 30:
+        buffer.zeros(10000000, "uint8")
+    end
+end
+
+# --- making them ---
+let z = buffer.zeros(3, "float32")
+show type(z), len(z), z.dtype, z
+show buffer.zeros(2, "int8"), buffer.zeros(0, "uint8"), len(buffer.zeros(0, "int32"))
+let b = buffer.from_list([1, 2.5, -3], "float32")
+show b, b.to_list(), type(b[0]), type(buffer.from_list([7], "int32")[0])
+
+# --- reading and writing ---
+b[0] = 10
+b[-1] = 0.5
+show b[0], b[1], b[-1], b[-3]
+show 2.5 in b, 99 in b
+let total = 0
+for each x in b:
+    total = total + x
+end
+show total
+show sum(b), min(b), max(b), json.stringify({"b": b, "none": buffer.zeros(0, "int8")})
+show not b, not buffer.zeros(0, "int8"), b == b, b == b.slice(0, 3), b.to_list() == b.slice(0, 3).to_list()
+show buffer.from_list([0.1], "float32")[0] == 0.1, buffer.from_list([0.1], "float32")[0]
+
+# --- the ends of each type ---
+show buffer.from_list([-128, 127], "int8"), buffer.from_list([0, 255], "uint8")
+show buffer.from_list([-2147483648, 2147483647, 4.0], "int32")
+
+# --- errors: from_list and b[i] = v refuse the same values ---
+func bad_values(dtype, values):
+    let t = buffer.zeros(1, dtype)
+    for each v in values:
+        let a = "no error"
+        let c = "no error"
+        try:
+            t[0] = v
+        catch e:
+            a = e
+        end
+        try:
+            buffer.from_list([v], dtype)
+        catch e:
+            c = e
+        end
+        show a, "| same:", a == c, "| kept:", t[0]
+    end
+end
+bad_values("int8", [128, -129, 1.5, "7", none, true, 2 ** 70])
+bad_values("uint8", [-1, 256])
+bad_values("int32", [2147483648, -2147483649, 0.5])
+bad_values("float32", ["1", none, [1]])
+bad_values("float16", [true])
+
+let four = buffer.from_list([1, 2, 3, 4], "int32")
+func read_past():
+    return four[4]
+end
+func read_before():
+    return four[-5]
+end
+func read_half():
+    return four[1.5]
+end
+func read_text():
+    return four["x"]
+end
+func write_past():
+    four[4] = 1
+end
+show error_of(read_past)
+show error_of(read_before)
+show error_of(read_half)
+show error_of(read_text)
+show error_of(write_past)
+func no_type():
+    return buffer.zeros(3)
+end
+func wrong_type():
+    return buffer.zeros(3, "float64")
+end
+func minus():
+    return buffer.zeros(-1, "int8")
+end
+func no_count():
+    return buffer.zeros("3", "int8")
+end
+func not_list():
+    return buffer.from_list("abc", "int8")
+end
+func too_big():
+    return buffer.zeros(10 ** 15, "float32")
+end
+func no_method():
+    return four.slise(0, 1)
+end
+func brackets():
+    return four[1:2]
+end
+show error_of(no_type)
+show error_of(wrong_type)
+show error_of(minus)
+show error_of(no_count)
+show error_of(not_list)
+show error_of(too_big)
+show error_of(no_method)
+show error_of(brackets)
+
+# --- slices are views ---
+let mid = four.slice(1, 2)
+show mid, len(mid), mid.dtype, mid[-1]
+mid[0] = 20
+four[2] = 30
+show four, mid
+let inner = mid.slice(1, 1)
+inner[0] = 33
+show four, mid, inner
+show four.slice(4, 0), four.slice(0, 4), len(four.slice(2, 0))
+func slice_past():
+    return four.slice(3, 2)
+end
+func slice_start():
+    return four.slice(5, 0)
+end
+func slice_minus():
+    return four.slice(-1, 1)
+end
+func slice_huge():
+    return four.slice(1, 2 ** 46)
+end
+func slice_one():
+    return four.slice(1)
+end
+func inner_past():
+    return inner[1]
+end
+show error_of(slice_past)
+show error_of(slice_start)
+show error_of(slice_minus)
+show error_of(slice_huge)
+show error_of(slice_one)
+show error_of(inner_past)
+
+# A slice keeps the memory it looks at, also when the buffer itself has gone.
+func tail_of(n):
+    let big = buffer.zeros(n, "int32")
+    big[n - 1] = 77
+    return big.slice(n - 10, 10).slice(5, 5)
+end
+let tails = []
+every i from 1 to 40:
+    tails.push(tail_of(100 + i * 5000))
+end
+collect()
+let good = 0
+for each t in tails:
+    t[0] = t[4] + 1
+    when t[4] == 77 and t[0] == 78 and t[1] == 0:
+        good = good + 1
+    end
+end
+show "slices that kept their memory:", good
+
+# Writes seen from both sides after collections.
+let shared = buffer.zeros(1000, "float32")
+let view = shared.slice(500, 500)
+collect()
+shared[500] = 1.5
+view[499] = 2.5
+collect()
+show view[0], shared[999]
+
+# --- float16: to nearest, ties to even ---
+show buffer.from_list([1, 0.1, 65504, 65519.99, 65520, -65520, 1e300], "float16")
+# 2049 lies between 2048 and 2050, 2051 between 2050 and 2052.
+show buffer.from_list([2049, 2051, 2049.0000001], "float16")
+# 1 + 2^-11 is a tie and goes down to 1; the next double above it goes up.
+# Rounded through float32 first, both would give 1.
+let up = buffer.from_list([1 + 2.0 ** -11, 1 + 2.0 ** -11 + 2.0 ** -40], "float16")
+show up[0], up[1] == 1 + 2.0 ** -10
+# The smallest: 2^-24, half of it (a tie, to 0), a little more, and the
+# largest subnormal rounding up into the first normal number, 2^-14.
+let tiny = 2.0 ** -24
+let s = buffer.from_list([tiny, tiny / 2, tiny * 0.51, tiny * 1023.6, tiny * 1023, 2.0 ** -14], "float16")
+show s[0] / tiny, s[1] / tiny, s[2] / tiny, s[3] / tiny, s[4] / tiny, s[5] / tiny
+let odd = buffer.from_list([math.inf, 0 - math.inf, math.inf - math.inf], "float16")
+show odd[0], odd[1], odd[2] == odd[2]
+# Every float16 number reads back as itself.
+let back = buffer.zeros(1, "float16")
+let same = 0
+every e from 0 to 30:
+    every f from 0 to 1023:
+        let x = f * tiny
+        when e > 0:
+            x = (1024 + f) * (2.0 ** (e - 25))
+        end
+        back[0] = x
+        when back[0] == x:
+            same = same + 1
+        end
+        back[0] = 0 - x
+        when back[0] == 0 - x:
+            same = same + 1
+        end
+    end
+end
+show "float16 values that read back:", same
+
+# --- in compiled code: values, then the errors ---
+func dot(a, c, n):
+    let sum = 0.0
+    every i from 0 to n - 1:
+        sum = sum + a[i] * c[i]
+    end
+    return sum
+end
+func scale(a, n, k):
+    every i from 0 to n - 1:
+        a[i] = a[i] * k
+    end
+end
+let u = buffer.zeros(1000, "float32")
+let w = buffer.zeros(1000, "int32")
+every i from 0 to 999:
+    u[i] = i * 0.5
+    w[i] = i
+end
+let last = 0
+every r from 1 to 50:
+    last = dot(u, w, 1000)
+    scale(u, 1000, 1)
+end
+show last
+func hot_read():
+    return dot(u, w, 1001)
+end
+func hot_write():
+    scale(w, 1000, 0.3)
+end
+show error_of(hot_read)
+show error_of(hot_write), w[0], w[1], w[2]
+
+# --- memory: 2 GB of buffers, one after the other, must not pile up ---
+let made = 0
+every i from 1 to 200:
+    let t = buffer.zeros(10000000, "uint8")
+    t[9999999] = 1
+    made = made + t[9999999]
+end
+show "made:", made, os.gc_info()["allocated"] < 1000000000
+
+# One buffer over 1 GB.
+let huge = buffer.zeros(1200000000, "uint8")
+huge[-1] = 9
+show len(huge), huge[1199999999], huge.slice(1199999998, 2)
+
+# A program's own variable may be called buffer.
+func own_name():
+    let buffer = [1, 2]
+    buffer.push(3)
+    return buffer
+end
+show own_name()

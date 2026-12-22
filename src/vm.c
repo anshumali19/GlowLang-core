@@ -559,6 +559,7 @@ int value_truthy(Value v) {
     if (type == VAL_BOOL) return AS_BOOL(v);
     if (type == VAL_STRING) return AS_STRING(v) && AS_STRING(v)[0] != '\0';
     if (type == VAL_LIST) return AS_LIST(v) && AS_LIST(v)->size > 0;
+    if (is_buffer(v)) return AS_BUFFER(v)->count > 0;
     return 0;
 }
 
@@ -1578,7 +1579,8 @@ Value glow_get_property(Value o, const char *n, Instruction *pc, int *missing) {
     if (GET_TYPE(o) == VAL_OBJECT && (o & MASK_PAYLOAD) && GET_OBJ_TYPE(o) == OBJ_PACKED_ARRAY && strcmp(n, "shape") == 0) {
         return native_tensor_shape(1, &o); /* t.shape, as tensor.shape(t) */
     }
-    if (GET_TYPE(o) == VAL_LIST || is_set(o)) {
+    if (is_buffer(o) && strcmp(n, "dtype") == 0) return value_string_copy(glow_buffer_dtype_name(AS_BUFFER(o)));
+    if (GET_TYPE(o) == VAL_LIST || is_set(o) || is_buffer(o)) {
         NativeFuncPtr bfn = glow_builtin_method(o, n);
         if (bfn) return bound_native_method_new(o, bfn);
     } else if (GET_TYPE(o) == VAL_STRING) {
@@ -1757,7 +1759,7 @@ static const char *embedded_module(const char *name, size_t *len) {
 }
 
 /* An index as a whole number (ints and integral floats). */
-static int index_value(Value v, int64_t *out) {
+int index_value(Value v, int64_t *out) {
     if (GET_TYPE(v) == VAL_INT) { *out = AS_INT(v); return 1; }
     if (GET_TYPE(v) == VAL_FLOAT) {
         double d = AS_FLOAT(v);
@@ -1767,7 +1769,7 @@ static int index_value(Value v, int64_t *out) {
 }
 
 /* Raise "<what>: index i, size n" (or just <what> when size is 0 and i 0). */
-static void index_error(const char *what, int64_t i, int64_t size) {
+void index_error(const char *what, int64_t i, int64_t size) {
     char msg[160];
     if (i == 0 && size == 0) snprintf(msg, sizeof(msg), "%s", what);
     else snprintf(msg, sizeof(msg), "%s (index %lld, length %lld)", what, (long long)i, (long long)size);
@@ -1870,13 +1872,16 @@ Value jit_iter_next(Value vit) {
             Dict *d = AS_DICT(AS_SET(coll)->map);
             while (it->index < d->capacity && (d->keys[it->index] == 0 || GET_TYPE(d->keys[it->index]) == VAL_NONE)) it->index++;
             if (it->index < d->capacity) return d->values[it->index++];
+        } else if (is_buffer(coll)) {
+            GlowBuffer *b = AS_BUFFER(coll);
+            if (it->index < b->count) return glow_buffer_at(b, it->index++);
         } else if (type == VAL_STRING) {
             /* One character per step; it->index is a byte offset. */
             const char *s = AS_STRING(coll);
             size_t len = rope_length(coll);
             if ((size_t)it->index < len) {
                 size_t start = (size_t)it->index, next = glow_utf8_step(s, start, len);
-                it->index = (int)next;
+                it->index = (int64_t)next;
                 return value_string_copy_len(s + start, next - start);
             }
         }
@@ -2237,11 +2242,16 @@ Value glow_in(Value elem, Value coll) {
         if (GET_TYPE(elem) == VAL_STRING && strstr(AS_STRING(coll), AS_STRING(elem)) != NULL) found = 1;
     } else if (is_set(coll)) {
         found = glow_set_has(coll, elem);
+    } else if (is_buffer(coll)) {
+        GlowBuffer *b = AS_BUFFER(coll);
+        for (int64_t i = 0; i < b->count && !found; i++) found = val_eq(glow_buffer_at(b, i), elem);
     }
     return value_bool(found);
 }
 
+/* VAL_DEOPT_SENTINEL when obj is a buffer: OP_SLICE raises. */
 Value glow_slice(Value obj, Value startV, Value endV) {
+    if (is_buffer(obj)) return VAL_DEOPT_SENTINEL;
     int slen = 0;
     if (GET_TYPE(obj) == VAL_STRING) {
         slen = (int)glow_str_len(obj);   /* characters */
@@ -3828,6 +3838,10 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                 int i = (int)AS_INT(idx_arg); if (i < 0) i += pa->size;
                 if ((size_t)i < (size_t)pa->size) R(pc->r0) = packed_array_get(pa, i);
                 else R(pc->r0) = value_none();
+            } else if (is_buffer(coll)) {
+                int64_t i;
+                if (!glow_buffer_pos(AS_BUFFER(coll), idx_arg, &i)) { glow_buffer_index_error(AS_BUFFER(coll), idx_arg); goto l_OP_THROW; }
+                R(pc->r0) = glow_buffer_at(AS_BUFFER(coll), i);
             } else R(pc->r0) = value_none();
         } else if (GET_TYPE(coll) == VAL_DICT) {
             char *owned_key;
@@ -3900,6 +3914,10 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                 if ((size_t)i < (size_t)pa->size) {
                     packed_array_set(pa, i, val);
                 }
+            } else if (is_buffer(coll)) {
+                int64_t i;
+                if (!glow_buffer_pos(AS_BUFFER(coll), idx, &i)) { glow_buffer_index_error(AS_BUFFER(coll), idx); goto l_OP_THROW; }
+                if (!glow_buffer_put(AS_BUFFER(coll), i, val)) { glow_buffer_value_error(AS_BUFFER(coll), val); goto l_OP_THROW; }
             }
         } else if (GET_TYPE(coll) == VAL_DICT) {
             if (!glow_dict_store(AS_DICT(coll), idx, val)) goto l_OP_THROW;
@@ -4120,7 +4138,12 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         }
         R(pc->r0) = value_dict(d); pc++; goto l_DISPATCH;
     }
-    l_OP_SLICE: R(pc->r0) = glow_slice(R(pc->r1), R(pc->r2), R(pc->r2 + 1)); pc++; goto l_DISPATCH;
+    l_OP_SLICE: {
+        Value part = glow_slice(R(pc->r1), R(pc->r2), R(pc->r2 + 1));
+        if (part == VAL_DEOPT_SENTINEL) { pending_exception = value_string_copy("a buffer has no [start:stop]; use slice(offset, count)"); has_exception = 1; goto l_OP_THROW; }
+        R(pc->r0) = part;
+        pc++; goto l_DISPATCH;
+    }
     l_OP_FOR_EACH: pc++; goto l_DISPATCH;
     l_OP_FOR_EACH_PAIR: pc++; goto l_DISPATCH;
     l_OP_PUSH_SCOPE: pc++; goto l_DISPATCH;
