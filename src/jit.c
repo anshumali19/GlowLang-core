@@ -1374,9 +1374,6 @@ static void emit_float_binop(JITBuffer *buf, int op, int r1, int r2, JumpList *f
         jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x57); jit_emit_byte(buf, 0xd2); // xorpd xmm2, xmm2
         jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x2e); jit_emit_byte(buf, 0xca); // ucomisd xmm1, xmm2
         emit_jcc_to(buf, 0x84, fail); // je fail: zero (or NaN) divisor
-    } else {
-        jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x85); jit_emit_byte(buf, 0xdb); // test r11, r11
-        emit_jcc_to(buf, 0x84, fail); // jz fail: no fractional operand, exact integer rules apply
     }
     unsigned char opc = op == OP_ADD ? 0x58 : op == OP_SUB ? 0x5c : op == OP_MUL ? 0x59 : 0x5e;
     jit_emit_byte(buf, 0xf2); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, opc); jit_emit_byte(buf, 0xc1); // addsd/subsd/mulsd/divsd xmm0, xmm1
@@ -1413,6 +1410,12 @@ static void emit_float_binop(JITBuffer *buf, int op, int r1, int r2, JumpList *f
     emit_box_int_rax(buf);
     uint32_t jmp_end1 = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
     jump_list_patch(buf, &as_float, buf->size);
+    if (!is_div) {
+        /* Two whole operands follow exact integer rules. A result that fits
+           in 48 bits was exact in doubles too; the helper does the others. */
+        jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x85); jit_emit_byte(buf, 0xdb); // test r11, r11
+        emit_jcc_to(buf, 0x84, fail); // jz: no fractional operand
+    }
     jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x7e); jit_emit_byte(buf, 0xc0); // movq rax, xmm0
     uint32_t jmp_end2 = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
     jump_list_patch(buf, &is_nan, buf->size);
@@ -3094,10 +3097,6 @@ static void a64_float_binop(A64 *a, int op, int r1, int r2, A64Jumps *fail) {
     if (is_div) {
         a64_emit(a, a64_fcmp_zero(1));
         a64_jumps_add(fail, a64_bcond_fwd(a, A64_EQ));   /* division by zero */
-    } else {
-        uint32_t at = a64_here(a);
-        a64_emit(a, a64_cbz(11, 0));                      /* no inexact operand */
-        a64_jumps_add(fail, at);
     }
     a64_emit(a, op == OP_ADD ? a64_fadd(0, 0, 1) : op == OP_SUB ? a64_fsub(0, 0, 1) :
                 op == OP_MUL ? a64_fmul(0, 0, 1) : a64_fdiv(0, 0, 1));
@@ -3114,6 +3113,10 @@ static void a64_float_binop(A64 *a, int op, int r1, int r2, A64Jumps *fail) {
     uint32_t end1 = a64_b_fwd(a);
     a64_link_here(a, as_float1);
     a64_link_here(a, as_float2);
+    if (!is_div) {   /* whole operands and a big result: see emit_float_binop */
+        a64_jumps_add(fail, a64_here(a));
+        a64_emit(a, a64_cbz(11, 0));
+    }
     a64_emit(a, a64_fmov_x_d(0, 0));
     uint32_t end2 = a64_b_fwd(a);
     a64_link_here(a, nan);
