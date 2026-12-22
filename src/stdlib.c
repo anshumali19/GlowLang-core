@@ -6622,6 +6622,15 @@ static Value native_packed_dot(int argc, Value *args) {
     return value_none();
 }
 
+/* SQLite asks this before it runs a statement. ATTACH and VACUUM INTO open
+   a file of their own, so they need what sqlite.open needs for it. file is
+   NULL when the name is not written in the SQL as text. */
+static int sqlite_authorize(void *unused, int action, const char *file, const char *b, const char *c, const char *d) {
+    (void)unused; (void)b; (void)c; (void)d;
+    if (action != SQLITE_ATTACH || (file && (!file[0] || strcmp(file, ":memory:") == 0))) return SQLITE_OK;
+    return glow_perm_reaches(PERM_READ, file) && glow_perm_reaches(PERM_WRITE, file) ? SQLITE_OK : SQLITE_DENY;
+}
+
 static Value native_sqlite_open(int argc, Value *args) {
     if (argc >= 2 && GET_TYPE(args[0]) == VAL_DICT) { argc--; args++; }
     if (argc < 1) return value_none();
@@ -6630,6 +6639,7 @@ static Value native_sqlite_open(int argc, Value *args) {
     if (sqlite3_open(path, &db) != SQLITE_OK) return value_none();
     SQLiteHandle *h = gc_alloc(sizeof(SQLiteHandle), OBJ_SQLITE_HANDLE);
     h->db = db;
+    h->guarded = 0;
     if (trace_mode) printf("DEBUG: sqlite.open(%s) -> Handle %p, Object %p\n", path, (void*)db, (void*)h);
     return make_value(VAL_OBJECT, (uintptr_t)h);
 }
@@ -6655,6 +6665,10 @@ static sqlite3 *sqlite_db_arg(int argc, Value *args, const char *fn) {
     }
     SQLiteHandle *h = (SQLiteHandle*)(uintptr_t)(args[0] & MASK_PAYLOAD);
     if (!h->db) { sqlite_error(fn, "the database is closed"); return NULL; }
+    if (__builtin_expect(glow_perms_active, 0) && !h->guarded) {   /* costs a call per column, so only once there are limits */
+        sqlite3_set_authorizer((sqlite3*)h->db, sqlite_authorize, NULL);
+        h->guarded = 1;
+    }
     return (sqlite3*)h->db;
 }
 
@@ -6775,6 +6789,12 @@ static Value native_sqlite_step_query(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return sqlite_error("step_query", "expected SQL text");
     sqlite3_stmt *res;
     if (sqlite3_prepare_v2(db, AS_STRING(args[1]), -1, &res, 0) != SQLITE_OK) return sqlite_error("step_query", sqlite3_errmsg(db));
+    /* It runs where the rows are read, which may be outside the limits of
+       this code: a limited module cannot leave a VACUUM INTO for the program. */
+    if (sqlite3_column_count(res) == 0 && !sqlite3_stmt_readonly(res) && !glow_perm_reaches(PERM_WRITE, NULL)) {
+        sqlite3_finalize(res);
+        return sqlite_error("step_query", "a limited module may only read rows with it; use sqlite.exec");
+    }
     if (!sqlite_bind_params(res, argc >= 3 ? args[2] : value_none(), "step_query")) { sqlite3_finalize(res); return value_none(); }
     SQLiteIter *it = gc_alloc(sizeof(SQLiteIter), OBJ_SQLITE_ITER);
     it->stmt = res;

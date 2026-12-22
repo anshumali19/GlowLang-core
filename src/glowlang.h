@@ -193,6 +193,7 @@ typedef struct GlowBuffer {
 typedef struct {
     GCObject obj;
     void *db;
+    int guarded;   /* sqlite_authorize is set */
 } SQLiteHandle;
 
 typedef enum {
@@ -781,6 +782,7 @@ extern THREAD_LOCAL const GlowPerms *glow_compiling_perms;
 extern THREAD_LOCAL const GlowPerms **glow_thread_perms;
 extern THREAD_LOCAL int glow_thread_perms_count;
 int glow_perm_allowed(const GlowPermRule *rule, int argc, Value *args);
+int glow_perm_reaches(int kind, const char *what);
 const GlowPerms *glow_perms_from_list(Value list, const char *module, const GlowPerms *parent);
 const GlowPerms *glow_perms_parse(const char *const *entries, int n, const char *module,
                                   const GlowPerms *parent, char *err, size_t errsz);

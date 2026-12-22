@@ -146,6 +146,12 @@ static int url_host(const char *url, char *out, size_t n) {
     return 1;
 }
 
+/* The file a database name opens. SQLite can be built to read a name that
+   starts with "file:" as a URL, which is not the path it looks like. */
+static int resolve_db(const char *name, char *out) {
+    return strncmp(name, "file:", 5) != 0 && resolve_path(name, out);
+}
+
 static int grants(const GlowPerms *p, int kind, const char *target) {
     for (int i = 0; i < p->count; i++) {
         if (p->kinds[i] != kind) continue;
@@ -246,8 +252,10 @@ int glow_perm_allowed(const GlowPermRule *rule, int argc, Value *args) {
             if (rule->target == PT_DB && strcmp(s, ":memory:") == 0) continue;
             shown = s;
             buf[0] = '\0';
-            if (rule->target == PT_PATH || rule->target == PT_DB) {
+            if (rule->target == PT_PATH) {
                 if (!resolve_path(s, buf)) buf[0] = '\0';
+            } else if (rule->target == PT_DB) {
+                if (!resolve_db(s, buf)) buf[0] = '\0';
             } else if (rule->target == PT_URL) {
                 if (!url_host(s, buf, sizeof(buf))) buf[0] = '\0';
             } else {
@@ -260,6 +268,27 @@ int glow_perm_allowed(const GlowPermRule *rule, int argc, Value *args) {
                 if (!grants(p, kind, target))
                     return deny(p->module, kind, shown);
     }
+    return 1;
+}
+
+/* May the running code reach what (a database file for PERM_READ and
+   PERM_WRITE, a host for PERM_NET)? For C code that learns what
+   it is asked to reach only halfway: it sets no exception. what NULL is a
+   target nobody could work out, which no limited code may reach. */
+int glow_perm_reaches(int kind, const char *what) {
+    if (!glow_perms_active) return 1;
+    const GlowPerms *limits[256];
+    int n = call_stack_ptr < MAX_CALL_STACK ? stack_perms(limits, 256) : -1;
+    if (n <= 0) return n == 0;
+    if (!what) return 0;
+    char file[PERM_PATH];
+    if (kind != PERM_NET) {
+        if (!resolve_db(what, file)) return 0;
+        what = file;
+    }
+    for (int i = 0; i < n; i++)
+        for (const GlowPerms *p = limits[i]; p; p = p->parent)
+            if (!grants(p, kind, what)) return 0;
     return 1;
 }
 

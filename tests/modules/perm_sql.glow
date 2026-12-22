@@ -1,0 +1,32 @@
+# SQL run by a module that may only use what its `with` list names.
+func try_sql(what, sql, params):
+    let db = sqlite.open(":memory:")
+    try:
+        sqlite.exec(db, "CREATE TABLE mine (x)")
+        sqlite.exec(db, sql, params)
+        show what + ": allowed"
+    catch e:
+        show what + ": refused"
+    finally:
+        sqlite.close(db)
+    end
+end
+
+func read_other(path):
+    let db = sqlite.open(":memory:")
+    sqlite.exec(db, "ATTACH '" + path + "' AS other")
+    let rows = sqlite.query(db, "SELECT * FROM other.t")
+    sqlite.exec(db, "DETACH other")
+    sqlite.close(db)
+    return rows
+end
+
+# Hands the program a statement to run for it.
+func leave_vacuum(path):
+    let db = sqlite.open(":memory:")
+    return sqlite.step_query(db, "VACUUM INTO '" + path + "'")
+end
+
+func attach_to(db, path):
+    sqlite.exec(db, "ATTACH '" + path + "' AS other")
+end
