@@ -1276,6 +1276,7 @@ GC_INLINE void* alloc_object(size_t sz, ObjType type) {
         if (gc_type_always_final(type)) gc_block_set_final(b, obj);
     } else {
         obj = calloc(1, sz);
+        glow_advise_huge_pages(obj, sz);
         if (!obj) return NULL;
         obj->is_block_allocated = 0;
         obj->block_ptr = NULL;
