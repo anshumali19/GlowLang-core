@@ -8,5 +8,6 @@ end
 
 debug.profile_start()
 heavy_work()
+os.sleep(50)   # so the time outside functions always gets its row
 heavy_work()
 debug.profile_stop()
