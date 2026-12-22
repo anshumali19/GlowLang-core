@@ -7333,51 +7333,38 @@ static Value native_tensor_ones(int argc, Value *args) {
     return value_packed(pa);
 }
 
+/* Where in t->data `at` points: a position, or a list with one index per
+   dimension. -1 when it is outside the tensor. */
+static int tensor_index(PackedArray *t, Value at) {
+    int64_t idx = t->offset;
+    if (GET_TYPE(at) == VAL_INT || GET_TYPE(at) == VAL_FLOAT) {
+        idx += (int)val_to_double(at);
+    } else if (GET_TYPE(at) == VAL_LIST) {
+        List *l = (List*)(uintptr_t)(at & MASK_PAYLOAD);
+        if (l->size != t->ndims) return -1;
+        for (int i = 0; i < t->ndims; i++) {
+            int d = (int)val_to_double(l->items[i]);
+            if (d < 0 || d >= t->shape[i]) return -1;
+            idx += (int64_t)d * t->strides[i];
+        }
+    } else {
+        return -1;
+    }
+    return idx >= 0 && idx < t->size ? (int)idx : -1;
+}
+
 static Value native_tensor_get(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[0]) != VAL_OBJECT || GET_OBJ_TYPE(args[0]) != OBJ_PACKED_ARRAY) return value_none();
     PackedArray *pa = AS_PACKED_ARRAY(args[0]);
-    int idx = 0;
-    if (GET_TYPE(args[1]) == VAL_INT || GET_TYPE(args[1]) == VAL_FLOAT) {
-        idx = (int)val_to_double(args[1]);
-    } else if (GET_TYPE(args[1]) == VAL_OBJECT && GET_OBJ_TYPE(args[1]) == OBJ_LIST) {
-        List *idx_list = (List*)(uintptr_t)(args[1] & MASK_PAYLOAD);
-        if (idx_list->size != pa->ndims) return value_none();
-        for (int i = 0; i < pa->ndims; i++) {
-            int dim_idx = (int)val_to_double(idx_list->items[i]);
-            if (dim_idx < 0 || dim_idx >= pa->shape[i]) return value_none(); // Out of bounds
-            idx += dim_idx * pa->strides[i];
-        }
-    } else {
-        return value_none();
-    }
-
-    idx += pa->offset;
-    if (idx < 0 || idx >= pa->size) return value_none();
-    return packed_array_get(pa, idx);
+    int idx = tensor_index(pa, args[1]);
+    return idx < 0 ? value_none() : packed_array_get(pa, idx);
 }
 
 static Value native_tensor_set(int argc, Value *args) {
     if (argc < 3 || GET_TYPE(args[0]) != VAL_OBJECT || GET_OBJ_TYPE(args[0]) != OBJ_PACKED_ARRAY) return value_none();
     PackedArray *pa = AS_PACKED_ARRAY(args[0]);
-    int idx = 0;
-    if (GET_TYPE(args[1]) == VAL_INT || GET_TYPE(args[1]) == VAL_FLOAT) {
-        idx = (int)val_to_double(args[1]);
-    } else if (GET_TYPE(args[1]) == VAL_OBJECT && GET_OBJ_TYPE(args[1]) == OBJ_LIST) {
-        List *idx_list = (List*)(uintptr_t)(args[1] & MASK_PAYLOAD);
-        if (idx_list->size != pa->ndims) return value_none();
-        for (int i = 0; i < pa->ndims; i++) {
-            int dim_idx = (int)val_to_double(idx_list->items[i]);
-            if (dim_idx < 0 || dim_idx >= pa->shape[i]) return value_none(); // Out of bounds
-            idx += dim_idx * pa->strides[i];
-        }
-    } else {
-        return value_none();
-    }
-
-    idx += pa->offset;
-    if (idx >= 0 && idx < pa->size) {
-        packed_array_set(pa, idx, args[2]);
-    }
+    int idx = tensor_index(pa, args[1]);
+    if (idx >= 0) packed_array_set(pa, idx, args[2]);
     return value_none();
 }
 
@@ -7397,57 +7384,30 @@ static Value native_tensor_reshape(int argc, Value *args) {
         return value_none();
     }
     PackedArray *orig = AS_PACKED_ARRAY(args[0]);
-    if (GET_TYPE(args[1]) == VAL_OBJECT && GET_OBJ_TYPE(args[1]) == OBJ_PACKED_ARRAY) {
-        PackedArray *pa = AS_PACKED_ARRAY(args[1]);
-        int new_shape[8];
-        int new_ndims = pa->size;
-        if (new_ndims > 8) return value_none();
-        int total_elements = 1;
-        for(int i=0; i<new_ndims; i++) {
-            new_shape[i] = (int)val_to_double(packed_array_get(pa, i));
-            total_elements *= new_shape[i];
-        }
-        if (total_elements != orig->size) return value_none();
-
-        PackedArray *view = gc_alloc(sizeof(PackedArray), OBJ_PACKED_ARRAY);
-        view->type = orig->type;
-        view->size = orig->size;
-        view->capacity = orig->capacity;
-        view->data = orig->data;
-        view->is_view = true;
-        view->base = orig->base ? orig->base : orig;
-
-        view->ndims = new_ndims;
-        int current_stride = 1;
-        for (int i = new_ndims - 1; i >= 0; i--) {
-            view->shape[i] = new_shape[i];
-            view->strides[i] = current_stride;
-            current_stride *= new_shape[i];
-        }
-        view->offset = orig->offset;
-        return value_packed(view);
-    }
-    if (GET_TYPE(args[1]) != VAL_LIST) {
+    /* The shape is a list, or a tensor holding the dimensions. */
+    PackedArray *dims = GET_TYPE(args[1]) == VAL_OBJECT && GET_OBJ_TYPE(args[1]) == OBJ_PACKED_ARRAY ? AS_PACKED_ARRAY(args[1]) : NULL;
+    if (!dims && GET_TYPE(args[1]) != VAL_LIST) {
         printf("reshape fail: arg1 is not a list or packed array. type = %d\n", GET_TYPE(args[1]));
         return value_none();
     }
-    List *shape_list = (List*)(uintptr_t)(args[1] & MASK_PAYLOAD);
-
-    int new_shape[8];
-    int new_ndims = shape_list->size;
+    List *list = dims ? NULL : (List*)(uintptr_t)(args[1] & MASK_PAYLOAD);
+    int new_ndims = dims ? dims->size : list->size;
     if (new_ndims > 8) {
         printf("reshape fail: ndims > 8\n");
         return value_none();
     }
 
-    int total_elements = 1;
+    int new_shape[8];
+    int64_t total_elements = 1;
     for (int i = 0; i < new_ndims; i++) {
-        new_shape[i] = (int)val_to_double(shape_list->items[i]);
+        new_shape[i] = (int)val_to_double(dims ? packed_array_get(dims, i) : list->items[i]);
+        /* Checked at each step, so the product cannot overflow. */
+        if (new_shape[i] < 0 || total_elements * new_shape[i] > INT32_MAX) return value_none();
         total_elements *= new_shape[i];
     }
 
     if (total_elements != orig->size) {
-        printf("reshape fail: size mismatch. expected %d got %d\n", orig->size, total_elements);
+        printf("reshape fail: size mismatch. expected %d got %d\n", orig->size, (int)total_elements);
         return value_none();
     }
 
@@ -7472,12 +7432,18 @@ static Value native_tensor_reshape(int argc, Value *args) {
     return value_packed(view);
 }
 
+/* Whether a rows x cols matrix has at most `size` elements. In 64 bits: an
+   int product can wrap around to a small number. */
+static int matrix_fits(int rows, int cols, int size) {
+    return rows >= 0 && cols >= 0 && (int64_t)rows * cols <= size;
+}
+
 static Value native_tensor_transpose(int argc, Value *args) {
     if (argc < 3) return value_none(); // tensor, rows, cols
     if (GET_TYPE(args[0]) != VAL_OBJECT || !(args[0] & MASK_PAYLOAD) || GET_OBJ_TYPE(args[0]) != OBJ_PACKED_ARRAY) return value_none();
     PackedArray *src = AS_PACKED_ARRAY(args[0]);
     int rows = (int)val_to_double(args[1]), cols = (int)val_to_double(args[2]);
-    if (rows < 0 || cols < 0 || rows * cols > src->size) return value_none();
+    if (!matrix_fits(rows, cols, src->size)) return value_none();
     PackedArray *res = packed_array_new(src->type, src->size);
     if (!res->data) return value_none();
     if (src->type == PACKED_FLOAT64) {
@@ -7530,8 +7496,7 @@ static Value native_tensor_matmul(int argc, Value *args) {
     PackedArray *pb = AS_PACKED_ARRAY(args[3]);
     int rB = (int)val_to_double(args[4]), cB = (int)val_to_double(args[5]);
 
-    if (rA < 0 || cA < 0 || rB < 0 || cB < 0) return value_none();
-    if (rA * cA > pa->size || rB * cB > pb->size) return value_none();
+    if (!matrix_fits(rA, cA, pa->size) || !matrix_fits(rB, cB, pb->size) || !matrix_fits(rA, cB, INT32_MAX)) return value_none();
     if (cA != rB) return value_none();
 
     PackedArray *res;
@@ -7617,8 +7582,7 @@ static Value native_tensor_matmul(int argc, Value *args) {
     PackedArray *pb = AS_PACKED_ARRAY(args[3]);
     int rB = (int)val_to_double(args[4]), cB = (int)val_to_double(args[5]);
 
-    if (rA < 0 || cA < 0 || rB < 0 || cB < 0) return value_none();
-    if (rA * cA > pa->size || rB * cB > pb->size) return value_none();
+    if (!matrix_fits(rA, cA, pa->size) || !matrix_fits(rB, cB, pb->size) || !matrix_fits(rA, cB, INT32_MAX)) return value_none();
     if (cA != rB) return value_none();
 
     PackedArray *res;

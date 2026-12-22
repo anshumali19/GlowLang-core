@@ -1,0 +1,33 @@
+# tensor.get and tensor.set take a list with one index per dimension. It used
+# to read as none, and set changed nothing.
+let t = tensor.zeros(6)
+every i from 0 to 5:
+    t[i] = i + 1
+end
+let m = tensor.reshape(t, [2, 3])
+show tensor.get(m, [1, 2]), tensor.get(m, [0, 0]), tensor.get(m, 4)
+tensor.set(m, [1, 0], 40)
+show t
+show tensor.get(m, [2, 0]), tensor.get(m, [0, -1]), tensor.get(m, [1]), tensor.get(m, "1")
+tensor.set(m, [0, 3], 99)
+show t
+
+# Rows times columns was computed in 32 bits: 65536 x 65536 wrapped around to
+# 0, passed the size check, and the program crashed.
+let big = 65536
+let e = tensor.zeros(0)
+show tensor.transpose(t, big, big)
+show tensor.matmul(t, big, big, tensor.zeros(big), big, 1)
+show tensor.matmul(tensor.zeros(big), 1, big, t, big, big)
+show tensor.matmul(e, big, 0, e, 0, big)
+show tensor.reshape(e, [big, big])
+show tensor.reshape(t, [-2, -3])
+
+# The largest shapes that fit still work.
+show tensor.transpose(m, 2, 3)
+show tensor.matmul(t, 3, 2, t, 2, 3)
+show tensor.shape(tensor.reshape(e, [0, 5]))
+let dims = tensor.zeros(2)
+dims[0] = 3
+dims[1] = 2
+show tensor.shape(tensor.reshape(t, dims))

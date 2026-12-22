@@ -1666,7 +1666,7 @@ and `stats()`. Keys are text, as in every dict. Threads may share a cache.
 | Function | Description |
 |----------|-------------|
 | `zeros(n)`, `ones(n)`, `create(n)` | New tensor of n numbers |
-| `get(t, i)`, `set(t, i, x)` | Element access |
+| `get(t, i)`, `set(t, i, x)` | Element access; `i` is a position, or a list with one index per dimension: `get(m, [row, col])`. `get` gives `none` outside the tensor, and `set` does nothing |
 | `add`, `sub`, `mul`, `dot` | Element-wise operations and dot product (AVX2/FMA when available) |
 | `matmul(A, rA, cA, B, rB, cB)` | Matrix product |
 | `transpose(A, rows, cols)`, `reshape(t, shape)`, `shape(t)` | Shape operations |
