@@ -194,6 +194,19 @@ static unsigned char *jit_jump_targets(const Bytecode *bc) {
     return t;
 }
 
+/* Does the conditional jump at i test what the instruction before it made,
+   and is that always a bool? Not when something else can jump to i. */
+static int jit_tests_bool(const Bytecode *bc, int i, const unsigned char *targets) {
+    if (!targets || i == 0 || targets[i] || bc->code[i - 1].r0 != bc->code[i].r0) return 0;
+    switch (bc->code[i - 1].op) {
+        case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ: case OP_NOT:
+        case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 /* Instruction i compares into pc->r0; can it fuse with the jump after it?
    Returns the jump's sense (0: jump if false, 1: jump if true) or -1. */
 static int jit_fusable_branch(const Bytecode *bc, int i, const unsigned char *targets) {
@@ -1459,6 +1472,31 @@ static void emit_jcc_to_instr(JITBuffer *buf, unsigned char cc, int target, X86J
     jit_emit_u32(buf, 0);
 }
 
+/* Jump to `target` when R[reg] counts as true (sense 1) or false (sense 0).
+   Without the bool tag, false is 0, true is 1 and any other value is above 1,
+   so one compare settles a bool; the rest ask value_truthy. is_bool: the
+   value can only be a bool (jit_tests_bool). */
+static void emit_jump_if(JITBuffer *buf, int reg, int is_bool, int sense, int target, X86Jump *jumps, int *njumps) {
+    JumpList done = {0};
+    emit_mov_rax_reg(buf, reg);
+    if (is_bool) {
+        jit_emit_byte(buf, 0xa8); jit_emit_byte(buf, 0x01);                                                 // test al, 1
+        emit_jcc_to_instr(buf, sense ? 0x85 : 0x84, target, jumps, njumps);                               // jnz / jz target
+        return;
+    }
+    emit_mov_rcx_imm64(buf, value_bool(0));
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x31); jit_emit_byte(buf, 0xc8);                          // xor rax, rcx
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0x01); // cmp rax, 1
+    emit_jcc_to_instr(buf, sense ? 0x84 : 0x82, target, jumps, njumps);                                   // je / jb target
+    emit_jcc_to(buf, sense ? 0x82 : 0x84, &done);                                                         // jb / je done
+    emit_mov_arg1_reg(buf, reg);
+    emit_mov_rax_imm64(buf, (uintptr_t)value_truthy);
+    emit_call_rax(buf);
+    jit_emit_byte(buf, 0xa8); jit_emit_byte(buf, 0x01);                                                     // test al, 1
+    emit_jcc_to_instr(buf, sense ? 0x85 : 0x84, target, jumps, njumps);                                   // jnz / jz target
+    jump_list_patch(buf, &done, buf->size);
+}
+
 // Inline integer ordered comparisons; produces a bool value. Mixed types fall
 // back to slow_fn (a jit_int_* helper). With sense >= 0 it is fused with the
 // following conditional jump (see jit_fusable_branch): it jumps to `target`
@@ -1799,8 +1837,10 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 else if (pc->op == OP_STOP) emit_side_exit(&buf, i);
                 break;
             case OP_JUMP: { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
-            case OP_JUMP_IF_FALSE: { if (pc->arg <= i) emit_gil_poll(&buf); emit_mov_rax_reg(&buf, pc->r0); jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x83); jit_emit_byte(&buf, 0xe0); jit_emit_byte(&buf, 0x01); jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x85); jit_emit_byte(&buf, 0xc0); jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x84); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
-            case OP_JUMP_IF_TRUE: { if (pc->arg <= i) emit_gil_poll(&buf); emit_mov_rax_reg(&buf, pc->r0); jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x83); jit_emit_byte(&buf, 0xe0); jit_emit_byte(&buf, 0x01); jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x85); jit_emit_byte(&buf, 0xc0); jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x85); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
+            case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
+                if (pc->arg <= i) emit_gil_poll(&buf);
+                emit_jump_if(&buf, pc->r0, jit_tests_bool(bc, i, targets), pc->op == OP_JUMP_IF_TRUE, pc->arg, jumps, &jump_count);
+                break;
              case OP_CALL_SELF_FAST: {
                  if (fe) emit_self_call_direct(&buf, fe, pc, i);
                  else emit_side_exit(&buf, i);
@@ -2280,8 +2320,10 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 else if (pc->op == OP_STOP) emit_side_exit(&buf, i);
                 break;
             case OP_JUMP: { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
-            case OP_JUMP_IF_FALSE: { if (pc->arg <= i) emit_gil_poll(&buf); emit_mov_rax_reg(&buf, pc->r0); jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x83); jit_emit_byte(&buf, 0xe0); jit_emit_byte(&buf, 0x01); jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x85); jit_emit_byte(&buf, 0xc0); jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x84); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
-            case OP_JUMP_IF_TRUE: { if (pc->arg <= i) emit_gil_poll(&buf); emit_mov_rax_reg(&buf, pc->r0); jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x83); jit_emit_byte(&buf, 0xe0); jit_emit_byte(&buf, 0x01); jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x85); jit_emit_byte(&buf, 0xc0); jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x85); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
+            case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
+                if (pc->arg <= i) emit_gil_poll(&buf);
+                emit_jump_if(&buf, pc->r0, jit_tests_bool(bc, i, targets), pc->op == OP_JUMP_IF_TRUE, pc->arg, jumps, &jump_count);
+                break;
              case OP_CALL_SELF_FAST: {
                  if (fe && !osr_mode) emit_self_call_direct(&buf, fe, pc, i);
                  else emit_side_exit(&buf, i);
@@ -3300,14 +3342,23 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 if (pc->arg <= i) a64_gil_poll(A);
                 jumps[njumps].target = pc->arg; jumps[njumps].at = a64_b_fwd(A); njumps++;
                 break;
-            case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
-                /* As on x86: the low bit of the value decides. Skip the jump
-                   when the condition does not hold. */
+            case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: {
+                /* As the x86 emit_jump_if. Skip the jump when the condition
+                   does not hold. */
                 if (pc->arg <= i) a64_gil_poll(A);
                 a64_load_reg(A, 0, pc->r0);
+                if (!jit_tests_bool(bc, i, targets)) {
+                    a64_emit(A, a64_lsr_imm(9, 0, 48));
+                    a64_emit(A, a64_movz_w(10, 0x7FFA));   /* VAL_BOOL */
+                    a64_emit(A, a64_cmp(9, 10));
+                    uint32_t is_bool = a64_bcond_fwd(A, A64_EQ);
+                    a64_call(A, (const void*)value_truthy);
+                    a64_link_here(A, is_bool);
+                }
                 a64_emit(A, pc->op == OP_JUMP_IF_FALSE ? a64_tbnz(0, 0, 8) : a64_tbz(0, 0, 8));
                 jumps[njumps].target = pc->arg; jumps[njumps].at = a64_b_fwd(A); njumps++;
                 break;
+            }
             case OP_GET_PROPERTY:
                 a64_get_property(A, pc, orig_pc, i);
                 break;

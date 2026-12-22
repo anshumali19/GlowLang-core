@@ -23,6 +23,21 @@ Items for `parallel.map` cannot be buffers yet; pass `b.to_list()`.
 
 ## Fixes
 
+**Conditions on values that are not bools gave wrong answers.** In a
+function called more than 10 times, `when name:` was false for any text,
+list, float or even number, because compiled code looked only at the lowest
+bit of the value. The interpreter was right, so the answer changed while a
+program ran. `while`, `and` and `or` had the same fault. The bug is in
+every version from 1.7.0 to 1.16.6 that was checked, and in 1.16.6 from
+the Microsoft Store. Comparisons such as `when name != "":` were not affected.
+
+**Dicts, sets and objects in conditions.** A dict or set that is not empty,
+an object, a function, a lock and a big integer other than 0 now count as
+true in `when`, `while`, `and`, `or` and `not`. They counted as false
+before, even when `bool(x)` said true for a dict. A program that relied on
+this will behave differently. See
+[When](language_reference.md#when--eif--otherwise-natural-style).
+
 **Idle WebSockets on Windows no longer wake once a second.** A thread
 waiting in `receive` looked every second whether the connection had been
 closed. Each connection now has two private loopback sockets that wake its

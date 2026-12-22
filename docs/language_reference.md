@@ -525,6 +525,17 @@ otherwise:
 end
 ```
 
+A condition does not have to be a bool. These count as false: `false`,
+`none`, `0`, `0.0`, `""`, and an empty list, dict, set, buffer or tensor.
+Everything else counts as true, objects and functions included. `while`,
+`and`, `or`, `not` and `bool(x)` use the same rule:
+```glow
+let cart = {"tea": 2}
+when cart:
+    show "ready to pay"
+end
+```
+
 ### Conditional Expression
 `value when condition otherwise other` picks one of two values. Only the
 chosen side is evaluated. It binds more loosely than every other operator, and

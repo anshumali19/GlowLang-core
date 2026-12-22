@@ -22,8 +22,9 @@ It ships with what scripts, tools and web services need: an HTTP server and clie
 SQLite, WebSockets, JSON, TOML, YAML, JWT / OAuth logins, single-file packaging (`glowlang package`)
 and its own package manager, `gdu`.
 
-The current version is **1.16.7** ([what's new](docs/release_notes_1.16.7.md): typed number buffers,
-and idle WebSockets that no longer wake once a second on Windows). 1.16.0 ([what's new](docs/release_notes_1.16.0.md)) brought
+The current version is **1.16.7** ([what's new](docs/release_notes_1.16.7.md): a fix for
+conditions such as `when name:` in compiled code, typed number buffers, and idle WebSockets that no
+longer wake once a second on Windows). 1.16.0 ([what's new](docs/release_notes_1.16.0.md)) brought
 declared types for parameters, return values and variables, `glowlang build --c` to compile typed
 functions to C, module permissions, `threads.lock()`, `parallel` workers as threads, `fs.watch`,
 and the playground running in the browser.
@@ -256,20 +257,20 @@ Intel Core i7-14650HX.
 
 | Benchmark | GlowLang 1.16.7 | CPython 3.14 | Node.js 22 | PyPy 3.11 | Lua 5.4 | LuaJIT 2.1 | Ruby 3.3 | PHP 8.5 | Go 1.26 | Rust 1.93 | C (gcc -O2) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Fibonacci (sum fib 0..29) | 31 ms | 85 ms | 70 ms | 52 ms | 56 ms | 12 ms | 103 ms | 44 ms | 8 ms | 5 ms | 4 ms |
-| Loop (1M additions) | 8 ms | 60 ms | 63 ms | 20 ms | 8 ms | 3 ms | 50 ms | 12 ms | 3 ms | 3 ms | 3 ms |
-| Ackermann(3, 8) | 37 ms | 141 ms | 80 ms | 72 ms | 34 ms | 8 ms | 87 ms | 43 ms | 14 ms | 12 ms | 4 ms |
-| N-Queens (N=10, objects) | 24 ms | 61 ms | 67 ms | 51 ms | 41 ms | 12 ms | 125 ms | 33 ms | 6 ms | 6 ms | 5 ms |
-| Dijkstra (1000 nodes) | 39 ms | 117 ms | 79 ms | 36 ms | 42 ms | 13 ms | 145 ms | 51 ms | 9 ms | 6 ms | 5 ms |
-| Lists + dict (1M push, 200k keys) | 49 ms | 179 ms | 143 ms | 100 ms | 153 ms | 49 ms | 206 ms | 42 ms | 47 ms | 45 ms | 35 ms |
-| Strings (200k concat + split) | 29 ms | 48 ms | 95 ms | 38 ms | 100 ms | 60 ms | 102 ms | 20 ms | 25 ms | 17 ms | 15 ms |
+| Fibonacci (sum fib 0..29) | 31 ms | 89 ms | 75 ms | 56 ms | 57 ms | 13 ms | 106 ms | 47 ms | 8 ms | 6 ms | 4 ms |
+| Loop (1M additions) | 8 ms | 63 ms | 68 ms | 21 ms | 8 ms | 4 ms | 54 ms | 13 ms | 4 ms | 3 ms | 3 ms |
+| Ackermann(3, 8) | 39 ms | 152 ms | 86 ms | 75 ms | 35 ms | 8 ms | 89 ms | 41 ms | 14 ms | 12 ms | 4 ms |
+| N-Queens (N=10, objects) | 25 ms | 62 ms | 70 ms | 56 ms | 43 ms | 12 ms | 129 ms | 34 ms | 6 ms | 6 ms | 5 ms |
+| Dijkstra (1000 nodes) | 40 ms | 121 ms | 83 ms | 38 ms | 43 ms | 14 ms | 151 ms | 53 ms | 9 ms | 7 ms | 6 ms |
+| Lists + dict (1M push, 200k keys) | 52 ms | 191 ms | 151 ms | 102 ms | 187 ms | 51 ms | 216 ms | 44 ms | 50 ms | 47 ms | 35 ms |
+| Strings (200k concat + split) | 30 ms | 48 ms | 95 ms | 40 ms | 109 ms | 65 ms | 105 ms | 22 ms | 25 ms | 17 ms | 16 ms |
 
 In short:
 
-- GlowLang finished first against CPython (1.6× to 7.5×), Node.js (2.0× to 7.9×) and Ruby
-  (2.3× to 6.3×) on all seven programs. Most of Node.js's time here is its 60 ms start-up.
+- GlowLang finished first against CPython (1.6× to 7.8×), Node.js (2.1× to 8.4×) and Ruby
+  (2.3× to 6.7×) on all seven programs. Most of Node.js's time here is its 62 ms start-up.
 - PyPy was slower on six and faster on Dijkstra (1.1×, within run-to-run noise). Lua 5.4 was
-  slower on four; the loop, Ackermann and Dijkstra were within 10% of each other.
+  slower on four; the loop, Ackermann and Dijkstra were within 12% of each other.
 - PHP was faster on Strings, and on Lists + dict by 1.2× (within noise); GlowLang on the other five.
 - LuaJIT, Go, Rust and C were faster on nearly everything, by 1.2× to 9×. GlowLang beat LuaJIT on
   Strings; LuaJIT, Go and Rust were within 10% of it on Lists + dict.
