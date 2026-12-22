@@ -1,0 +1,8 @@
+true false true
+true true 3
+3 false true true
+["ñ", "ü 本.txt"] [] none none
+[] false true true
+true false false 0 none []
+false 0 none none false false
+true 3221225472 3221225472 true false
