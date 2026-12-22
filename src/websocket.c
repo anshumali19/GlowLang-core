@@ -772,6 +772,8 @@ static Value ws_connect_native(int argc, Value *args) {
         if (end == p + 1 || pt < 1 || pt > 65535) return ws_fail("websocket.connect: bad port in %s", url);
         port = (int)pt; p = end;
     }
+    if (*p && !strchr("/?#", *p)) return ws_fail("websocket.connect: something other than a path follows the host in %s", url);
+    if (!glow_perm_reaches(PERM_NET, host)) return ws_fail("permission denied: a limited module may not connect to %s", host);
     const char *path = (*p == '/' || *p == '?') ? p : "/";
     char pathbuf[2048];
     if (*p == '?') { snprintf(pathbuf, sizeof(pathbuf), "/%s", p); path = pathbuf; }

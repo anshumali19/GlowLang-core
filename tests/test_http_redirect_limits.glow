@@ -1,0 +1,86 @@
+# A redirect to another server: it does not get the caller's credentials,
+# and a limited module may not follow it to a host outside its list.
+use "modules/perm_net.glow" with ["net:127.0.0.1"]
+let first = http.listen(0)
+let second = http.listen(0)
+let target = {}
+let hits = []
+
+# Answers with a redirect while the path has an entry in `target`, and with the
+# credentials it got when it has none.
+func serve(listener):
+    while true:
+        let c = http.accept(listener)
+        let request = http.read(c, 10)
+        when request is none:
+            http.close(c)
+            skip
+        end
+        let path = request.split(" ")[1]
+        when path == "/quit":
+            http.close(c)
+            stop
+        end
+        hits.push(path)
+        when path in target:
+            http.send(c, "HTTP/1.1 302 Found\r\nLocation: " + target[path] + "\r\nContent-Length: 0\r\n\r\n")
+        else:
+            let got = []
+            for each line in request.split("\r\n"):
+                when line.starts_with("Authorization") or line.starts_with("cookie") or line.starts_with("X-Mine"):
+                    got.push(line)
+                end
+            end
+            let body = path + " " + str(got)
+            http.send(c, "HTTP/1.1 200 OK\r\nContent-Length: " + str(len(body)) + "\r\n\r\n" + body)
+        end
+        http.close(c)
+    end
+end
+let a = "http://127.0.0.1:" + str(http.port(first))
+let b = "127.0.0.1:" + str(http.port(second))
+target["/same"] = "/end"
+target["/other"] = "http://" + b + "/end"
+target["/there-and-back"] = "http://" + b + "/back"
+target["/back"] = a + "/end"
+target["/outside"] = "http://localhost:" + str(http.port(second)) + "/secret"
+spawn serve(first)
+spawn serve(second)
+
+func try_get(what, f, url):
+    try:
+        show what + ":", f(url)
+    catch e:
+        show what + ":", str(e).replace(str(http.port(first)), "PORT").replace(str(http.port(second)), "PORT")
+    end
+end
+func with_secrets(url):
+    let headers = {"Authorization": "Bearer key", "cookie": "id=1", "X-Mine": "kept"}
+    return http.request("GET", url, {"headers": headers, "timeout": 10})["body"]
+end
+
+show "--- credentials"
+try_get("same server", with_secrets, a + "/same")
+try_get("other server", with_secrets, a + "/other")
+try_get("there and back", with_secrets, a + "/there-and-back")
+
+show "--- a limited module"
+try_get("inside", net_get, a + "/other")
+try_get("redirected outside", net_get, a + "/outside")
+show "reached:", "/secret" in hits
+# The host is what stands before the port here, not what follows the @.
+let disguised = "localhost:" + str(http.port(second)) + "@127.0.0.1/secret"
+try_get("disguised", net_get, "http://" + disguised)
+try_get("disguised websocket", net_ws, "ws://" + disguised)
+try_get("disguised IPv6", net_get, "http://[::1]x@127.0.0.1/secret")
+show "reached:", "/secret" in hits
+
+show "--- the program itself"
+show with_secrets(a + "/outside").split(" ")[0]
+
+for each listener in [first, second]:
+    let c = tcp.connect("127.0.0.1", http.port(listener))
+    c.send("GET /quit HTTP/1.1\r\n\r\n")
+    c.close()
+end
+threads.join_all()

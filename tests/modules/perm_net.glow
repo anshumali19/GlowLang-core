@@ -1,0 +1,7 @@
+# Requests made by a module that may only connect to 127.0.0.1.
+func net_get(url):
+    return http.request("GET", url, {"timeout": 10})["body"]
+end
+func net_ws(url):
+    return ws_native.connect(url, {"timeout": 10})
+end
