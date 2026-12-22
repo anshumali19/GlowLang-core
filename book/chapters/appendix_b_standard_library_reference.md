@@ -1,6 +1,6 @@
 # Appendix B: CLI, Built-in Functions, Type Methods, and Standard Library Reference
 
-Verified against `src/glowlang.y`, `src/corelib.c`, `src/stdlib.c`, `src/process.c`, `src/ffi.c`, `tools/gdu/gdu.c`, and `lib/*.glow` (`GlowLang 1.15.0`).
+This is a selection of commands and APIs. See the [language reference](../../docs/language_reference.md) for the full built-in reference.
 
 ---
 
@@ -16,6 +16,9 @@ Verified against `src/glowlang.y`, `src/corelib.c`, `src/stdlib.c`, `src/process
 | `glowlang fmt [--check] [- \| paths...]` | Format `.glow` files to 4-space style (`-` formats stdin -> stdout) |
 | `glowlang test [paths...]` | Run `test_*.glow` and `*_test.glow` in isolated child processes (`func test_*():`) |
 | `glowlang watch <file.glow> [args...]` | Auto-restart `<file.glow>` when sibling `.glow` files change |
+| `glowlang run --allow ENTRY <file.glow>` | Limit permissions. Repeat `--allow` for each entry. |
+| `glowlang profile --energy <file.glow>` | Request energy measurements on supported hardware |
+| `glowlang build --c <file.glow> -o out` | Compile eligible typed functions to C and package the program. Other functions keep their GlowLang bodies. |
 | `glowlang profile <file.glow> [args...]` | Deterministic line-count and monotonic per-function time profiler |
 | `glowlang debug <file.glow> [args...]` | Interactive `(glowdb)` step/breakpoint/register debugger |
 | `glowlang trace <file.glow> [args...]` | Print every executed instruction and register stack frame |
@@ -23,7 +26,7 @@ Verified against `src/glowlang.y`, `src/corelib.c`, `src/stdlib.c`, `src/process
 | `glowlang package <src.glow> [-o out] [--target <t>]` | Bundle script + imports onto runtime (`linux-x64`, `macos-arm64`, `macos-x64`, `windows-x64`) |
 | `glowlang new <name> [--cli]` | Scaffold a web/SQLite app or `--cli` project |
 | `glowlang --lsp` | Start JSON-RPC 2.0 Language Server over stdin/stdout |
-| `glowlang --version` / `--help` | Print version (`GlowLang 1.15.0`) or CLI help |
+| `glowlang --version` / `--help` | Print version (`GlowLang 1.16.9`) or CLI help |
 
 ### `gdu` Package Manager
 

@@ -44,7 +44,7 @@ The `glowlang` binary includes the complete day-to-day development workflow:
 | Command | Purpose |
 |---|---|
 | `glowlang` or `glowlang repl` | Starts the interactive Read-Eval-Print Loop (`glow> `). Bare expressions print their value automatically unless that value is `none`. Multi-line blocks prompt with `....  `; entering two consecutive blank lines cancels an unfinished block, and `exit` or `Ctrl+D` quits. |
-| `glowlang run <file.glow> [args...]` | Parses, compiles to register bytecode, runs the eight-pass bytecode optimizer, and executes the program with the native JIT enabled. |
+| `glowlang run <file.glow> [args...]` | Parses, compiles to register bytecode, optimizes the bytecode and runs it. Eligible code can run under the JIT. |
 | `glowlang check <file.glow>` | Runs the lexer, parser, compiler, and bytecode optimizer without executing the code. Prints `Syntax Check: OK` and exits `0`, or prints a diagnostic with line context and exits `1`. |
 | `glowlang fmt [--check] [- \| paths...]` | Formats `.glow` files in place using canonical 4-space indentation, verifying that the formatted output still passes `glowlang check`. Passing `-` reads source from standard input and writes formatted code to standard output. |
 | `glowlang test [paths...]` | Discovers `test_*.glow` and `*_test.glow` files, executes each file in an isolated child process, runs every zero-argument `func test_*():`, and reports pass/fail counts with timings. |
@@ -65,11 +65,11 @@ Double-quoted strings prefixed with `f` (`f"..."`) evaluate expressions inside `
 
 ```glow
 let language = "GlowLang"
-let release = 15
-let speedup = 7.591
+let items = 15
+let price = 7.591
 
 show "Language:", language
-show f"Release 1.{release}.0 — peak loop speedup: {speedup:.2f}x"
+show f"Items: {items}, unit price: {price:.2f}"
 ```
 
 Notice that GlowLang requires no type annotations. Values carry their type at runtime inside a 64-bit NaN-boxed word (covered in Chapter 11), and you can inspect any value's runtime type name with `type(x)`:
@@ -254,7 +254,9 @@ with sqlite.open(":memory:") as db:
 end
 ```
 
-Always pass user values in the parameter list (`[ver, year]`) rather than concatenating strings into SQL. `sqlite.exec` and `sqlite.query` bind `?` placeholders through `sqlite3_prepare_v2`, making SQL injection structurally impossible.
+Use `?` placeholders for values and supply a separate list of parameters.
+The driver binds the list in order. Placeholders cannot stand for table
+or column names.
 
 ---
 

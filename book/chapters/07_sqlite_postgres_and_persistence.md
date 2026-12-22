@@ -103,11 +103,17 @@ Most languages require compiling against `libpq` or installing a binary C extens
 
 Import `lib/postgres.glow` (`use "postgres"`) rather than calling low-level `pg.*` handles directly. `postgres.connect(target)` accepts a `"postgresql://..."` URL, an options `dict`, or `none` (which reads `DATABASE_URL` from the environment):
 
+Set `BOOK_TEST_DATABASE_URL` to the connection URI of a disposable
+PostgreSQL database with permission to create tables. Each run inserts
+another invoice. The transaction passes its connection to the callback.
+Starting with an empty table, the first run prints `Acme Corp enterprise PO-8821`
+and `Total cents: 12500000`. A second run prints a total of 25000000.
+
 ```glow
 # book: check-only
 use "postgres"
 
-let conn = postgres.connect("postgresql://app:secret@localhost:5432/prod?sslmode=require")
+let conn = postgres.connect(os.getenv("BOOK_TEST_DATABASE_URL"))
 try:
     # Multi-statement DDL uses .script() (simple query protocol):
     conn.script("""
@@ -121,8 +127,8 @@ try:
     """)
 
     # .transaction() commits on return, rolls back on throw, and uses SAVEPOINT when nested!
-    let created = conn.transaction(lambda():
-        return conn.insert("invoices", {
+    let created = conn.transaction(lambda(tx):
+        return tx.insert("invoices", {
             "customer": "Acme Corp",
             "tags": ["enterprise", "annual"],
             "meta": {"currency": "INR", "po": "PO-8821"},

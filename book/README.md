@@ -2,15 +2,16 @@
 
 **From First Script to Production Systems — and Inside the Register VM**
 
-*Covers GlowLang 1.15.0*
+*Covers GlowLang 1.16.9*
 
 ---
 
 ## Preface
 
-GlowLang is a dynamically typed programming language implemented in C. It compiles source files to register bytecode, optimizes that bytecode in eight passes, executes it on a threaded-dispatch virtual machine, compiles hot functions and loops to native x86-64 and ARM64 machine code, and reclaims memory with a non-moving generational garbage collector. SQLite, an HTTP/TLS client and server, a PostgreSQL wire client, RFC 6455 WebSockets, OpenSSL and BLAKE3 cryptography, regular expressions, SIMD-accelerated tensors, a C foreign-function interface, and a single-file binary packager are built into the `glowlang` executable itself.
-
-This book explains the language and its runtime as they actually exist in the source tree. Every operator precedence rule, scoping rule, numeric promotion boundary, method signature, and virtual-machine constant in these pages comes directly from the lexer, parser, compiler, standard library, and runtime. Every runnable `glow` listing in every chapter is extracted and executed automatically by `tests/test_book.glow`.
+GlowLang compiles a program to register bytecode. The interpreter runs
+that bytecode and the JIT can compile frequently used paths on x86-64
+and ARM64. The chapters start with the language, then use it to build
+command-line programs, database applications and web services.
 
 ### Who This Book Is For
 
@@ -36,11 +37,14 @@ glowlang run book/book_app.glow --build build/Programming_in_GlowLang.html
 
 ### Code Listing Conventions
 
-Every fenced `glow` code block in this book is checked by the test suite:
+[`tests/test_book.glow`](../tests/test_book.glow) extracts the fenced
+`glow` listings from all 14 chapter and appendix files. Each runs in a
+separate process from the repository root. The test checks the exit
+status. Compare the printed values with the examples yourself.
 
-- Unmarked `glow` blocks are executed from top to bottom with `glowlang run` and must exit with code `0`.
-- Blocks beginning with `# book: check-only` (such as long-running HTTP servers or PostgreSQL examples that need an external server) are compiled and optimized with `glowlang check`.
-- Blocks beginning with `# book: check-fail` or `# book: run-fail` intentionally demonstrate a compile-time syntax error or a runtime error, and the test suite verifies that they fail as described.
+A listing starting with `# book: check-only` goes through `glowlang check`.
+The suite does not connect to PostgreSQL or launch the Python bridge
+for those listings. Shell and C examples are outside this test.
 
 ---
 
@@ -75,9 +79,9 @@ Every fenced `glow` code block in this book is checked by the test suite:
 ### Part III — Inside the GlowLang Runtime
 
 11. **[Inside the Compiler, Virtual Machine, and Garbage Collector](chapters/11_inside_the_compiler_vm_and_gc.md)**
-    64-bit NaN-boxing bit layout · rope strings, inline-capacity lists and dicts, and single-allocation instances · arena AST allocation, interned names and SipHash-keyed dicts · the 129-opcode register instruction format · the eight bytecode optimization passes (`src/opt.c`) · zero-C-recursion `VMFrame` dispatch and inline caches · the non-moving bitmap generational garbage collector (`src/gc.c`).
+    64-bit NaN-boxing bit layout · rope strings, inline-capacity lists and dicts, and single-allocation instances · arena AST allocation, interned names and SipHash-keyed dicts · register instructions · bytecode optimization (`src/opt.c`) · zero-C-recursion `VMFrame` dispatch and inline caches · the non-moving bitmap generational garbage collector (`src/gc.c`).
 12. **[Native JIT Compilation, Profiling, and Performance](chapters/12_jit_profiling_and_performance.md)**
-    Function tier-up thresholds (6th and 51st calls) and On-Stack Replacement (1,001st loop iteration) · how the x86-64 System V, x86-64 Windows, and ARM64 backends map VM registers and ABI calls · shifted 48-bit integer overflow guards and zero-copy `VAL_DEOPT_SENTINEL` deoptimization · `glowlang profile`, `glowlang debug`, `--dump-bc`, diagnostic environment variables, and measured benchmarks against CPython 3.14.
+    JIT counters and on-stack replacement · how the x86-64 System V, x86-64 Windows, and ARM64 backends map VM registers and ABI calls · shifted 48-bit integer overflow guards and zero-copy `VAL_DEOPT_SENTINEL` deoptimization · `glowlang profile`, `glowlang debug`, `--dump-bc`, diagnostic environment variables, and how to read benchmark results.
 
 ### Appendices
 

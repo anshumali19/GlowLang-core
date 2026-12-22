@@ -1,6 +1,6 @@
 # Chapter 8: Web Applications, WebSockets, Authentication, and Security
 
-GlowLang's networking stack combines C socket and OpenSSL primitives (`http`, `ssl`, `ws_native`, `crypto`) with idiomatic standard-library frameworks (`lib/web.glow`, `lib/websocket.glow`, `lib/jwt.glow`, `lib/oauth.glow`, `lib/schema.glow`). Because every inbound connection runs on its own thread and yields the Global Interpreter Lock during socket reads and writes, a single GlowLang process can serve HTTP APIs, Server-Side Rendered HTML, and persistent WebSocket streams without callback pyramids.
+The examples use the built-in HTTP and WebSocket support through libraries such as `web` and `websocket`. They run against local servers.
 
 ---
 
@@ -57,7 +57,7 @@ Handlers may take **one parameter `(req)`** or **two parameters `(req, res)`**:
 - **`Router()`:** Group related routes under a prefix (`api.set_prefix("/api/v1")`) and mount them with `server.use_router(api)`. Exact path segments always win over `:param` dynamic segments.
 - **Middleware (`use_before` / `use_after`):** A `before` hook runs prior to route matching; if it sends a response on `res` (for example `res.status(401).send_json(...)`), route dispatch is skipped! Use `req.set_context("user", claims)` and `req.get_context("user")` to pass authenticated state downstream.
 - **Hardened Cookies (`res.set_cookie`):** Defaults to `HttpOnly; SameSite=Lax; Path=/` and validates cookie names and values against header/semicolon injection.
-- **Path-Traversal-Safe Static Files (`server.set_static(dir)`):** `static_file_path` rejects `..`, backslashes, drive colons, NUL bytes, and percent-encoded traversal sequences (`%2e`, `%2f`, `%5c`, `%00`) before touching the filesystem.
+- **Static file path checks (`server.set_static(dir)`):** `static_file_path` rejects `..`, backslashes, drive colons, NUL bytes, and percent-encoded traversal sequences (`%2e`, `%2f`, `%5c`, `%00`) before touching the filesystem.
 
 Here is a complete, live loopback test starting a `GlowWeb` server on a background thread, exercising middleware, `:id` route parameters, cookies, JSON responses, and `405` enforcement:
 
@@ -186,7 +186,7 @@ show "Wrong: ", hash.check_password("wrong-password", stored)
 ```
 
 ### 2. Constant-Time Secret Comparison (`crypto.equal`)
-Whenever verifying webhook HMACs, CSRF tokens, or API keys, compare them with `crypto.equal(expected, actual)` (backed by OpenSSL `CRYPTO_memcmp`) so response timing never leaks prefix length:
+Use `crypto.equal(expected, actual)` to compare tokens. For equal-length strings it calls `CRYPTO_memcmp`. This describes the comparison only. Other work in a request can still affect response time.
 
 ```glow
 let webhook_secret = crypto.random_hex(32)

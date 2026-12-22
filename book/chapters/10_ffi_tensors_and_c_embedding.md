@@ -67,7 +67,9 @@ Immediately after any FFI call, `ffi.errno()` returns the thread-local C `errno`
 
 ## 10.2 SIMD Tensors, `glownum`, `glowframe`, and `glowgrad`
 
-Storing millions of floating-point numbers as boxed `Value` elements in a generic `list` carries per-element tag overhead. The built-in `tensor` module (`OBJ_PACKED_ARRAY` in `src/stdlib.c`) stores contiguous unboxed `double` arrays and dispatches `add`, `sub`, `mul`, `dot`, and `matmul` to **AVX2 + FMA SIMD instructions** (detected at runtime via `CPUID`) and 4-thread `pthread` tiling on matrices $\ge 32 \times 32$ (plus optional cuBLAS when built with `GLOW_USE_CUDA`).
+A tensor stores doubles in a contiguous array. A reshape changes how
+you view those elements. In this example the product has two rows and
+two columns. Its diagonal entries are at flat offsets 0 and 3.
 
 ```glow
 let a = tensor.zeros(6)
@@ -82,8 +84,8 @@ let m2 = tensor.reshape(b, [3, 2])
 show "m1 shape:", m1.shape
 show "Dot product:", tensor.dot(a, b)
 
-let prod = tensor.matmul(a, 2, 3, b, 3, 2)
-show "Matmul [0,0] and [1,1]:", tensor.get(prod, [0, 0]), tensor.get(prod, [1, 1])
+let prod = tensor.matmul(m1, 2, 3, m2, 3, 2)
+show "Matmul [0,0] and [1,1]:", tensor.get(prod, 0), tensor.get(prod, 3)   # 6 15
 ```
 
 On top of `tensor`, GlowLang's standard library includes four pure-GlowLang numerical and data-science modules:
@@ -119,6 +121,27 @@ finally:
     py.close()
 end
 ```
+
+---
+
+### Typed buffers and shared slices
+
+A buffer stores numbers of one type. Choose `float32`, `float16`, `int32`,
+`int8` or `uint8`. A slice takes an offset and a count. It shares storage
+with the original. Use `to_list()` when you need an independent copy.
+
+```glow
+let samples = buffer.from_list([8, 13, 21], "uint8")
+let saved = samples.to_list()
+let tail = samples.slice(1, 2)
+tail[0] = 34
+show samples.to_list()   # [8, 34, 21]
+show saved               # [8, 13, 21]
+```
+
+The annotation `buffer[uint8]` checks the element type at a function call.
+See the [language reference](../../docs/language_reference.md) for
+`build --c` support and file-backed buffers.
 
 ---
 

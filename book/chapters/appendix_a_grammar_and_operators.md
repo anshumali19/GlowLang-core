@@ -1,6 +1,6 @@
 # Appendix A: Lexical Rules, Keywords, and Operator Precedence
 
-Every rule in this appendix is verified directly against `src/glowlang.l`, `src/glowlang.y`, `src/compiler.c`, and `src/vm.c` (`GlowLang 1.15.0`).
+For the grammar, see `src/glowlang.y` and `src/glowlang.l`.
 
 ---
 

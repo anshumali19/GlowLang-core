@@ -1,27 +1,25 @@
 # Chapter 12: Native JIT Compilation, Profiling, and Performance
 
-Interpreting register bytecode with computed-goto dispatch and quickened `*_INT` instructions is already much faster than AST walking or naive stack interpretation, yet every bytecode instruction still pays dispatch overhead (`goto *dt[pc->op]`) and memory-operand decoding. GlowLang's **Just-In-Time (JIT) compiler** (`src/jit.c` and `src/jit_a64.h`) eliminates that dispatch loop completely by translating hot functions and hot loops directly into native machine instructions in executable memory.
+The interpreter dispatches one bytecode instruction at a time. The JIT
+can translate frequently executed functions and loops to native code.
+A counter tells the VM when to try. Compilation can still decline.
 
----
+## 12.1 When the JIT tries to compile a function
 
-## 12.1 When the JIT Compiles Your Code (Exact Thresholds)
+In `src/vm.c`, the function entry path checks `exec_count > 5` for
+baseline compilation. Other call paths use `exec_count > 10`. The
+optimizing tier checks `exec_count > 50`. These are internal counters.
+A particular source call need not switch tiers at a given invocation.
 
-GlowLang compiles only code that actually runs often, keeping startup instantaneous for short CLI scripts:
-
-| Trigger Point | Counter Threshold | What Happens (`src/vm.c`, `src/jit.c`) |
-|---|---|---|
-| **Function Entry (Tier 1)** | **`exec_count > 5`** *(6th call)* | `jit_compile_baseline(bc)` emits native machine code for the function. |
-| **Call-Site / Loop Tier-Up** | **`exec_count > 10`** *(11th count)* | Compiles callees invoked inside hot loops; once `fe->used > 10`, compiles up to **8 argument-type-specialized copies** (`TypeSignature` bitmask for `int` / `float` parameters). |
-| **Function Optimizing Tier (Tier 2)** | **`exec_count > 50`** *(51st call)* | `jit_compile(bc)` runs type propagation on specialized copies and installs `direct_entry` for zero-C-helper JIT-to-JIT calls. |
-| **On-Stack Replacement (OSR)** | **`loop_iterations > 1000`** *(1,001st back-edge)* | Even inside `<main>` or a function called **only once**, a loop crossing 1,000 iterations compiles `jit_compile_osr(bc)` and jumps **mid-loop** from the interpreter straight into native machine code! |
-
-That OSR rule is critical: you do **not** have to wrap top-level benchmark or data-processing loops inside a helper function just to get JIT speed. On iteration `1,001`, `BACKEDGE` enters compiled machine code in place.
-
----
+On a backward branch, the interpreter increments `bc->loop_iterations`.
+Above 1,000 it can try on-stack replacement (OSR). This lets a loop
+enter compiled code while its enclosing function is still running.
+The counter belongs to the bytecode body, so several loops can
+contribute. A failed attempt or disabled JIT changes the outcome.
 
 ## 12.2 The Three Native Backends (`x86-64 SysV`, `x86-64 Win64`, `ARM64`)
 
-GlowLang maintains **three** native code generators inside the repository — with zero LLVM or external assembler dependency — and every JIT-supported opcode (64 opcode cases covering constants, moves, globals, arithmetic, bitwise, comparisons, branches, calls, tail calls, method calls, property PICs, list/dict literals, indexing, slicing, iterators, and `show`) is implemented across all three:
+The following table compares the calling conventions used in `src/jit.c`. The two x86-64 columns describe different ABIs. The baseline and optimizing tiers are a separate distinction.
 
 | Architectural Detail | x86-64 System V (Linux, macOS Intel) | x86-64 Windows (`Win64` ABI) | ARM64 / AArch64 (Apple Silicon, Linux ARM64) |
 |---|---|---|---|
@@ -33,7 +31,10 @@ GlowLang maintains **three** native code generators inside the repository — wi
 
 ### Inside Native Arithmetic, Fused Branches, and Inline Caches
 
-How does compiled machine code handle dynamic NaN-boxed values so fast?
+For example, in a loop that reads a buffer, the compiler can save the
+data pointer and length before the loop if the buffer register stays
+unchanged. The indexed operation still checks the position against the
+saved length. See `tests/test_buffer_loop_once.glow` for examples.
 
 1. **Shifted 48-Bit Overflow Detection (`(a << 16) + (b << 16)`):**
    Because an inline `VAL_INT` stores a signed 48-bit payload in bits `0..47`, shifting both operands left by 16 bits aligns bit 47 with the CPU's 64-bit sign bit (bit 63). A single hardware `add` / `adds` instruction sets the processor's **signed overflow flag (`jo` / `b.vs`)** at the exact $\pm 2^{47}$ boundary! On the common non-overflowing path, the result shifts right 16 bits and re-applies `0x7FF8` in ~4 clock cycles; on overflow, an out-of-line stub promotes seamlessly to exact IEEE-754 `double` or `BigInt`.
@@ -105,29 +106,21 @@ When diagnosing performance, JIT behavior, or memory usage, the runtime recogniz
 
 ---
 
-## 12.5 Measured Performance and Practical Fast-Path Guidelines
+## 12.5 Reading benchmark results
 
-### Official Cross-Language Benchmarks (`benchmarks/RESULTS-linux.md`)
+The [Linux results](../../benchmarks/RESULTS-linux.md) record the machine,
+versions and workloads for a specific run. Use the accompanying
+[`run-benchmarks.sh`](../../benchmarks/run-benchmarks.sh) to repeat the
+comparison. Whole-process timings include startup and compilation.
+They cannot tell you how long one iteration took.
 
-`benchmarks/run-benchmarks.sh` measures **whole-process wall time** (median of 7 runs, startup + parse + compile + optimize + execute included, verifying identical `stdout`) on an Intel Core i7-14650HX (`Linux 6.18`, GlowLang `1.15.0` vs. CPython `3.14.4`):
+For your own program, hold the input and output constant. Measure several
+runs and compare the median with and without `GLOW_NOJITEXEC=1`. Use the
+profiler to locate work, then measure again without profiling.
 
-| Workload | Source Program | GlowLang 1.15.0 | CPython 3.14.4 | Speedup vs. Python |
-|---|---|---:|---:|---:|
-| **Loop (1M integer additions)** | `benchmarks/cross/loop.glow` | **8 ms** | 63 ms | **7.59×** |
-| **Ackermann(3, 8) (deep recursion)** | `benchmarks/cross/ack.glow` | **39 ms** | 146 ms | **3.73×** |
-| **Dijkstra (1,000-node shortest path)** | `benchmarks/cross/dijkstra.glow` | **41 ms** | 123 ms | **2.99×** |
-| **Fibonacci (sum `fib(0..29)`)** | `benchmarks/cross/fib.glow` | **31 ms** | 87 ms | **2.76×** |
-| **Collections (1M list push + 200k dict keys)** | `benchmarks/workloads/collections.glow` | **73 ms** | 196 ms | **2.70×** |
-| **N-Queens (`N = 10`, object fields)** | `benchmarks/cross/nq.glow` | **27 ms** | 63 ms | **2.34×** |
-| **Strings (200k concat + split)** | `benchmarks/workloads/strings.glow` | **37 ms** | 49 ms | **1.33×** |
-
-**Honest engineering perspective:** Across integer loops, recursion, graph algorithms, object property access, and collection-heavy workloads, GlowLang finishes **1.3× to 7.6× sooner** than CPython 3.14 while starting in ~3–5 ms. At the same time, ahead-of-time compiled systems languages with unboxed static memory layouts (C, C++, Rust, Go) remain faster on raw tight CPU kernels — and when a GlowLang program needs C speed on a hot array kernel, `tensor` (AVX2+FMA) or `ffi` (`src/ffi.c`) lets you drop straight to native C without rewriting the rest of the application.
-
-### Six Habits That Keep Your Code on GlowLang's Fast Paths
-
-1. **Keep hot variables local (`let` inside a `func`):** Function locals live in fixed `R[k]` register offsets, whereas top-level globals go through `global_table` lookups.
-2. **Keep numeric types consistent in hot loops:** Staying within 48-bit integers (or pure `float`s) lets Pass 2 (`*_INT` specialization) and the JIT's shifted-overflow fast path run with zero C helper calls.
-3. **Initialize consistent fields in `blueprint.init`:** Initializing the same properties in `init` keeps `Class.field_hint` accurate (single-allocation instances) and keeps `OP_GET_PROPERTY` / `OP_SET_PROPERTY` inline caches monomorphic.
-4. **Compile regexes once outside loops:** Call `let pat = re.compile(...)` once before a 100,000-line loop rather than re-compiling the pattern string per line.
-5. **Use `tensor` for large numeric matrices:** A `tensor` of 1,000,000 `float64` values uses 8 MB of contiguous AVX2-ready memory and zero GC mark traffic.
-6. **Stream large queries and parallelize pure-CPU batches:** Use `sqlite.step_query` for huge tables, `spawn` for concurrent I/O, and `parallel.Pool` (`lib/parallel.glow`) for multi-core pure-GlowLang CPU loops.
+- Compile a reused regular expression outside the loop.
+- For large results, try `sqlite.step_query` to process one row at a time.
+- For dense numeric data, compare a list with a typed buffer. Check the
+  element range and precision before converting.
+- For independent CPU tasks, include the cost of starting workers and
+  sending data when measuring `parallel.Pool`.

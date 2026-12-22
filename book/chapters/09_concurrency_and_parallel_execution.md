@@ -2,7 +2,7 @@
 
 GlowLang offers two complementary concurrency models, and picking the right one depends on a single question: **is your workload waiting on I/O, or saturating CPU cores with GlowLang bytecode?**
 
-1. **`spawn` threads (`src/vm.c` + `lib/sync.glow` / `lib/async.glow`):** Lightweight OS threads sharing memory inside one process under a 1 ms preemptive Global Interpreter Lock (GIL). Ideal for concurrent network requests, HTTP/WebSocket servers, timers, subprocess orchestration, and background tasks where blocking C operations release the GIL.
+1. **`spawn` threads (`src/vm.c` + `lib/sync.glow` / `lib/async.glow`):** Lightweight OS threads sharing memory inside one process under a shared Global Interpreter Lock (GIL). Ideal for concurrent network requests, HTTP/WebSocket servers, timers, subprocess orchestration, and background tasks where blocking C operations release the GIL.
 2. **`parallel` worker pools (`lib/parallel.glow`):** Workers that are threads with an interpreter, a heap and a GIL of their own; items and results are copied between them, and each worker takes the next batch when it is free. Ideal when pure-GlowLang CPU computation must run across all CPU cores simultaneously.
 
 ---
@@ -13,13 +13,19 @@ Prefixing any function or method call with `spawn` dispatches that call onto an 
 
 ### The 10-Second Thread Pool
 
-Creating and destroying an OS thread plus an 8 MB VM register stack on every request would waste milliseconds. Instead, when a `spawn`ed task finishes, its thread wipes its VM stack, releases the GIL, and parks in an idle pool for up to **10 seconds (`SPAWN_IDLE_MS = 10000`)** waiting for the next `spawn`. Bursting dozens of short tasks reuses existing threads in microseconds (up to 120 concurrent active spawned threads, with excess tasks queued up to 1,024).
+A thread that finishes a task can wait in the idle pool for up to ten
+seconds (`SPAWN_IDLE_MS` in `src/vm.c`). A later task can reuse it.
 
 `threads.active()` returns the count of currently running spawned threads, and `threads.join_all()` blocks (while releasing the GIL) until all spawned tasks complete. `glow_main` also calls `threads.join_all()` automatically before exiting a normal run.
 
+An uncaught error in a spawned task prints a diagnostic. The main
+program can still exit with status zero. If the caller needs to know
+whether the work succeeded, send the result or error back through a
+channel and handle it in the caller.
+
 ### What Releases the GIL (True Parallelism Inside One Process)
 
-GlowLang's GIL uses a **1 ms switching quantum (`GIL_SWITCH_MS = 1`)**: when another thread is waiting for the GIL, the currently running thread yields at the next loop back-edge or function call — even inside native JIT-compiled loops (`emit_gil_poll`).
+A thread waiting for the GIL can request a handoff after a one-millisecond wait (`GIL_SWITCH_MS`). Actual scheduling depends on when the current thread reaches a handoff point.
 
 More importantly, **every slow or blocking native operation releases the GIL completely** (`glow_gil_release`, spilling C registers via `setjmp` so the garbage collector can still scan parked threads safely without stopping them!):
 
@@ -135,7 +141,7 @@ show "Spike alerts:", alerts
 
 Because pure-GlowLang arithmetic and object manipulation execute under the GIL within a single process, spawning four threads to factor large numbers in pure GlowLang will time-slice on a single core.
 
-To saturate **all CPU cores** on pure-GlowLang CPU work, use `lib/parallel.glow`:
+To distribute independent CPU tasks across workers, use `lib/parallel.glow`:
 
 - `parallel.map(module_path, func_name, items, workers = 0)` — runs `func_name(item)` in `workers` workers (`0` defaults to `os.cpu_count()`), each of which loads the module once; items and results are copied between the interpreters (`none`, booleans, numbers, strings, lists and dicts), and the results come back in input order. When it returns, the workers wait with the module loaded for the next call on the same module.
 - `parallel.Pool(module_path, func_name, workers = 0)` — holds on to its workers across many `.map(items)` calls until `.close()` gives them back.

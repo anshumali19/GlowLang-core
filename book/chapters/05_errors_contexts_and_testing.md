@@ -1,6 +1,6 @@
 # Chapter 5: Errors, Context Managers, Modules, and Testing
 
-Reliable software depends on three guarantees: failures carry exact context and cannot skip cleanup code, external resources close deterministically even when an exception unwinds the call stack, and automated tests verify every branch in isolation. This chapter covers GlowLang's exception machinery, the `with` context protocol, the module loader and `gdu` package manager, and the built-in test runner.
+This chapter follows an error through a handler, resource cleanup and a test.
 
 ---
 
