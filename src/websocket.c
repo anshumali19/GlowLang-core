@@ -37,6 +37,7 @@ typedef SOCKET ws_sock_t;
 #define WS_EINTR(e) ((e) == WSAEINTR)
 #define ws_sockerr() WSAGetLastError()
 #define ws_poll WSAPoll
+int glow_win_socket_pair(SOCKET s[2]);
 #define WS_SHUT_BOTH SD_BOTH
 #ifndef strcasecmp
 #define strcasecmp _stricmp
@@ -83,6 +84,9 @@ enum { WS_OPEN = 0, WS_CLOSED = 2 };
 typedef struct WsConn {
     int64_t id;
     ws_sock_t sock;
+#ifdef _WIN32
+    SOCKET wake[2];
+#endif
     SSL *ssl;
     int is_client;                 /* clients mask what they send */
     pthread_mutex_t wlock;         /* one frame written at a time */
@@ -149,9 +153,28 @@ static int ws_mutex_trylock(pthread_mutex_t *m) {
 #endif
 }
 
-static WsConn *ws_conn_new(ws_sock_t s, SSL *ssl, int is_client) {
+static WsConn *ws_conn_new(ws_sock_t s, SSL *ssl, int is_client, const char **error) {
     WsConn *c = calloc(1, sizeof(WsConn));
-    if (!c) return NULL;
+    if (!c) { *error = "out of memory"; return NULL; }
+#ifdef _WIN32
+    glow_gil_release();
+    int paired = glow_win_socket_pair(c->wake);
+    /* Only the private signal socket resets on close. Avoid TIME_WAIT
+       on each wakeup pair when connections turn over quickly. */
+    struct linger reset = {1, 0};
+    if (paired && setsockopt(c->wake[0], SOL_SOCKET, SO_LINGER,
+                             (const char *)&reset, sizeof reset) == SOCKET_ERROR) {
+        closesocket(c->wake[0]);
+        closesocket(c->wake[1]);
+        paired = 0;
+    }
+    glow_gil_acquire();
+    if (!paired) {
+        free(c);
+        *error = "cannot create WebSocket wakeup sockets";
+        return NULL;
+    }
+#endif
     c->sock = s; c->ssl = ssl; c->is_client = is_client;
     ws_mutex_init(&c->wlock); ws_mutex_init(&c->io); ws_mutex_init(&c->rlock); ws_mutex_init(&c->state_lock);
 #ifdef _WIN32
@@ -170,7 +193,10 @@ static void ws_conn_free(WsConn *c) {
     if (c->sock != WS_BAD_SOCK) ws_closesock(c->sock);
     free(c->rbuf); free(c->msg);
     ws_mutex_destroy(&c->wlock); ws_mutex_destroy(&c->io); ws_mutex_destroy(&c->rlock); ws_mutex_destroy(&c->state_lock);
-#ifndef _WIN32
+#ifdef _WIN32
+    if (c->wake[0] != INVALID_SOCKET) closesocket(c->wake[0]);
+    closesocket(c->wake[1]);
+#else
     pthread_cond_destroy(&c->closed);
 #endif
     free(c);
@@ -233,6 +259,11 @@ static void ws_teardown(WsConn *c) {
     pthread_mutex_unlock(&c->state_lock);
     if (!was_open) return;
     shutdown(c->sock, WS_SHUT_BOTH);
+#ifdef _WIN32
+    /* A hangup wakes every waiter, including one about to enter WSAPoll. */
+    closesocket(c->wake[0]);
+    c->wake[0] = INVALID_SOCKET;
+#endif
     pthread_mutex_lock(&ws_table_lock);
     int slot = (int)(c->id & 0xFFFF);
     int drop = c->in_table && ws_table[slot] == c;
@@ -265,7 +296,7 @@ static void ws_nonblocking(ws_sock_t s) {
 
 /* Waits until the socket can be read (or written). 1 ready, 0 timed out,
    -1 error. deadline < 0 waits forever. ws_teardown in another thread
-   ends the wait: its shutdown() makes the socket readable. */
+   ends the wait. Windows needs a separate socket to wake WSAPoll. */
 static int ws_wait(WsConn *c, int for_write, double deadline) {
     ws_sock_t s = c->sock;
     for (;;) {
@@ -277,13 +308,14 @@ static int ws_wait(WsConn *c, int for_write, double deadline) {
             ms = left >= INT_MAX / 1000 ? INT_MAX : (int)(left * 1000) + 1;
         }
 #ifdef _WIN32
-        /* shortcut: shutdown() does not wake WSAPoll, so look at the state
-           each second; waiting on WSAEventSelect events would end this. */
-        if (ms < 0 || ms > 1000) ms = 1000;
-#endif
+        WSAPOLLFD p[2] = {{s, for_write ? POLLOUT : POLLIN, 0}, {c->wake[1], POLLIN, 0}};
+        int r = ws_poll(p, 2, ms);
+        if (r > 0 && p[1].revents) return -1;
+#else
         struct pollfd p;
         p.fd = s; p.events = for_write ? POLLOUT : POLLIN; p.revents = 0;
         int r = ws_poll(&p, 1, ms);
+#endif
         if (r > 0) return 1;               /* readable, writable, or an error to read */
         if (r < 0 && !WS_EINTR(ws_sockerr())) return -1;
     }
@@ -883,8 +915,9 @@ static Value ws_connect_native(int argc, Value *args) {
     free(req); free(key);
     if (!ok) { free(leftover); return ws_fail("websocket.connect: %s", err); }
     ws_nonblocking(s);
-    WsConn *c = ws_conn_new(s, ssl, 1);
-    if (!c) { free(leftover); if (ssl) SSL_free(ssl); ws_closesock(s); return ws_fail("websocket.connect: out of memory%s", ""); }
+    const char *init_error;
+    WsConn *c = ws_conn_new(s, ssl, 1, &init_error);
+    if (!c) { free(leftover); if (ssl) SSL_free(ssl); ws_closesock(s); return ws_fail("websocket.connect: %s", init_error); }
     if (leftover) { c->rbuf = (unsigned char*)leftover; c->rlen = c->rcap = leftover_n; }
     snprintf(c->protocol, sizeof(c->protocol), "%s", protocol);
     ws_apply_options(c, options);
@@ -987,8 +1020,9 @@ static Value ws_accept_native(int argc, Value *args) {
     ws_send_plain(s, resp);
     glow_gil_acquire();
     ws_nonblocking(s);
-    WsConn *c = ws_conn_new(s, NULL, 0);
-    if (!c) { free(raw); return ws_fail("websocket.accept: out of memory%s", ""); }
+    const char *init_error;
+    WsConn *c = ws_conn_new(s, NULL, 0, &init_error);
+    if (!c) { free(raw); return ws_fail("websocket.accept: %s", init_error); }
     if (rawn > head_len) {
         size_t extra = rawn - head_len;
         c->rbuf = malloc(extra);

@@ -21,22 +21,26 @@ while ws == none and tries < 50:
     end
 end
 
-let got = {"m": none}
+let got = {"m": none, "finished": none}
 func receiver(conn):
-    got["m"] = conn.receive()
+    let message = conn.receive()
+    got["finished"] = os.time()
+    got["m"] = message
 end
 spawn receiver(ws)
 os.sleep(200)
 
 let start = os.time()
 ws.close(1000, "bye")
-let took = os.time() - start
+let closed = os.time()
+let took = closed - start
 let waited = 0
 while got["m"] == none and waited < 40:
     os.sleep(50)
     waited = waited + 1
 end
 show "close waited for the answer:", took >= 4.5 and took < 7
+show "receiver returned promptly:", got["finished"] != none and got["finished"] - closed < 0.4
 show "receiver woken with the close:", got["m"]
 # The server runs forever, so leave without waiting for its threads.
 os.exit(0)

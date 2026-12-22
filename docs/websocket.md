@@ -64,7 +64,9 @@ away, 1002 protocol error, 1006 the connection dropped without a close,
 
 Pings from the other side are answered inside `receive`, so keep a thread
 receiving (most programs do anyway). One thread can receive while others
-send on the same connection: each message goes out whole.
+send on the same connection: each message goes out whole. When the
+connection ends, a pending receive wakes even without a timeout. On
+Windows each connection uses two extra loopback sockets for this signal.
 
 ## Server
 
