@@ -4196,7 +4196,8 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                     ok = is_buffer(v);
                     if (ok) {
                         GlowBuffer *b = AS_BUFFER(v);
-                        views[i] = (GlowCBuffer){ b->data, b->count, b->dtype };
+                        GlowBuffer *root = b->owner ? b->owner : b;
+                        views[i] = (GlowCBuffer){ b->data, b->count, b->dtype, root->mapped ? NULL : root };
                         args[i].buffer = &views[i];
                     }
                     break;

@@ -37,4 +37,5 @@ if [ -z "$exe" ] && grep -qw fma /proc/cpuinfo 2>/dev/null; then
     diff "$tmp/run.txt" "$tmp/built.txt" || { echo "FAIL: the program built with -mfma prints something else"; exit 1; }
 fi
 check_program tests/test_buffer_params.glow tests/compile_c/expected_buffers.txt
+check_program tests/compile_c/writes.glow tests/compile_c/expected_writes.txt
 echo "build --c: ok"

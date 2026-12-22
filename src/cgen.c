@@ -1,11 +1,7 @@
 /* glowlang build --c: the program's typed functions as C.
 
-   A function goes to C when it uses scalar values and read-only
-   buffer parameters, returns an int, float or bool, and
-   it calls only functions that go to C. Such a function has no effects
-   besides its result, so whenever the C code cannot go on (an int past 64
-   bits, a division by zero, deep recursion) it declines, and the runtime
-   runs the GlowLang body on the same arguments instead (OP_C_BODY).
+   A declined call runs the original GlowLang body. Functions with a buffer
+   store must check the entire call without writing before they commit.
 
    Each function becomes g_<name>(args..., &result), returning 0 with the
    result or 1 to decline, and c_<name>, its GlowCBody. The generated main()
@@ -37,6 +33,7 @@ static void bput(Buf *b, const char *fmt, ...) {
 typedef struct {
     Node *def;
     const char *name;
+    const char *destination;
     int ok;           /* still a candidate for C */
     const char *why;  /* why it stays GlowLang */
 } CFunc;
@@ -61,6 +58,8 @@ static Buf *out;
 static const char *why;
 static int temps, loop_depth;
 static GlowType return_type;
+static Node *write_loop, *store;
+static int in_writer_loop;
 
 static int fail(const char *reason) { if (!why) why = reason; return 0; }
 
@@ -200,6 +199,7 @@ static int gen_cond(Node *n, GlowType *t, char *res) {
 
 /* f(args) is a NODE_CALL_EXPR on the name f; a // b a NODE_CALL. */
 static int gen_call(Node *n, GlowType *t, char *res) {
+    if (store) return fail("a call inside a writer");
     const char *name = n->type == NODE_CALL ? n->name : n->left && n->left->type == NODE_VAR ? n->left->name : NULL;
     if (!name) return fail("a call of a value");
     if (strcmp(name, "__glow_floordiv") == 0 && n->call_arg_count == 2) {
@@ -218,6 +218,7 @@ static int gen_call(Node *n, GlowType *t, char *res) {
     CFunc *f = find_func(name);
     if (!f || find_var(name)) return fail("a call of a function that does not go to C");
     if (!f->ok) return fail("a call of a function that stays GlowLang");
+    if (f->destination) return fail("a call to a buffer writer");
     if (n->call_arg_count != f->def->func_param_count) return fail("a call with the wrong number of arguments");
     Buf args = {0};
     for (int i = 0; i < n->call_arg_count; i++) {
@@ -252,6 +253,8 @@ static int gen_expr(Node *n, GlowType *t, char *res) {
             strcpy(res, AS_BOOL(n->value) ? "1" : "0");
             return 1;
         case NODE_INDEX: {
+            if (store && (!in_writer_loop || !n->right || n->right->type != NODE_VAR ||
+                          strcmp(n->right->name, write_loop->name))) return fail("a read outside the current element");
             if (n->name || n->left->type != NODE_VAR) return fail("an unsupported indexed expression");
             CVar *v = find_var(n->left->name);
             if (!v || !is_buffer_type(v->type)) return fail("indexing a value other than a buffer parameter");
@@ -346,7 +349,25 @@ static int gen_stmt(Node *n) {
     switch (n->type) {
         case NODE_SEQ:
             return gen_stmt(n->left) && gen_stmt(n->right);
-        case NODE_INDEX_ASSIGN: case NODE_COMPOUND_INDEX:
+        case NODE_INDEX_ASSIGN: {
+            if (n != store || !in_writer_loop) return fail("an indexed write cannot be replayed");
+            CVar *dst = find_var(n->left->name);
+            if (!dst || !is_buffer_type(dst->type)) return fail("not a buffer destination");
+            if (!gen_expr(n->third, &t, res)) return 0;
+            if (t == GT_BOOL) return fail("a boolean store");
+            bput(out, "    if (v_%s >= v_%s->count) return 1;\n", write_loop->name, dst->name);
+            const char *ct;
+            if (dst->type == GT_BUFFER + BUF_FLOAT32) ct = "float";
+            else if (dst->type == GT_BUFFER + BUF_UINT8 && t == GT_INT) {
+                ct = "uint8_t";
+                bput(out, "    if ((uint64_t)%s > 255) return 1;\n", res);
+            } else return fail("unsupported store conversion");
+            bput(out, "    if (commit) ((%s *)v_%s->data)[v_%s] = (%s)%s%s;\n",
+                 ct, dst->name, write_loop->name, ct,
+                 dst->type == GT_BUFFER + BUF_FLOAT32 ? "(double)" : "", res);
+            return 1;
+        }
+        case NODE_COMPOUND_INDEX:
             return fail("an indexed write cannot be replayed");
         case NODE_CHECK_TYPE:
             return 1;   /* a typed parameter: C gets it unboxed by that type */
@@ -383,6 +404,7 @@ static int gen_stmt(Node *n) {
             return gen_block(n->third);
         }
         case NODE_WHILE: {
+            if (store) return fail("a while loop in a writer");
             /* The condition is worked out again before each round. */
             bput(out, "    for (;;) {\n");
             int saved = var_count;
@@ -403,6 +425,11 @@ static int gen_stmt(Node *n) {
             bput(out, "    {\n");
             if (!gen_expr(n->left, &st, s) || !gen_expr(n->right, &et, e)) return 0;
             if (st != GT_INT || et != GT_INT) return fail("a for loop whose bounds are not ints");
+            if (store) {
+                if (n != write_loop) return fail("multiple loops in a writer");
+                bput(out, "    if (%s < 0) return 1;\n", s);
+                in_writer_loop = 1;
+            }
             /* The body can reassign the variable used as the upper bound. */
             int bound = new_temp();
             bput(out, "    int64_t t%d = %s;\n", bound, e);
@@ -413,6 +440,7 @@ static int gen_stmt(Node *n) {
             if (!add_var(n->name, GT_INT, 0, 1)) return 0;
             loop_depth++;
             int ok = gen_block(n->third);
+            in_writer_loop = 0;
             loop_depth--;
             var_count = saved;
             bput(out, "    }\n    }\n");
@@ -451,12 +479,34 @@ static void prototype(Buf *b, CFunc *f, const char *suffix) {
     bput(b, "static int g_%s%s(", f->name, suffix);
     for (int i = 0; i < f->def->func_param_count; i++)
         bput(b, "%s v_%s, ", ctype(f->def->param_types[i]), f->def->func_params[i]);
+    if (f->destination && *suffix) bput(b, "int commit, ");
     bput(b, "%s *result)", ctype(f->def->decl_type));
 }
 
-/* The body of f into b; 0 (with why set) when it cannot go to C. */
+/* A last store prevents reads from seeing different values on the two
+   passes. gen_stmt rejects any other loop or store in this function. */
+static void find_store(Node *stmt, CFunc *f) {
+    if (!stmt) return;
+    if (stmt->type == NODE_SEQ) {
+        find_store(stmt->left, f);
+        find_store(stmt->right, f);
+    } else if (stmt->type == NODE_FOR_RANGE) {
+        Node *last = stmt->third;
+        while (last && last->type == NODE_SEQ) last = last->right;
+        if (last && last->type == NODE_INDEX_ASSIGN && !last->name && last->left->type == NODE_VAR &&
+            last->right && last->right->type == NODE_VAR && !strcmp(last->right->name, stmt->name)) {
+            store = last;
+            write_loop = stmt;
+            f->destination = last->left->name;
+        }
+    }
+}
+
 static int gen_func(CFunc *f, Buf *b) {
     Node *d = f->def;
+    store = write_loop = NULL;
+    in_writer_loop = 0;
+    find_store(d->left, f);
     var_count = 0; temps = 0; loop_depth = 0; why = NULL;
     return_type = d->decl_type;
     for (int i = 0; i < d->func_param_count; i++)
@@ -494,7 +544,7 @@ static void collect(Node *n) {
     if (n->type == NODE_SEQ) { collect(n->left); collect(n->right); return; }
     if (n->type != NODE_FUNC_DEF || !n->name) return;
     funcs = realloc(funcs, sizeof(CFunc) * (size_t)(func_count + 1));
-    funcs[func_count++] = (CFunc){ n, n->name, 1, NULL };
+    funcs[func_count++] = (CFunc){ n, n->name, NULL, 1, NULL };
 }
 
 int glow_cgen_write(Node *root, const char *c_path) {
@@ -533,9 +583,26 @@ int glow_cgen_write(Node *root, const char *c_path) {
         n_c++;
         bput(&c, "\n%s", bodies[i].s);
         prototype(&c, f, "");
-        bput(&c, " {\n    if (depth >= 5000) return 1;\n    depth++;\n    int declined = g_%s_body(", f->name);
-        for (int k = 0; k < f->def->func_param_count; k++) bput(&c, "v_%s, ", f->def->func_params[k]);
-        bput(&c, "result);\n    depth--;\n    return declined;\n}\n");
+        if (f->destination) {
+            bput(&c, " {\n");
+            for (int k = 0; k < f->def->func_param_count; k++) {
+                if (!is_buffer_type(f->def->param_types[k])) continue;
+                const char *arg = f->def->func_params[k];
+                bput(&c, "    if (!v_%s->owner) return 1;\n", arg);
+                if (strcmp(arg, f->destination) != 0)
+                    bput(&c, "    if (v_%s->owner == v_%s->owner && v_%s->data != v_%s->data) return 1;\n",
+                         arg, f->destination, arg, f->destination);
+            }
+            /* No mapped inputs or shifted aliases. Reads use the nonnegative
+               loop counter, so earlier writes cannot affect later iterations. */
+            bput(&c, "    for (int commit = 0; commit <= 1; commit++) {\n        if (g_%s_body(", f->name);
+            for (int k = 0; k < f->def->func_param_count; k++) bput(&c, "v_%s, ", f->def->func_params[k]);
+            bput(&c, "commit, result)) return 1;\n    }\n    return 0;\n}\n");
+        } else {
+            bput(&c, " {\n    if (depth >= 5000) return 1;\n    depth++;\n    int declined = g_%s_body(", f->name);
+            for (int k = 0; k < f->def->func_param_count; k++) bput(&c, "v_%s, ", f->def->func_params[k]);
+            bput(&c, "result);\n    depth--;\n    return declined;\n}\n");
+        }
         bput(&c, "static int c_%s(const GlowCValue *a, GlowCValue *r) {\n", f->name);
         for (int k = 0; k < f->def->func_param_count; k++) {
             GlowType pt = f->def->param_types[k];

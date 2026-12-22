@@ -43,7 +43,7 @@ int glow_embed_call(GlowValue callable, int argc, const GlowValue *argv, GlowVal
    must have had no effect, since the GlowLang body then does the work. */
 /* A borrowed view, valid only during this call. */
 double glow_half_to_double(uint16_t h);
-typedef struct { const void *data; int64_t count; int dtype; } GlowCBuffer;
+typedef struct { const void *data; int64_t count; int dtype; const void *owner; } GlowCBuffer;
 typedef union { int64_t i; double f; int b; const GlowCBuffer *buffer; } GlowCValue;
 typedef int (*GlowCBody)(const GlowCValue *args, GlowCValue *ret);
 /* Give the top-level function name a C body, before the code that defines
