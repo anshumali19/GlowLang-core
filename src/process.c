@@ -2047,6 +2047,85 @@ static int make_dir(const char *p) {
 #endif
 }
 
+/* Windows: the path is UTF-8, and a file may be larger than 2 GB. */
+#ifdef _WIN32
+typedef struct _stat64 FileStat;
+#else
+typedef struct stat FileStat;
+#endif
+static int stat_path(Value path, FileStat *st) {
+    if (GET_TYPE(path) != VAL_STRING) return 0;
+#ifdef _WIN32
+    wchar_t *w = to_wide(AS_STRING(path));
+    int ok = w && _wstat64(w, st) == 0;
+    free(w);
+    return ok;
+#else
+    return stat(AS_STRING(path), st) == 0;
+#endif
+}
+
+static int list_entry(const char *dir, const char *name, int is_dir, void *ctx) {
+    (void)dir; (void)is_dir;
+    if (name[0] != '.') list_push(ctx, value_string_copy(name));
+    return 0;
+}
+
+/* fs.list(dir), fs.readdir(dir): the names in dir except hidden ones, or
+   none when it cannot be read. */
+static Value fs_list(int argc, Value *args) {
+    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_none();
+    List *l = list_new(8);
+    return each_entry(AS_STRING(args[0]), list_entry, l) ? value_list(l) : value_none();
+}
+
+static Value fs_stat(int argc, Value *args) {
+    FileStat st;
+    if (argc < 1 || !stat_path(args[0], &st)) return value_none();
+    Dict *d = dict_new(4);
+    dict_set(d, "size", value_int(st.st_size));
+    dict_set(d, "is_dir", value_bool((st.st_mode & S_IFMT) == S_IFDIR));
+    dict_set(d, "modified", value_int((int64_t)st.st_mtime));   /* seconds since 1970 */
+    return value_dict(d);
+}
+
+static Value fs_exists(int argc, Value *args) {
+    FileStat st;
+    return value_bool(argc > 0 && stat_path(args[0], &st));
+}
+
+static Value fs_size(int argc, Value *args) {
+    FileStat st;
+    return value_int(argc > 0 && stat_path(args[0], &st) ? st.st_size : 0);
+}
+
+static Value fs_mkdir(int argc, Value *args) {
+    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_bool(0);
+#ifdef _WIN32
+    wchar_t *w = to_wide(AS_STRING(args[0]));
+    int ok = w && CreateDirectoryW(w, NULL);
+    free(w);
+    return value_bool(ok);
+#else
+    return value_bool(mkdir(AS_STRING(args[0]), 0777) == 0);
+#endif
+}
+
+/* fs.remove(path): deletes a file or an empty directory. */
+static Value fs_remove(int argc, Value *args) {
+    FileStat st;
+    if (argc < 1 || !stat_path(args[0], &st)) return value_bool(0);
+    int is_dir = (st.st_mode & S_IFMT) == S_IFDIR;
+#ifdef _WIN32
+    wchar_t *w = to_wide(AS_STRING(args[0]));
+    int ok = w && (is_dir ? RemoveDirectoryW(w) : DeleteFileW(w));
+    free(w);
+    return value_bool(ok);
+#else
+    return value_bool((is_dir ? rmdir(AS_STRING(args[0])) : unlink(AS_STRING(args[0]))) == 0);
+#endif
+}
+
 /* fs.mkdirs(path): creates a directory and any missing parents. */
 static Value fs_mkdirs(int argc, Value *args) {
     const char *path;
@@ -2350,6 +2429,13 @@ void glow_scripting_init(void) {
     }
     if (GET_TYPE(fsv) == VAL_DICT) {
         Dict *fs = AS_DICT(fsv);
+        dict_set(fs, "readdir", native_func_new("readdir", fs_list));
+        dict_set(fs, "list", native_func_new("list", fs_list));
+        dict_set(fs, "stat", native_func_new("stat", fs_stat));
+        dict_set(fs, "exists", native_func_new("exists", fs_exists));
+        dict_set(fs, "size", native_func_new("size", fs_size));
+        dict_set(fs, "mkdir", native_func_new("mkdir", fs_mkdir));
+        dict_set(fs, "remove", native_func_new("remove", fs_remove));
         dict_set(fs, "is_dir", native_func_new("is_dir", fs_is_dir));
         dict_set(fs, "is_file", native_func_new("is_file", fs_is_file));
         dict_set(fs, "read", native_func_new("read", fs_read));

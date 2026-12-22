@@ -70,48 +70,6 @@ static inline int gettimeofday(struct timeval *tv, struct timezone *tz) {
 
 #pragma comment(lib, "ws2_32.lib")
 
-struct dirent {
-    char d_name[1024];
-    int d_type;
-};
-#define DT_DIR 1
-#define DT_REG 2
-
-typedef struct {
-    HANDLE hFind;
-    WIN32_FIND_DATAA fd;
-    struct dirent entry;
-    int first;
-} DIR;
-
-static DIR *opendir(const char *name) {
-    DIR *dir = (DIR *)malloc(sizeof(DIR));
-    char search_path[1024];
-    snprintf(search_path, sizeof(search_path), "%s\\*", name);
-    dir->hFind = FindFirstFileA(search_path, &dir->fd);
-    if (dir->hFind == INVALID_HANDLE_VALUE) { free(dir); return NULL; }
-    dir->first = 1;
-    return dir;
-}
-
-static struct dirent *readdir(DIR *dir) {
-    if (!dir->first) { if (!FindNextFileA(dir->hFind, &dir->fd)) return NULL; }
-    dir->first = 0;
-    strncpy(dir->entry.d_name, dir->fd.cFileName, 1023);
-    dir->entry.d_name[1023] = '\0';
-    dir->entry.d_type = (dir->fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? DT_DIR : DT_REG;
-    return &dir->entry;
-}
-
-static void closedir(DIR *dir) {
-    if (dir) { FindClose(dir->hFind); free(dir); }
-}
-
-#define stat _stat
-#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
-#define mkdir(path, mode) _mkdir(path)
-#define rmdir _rmdir
-#define unlink _unlink
 #else
 #include <sys/time.h>
 #include <poll.h>
@@ -7776,58 +7734,6 @@ static Value math_vec2_dist(int argc, Value *args) {
     return value_from_double(sqrt(pow(x2 - x1, 2) + pow(y2 - y1, 2)));
 }
 
-static Value native_fs_readdir(int argc, Value *args) {
-    if (argc < 1) return value_none();
-    DIR *d = opendir(AS_STRING(args[0]));
-    if (!d) return value_none();
-    List *l = list_new(8);
-    struct dirent *dir;
-    while ((dir = readdir(d)) != NULL) { if (dir->d_name[0] != '.') list_push(l, value_string_copy(dir->d_name)); }
-    closedir(d);
-    return value_list(l);
-}
-
-static Value native_fs_stat(int argc, Value *args) {
-    if (argc < 1) return value_none();
-    struct stat st;
-    if (stat(AS_STRING(args[0]), &st) != 0) return value_none();
-    Dict *d = dict_new(4);
-    dict_set(d, "size", value_int(st.st_size));
-    dict_set(d, "is_dir", value_bool(S_ISDIR(st.st_mode)));
-    dict_set(d, "modified", value_int((int64_t)st.st_mtime));   /* seconds since 1970 */
-    return value_dict(d);
-}
-
-static Value native_fs_exists(int argc, Value *args) {
-    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_bool(0);
-    struct stat st;
-    return value_bool(stat(AS_STRING(args[0]), &st) == 0);
-}
-
-static Value native_fs_size(int argc, Value *args) {
-    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_int(0);
-    struct stat st;
-    if (stat(AS_STRING(args[0]), &st) != 0) return value_int(0);
-    return value_int(st.st_size);
-}
-
-static Value native_fs_mkdir(int argc, Value *args) {
-    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_bool(0);
-    return value_bool(mkdir(AS_STRING(args[0]), 0777) == 0);
-}
-
-static Value native_fs_remove(int argc, Value *args) {
-    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_bool(0);
-    const char *path = AS_STRING(args[0]);
-    struct stat st;
-    if (stat(path, &st) != 0) return value_bool(0);
-    if (S_ISDIR(st.st_mode)) {
-        return value_bool(rmdir(path) == 0);
-    } else {
-        return value_bool(unlink(path) == 0);
-    }
-}
-
 static Value native_os_getenv(int argc, Value *args) {
     if (argc < 1) return value_none();
     char *v = getenv(AS_STRING(args[0]));
@@ -8791,13 +8697,6 @@ void std_init(void) {
 
 #ifndef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
     Dict *fs = dict_new(4);
-    dict_set(fs, "readdir", native_func_new("readdir", native_fs_readdir));
-    dict_set(fs, "stat", native_func_new("stat", native_fs_stat));
-    dict_set(fs, "exists", native_func_new("exists", native_fs_exists));
-    dict_set(fs, "size", native_func_new("size", native_fs_size));
-    dict_set(fs, "mkdir", native_func_new("mkdir", native_fs_mkdir));
-    dict_set(fs, "remove", native_func_new("remove", native_fs_remove));
-    dict_set(fs, "list", native_func_new("list", native_fs_readdir));
     glow_fswatch_register(fs);
     var_set("fs", value_dict(fs));
     glow_scripting_init();   /* os.args, os.env, fs.glob, ... (process.c) */

@@ -1,0 +1,27 @@
+# fs with names outside the system's old code page, and a file over 2 GB.
+# On Windows most of this failed: exists, size, stat, list, mkdir, remove.
+let dir = fs.join(os.temp_dir(), "glow é 日本 " + str(os.pid()))
+fs.mkdirs(dir)
+try:
+    let sub = fs.join(dir, "ñ")
+    let file = fs.join(dir, "ü 本.txt")
+    show fs.mkdir(sub), fs.mkdir(sub), fs.is_dir(sub)
+    show fs.write(file, "abc"), fs.exists(file), fs.size(file)
+    let info = fs.stat(file)
+    show info["size"], info["is_dir"], abs(info["modified"] - time()) < 100, fs.stat(sub)["is_dir"]
+    show sorted(fs.list(dir)), fs.list(sub), fs.readdir(file), fs.list(fs.join(dir, "no"))
+    fs.write(fs.join(sub, ".hidden"), "")
+    show fs.list(sub), fs.remove(sub), fs.remove(fs.join(sub, ".hidden")), fs.remove(sub)
+    show fs.remove(file), fs.remove(file), fs.exists(file), fs.size(file), fs.stat(file), fs.list(dir)
+    show fs.exists(5), fs.size(none), fs.stat([1]), fs.list(5), fs.mkdir(5), fs.remove(5)
+
+    let big = fs.join(dir, "big")
+    when os.platform == "windows":
+        process.run(["fsutil", "file", "createnew", big, "3221225472"])
+    otherwise:   # a file with a hole: it takes no room on the disk
+        process.run(["dd", "if=/dev/zero", "of=" + big, "bs=1", "count=0", "seek=3221225472"])
+    end
+    show fs.exists(big), fs.size(big), fs.stat(big)["size"], fs.remove(big), fs.exists(big)
+finally:
+    fs.remove_all(dir)
+end
