@@ -588,8 +588,10 @@ int glow_cgen_write(Node *root, const char *c_path) {
             for (int k = 0; k < f->def->func_param_count; k++) {
                 if (!is_buffer_type(f->def->param_types[k])) continue;
                 const char *arg = f->def->func_params[k];
-                bput(&c, "    if (!v_%s->owner || (v_%s->owner == v_%s->owner && v_%s->data != v_%s->data)) return 1;\n",
-                     arg, arg, f->destination, arg, f->destination);
+                bput(&c, "    if (!v_%s->owner) return 1;\n", arg);
+                if (strcmp(arg, f->destination) != 0)
+                    bput(&c, "    if (v_%s->owner == v_%s->owner && v_%s->data != v_%s->data) return 1;\n",
+                         arg, f->destination, arg, f->destination);
             }
             /* No mapped inputs or shifted aliases. Reads use the nonnegative
                loop counter, so earlier writes cannot affect later iterations. */
