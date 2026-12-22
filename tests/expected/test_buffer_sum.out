@@ -1,0 +1,16 @@
+float32 [0.10000000149011612, -2.5, 3, 3, -2.5] true 1.1000000014901161 -2.5 3 float float
+float32 [nan, 1, 2] true nan nan nan float float
+float32 [1, nan, 2] true nan 1 2 float float
+float32 [inf, 1, -inf] true nan -inf inf float float
+float32 [0, 0] true 0 0 0 int float
+float32 [16777216, 1, -16777216] true 1 -16777216 16777216 int float
+float16 [0.0999755859375, 65504, -65504, 2] true 2.0999755859375 -65504 65504 float float
+float16 [2, nan, -inf] true nan -inf 2 float float
+int32 [-2147483648, 2147483647, -2147483648, 5] true -2147483644 -2147483648 2147483647 int int
+int8 [-128, 127, 0] true -1 -128 127 int int
+uint8 [255, 0, 255, 17] true 527 0 255 int int
+uint8 [9] true 9 9 9 int int
+10737418235000000 true 4294967294
+0 0 false
+min() of an empty list
+max() of an empty list

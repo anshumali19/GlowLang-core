@@ -231,6 +231,47 @@ Value glow_buffer_to_list(int argc, Value *args) {
     return out;
 }
 
+/* Runs body for each number x of b, in its own C type. */
+#define EACH_AS(b, T, x, body) \
+    for (int64_t i_ = 0; i_ < (b)->count; i_++) { T x = ((const T*)(b)->data)[i_]; body }
+#define EACH_NUMBER(b, x, body) switch ((b)->dtype) { \
+    case BUF_FLOAT32: EACH_AS(b, float, x, body) break; \
+    case BUF_FLOAT16: for (int64_t i_ = 0; i_ < (b)->count; i_++) { double x = half_to_double(((const uint16_t*)(b)->data)[i_]); body } break; \
+    case BUF_INT32: EACH_AS(b, int32_t, x, body) break; \
+    case BUF_INT8: EACH_AS(b, int8_t, x, body) break; \
+    case BUF_UINT8: EACH_AS(b, uint8_t, x, body) break; \
+    case BUF_DTYPE_COUNT: break; }
+static int holds_floats(const GlowBuffer *b) { return b->dtype == BUF_FLOAT32 || b->dtype == BUF_FLOAT16; }
+
+Value glow_buffer_sum(const GlowBuffer *b) {
+    if (holds_floats(b)) {
+        double sum = 0;
+        EACH_NUMBER(b, x, sum += x;)
+        return value_from_double(sum);
+    }
+    /* 2^32 numbers of at most 2^31 each: the most an int64 surely holds. */
+    if (b->count > ((int64_t)1 << 32)) return fail("sum(): the buffer has more than 4294967296 whole numbers");
+    int64_t sum = 0;
+    EACH_NUMBER(b, x, sum += (int64_t)x;)
+    if (sum >= -INT53_MAX && sum <= INT53_MAX) return value_from_double((double)sum);
+    return value_bigint(bigint_from_int64(sum));
+}
+
+/* The largest number (want 1) or the smallest (want -1) of a buffer that has
+   one; the first of equal ones. A double holds every type's values exactly. */
+Value glow_buffer_extreme(const GlowBuffer *b, int want) {
+    Value first = glow_buffer_at(b, 0);
+    double best = val_to_double(first);
+    if (want > 0) EACH_NUMBER(b, x, if (x > best) best = x;)
+    else EACH_NUMBER(b, x, if (x < best) best = x;)
+    return holds_floats(b) ? value_float(best) : value_int((int64_t)best);
+}
+
+int glow_buffer_has(const GlowBuffer *b, double d) {
+    EACH_NUMBER(b, x, if (x == d) return 1;)
+    return 0;
+}
+
 void glow_buffer_init(void) {
     Dict *m = dict_new(4);
     dict_set(m, "zeros", native_func_new("zeros", buffer_zeros));

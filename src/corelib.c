@@ -148,6 +148,7 @@ static Value extreme(int argc, Value *args, int want, const char *name) {
     List *src = NULL;
     Value key = value_none();
     Value set_items[2];
+    if (argc == 1 && is_buffer(args[0]) && AS_BUFFER(args[0])->count > 0) return glow_buffer_extreme(AS_BUFFER(args[0]), want);
     if (argc >= 1 && argc <= 2 && (is_set(args[0]) || is_buffer(args[0]))) {
         /* min / max of a set or a buffer: of its items. */
         set_items[0] = is_set(args[0]) ? glow_set_to_list(args[0]) : glow_buffer_to_list(1, args);
@@ -181,7 +182,7 @@ static Value core_max(int argc, Value *args) { return extreme(argc, args, 1, "ma
 static Value core_sum(int argc, Value *args) {
     Value as_list;
     if (argc >= 1 && is_set(args[0])) { as_list = glow_set_to_list(args[0]); args = &as_list; }
-    else if (argc >= 1 && is_buffer(args[0])) { as_list = glow_buffer_to_list(1, args); if (has_exception) return value_none(); args = &as_list; }
+    else if (argc >= 1 && is_buffer(args[0])) return glow_buffer_sum(AS_BUFFER(args[0]));
     if (argc < 1 || GET_TYPE(args[0]) != VAL_LIST) return raise("sum() needs a list");
     List *l = AS_LIST(args[0]);
     int all_int = 1; int64_t isum = 0; double fsum = 0;
