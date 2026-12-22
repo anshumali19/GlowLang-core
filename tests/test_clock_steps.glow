@@ -1,0 +1,11 @@
+# time() must move in small steps, or a program cannot time short work.
+let smallest = 1
+every n from 1 to 20:
+    let began = time()
+    let now = began
+    while now == began:
+        now = time()
+    end
+    smallest = min(smallest, now - began)
+end
+show smallest > 0, smallest < 0.0001

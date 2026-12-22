@@ -56,7 +56,7 @@ struct timezone {
 static inline int gettimeofday(struct timeval *tv, struct timezone *tz) {
     if (tv) {
         FILETIME ft;
-        GetSystemTimeAsFileTime(&ft);
+        GetSystemTimePreciseAsFileTime(&ft);   /* the plain one moves in steps of up to 16 ms */
         unsigned long long t = ft.dwHighDateTime;
         t <<= 32;
         t |= ft.dwLowDateTime;
