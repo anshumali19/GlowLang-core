@@ -1,0 +1,5 @@
+  dot goes to C
+  last goes to C
+  pick goes to C
+  pair_sum goes to C
+  write_once stays GlowLang: an indexed write cannot be replayed

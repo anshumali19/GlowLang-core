@@ -632,13 +632,15 @@ typedef enum {
                        ptr is the interned name of what was checked ("fib: n"
                        in "fib: n must be int, not string") */
     OP_C_BODY       /* return the result of C body ptr (a GlowCBody) on the
-                       r1 parameters, whose GlowTypes are 2 bits each in arg,
+                       r1 parameters, whose GlowTypes are 2 bits each in arg (0 for a buffer),
                        as GlowType r2; carry on when it declines */
 } OpCode;
 
 /* The types a parameter or return value can be declared with (`n: int`,
    `n as int`). Their names are the ones type() gives. */
-typedef enum { GT_INT = 1, GT_FLOAT, GT_BOOL, GT_STRING, GT_LIST, GT_DICT, GT_SET, GT_COUNT } GlowType;
+typedef enum { GT_INT = 1, GT_FLOAT, GT_BOOL, GT_STRING, GT_LIST, GT_DICT, GT_SET,
+               GT_BUFFER, GT_COUNT = GT_BUFFER + BUF_DTYPE_COUNT } GlowType;
+static inline int is_buffer_type(GlowType t) { return t >= GT_BUFFER && t < GT_COUNT; }
 GlowType glow_type_by_name(const char *name);   /* 0 when it is not a type */
 const char *glow_type_label(GlowType t);
 /* The value if it has type t (an int made a float for GT_FLOAT), else
@@ -1374,6 +1376,7 @@ void glow_tcp_destroy(GlowTcp *t);           /* called by the GC */
 static inline int is_buffer(Value v) { return GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_BUFFER; }
 const char *glow_buffer_dtype_name(BufferDtype t);
 int glow_buffer_dtype_find(const char *s, size_t n);
+double glow_half_to_double(uint16_t h);
 int glow_buffer_pos(const GlowBuffer *b, Value idx, int64_t *i);
 void glow_buffer_index_error(const GlowBuffer *b, Value idx);
 Value glow_buffer_at(const GlowBuffer *b, int64_t i);

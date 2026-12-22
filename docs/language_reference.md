@@ -758,13 +758,21 @@ Compiling fib.glow to C:
 Package created: fib (1 file)
 ```
 A top-level function goes to C when:
-- its parameters and return value are declared `int`, `float` or `bool`
-  (no defaults);
-- every value in it has one of those types;
+- its return type is `int`, `float` or `bool`. Parameters have one of these
+  types or a typed buffer annotation, without defaults;
+- it uses only those scalar values and indexed reads from buffer parameters;
 - it uses only `let`, `=`, the compound assignments, `when`/`eif`/`otherwise`,
   `while`, `for x from a to b`, `stop`, `skip`, `return`, arithmetic,
   comparisons, `and`/`or`/`not` and `value when c otherwise d`;
 - it calls only functions that also go to C.
+
+A parameter such as `a: buffer[float32]` accepts buffers and slices of that
+element type. Both `run` and `build --c` check the type at the call. The
+element types are `float32`, `float16`, `int32`, `int8` and `uint8`.
+Generated C reads directly from the view. It checks integer indices against
+the view length and counts negative indices from the end. On an out-of-range
+index the original body runs and raises the usual error. Functions that write
+to a buffer stay in GlowLang so a fallback cannot repeat a write.
 
 A range loop reads its upper bound once, before the first iteration.
 Changing the bound variable inside the loop does not change the range.

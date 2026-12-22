@@ -1809,9 +1809,19 @@ static Value jit_check_string(Value v) { return glow_type_check(v, GT_STRING); }
 static Value jit_check_list(Value v)   { return glow_type_check(v, GT_LIST); }
 static Value jit_check_dict(Value v)   { return glow_type_check(v, GT_DICT); }
 static Value jit_check_set(Value v)    { return glow_type_check(v, GT_SET); }
+static Value jit_check_float32(Value v) { return glow_type_check(v, GT_BUFFER + BUF_FLOAT32); }
+static Value jit_check_float16(Value v) { return glow_type_check(v, GT_BUFFER + BUF_FLOAT16); }
+static Value jit_check_int32(Value v) { return glow_type_check(v, GT_BUFFER + BUF_INT32); }
+static Value jit_check_int8(Value v) { return glow_type_check(v, GT_BUFFER + BUF_INT8); }
+static Value jit_check_uint8(Value v) { return glow_type_check(v, GT_BUFFER + BUF_UINT8); }
 JitUnaryHelper jit_type_check_helper(GlowType t) {
     static const JitUnaryHelper helpers[GT_COUNT] = { NULL, jit_check_int, jit_check_float, jit_check_bool,
-                                                      jit_check_string, jit_check_list, jit_check_dict, jit_check_set };
+                                                      jit_check_string, jit_check_list, jit_check_dict, jit_check_set,
+        [GT_BUFFER + BUF_FLOAT32] = jit_check_float32,
+        [GT_BUFFER + BUF_FLOAT16] = jit_check_float16,
+        [GT_BUFFER + BUF_INT32] = jit_check_int32,
+        [GT_BUFFER + BUF_INT8] = jit_check_int8,
+        [GT_BUFFER + BUF_UINT8] = jit_check_uint8 };
     return t > 0 && t < GT_COUNT ? helpers[t] : NULL;
 }
 
@@ -4029,7 +4039,10 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         if (IS_DEOPT(v)) {
             char msg[384];
             snprintf(msg, sizeof msg, "%s must be %s, not %s", (const char *)pc->ptr,
-                     glow_type_label((GlowType)pc->arg), glow_type_name(R(pc->r1)));
+                     glow_type_label((GlowType)pc->arg),
+                     is_buffer_type(pc->arg) && is_buffer(R(pc->r1))
+                         ? glow_type_label(GT_BUFFER + AS_BUFFER(R(pc->r1))->dtype)
+                         : glow_type_name(R(pc->r1)));
             pending_exception = value_string_copy(msg); has_exception = 1;
             goto l_OP_THROW;
         }
@@ -4039,10 +4052,22 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         /* The C body runs when every argument has its declared type and it
            takes the call; otherwise the GlowLang body after this runs. */
         GlowCValue args[15], res;
+        GlowCBuffer views[15];
         int ok = 1;
         for (int i = 0; ok && i < pc->r1; i++) {
             Value v = R(i);
             switch ((pc->arg >> (2 * i)) & 3) {
+                case 0: {
+                    /* The GIL stays held and the source registers root the views
+                       and their owners until the synchronous call returns. */
+                    ok = is_buffer(v);
+                    if (ok) {
+                        GlowBuffer *b = AS_BUFFER(v);
+                        views[i] = (GlowCBuffer){ b->data, b->count, b->dtype };
+                        args[i].buffer = &views[i];
+                    }
+                    break;
+                }
                 case GT_INT: ok = IS_INT(v); if (ok) args[i].i = AS_INT(v); break;
                 case GT_FLOAT:
                     if (IS_FLOAT_BITS(v)) args[i].f = AS_FLOAT(v);

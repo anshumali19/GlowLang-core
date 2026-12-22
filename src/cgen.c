@@ -1,7 +1,7 @@
-/* glowlang build --c: the program's typed int/float/bool functions as C.
+/* glowlang build --c: the program's typed functions as C.
 
-   A function goes to C when its parameters and return value are declared
-   int, float or bool, every value in its body has one of those types, and
+   A function goes to C when it uses scalar values and read-only
+   buffer parameters, returns an int, float or bool, and
    it calls only functions that go to C. Such a function has no effects
    besides its result, so whenever the C code cannot go on (an int past 64
    bits, a division by zero, deep recursion) it declines, and the runtime
@@ -64,7 +64,10 @@ static GlowType return_type;
 
 static int fail(const char *reason) { if (!why) why = reason; return 0; }
 
-static const char *ctype(GlowType t) { return t == GT_INT ? "int64_t" : t == GT_FLOAT ? "double" : "int"; }
+static const char *ctype(GlowType t) {
+    if (is_buffer_type(t)) return "const GlowCBuffer *";
+    return t == GT_INT ? "int64_t" : t == GT_FLOAT ? "double" : "int";
+}
 
 static int c_name_ok(const char *s) {
     for (const char *p = s; *p; p++)
@@ -248,10 +251,34 @@ static int gen_expr(Node *n, GlowType *t, char *res) {
             *t = GT_BOOL;
             strcpy(res, AS_BOOL(n->value) ? "1" : "0");
             return 1;
+        case NODE_INDEX: {
+            if (n->name || n->left->type != NODE_VAR) return fail("an unsupported indexed expression");
+            CVar *v = find_var(n->left->name);
+            if (!v || !is_buffer_type(v->type)) return fail("indexing a value other than a buffer parameter");
+            GlowType it;
+            char index[64];
+            if (!gen_expr(n->right, &it, index)) return 0;
+            if (it != GT_INT) return fail("a buffer index not declared int");
+            static const char *const element[BUF_DTYPE_COUNT] = {
+                [BUF_FLOAT32] = "float", [BUF_FLOAT16] = "uint16_t", [BUF_INT32] = "int32_t",
+                [BUF_INT8] = "int8_t", [BUF_UINT8] = "uint8_t"
+            };
+            BufferDtype dtype = v->type - GT_BUFFER;
+            *t = dtype == BUF_FLOAT32 || dtype == BUF_FLOAT16 ? GT_FLOAT : GT_INT;
+            int pos = new_temp(), k = new_temp();
+            bput(out, "    int64_t t%d = %s;\n    if (t%d < 0) t%d += v_%s->count;\n"
+                      "    if ((uint64_t)t%d >= (uint64_t)v_%s->count) return 1;\n",
+                 pos, index, pos, pos, v->name, pos, v->name);
+            bput(out, "    %s t%d = %s(((const %s *)v_%s->data)[t%d]);\n",
+                 ctype(*t), k, dtype == BUF_FLOAT16 ? "glow_half_to_double" : "", element[dtype], v->name, pos);
+            sprintf(res, "t%d", k);
+            return 1;
+        }
         case NODE_VAR: {
             CVar *v = find_var(n->name);
             if (!v) return fail(strcmp(n->name, "none") == 0 ? "none (a parameter default, or a bare return)"
                                                              : "a name that is not a variable of the function");
+            if (is_buffer_type(v->type)) return fail("using a buffer other than for indexed reads");
             *t = v->type;
             sprintf(res, "v_%s", v->name);
             return 1;
@@ -319,6 +346,8 @@ static int gen_stmt(Node *n) {
     switch (n->type) {
         case NODE_SEQ:
             return gen_stmt(n->left) && gen_stmt(n->right);
+        case NODE_INDEX_ASSIGN: case NODE_COMPOUND_INDEX:
+            return fail("an indexed write cannot be replayed");
         case NODE_CHECK_TYPE:
             return 1;   /* a typed parameter: C gets it unboxed by that type */
         case NODE_LET: {
@@ -413,7 +442,7 @@ static const char *signature_problem(Node *d) {
     if (d->has_rest) return "a rest parameter";
     if (d->func_param_count > 15) return "more than 15 parameters";
     for (int i = 0; i < d->func_param_count; i++)
-        if (!d->param_types || !sig_type_ok(d->param_types[i])) return "a parameter not declared int, float or bool";
+        if (!d->param_types || (!sig_type_ok(d->param_types[i]) && !is_buffer_type(d->param_types[i]))) return "a parameter not declared int, float, bool or a typed buffer";
     return NULL;
 }
 
@@ -507,10 +536,15 @@ int glow_cgen_write(Node *root, const char *c_path) {
         bput(&c, " {\n    if (depth >= 5000) return 1;\n    depth++;\n    int declined = g_%s_body(", f->name);
         for (int k = 0; k < f->def->func_param_count; k++) bput(&c, "v_%s, ", f->def->func_params[k]);
         bput(&c, "result);\n    depth--;\n    return declined;\n}\n");
-        bput(&c, "static int c_%s(const GlowCValue *a, GlowCValue *r) {\n    return g_%s(", f->name, f->name);
+        bput(&c, "static int c_%s(const GlowCValue *a, GlowCValue *r) {\n", f->name);
         for (int k = 0; k < f->def->func_param_count; k++) {
             GlowType pt = f->def->param_types[k];
-            bput(&c, "a[%d].%s, ", k, pt == GT_INT ? "i" : pt == GT_FLOAT ? "f" : "b");
+            if (is_buffer_type(pt)) bput(&c, "    if (a[%d].buffer->dtype != %d) return 1;\n", k, (int)pt - GT_BUFFER);
+        }
+        bput(&c, "    return g_%s(", f->name);
+        for (int k = 0; k < f->def->func_param_count; k++) {
+            GlowType pt = f->def->param_types[k];
+            bput(&c, "a[%d].%s, ", k, pt == GT_INT ? "i" : pt == GT_FLOAT ? "f" : pt == GT_BOOL ? "b" : "buffer");
         }
         GlowType rt = f->def->decl_type;
         bput(&c, "&r->%s);\n}\n", rt == GT_INT ? "i" : rt == GT_FLOAT ? "f" : "b");

@@ -1,0 +1,12 @@
+30 20 0
+1.5
+127
+7
+pick: a must be buffer[int32], not buffer[float32]
+pick: a must be buffer[int32], not list
+pick: a must be buffer[int32], not none
+Buffer index out of range (index -2, length 1)
+Buffer index out of range (index 1, length 1)
+Buffer index out of range
+Buffer index out of range (index 1, length 1)
+8

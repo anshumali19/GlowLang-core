@@ -41,13 +41,17 @@ int glow_embed_call(GlowValue callable, int argc, const GlowValue *argv, GlowVal
    function's GlowLang body instead: for an overflow, a division by zero, or
    anything else the C code does not handle. A call that returns non-zero
    must have had no effect, since the GlowLang body then does the work. */
-typedef union { int64_t i; double f; int b; } GlowCValue;
+/* A borrowed view, valid only during this call. */
+double glow_half_to_double(uint16_t h);
+typedef struct { const void *data; int64_t count; int dtype; } GlowCBuffer;
+typedef union { int64_t i; double f; int b; const GlowCBuffer *buffer; } GlowCValue;
 typedef int (*GlowCBody)(const GlowCValue *args, GlowCValue *ret);
 /* Give the top-level function name a C body, before the code that defines
    the function is evaluated (it may be called before glow_embed_init). It
    applies to the program's own functions, not to those of a module the
    program loads with `use`. Every parameter (at most 15) and the return
-   value must be declared int, float or bool; any other function keeps only
+   value must be declared int, float or bool. Parameters may also be typed
+   buffers (.buffer, check dtype before reading). Other functions keep only
    its GlowLang body. Calls run the C body whenever each argument has its
    declared type (an int passes for a float). */
 void glow_embed_set_c_body(const char *name, GlowCBody fn);
