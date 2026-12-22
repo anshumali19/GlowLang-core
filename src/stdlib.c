@@ -220,7 +220,7 @@ static int simd_matmul_cell(const double *row_a, const double *db, int cA, int c
 
 #define GLOW_VM_INIT { \
     .method_epoch = 1, \
-    .gil = { .mutex = PTHREAD_MUTEX_INITIALIZER, .freed = PTHREAD_COND_INITIALIZER, .taken = PTHREAD_COND_INITIALIZER }, \
+    .gil = { .mutex = PTHREAD_MUTEX_INITIALIZER, .freed = PTHREAD_COND_INITIALIZER, .taken = PTHREAD_COND_INITIALIZER, .ran = PTHREAD_COND_INITIALIZER }, \
     .threads = { .mutex = PTHREAD_MUTEX_INITIALIZER, .done_mutex = PTHREAD_MUTEX_INITIALIZER, .done = PTHREAD_COND_INITIALIZER }, \
     .pool = { .mutex = PTHREAD_MUTEX_INITIALIZER, .ready = PTHREAD_COND_INITIALIZER }, \
 }
@@ -239,6 +239,7 @@ void glow_vm_free(GlowVM *vm) {
     pthread_mutex_destroy(&vm->gil.mutex);
     pthread_cond_destroy(&vm->gil.freed);
     pthread_cond_destroy(&vm->gil.taken);
+    pthread_cond_destroy(&vm->gil.ran);
     pthread_mutex_destroy(&vm->threads.mutex);
     pthread_mutex_destroy(&vm->threads.done_mutex);
     pthread_cond_destroy(&vm->threads.done);
@@ -7281,6 +7282,17 @@ int glow_energy_report(void) {
 
 void print_error_trace(Value exception);
 
+static void sleep_ms(double ms) {
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    struct timespec ts;
+    ts.tv_sec = (time_t)(ms / 1000.0);
+    ts.tv_nsec = (long)((ms - (double)ts.tv_sec * 1000.0) * 1000000.0);
+    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
+#endif
+}
+
 static Value os_sleep(int argc, Value *args) {
     if (argc > 0) {
         /* Milliseconds, int or float (`whenever` polls with 0.01). Reading a
@@ -7290,14 +7302,7 @@ static Value os_sleep(int argc, Value *args) {
         if (ms > 86400000.0) ms = 86400000.0;
         // Drop GIL while sleeping so other threads can run
         glow_gil_release();
-#ifdef _WIN32
-        Sleep((DWORD)ms);
-#else
-        struct timespec ts;
-        ts.tv_sec = (time_t)(ms / 1000.0);
-        ts.tv_nsec = (long)((ms - (double)ts.tv_sec * 1000.0) * 1000000.0);
-        while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
-#endif
+        sleep_ms(ms);
         glow_gil_acquire();
     }
     return value_none();
@@ -8601,6 +8606,21 @@ static Value native_assert(int argc, Value *args) {
     return value_bool(1);
 }
 
+/* __glow_whenever_wait(ran, len): what a `whenever` monitor does between two
+   checks of a condition that reads only variables (compiler.c). ran: the
+   body just ran. len: the program's `len`, which it may have replaced with a
+   function that reads anything; the monitor then keeps checking every
+   millisecond. */
+static Value native_whenever_wait(int argc, Value *args) {
+    int ran = argc > 0 && value_truthy(args[0]);
+    int plain = argc > 1 && is_obj_type(args[1], OBJ_NATIVE_FUNC) && AS_NATIVE_FUNC(args[1])->func == native_len;
+    glow_gil_release();
+    sleep_ms(1);
+    if (plain) glow_gil_wait_run(ran);
+    else glow_gil_acquire();
+    return value_none();
+}
+
 static Value native_threads_join_all(int argc, Value *args) {
     (void)argc; (void)args;
     glow_threads_join_all();
@@ -8642,6 +8662,7 @@ void std_init(void) {
     var_set("__glow_rethrow", native_func_new("__glow_rethrow", native_glow_rethrow));
     var_set("__glow_concat", native_func_new("__glow_concat", native_glow_concat));
     var_set("__glow_list_len", native_func_new("__glow_list_len", native_glow_list_len));
+    var_set("__glow_whenever_wait", native_func_new("__glow_whenever_wait", native_whenever_wait));
     var_set("__glow_enum", native_func_new("__glow_enum", native_glow_enum));
     var_set("range", native_func_new("range", native_range));
     var_set("__glow_slice", native_func_new("__glow_slice", native_glow_slice));

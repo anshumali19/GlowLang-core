@@ -1285,6 +1285,7 @@ static inline int glow_stack_low(void) {
 void glow_gil_acquire(void);
 void glow_gil_release(void);
 void glow_gil_yield(void);
+void glow_gil_wait_run(int ran);
 #define GLOW_GIL_POLL(vm) do { if (__builtin_expect(GLOW_LOAD_RELAXED(&(vm)->gil.waiters) != 0, 0)) glow_gil_yield(); } while (0)
 /* Wait on c (with m held) for at most ms; true when the time ran out. */
 int glow_cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms);
@@ -1605,8 +1606,11 @@ typedef struct GlowVM {
         pthread_mutex_t mutex;
         pthread_cond_t freed;        /* the lock became free */
         pthread_cond_t taken;        /* someone took the lock */
+        pthread_cond_t ran;          /* runs went up while a monitor was idle */
         int locked, waiting, waiters;
+        int idle;                    /* `whenever` monitors waiting for ran */
         unsigned long switches;      /* how many times the lock was taken */
+        unsigned long runs;          /* the same without monitors taking it to check their condition */
     } gil;
     struct {
         /* Every thread's stacks, which the GC scans; guarded by mutex. A
