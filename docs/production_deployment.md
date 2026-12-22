@@ -1,115 +1,84 @@
-# GlowLang Production Deployment Guide
+# Running GlowLang in production
 
-## Overview
+Settings and habits for a server that has to stay up. How to get the program
+there is in the [deployment guide](deployment_guide.md).
 
-GlowLang supports multiple deployment strategies for production applications:
-- **Standalone binary** — Direct execution on any Linux x86_64 system
-- **Docker** — Containerized deployment with multi-stage builds
-- **Docker Compose** — Multi-service deployments (app + worker)
-- **WASM** — experimental: `make wasm` exists but is not built or tested by CI (see wasm_deployment.md)
-- **ARM64** — Cross-compiled for ARM64 servers (AWS Graviton, etc.)
+## SQLite
 
-## Quick Start
-
-### Build from Source
-```bash
-# Prerequisites: gcc, flex, bison, libsqlite3-dev, libssl-dev, libfl-dev
-make all
-./bin/glowlang your_app.glow
-```
-
-### Docker Deployment
-```bash
-docker build -t glowlang-app -f deploy/Dockerfile .
-docker run -p 8080:8080 glowlang-app run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/webapps/api-and-dashboards/web_api.glow
-```
-
-### Docker Compose (App + Backup)
-```bash
-docker compose -f deploy/docker-compose.yml up -d
-```
-
-## Application Structure
-
-A production GlowLang application should follow this layout:
-```
-my-app/
-├── Glow.deps          # Dependencies
-├── Glow.lock          # Locked versions
-├── lib/               # Library code
-│   ├── routes.glow
-│   ├── models.glow
-│   └── helpers.glow
-├── main.glow          # Entry point
-├── tests/             # Test files
-│   └── test_app.glow
-└── deploy/            # Deployment configs
-    └── Dockerfile
-```
-
-## Database Configuration
-
-GlowLang uses SQLite for embedded database operations:
-```
-# In your app:
-let db = sqlite.open("production.db")
-sqlite.exec(db, "CREATE TABLE IF NOT EXISTS ...")
-```
-
-For production, use WAL mode for concurrent reads:
-```
-sqlite.exec(db, "PRAGMA journal_mode=WAL")
-sqlite.exec(db, "PRAGMA busy_timeout=5000")
-```
-
-## HTTP Server Deployment
-
-```
-# Production web server. Behind a reverse proxy on the same machine,
-# leave out the host; "0.0.0.0" lets every network connect directly.
-let server = http.listen(8080, "0.0.0.0")
-show "Server running on port 8080"
-
-while true:
-    let client = http.accept(server)
-    spawn handle_request(client)
-end
-```
-
-## Environment Variables
-
-Access environment variables with `os.getenv()`:
 ```glow
-let port = os.getenv("PORT") ?? "8080"
-let db_path = os.getenv("DB_PATH") ?? "app.db"
+let db = sqlite.open(os.getenv("DB_PATH") ?? "app.db")
+sqlite.exec(db, "PRAGMA journal_mode=WAL")       # readers do not wait for a writer
+sqlite.exec(db, "PRAGMA busy_timeout=5000")      # wait up to 5 s for a lock, then fail
+sqlite.exec(db, "PRAGMA foreign_keys=ON")
 ```
 
-## Health Checks
+- Put changes that belong together between `BEGIN` and `COMMIT`.
+- Do not copy the file of a running app: a copy made in the middle of a write is
+  broken. `sqlite.exec(db, "VACUUM INTO 'backup.db'")` makes a complete one.
+- SQLite is one file on one computer. When several servers share the data, use
+  [PostgreSQL](postgres.md).
 
-Implement health check endpoints for container orchestration:
+## Limits
+
+GlowWeb closes slow clients and refuses oversized requests
+([the limits](glowweb_tutorial.md#using-the-glowweb-library)). Make them as
+small as the app allows:
+
+```glow
+import "web"
+let app = Server(8080)
+app.timeout = 5                       # seconds
+app.max_body = 1024 * 1024            # 1 MB
+app.max_connections = 200
 ```
-func health_check(request):
-    return '{"status":"healthy","uptime":' + os.time() + '}'
-end
-```
 
-## Monitoring
+Limit the process too: `MemoryMax=512M` in a systemd unit, or `mem_limit` in
+Docker. A program can also be started with only the rights it needs:
 
-Use the built-in profiler for production monitoring:
 ```bash
-./bin/glow_profiler --output profile_report.html
+glowlang run --allow listen --allow read:. --allow write:data/ app.glow
 ```
 
-## Security Considerations
+See [module permissions](module_permissions.md).
 
-1. **Input Validation**: Always validate user input before database queries
-2. **SQL Injection**: Use parameterized queries where possible
-3. **Resource Limits**: Set memory limits in Docker deployments
-4. **Non-root**: Docker images run as non-root user by default
+## More requests
 
-## Scaling
+Requests are answered on threads that share one interpreter lock, so one process
+uses about one core for GlowLang code. When that is not enough:
 
-- **Horizontal**: Deploy multiple Docker containers behind a load balancer
-- **Vertical**: Increase container resource limits
-- **Worker Pattern**: Use Docker Compose with separate worker services
-- **Connection Pooling**: Reuse SQLite connections within a process
+- run several processes on different ports behind the proxy (with PostgreSQL, or
+  SQLite in WAL mode on the same computer);
+- move heavy computing into [workers](process_guide.md#using-every-core-import-parallel).
+
+Measured requests per second are in
+[benchmarks/web](../benchmarks/web/README.md).
+
+## Watching it
+
+- `lib/log.glow` writes one line per event with a level and fields; systemd or
+  Docker collects them.
+- A health check should do what the app does, for instance read one row:
+
+  ```glow
+  @app.get("/health")
+  func health(req):
+      sqlite.query(db, "SELECT 1")
+      return {"ok": true}
+  end
+  ```
+
+- `os.gc_info()` gives the memory the garbage collector holds.
+- To see where the time goes, run a copy with `glowlang profile` on your own
+  computer. The profiler slows the program down, so do not leave it on in
+  production.
+
+## Systems
+
+| System | State |
+|---|---|
+| Linux x64 | released, tested on every change |
+| Windows x64 | released, tested on every change |
+| macOS, Apple silicon | released, tested on every change |
+| macOS, Intel | released; tested when a release is built |
+| Linux ARM64 | build it from source on the machine; there is no download |
+| WebAssembly | runs the [playground](wasm_deployment.md); no threads, files or network of the computer |

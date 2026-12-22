@@ -1,81 +1,70 @@
-# GlowLang Integration Testing Guide
+# Testing GlowLang itself
 
-## Running the Test Suite
+For people who change GlowLang. To test a program written in GlowLang, see
+[testing your code](testing_your_code.md).
 
-```bash
-./run_all_tests.sh
-```
-
-This runs all 94 `.glow` files in `tests/`. Each test prints output and returns exit code 0 on success.
-
-## Writing Tests
-
-Create a `.glow` file in `tests/`:
-
-```glow
-# tests/test_my_feature.glow
-
-# Test basic functionality
-x = 42
-when x == 42:
-    show "PASS: basic assignment"
-otherwise:
-    show "FAIL: basic assignment"
-end
-
-# Test with try/catch
-try:
-    result = my_function()
-    show "PASS: function works"
-catch e:
-    show "FAIL: " + e
-end
-```
-
-## Test Categories
-
-### Core Language
-- `test_class.glow` — Classes, blueprints, methods, inheritance
-- `test_trait.glow` — Trait definitions and `can` usage
-- `test_lambda.glow` — Closures, lambdas, higher-order functions
-- `test_trycatch.glow` — Exception handling
-- `test_natural.glow` — Natural language syntax (`whenever`, `every`, etc.)
-
-### Data Structures
-- `test_basic_list.glow` — List creation, push, pop, sort, reverse
-- `test_dict_methods.glow` — Dict keys, values, has, remove, merge
-- `test_fstring.glow` — F-string interpolation
-- `listcomp_test.glow` — List comprehensions
-
-### Runtime
-- `test_spawn.glow` — Concurrency with `spawn`
-- `test_gc.glow` — Garbage collection under pressure
-- `test_profiler.glow` — Profiler operations
-
-### I/O & Integration
-- `test_database.glow`, `test_orm.glow` — SQLite ORM
-- `test_http.glow`, `test_http_router.glow` — HTTP routing
-- `test_json.glow`, `test_json_full.glow` — JSON parse/stringify
-- `test_fs.glow`, `test_fs_full.glow` — Filesystem operations
-
-## Sanitizer Testing
+## The test suite
 
 ```bash
-# AddressSanitizer
-ASAN_OPTIONS=detect_leaks=0 GLOWLANG_BIN=./bin/glowlang_asan ./run_all_tests.sh
-
-# ThreadSanitizer (kernel >= 6.6 needs ASLR disabled)
-GLOWLANG_BIN=./bin/glowlang_tsan setarch $(uname -m) -R ./run_all_tests.sh
+make test                   # Linux and macOS
+.\scripts\run-tests.ps1     # Windows
 ```
 
-## Fuzzing
+The suite runs every program in `tests/`
+and compares what it prints with `tests/expected/<name>.out`, line by line. It
+also checks the exit code (`tests/expected/exit_codes.txt` lists the tests that
+must fail) and that each line of `tests/expected/<name>.err` appears in the
+error output.
+
+## Adding a test
+
+1. Write `tests/test_<feature>.glow`. It prints results; it does not have to
+   judge them.
+
+   ```glow
+   # tests/test_slices.glow
+   let xs = [1, 2, 3, 4]
+   show xs[1:3]        # [2, 3]
+   show xs[:0]         # []
+   ```
+
+2. Run it and read each line of the output. Save it only when every line is
+   right:
+
+   ```bash
+   bin/glowlang run tests/test_slices.glow > tests/expected/test_slices.out
+   ```
+
+3. Break the feature on purpose and check that the test notices.
+
+`{{ANY}}` in an expected line matches any text. `tests/expected/modes.txt`
+marks tests whose lines may come in a different order each time.
+
+## All modes
 
 ```bash
-make fuzz-program   # coverage-guided, whole programs, 5 minutes (clang)
-make fuzz-parser    # 1000 random-string iterations
-make fuzz-string    # string engine, 300 iterations
-make fuzz-inputs    # JSON, URL, regex, base64, signature and date inputs
-make fuzz-net       # HTTP and WebSocket readers, through real sockets
+scripts/test-all-modes.sh
 ```
 
-See [fuzzing.md](fuzzing.md).
+builds GlowLang and a copy with AddressSanitizer, and runs the suite five times:
+
+| Mode | What it finds |
+|---|---|
+| compiled (the default) | mistakes in the compiled code |
+| `GLOW_NOJITEXEC=1` | mistakes in the interpreter |
+| `GLOWLANG_GC_STRESS=1` | objects freed too early: it collects every 64 KB of allocation |
+| AddressSanitizer | reads and writes outside a block of memory |
+| `GLOW_GC_VERIFY=1` with the two above | a store the garbage collector was not told about |
+
+A change to threads, the garbage collector or the compiler must also pass
+`scripts/test-tsan.sh`, which looks for data races with ThreadSanitizer.
+
+## Tests that need more than the suite
+
+| Command | What it runs |
+|---|---|
+| `make test-embed` | the C interface (`src/glowlang_embed.h`) from C programs |
+| `make test-build-c` | programs built with `glowlang build --c`, compared with `glowlang run` |
+| `tests/integration/test_postgres.glow` | the PostgreSQL client; set `PG_TEST_URL` to a server |
+| `tests/websocket/run.sh` | WebSockets against Node.js, Python and the Autobahn suite |
+| `make fuzz-all` | every fuzzer: see [fuzzing.md](fuzzing.md) |

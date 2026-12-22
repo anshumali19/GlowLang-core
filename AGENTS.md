@@ -140,7 +140,7 @@ runs the suite five times:
 1. compiled, with the JIT;
 2. `GLOW_NOJITEXEC=1`, the interpreter only (not `GLOW_NOJIT`, which does
    nothing);
-3. `GLOWLANG_GC_STRESS=1`, a collection at every allocation;
+3. `GLOWLANG_GC_STRESS=1`, a collection after every 64 KB of allocation;
 4. AddressSanitizer;
 5. `GLOW_GC_VERIFY=1` + GC stress + AddressSanitizer.
 

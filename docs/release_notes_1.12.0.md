@@ -38,9 +38,9 @@
   GlowLang binary you name. See
   [Shipping a script as one file](shell_scripting.md#shipping-a-script-as-one-file).
 
-- **Five tools to copy** in [examples/tools](../examples/tools/README.md): a
+- **Five tools to copy** in [softwares/tools](../APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/tools/README.md): a
   log summarizer, a CSV cleaner, a folder backup, an API checker and a bulk
-  renamer, and **GlowBot** ([examples/glowbot](../examples/glowbot/README.md)),
+  renamer, and **GlowBot** ([apps/glowbot](../APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/apps/glowbot/README.md)),
   which writes an email with you and sends it from your Gmail after you type
   yes.
 

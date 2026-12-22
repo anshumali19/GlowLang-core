@@ -3,7 +3,7 @@
 # must pass (CI runs the first four; the fifth catches GC bugs they miss):
 #   1. compiled (JIT on)
 #   2. interpreter only        GLOW_NOJITEXEC=1
-#   3. GC stress               GLOWLANG_GC_STRESS=1 (collects at every allocation)
+#   3. GC stress               GLOWLANG_GC_STRESS=1 (collects every 64 KB)
 #   4. AddressSanitizer        a -fsanitize=address build
 #   5. GC verify + stress + ASan
 #

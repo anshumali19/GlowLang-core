@@ -1,370 +1,153 @@
-# GlowLang Deployment Guide
+# Deploying a GlowLang program
 
-A practical guide to building, packaging, and deploying GlowLang applications — from local development to production environments, including WASM browser deployment.
+Three ways to get a program onto another computer, and how to run a web app on
+a server.
 
----
+| Way | What the other computer needs |
+|---|---|
+| One file: `glowlang package app.glow` | nothing: GlowLang and the libraries are inside |
+| Your source files | GlowLang ([getting started](getting_started.md)) |
+| A container | Docker |
 
-## 1. Building from Source
+## One file
 
-### Prerequisites
 ```bash
-# Ubuntu/Debian
-sudo apt install gcc flex bison libssl-dev libsqlite3-dev make
-
-# Fedora/RHEL
-sudo dnf install gcc flex bison openssl-devel sqlite-devel make
-
-# macOS
-brew install flex bison openssl sqlite
+glowlang package app.glow                       # makes ./app (app.exe on Windows)
+glowlang package app.glow --target linux-x64    # for another system
 ```
 
-### Standard Build
+The targets are `linux-x64`, `macos-arm64`, `macos-x64` and `windows-x64`.
+Files the program reads while it runs, such as templates and a database, are not
+inside: copy them next to it. More in
+[Shipping a script as one file](shell_scripting.md#shipping-a-script-as-one-file).
+
+`glowlang build --c app.glow` also makes one file, with typed functions compiled
+to C. It builds only for the system it runs on and needs a C compiler there.
+
+## A web app on a Linux server
+
+### 1. Copy it
+
 ```bash
-cd GlowLang
-make
+scp app server:/opt/myapp/
 ```
 
-This produces `./bin/glowlang` — the GlowLang runtime binary.
+Run it as a user of its own, with no login:
 
-### Release Build (Optimized)
 ```bash
-make CFLAGS="-O3 -march=native -flto -fomit-frame-pointer -DNDEBUG"
+sudo useradd --system --home /opt/myapp --shell /usr/sbin/nologin myapp
+sudo mkdir -p /opt/myapp/data && sudo chown myapp /opt/myapp/data
 ```
 
-### Cross-Compilation
-```bash
-# ARM64 target (e.g., Raspberry Pi, Apple Silicon)
-make CC=aarch64-linux-gnu-gcc
+### 2. Keep it running with systemd
 
-# WASM target (experimental)
-make wasm
-```
+`/etc/systemd/system/myapp.service`:
 
----
-
-## 2. Project Structure
-
-### Recommended Layout
-```
-my_app/
-├── Glow.deps              # Dependencies
-├── Glow.lock              # Lock file
-├── src/
-│   ├── main.glow          # Entry point
-│   ├── routes.glow        # Route handlers
-│   └── models.glow        # Data models
-├── lib/
-│   ├── utils.glow         # Utility functions
-│   └── middleware.glow    # Middleware
-├── tests/
-│   ├── test_routes.glow   # Route tests
-│   └── test_models.glow   # Model tests
-├── config/
-│   └── settings.glow      # Configuration
-└── data/
-    └── app.db             # SQLite database
-```
-
-### Entry Point
-```glow
-# src/main.glow
-import "src/routes.glow"
-import "src/models.glow"
-import "lib/middleware.glow"
-
-show "Application starting..."
-
-# Initialize database
-let db = setup_database()
-
-# Start server
-start_server(8080)
-```
-
----
-
-## 3. Package Management with gdu (Glow Dependency Utility)
-
-### Declaring Dependencies
-Create a `Glow.deps` file (`gdu init`):
-```
-web@^1.0.0
-custom_lib@1.2.0 (https://example.com/custom_lib.glow)
-```
-
-### Installing Dependencies
-```bash
-# Install all dependencies
-gdu install
-
-# Add a new dependency
-gdu add web ^1.0.0
-gdu add --url https://example.com/logger.glow
-
-# List installed packages
-gdu list
-```
-
-### Lock File
-`Glow.lock` (`gdu resolve`) pins exact versions and SHA-256 checksums:
-```
-web@1.2.0 sha256:abc123...
-custom_lib@1.2.0 sha256:def456...
-```
-
-Always commit `Glow.lock` to version control.
-
----
-
-## 4. Running Applications
-
-### Development Mode
-```bash
-# Run directly
-./bin/glowlang src/main.glow
-
-# With verbose output
-./bin/glowlang src/main.glow --verbose
-```
-
-### Production Mode
-```bash
-# Run with optimizations
-./bin/glowlang src/main.glow
-
-# Run in background (Linux)
-nohup ./bin/glowlang src/main.glow > app.log 2>&1 &
-
-# Run with systemd
-sudo systemctl start glowlang-app
-```
-
----
-
-## 5. Systemd Service
-
-### Service File
-Create `/etc/systemd/system/glowlang-app.service`:
 ```ini
 [Unit]
-Description=GlowLang Application
+Description=My GlowLang app
 After=network.target
 
 [Service]
-Type=simple
-User=glowapp
-WorkingDirectory=/opt/my_app
-ExecStart=/usr/local/bin/glowlang src/main.glow
-Restart=always
+User=myapp
+WorkingDirectory=/opt/myapp
+ExecStart=/opt/myapp/app
+Environment=PORT=8000
+Environment=DB_PATH=/opt/myapp/data/app.db
+EnvironmentFile=/etc/myapp.env
+Restart=on-failure
 RestartSec=5
-StandardOutput=journal
-StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-### Managing the Service
-```bash
-sudo systemctl enable glowlang-app    # Enable on boot
-sudo systemctl start glowlang-app     # Start
-sudo systemctl status glowlang-app    # Check status
-sudo systemctl stop glowlang-app      # Stop
-sudo systemctl restart glowlang-app   # Restart
-```
-
-### Viewing Logs
-```bash
-journalctl -u glowlang-app -f         # Follow logs
-journalctl -u glowlang-app --since today
-```
-
----
-
-## 6. Docker Deployment
-
-### Dockerfile
-```dockerfile
-FROM ubuntu:22.04 AS builder
-
-# Install build dependencies
-RUN apt-get update && apt-get install -y \
-    gcc flex bison libssl-dev libsqlite3-dev make
-
-# Copy source and build
-COPY . /build/GlowLang
-WORKDIR /build/GlowLang
-RUN make
-
-# Runtime image
-FROM ubuntu:22.04
-
-RUN apt-get update && apt-get install -y \
-    libssl3 libsqlite3-0 && \
-    rm -rf /var/lib/apt/lists/*
-
-COPY --from=builder /build/GlowLang/bin/glowlang /usr/local/bin/
-COPY . /app
-WORKDIR /app
-
-EXPOSE 8080
-CMD ["glowlang", "src/main.glow"]
-```
-
-### Docker Compose
-```yaml
-version: "3.8"
-services:
-  app:
-    build: .
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./data:/app/data
-    restart: always
-    environment:
-      - GLOW_ENV=production
-
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-```
-
-### Running
-```bash
-docker build -t my-glow-app .
-docker run -p 8080:8080 my-glow-app
-
-# With docker-compose
-docker-compose up -d
-```
-
----
-
-## 7. WASM Build (Experimental)
+Put secrets in `/etc/myapp.env`, readable only by root (`chmod 600`), one
+`NAME=value` per line. Then:
 
 ```bash
-make wasm
+sudo systemctl enable --now myapp
+systemctl status myapp
+journalctl -u myapp -f          # what the program prints
 ```
 
-Produces `bin/glowlang.wasm` and `bin/glowlang.js` via Emscripten (not tested in CI).
+`PORT` and `DB_PATH` are read by the program with `os.getenv`, as the project
+made by `glowlang new` does.
 
----
+### 3. HTTPS with a reverse proxy
 
-## 8. Reverse Proxy (Nginx)
+A GlowLang server speaks HTTP. A proxy in front of it adds HTTPS. With Caddy,
+the whole configuration is:
 
-### Nginx Configuration
-```nginx
-server {
-    listen 80;
-    server_name myapp.example.com;
-
-    location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
+```
+app.example.com {
+    reverse_proxy 127.0.0.1:8000
 }
 ```
 
-### With SSL (Let's Encrypt)
+With nginx:
+
+```nginx
+server {
+    listen 80;
+    server_name app.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;        # for WebSockets
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      "";
+}
+```
+
+and `sudo certbot --nginx -d app.example.com` for the certificate.
+
+Leave the app on its default address, which only this computer can reach. Set
+the host to `0.0.0.0` only when other computers must connect to it directly.
+
+## Docker
+
+The repository's [`deploy/Dockerfile`](../deploy/Dockerfile) builds GlowLang and
+makes an image with the standard library in it, which runs as a user without
+root rights:
+
 ```bash
-sudo certbot --nginx -d myapp.example.com
+docker build -t glowlang -f deploy/Dockerfile .
 ```
 
----
+An image for your own app starts from that one:
 
-## 9. Health Checks and Monitoring
-
-### Health Check Endpoint
-```glow
-func health_handler(req):
-    let status = {}
-    status["status"] = "healthy"
-    status["uptime"] = os.time()
-    status["version"] = "1.0.0"
-    return json.stringify(status)
-end
-
-# Register at /health
-register_route("/health", health_handler)
+```dockerfile
+FROM glowlang
+COPY --chown=glowuser . /app
+ENV HOST=0.0.0.0 PORT=8080
+CMD ["run", "app.glow"]
 ```
 
-### Monitoring Script
-```bash
-#!/bin/bash
-# health_check.sh
-while true; do
-    response=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/health)
-    if [ "$response" != "200" ]; then
-        echo "ALERT: Service unhealthy (HTTP $response)"
-        systemctl restart glowlang-app
-    fi
-    sleep 30
-done
-```
+In a container the app must listen on `0.0.0.0`, or the published port does not
+reach it. [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) is a
+complete example: an app, a health check, limits for memory and CPU, a volume
+for the database and a daily backup.
 
----
+## Before you go live
 
-## 10. Database Migration Strategy
+- `glowlang test` passes, and `Glow.lock` is committed.
+- SQL gets values only as parameters; passwords are stored with
+  `hash.password`.
+- Secrets come from the environment, not from the code.
+- There is a `/health` route, and something asks it regularly.
+- The database is backed up, and you have restored a backup once.
+- You know what the server does when the disk is full and when the process is
+  killed.
 
-### Schema Versioning
-```glow
-func migrate(db):
-    # Check current schema version
-    sqlite.exec(db, "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER)")
-    let rows = sqlite.query(db, "SELECT version FROM schema_version")
-
-    let current = 0
-    when len(rows) > 0:
-        current = rows[0]["version"]
-    end
-
-    # Apply migrations
-    when current < 1:
-        show "Applying migration v1..."
-        sqlite.exec(db, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT)")
-        sqlite.exec(db, "INSERT INTO schema_version VALUES (1)")
-    end
-
-    when current < 2:
-        show "Applying migration v2..."
-        sqlite.exec(db, "CREATE TABLE posts (id INTEGER PRIMARY KEY, user_id INTEGER, title TEXT, body TEXT)")
-        sqlite.exec(db, "UPDATE schema_version SET version = 2")
-    end
-
-    show f"Database at version {current}"
-end
-```
-
----
-
-## 11. Production Checklist
-
-### Before Deploying
-- [ ] All tests pass locally
-- [ ] `Glow.lock` is committed
-- [ ] Error handling covers all code paths
-- [ ] Database migrations are idempotent
-- [ ] Health check endpoint is functional
-- [ ] Logging captures errors with context
-- [ ] Resource limits are configured (memory, connections)
-
-### Performance Tuning
-- [ ] Hot functions are reaching JIT threshold
-- [ ] Tensor operations use `tensor.*` builtins (not manual loops)
-- [ ] Database connections are properly closed
-- [ ] HTTP connections use `Connection: close` or keep-alive appropriately
-
-### Security
-- [ ] Input validation on all user-facing endpoints
-- [ ] SQL queries use parameterized values where possible
-- [ ] API keys and secrets are not hardcoded
-- [ ] HTTPS is configured via reverse proxy
-
----
-
-*GlowLang Deployment Guide v1.0*
+[Production notes](production_deployment.md) covers SQLite settings, limits and
+watching a running server.

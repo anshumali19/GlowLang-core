@@ -14,7 +14,7 @@ my_package/
 ## Glow.deps Format
 
 ```
-# Dependencies — one per line
+# Dependencies, one per line
 # Format: name@version (optional_url)
 web@^1.0.0
 tensor@~1.0.0
@@ -76,7 +76,7 @@ packages whose name or description contains the text, ignoring case.
 Others can install it with:
 
 ```bash
-gdu add my_package 1.0.0
+gdu install my_package
 ```
 
 Then use it in their code:

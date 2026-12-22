@@ -340,8 +340,7 @@ Indexing pure-ASCII text is constant-time, and walking any string with
 
 ## 6. Lists
 
-Inside a list or dict, strings show in quotes (with `
-`, `	`, `\"`
+Inside a list or dict, strings show in quotes (with `\n`, `\t`, `\"`
 escaped), so different values always look different: `show ["a, b", "c"]`
 prints `["a, b", "c"]`, not `[a, b, c]`. A string on its own still shows
 as plain text: `show "hi"` prints `hi`.
@@ -1191,8 +1190,7 @@ end
 
 ### Property Access
 ```glow
-let c = Counter()
-c.init()
+let c = Counter()      # runs init
 c.increment()
 show c.count          # Direct property access
 show c.value()        # Method access
@@ -1324,7 +1322,6 @@ class Widget:
 end
 
 let w = Widget("button")
-w.init("button")
 w.draw()             # From Drawable trait
 w.resize(200, 100)   # From Resizable trait
 ```
@@ -1541,14 +1538,19 @@ show results.drain()
 ```
 
 ### Concurrency Model
-GlowLang uses OS-level threads with a Global Interpreter Lock (GIL): one thread runs GlowLang code at a time. The GIL is released during `os.sleep`, `os.system` and HTTP/TLS socket calls, so threads overlap waiting, not computation. `threads.join_all()` waits for all spawned threads; the program also waits for them before exiting.
+`spawn` starts an operating system thread. A global interpreter lock (GIL) lets one thread run
+GlowLang code at a time. A thread gives the lock up while it waits (sleeping, network calls, child
+processes, reading input), so threads overlap waiting, not computation. `threads.join_all()` waits for
+all spawned threads; the program also waits for them before exiting. To compute on several cores, use
+`parallel.map` or `parallel.Pool` (`import "parallel"`), described in the
+[process guide](process_guide.md).
 
 ---
 
 ## 16. Reactive Programming
 
 ### Whenever Blocks
-The `whenever` construct monitors a condition and fires reactively:
+`whenever` runs its block each time a condition changes from false to true:
 
 ```glow
 let temperature = 70
@@ -2077,8 +2079,7 @@ import "textwrap"
 let text = "The quick brown fox jumps over the lazy dog."
 show textwrap.wrap(text, 20)        # ["The quick brown fox", "jumps over the lazy", "dog."]
 show textwrap.shorten(text, 25)     # The quick brown fox [...]
-show textwrap.dedent("    a
-      b")   # a and, on the next line,   b
+show textwrap.dedent("    a\n      b")   # a and, on the next line,   b
 ```
 `textwrap.wrap(text, width)` gives the lines of `text`, none longer than
 `width` (70 unless given); `textwrap.fill` joins them with line breaks.
@@ -2434,10 +2435,7 @@ show toml.stringify({"name": "shop", "server": {"port": 8080}})
 ### INI files (`import "ini"`)
 ```glow
 import "ini"
-let config = ini.parse("[server]
-host = 0.0.0.0
-port: 8080
-")
+let config = ini.parse("[server]\nhost = 0.0.0.0\nport: 8080\n")
 show int(config["server"]["port"]) + 1          # 8081
 show ini.stringify({"app": {"debug": "false"}})  # [app] and debug = false
 ```
@@ -2466,48 +2464,42 @@ line. Unlike Python's configparser, keys keep their case and there is no
 
 ## 19. Keywords Reference
 
-| Keyword | Category | Description |
-|---------|----------|-------------|
-| `let` | Variables | Declare a variable |
-| `show` | Output | Print to stdout |
-| `func` | Functions | Declare a function |
-| `action` | Functions | Synonym for `func` |
-| `can` | Functions | Synonym for `func` |
-| `return` | Functions | Return from function |
-| `class` | OOP | Declare a class |
-| `blueprint` | OOP | Synonym for `class` |
-| `self` | OOP | Current instance reference |
-| `trait` | OOP | Declare a trait |
-| `use` | OOP/Import | Mix in a trait / Import module |
-| `import` | Modules | Import a file |
-| `if` | Control | Conditional branch |
-| `else` | Control | Else branch |
-| `end` | Control | End block |
-| `when` | Control | Natural conditional (synonym for `if`) |
-| `eif` | Control | Else-if (natural style) |
-| `otherwise` | Control | Else (natural style) |
-| `while` | Loops | While loop |
-| `for each` | Loops | For-each iteration |
-| `every` | Loops | Range-based / collection loop |
-| `in` | Loops | Iteration target |
-| `from` | Loops | Range start |
-| `to` | Loops | Range end |
-| `lambda` | Functions | Anonymous function |
-| `try` | Errors | Begin try block |
-| `catch` | Errors | Handle exception |
-| `throw` | Errors | Raise exception |
-| `spawn` | Concurrency | Launch concurrent thread |
-| `task` | Concurrency | Declare async task |
-| `whenever` | Reactive | Reactive condition monitor |
-| `true` | Literals | Boolean true |
-| `false` | Literals | Boolean false |
-| `none` | Literals | Null value |
-| `and` | Logic | Logical AND |
-| `or` | Logic | Logical OR |
-| `not` | Logic | Logical NOT |
-| `is` | Logic | Identity comparison |
-| `is not` | Logic | Negative identity |
+Words on one line mean the same.
 
----
-
-*GlowLang Language Reference v1.0*
+| Keyword | Meaning |
+|---------|---------|
+| `let` | declare a variable |
+| `show`, `print` | print a line |
+| `write` | print without a line break |
+| `if`, `when` | condition |
+| `eif` | another condition when the first is false |
+| `else`, `otherwise` | when no condition is true |
+| `match`, `case` | compare a value with patterns |
+| `while` | loop while a condition is true |
+| `until` | loop until a condition is true |
+| `repeat`, `times` | `repeat 3 times:` |
+| `for each`, `every` | loop over a collection |
+| `every ... from ... to` | loop over a range of numbers |
+| `stop`, `break` | leave a loop |
+| `skip`, `continue` | go on with the next round of a loop |
+| `func`, `action`, `can` | define a function or method |
+| `lambda` | a function without a name |
+| `return` | give back a value |
+| `yield` | give one value of a generator |
+| `gives`, `as` | declare a return type or a variable's type; `with ... as name` |
+| `class`, `blueprint` | define a class |
+| `extends` | name the parent class |
+| `trait` | define methods that classes can share |
+| `enum` | define a set of named values |
+| `use` | mix a trait into a class; load a module |
+| `import` | load a module |
+| `with` | use a resource and let go of it at the end of the block |
+| `try`, `catch`, `finally` | handle errors |
+| `throw` | raise an error |
+| `spawn` | run a call on a new thread |
+| `whenever` | run a block when a condition becomes true |
+| `end` | end a block |
+| `true`, `false`, `none` | the two booleans and "no value" |
+| `and`, `or`, `not` | logic |
+| `is`, `is not` | the same as `==` and `!=` |
+| `in`, `is in`, `not in` | whether a collection or text holds a value |

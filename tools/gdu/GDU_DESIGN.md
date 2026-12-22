@@ -43,6 +43,11 @@ package, which `gdu search` reads. The `GDU_REGISTRY` environment variable point
 another copy of the registry (an `https://` URL, or `http://` to this machine);
 `tests/test_gdu.glow` uses it.
 
+A package from the registry must match its line in the registry's `SHA256SUMS`, and that list must be
+signed with the GlowLang release key (`SHA256SUMS.sig`, checked against `RELEASE_KEY` in `gdu.c`).
+Otherwise it is not installed. A package from a URL of your own has no such signature; pin it with
+`Glow.lock`.
+
 Downloads run `curl` with an argument list, never through a shell, into
 `.glow_pkg/.cache/download.tmp`. When `Glow.lock` has a checksum for the package, the file must
 match it before it is copied into `.glow_pkg/`; a download or a cached copy that does not match

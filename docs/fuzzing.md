@@ -45,7 +45,8 @@ build on Windows; CI runs it on Linux. Its first run found
 a chunk size that overflowed in `http.request` (#308); that input is now
 one of its seeds.
 
-`fuzz_inputs` and `fuzz_net` also build as libFuzzer targets with
+`fuzz_inputs` reads `FUZZ_SEED` and `FUZZ_ITERS` from the environment, to
+replay a run or make it longer. It and `fuzz_net` also build as libFuzzer targets with
 `clang -fsanitize=fuzzer,address -DGLOW_LIBFUZZER`. For a long run, set
 `ASAN_OPTIONS=malloc_context_size=5`: AddressSanitizer keeps every distinct
 allocation stack it sees, 30 frames deep by default, and on `fuzz_inputs`
@@ -104,7 +105,7 @@ fixed.
 
 ## Differential fuzzer: `tools/fuzz/difffuzz.py`
 
-The C harnesses look for crashes and memory errors. `fuzz_inputs` accepts `FUZZ_SEED` and `FUZZ_ITERS` environment variables to replay or lengthen runs, and compiles as a libFuzzer target when built with `clang -fsanitize=fuzzer,address -DGLOW_LIBFUZZER`. Most of GlowLang's
+The C harnesses look for crashes and memory errors. Many of GlowLang's
 serious bugs, though, gave a wrong answer without crashing: a stale constant
 in the optimizer, leftover values in missing arguments, a tail call that
 corrupted the stack. `difffuzz.py` is built to catch that kind of bug.

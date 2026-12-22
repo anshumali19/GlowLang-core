@@ -6,7 +6,7 @@ and notes, stored in SQLite, with a JSON API and a web page.
 ## Run it
 
 ```
-cd testingGlow\crm
+cd APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/webapps/glowcrm
 glowlang run server.glow                      # http://localhost:8090, data in crm.db
 glowlang run server.glow 8090 crm.db --seed   # first run: add sample data
 glowlang run server.glow 9000 other.db        # another port / database file
@@ -62,19 +62,3 @@ cleared) but deletes its notes.
 
 Every value reaches SQLite as a bound parameter, so names such as
 `O'Brien` are stored as typed and cannot change the SQL.
-
-## GlowLang behaviours this ran into
-
-Worked around here, so the CRM runs on GlowLang 1.6.0. The first two are
-fixed in GlowLang-core PR #83 (not yet released); the workarounds keep
-working after the fix.
-
-- `http.read` returns at most about 4 KB per call, so the server reads in a
-  loop until it has the headers and `Content-Length` bytes of body.
-- `d.has(key)` is false when the key is present with the value `none`
-  (JSON `null`), although `d.keys()` lists it. `has_key` in `lib/store.glow`
-  checks `keys()` instead.
-- The else-if keyword is `eif`; `elif` is a syntax error (PR #83 makes the
-  error message say so).
-- `http.request` always returns the body as text; the test client parses
-  JSON itself.

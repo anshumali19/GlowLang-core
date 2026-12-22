@@ -1,424 +1,159 @@
-# GlowLang Web Development Guide
+# Building a web API
 
-A complete guide to building web servers, REST APIs, and web applications in GlowLang — using native HTTP, JSON, and concurrent request handling.
+This guide builds a small API step by step with GlowWeb (`lib/web.glow`), the
+web framework that comes with GlowLang: routes, input checks, a SQLite
+database, errors and a test. For a finished project with sign-up and login, run
+`glowlang new myapi`. The [GlowWeb tutorial](glowweb_tutorial.md) covers the
+rest of the framework, such as cookies, templates and limits.
 
----
+## A first server
 
-## Overview
-
-GlowLang provides built-in HTTP server capabilities through its native `http` module. Key features:
-
-- **Native TCP sockets** — no external dependencies
-- **JSON encoding/decoding** — built into the runtime
-- **Concurrent request handling** — via `spawn` for multi-client servers
-- **Middleware pattern** — composable request processing
-
----
-
-## 1. Hello World Server
-
-### Minimal HTTP Server
 ```glow
-show "Starting server on port 8080..."
-let server = http.listen(8080)
+# app.glow
+import "web"
 
-let client = http.accept(server)
-let request = http.read(client)
-show "Received:", request
+let app = Server(8080)
 
-let body = "<h1>Hello from GlowLang!</h1>"
-let response = "HTTP/1.1 200 OK\r\n"
-response = response + "Content-Type: text/html\r\n"
-response = response + "Content-Length: " + len(body) + "\r\n\r\n"
-response = response + body
+@app.get("/")
+func home(req):
+    return "<h1>Hello from GlowLang</h1>"
+end
 
-http.send(client, response)
-http.close(client)
-http.close(server)
-show "Server stopped."
+@app.get("/health")
+func health(req):
+    return {"ok": true}
+end
+
+app.start()
 ```
 
----
-
-## 2. JSON API Server
-
-### RESTful Endpoint
-```glow
-func json_response(status_code, data):
-    let body = json.stringify(data)
-    let status_text = "OK"
-    when status_code == 404:
-        status_text = "Not Found"
-    eif status_code == 500:
-        status_text = "Internal Server Error"
-    end
-
-    let response = "HTTP/1.1 " + status_code + " " + status_text + "\r\n"
-    response = response + "Content-Type: application/json\r\n"
-    response = response + "Content-Length: " + len(body) + "\r\n"
-    response = response + "Connection: close\r\n\r\n"
-    response = response + body
-    return response
-end
-
-func handle_api(path):
-    when path == "/":
-        let data = {}
-        data["message"] = "Welcome to GlowLang API"
-        data["version"] = "1.0"
-        return json_response(200, data)
-
-    eif path == "/users":
-        let data = {}
-        data["users"] = ["Alice", "Bob", "Charlie"]
-        data["count"] = 3
-        return json_response(200, data)
-
-    eif path == "/health":
-        let data = {}
-        data["status"] = "healthy"
-        data["uptime"] = os.time()
-        return json_response(200, data)
-
-    otherwise:
-        let data = {}
-        data["error"] = "Not Found"
-        data["path"] = path
-        return json_response(404, data)
-    end
-end
-
-# Run the server
-show "API Server starting on port 3000..."
-let server = http.listen(3000)
-
-let count = 0
-while count < 50:
-    let client = http.accept(server)
-    let raw = http.read(client)
-
-    # Extract path from HTTP request
-    let path = "/"
-    show "Request received"
-
-    let response = handle_api(path)
-    http.send(client, response)
-    http.close(client)
-    count = count + 1
-end
-
-http.close(server)
+```bash
+glowlang run app.glow
+curl localhost:8080/health        # {"ok": true}
 ```
 
----
+A dict or a list is sent as JSON, and a text that starts with `<` as HTML. Each
+request is answered on a thread of its own. Only this computer can connect,
+unless you ask for more with `Server(8080, "0.0.0.0")`.
 
-## 3. Concurrent Web Server
+## An API with a database
 
-### Multi-Threaded Request Handling
 ```glow
-let routes = {}
+# items.glow
+import "web"
+import "schema"
 
-func register_route(path, handler):
-    routes[path] = handler
+let db = sqlite.open("items.db")
+sqlite.exec(db, "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price REAL NOT NULL)")
+
+let new_item = {"type": "object", "required": ["name", "price"], "additionalProperties": false,
+    "properties": {"name": {"type": "string", "minLength": 1}, "price": {"type": "number", "minimum": 0}}}
+
+let app = Server(8080)
+
+@app.get("/items")
+func list_items(req):
+    return sqlite.query(db, "SELECT id, name, price FROM items ORDER BY id")
 end
 
-func serve_client(client):
+@app.get("/items/:id")
+func one_item(req, res):
+    let rows = sqlite.query(db, "SELECT id, name, price FROM items WHERE id = ?", [req.params["id"]])
+    when len(rows) == 0:
+        res.status(404).send_json({"error": "no such item"})
+        return none
+    end
+    return rows[0]
+end
+
+@app.post("/items")
+func add_item(req, res):
+    let item = none
     try:
-        let request = http.read(client)
-        when request is not none:
-            show "Processing request..."
-
-            # Parse the request path (simplified)
-            let path = "/"
-
-            when routes.has(path):
-                let handler = routes[path]
-                let body = handler(request)
-                let response = "HTTP/1.1 200 OK\r\n"
-                response = response + "Content-Type: application/json\r\n"
-                response = response + "Content-Length: " + len(body) + "\r\n\r\n"
-                response = response + body
-                http.send(client, response)
-            otherwise:
-                let body = "{\"error\": \"Not Found\"}"
-                let response = "HTTP/1.1 404 Not Found\r\n"
-                response = response + "Content-Type: application/json\r\n"
-                response = response + "Content-Length: " + len(body) + "\r\n\r\n"
-                response = response + body
-                http.send(client, response)
-            end
-        end
-        http.close(client)
+        item = req.json_body()
     catch e:
-        show "Error handling client:", e
-        http.close(client)
+        res.status(400).send_json({"errors": ["the body is not JSON"]})
+        return none
+    end
+    let problems = schema.validate(item, new_item)
+    when len(problems) > 0:
+        res.status(400).send_json({"errors": problems})
+        return none
+    end
+    let rows = sqlite.query(db, "INSERT INTO items (name, price) VALUES (?, ?) RETURNING id", [item["name"], item["price"]])
+    res.status(201).send_json({"id": rows[0]["id"]})
+end
+
+app.start()
+```
+
+```bash
+curl -X POST localhost:8080/items -d '{"name":"pen","price":1.5}'    # {"id": 1}
+curl localhost:8080/items/1                                          # {"id": 1, "name": "pen", "price": 1.5}
+curl -X POST localhost:8080/items -d '{"name":""}'                   # 400 and a list of the problems
+```
+
+Three rules this follows:
+
+- **Values reach SQL only as `?` parameters**, never by joining text. A name
+  such as `'); DROP TABLE items; --` is then stored as a name.
+- **Every body is checked before it is used.** `schema.validate` lists all
+  problems at once.
+- **The answer says what happened:** 201 for something new, 400 for bad input,
+  404 for something that is not there.
+
+A handler that raises an error answers 500 without showing the error to the
+client; the server prints it and carries on.
+
+## Something before every request
+
+`use_before` runs a function ahead of the handlers. When it sends an answer,
+the request stops there:
+
+```glow
+func check_key(req, res):
+    when req.path == "/health":
+        return none
+    end
+    let want = os.getenv("API_KEY") ?? ""
+    when len(want) == 0 or not crypto.equal(req.get_header("X-Api-Key") ?? "", want):
+        res.status(401).send_json({"error": "missing or wrong X-Api-Key"})
     end
 end
 
-# Register routes
-func home_handler(req):
-    let data = {}
-    data["message"] = "Hello from concurrent GlowLang!"
-    return json.stringify(data)
-end
-
-func status_handler(req):
-    let data = {}
-    data["status"] = "running"
-    data["threads"] = "active"
-    return json.stringify(data)
-end
-
-register_route("/", home_handler)
-register_route("/status", status_handler)
-
-# Start concurrent server
-show "Concurrent server on port 8080..."
-let server = http.listen(8080)
-
-let running = true
-let count = 0
-while running:
-    let client = http.accept(server)
-    spawn serve_client(client)   # Handle each client in a new thread
-    count = count + 1
-    when count >= 100:
-        running = false
-    end
-end
-
-http.close(server)
-show "Server shutdown"
+app.use_before(check_key)
 ```
 
----
+`crypto.equal` takes the same time for every wrong key, so an attacker cannot
+guess it letter by letter. For logins with users, use
+[JSON Web Tokens](jwt_oauth.md) and `hash.password`, as the `glowlang new`
+project does.
 
-## 4. Router Framework
+## A test
 
-### Blueprint-Based Router
+`Server(0)` picks a free port, so tests never collide:
+
 ```glow
-blueprint Router:
-    action init():
-        self.routes = {}
-        self.middlewares = []
-    end
+# test_hello.glow
+import "web"
 
-    action get(path, handler):
-        self.routes[path] = handler
-    end
-
-    action use_middleware(mw):
-        append(self.middlewares, mw)
-    end
-
-    action dispatch(path, request):
-        # Run middlewares
-        for each mw in self.middlewares:
-            let ok = mw(request)
-            when ok is not true:
-                return "{\"error\": \"Blocked by middleware\"}"
-            end
-        end
-
-        # Route to handler
-        when self.routes.has(path):
-            let handler = self.routes[path]
-            return handler(request)
-        otherwise:
-            return "{\"error\": \"Route not found\"}"
-        end
-    end
-end
-
-# Usage
-let app = Router()
-app.init()
-
-# Add logging middleware
-func logger(req):
-    show "[LOG] Request received"
-    return true
-end
-
-app.use_middleware(logger)
-
-# Add routes
-func index(req):
-    let data = {}
-    data["page"] = "Home"
-    return json.stringify(data)
-end
-
-func about(req):
-    let data = {}
-    data["page"] = "About GlowLang"
-    data["version"] = "1.0"
-    return json.stringify(data)
-end
-
-app.get("/", index)
-app.get("/about", about)
-
-# Test routing
-show app.dispatch("/", "GET / HTTP/1.1")
-show app.dispatch("/about", "GET /about HTTP/1.1")
-show app.dispatch("/missing", "GET /missing HTTP/1.1")
-```
-
----
-
-## 5. JSON Handling
-
-### Encoding
-```glow
-let user = {}
-user["name"] = "Alice"
-user["age"] = 30
-user["active"] = true
-user["tags"] = ["admin", "user"]
-
-let json_str = json.stringify(user)
-show json_str
-# {"name":"Alice","age":30,"active":true,"tags":["admin","user"]}
-```
-
-### Decoding
-```glow
-let raw = "{\"name\": \"Bob\", \"score\": 95}"
-let parsed = json.parse(raw)
-
-show "Name:", parsed["name"]
-show "Score:", parsed["score"]
-```
-
-### Building API Responses
-```glow
-func api_success(data):
-    let response = {}
-    response["status"] = "success"
-    response["data"] = data
-    response["timestamp"] = os.time()
-    return json.stringify(response)
-end
-
-func api_error(message, code):
-    let response = {}
-    response["status"] = "error"
-    response["message"] = message
-    response["code"] = code
-    return json.stringify(response)
-end
-
-show api_success({"users": 42})
-show api_error("Not Found", 404)
-```
-
----
-
-## 6. Database-Backed API
-
-### CRUD API with SQLite
-```glow
-func setup_db():
-    let db = sqlite.open("api.db")
-    sqlite.exec(db, "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT, price REAL)")
-    return db
-end
-
-func list_items(db):
-    let rows = sqlite.query(db, "SELECT * FROM items")
-    let data = {}
-    data["items"] = rows
-    data["count"] = len(rows)
-    return json.stringify(data)
-end
-
-func add_item(db, name, price):
-    let query = "INSERT INTO items (name, price) VALUES ('" + name + "', " + price + ")"
-    sqlite.exec(db, query)
-    let data = {}
-    data["status"] = "created"
-    data["name"] = name
-    return json.stringify(data)
-end
-
-# Usage
-let db = setup_db()
-
-add_item(db, "Widget", 9.99)
-add_item(db, "Gadget", 24.99)
-add_item(db, "Gizmo", 14.99)
-
-show list_items(db)
-
-sqlite.close(db)
-```
-
----
-
-## 7. Middleware Patterns
-
-### Authentication Middleware
-```glow
-func auth_middleware(request):
-    # Check for API key in request
-    show "[AUTH] Checking credentials..."
-    # In a real app, parse headers from request
-    return true   # Allow request
-end
-
-func rate_limit_middleware(request):
-    show "[RATE] Checking rate limit..."
-    return true   # Allow request
-end
-
-func cors_middleware(request):
-    show "[CORS] Adding CORS headers..."
-    return true
+func test_health():
+    let app = Server(0)
+    app.get("/health", lambda(req): {"ok": true})
+    let port = app.bind()
+    spawn app.start()
+    let res = http.request("GET", "http://127.0.0.1:" + str(port) + "/health")
+    assert(res["status"] == 200, "status")
+    assert(json.parse(res["body"])["ok"], "body")
+    app.shutdown()
 end
 ```
 
-### Middleware Chain
-```glow
-let middleware_chain = [auth_middleware, rate_limit_middleware, cors_middleware]
-
-func run_middlewares(chain, request):
-    for each mw in chain:
-        let result = mw(request)
-        when result is not true:
-            show "Request blocked by middleware"
-            return false
-        end
-    end
-    return true
-end
-
-let allowed = run_middlewares(middleware_chain, "GET /api/data")
-show "Request allowed:", allowed
+```bash
+glowlang test
 ```
 
----
+## Going live
 
-## 8. Best Practices
-
-### Server Architecture
-- ✅ Use `spawn` for each client connection — enables concurrent handling
-- ✅ Wrap client handling in `try/catch` — prevents one client from crashing the server
-- ✅ Close connections in `catch` blocks too — prevent resource leaks
-- ✅ Use blueprints/classes for router organization
-
-### JSON APIs
-- ✅ Always set `Content-Type: application/json` header
-- ✅ Include `Content-Length` for proper HTTP framing
-- ✅ Use helper functions for consistent response formatting
-- ✅ Return appropriate HTTP status codes
-
-### Security
-- ✅ Validate and sanitize all input before SQL queries
-- ✅ Use middleware for authentication and rate limiting
-- ✅ Close database connections after use
-- ✅ Keep GlowWeb's limits (`timeout`, `max_body`, `max_connections`) as small as your app allows
-
----
-
-*GlowLang Web Development Guide v1.0*
+Put the app behind a reverse proxy that handles HTTPS, and keep it running with
+systemd or Docker: see the [deployment guide](deployment_guide.md).

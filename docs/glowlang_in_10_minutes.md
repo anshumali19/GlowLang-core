@@ -75,6 +75,7 @@ every i from 1 to 3:       # 1, 2 and 3
     show i * i
 end
 
+let n = 1
 while n < 10:
     n = n + 3
 end
@@ -108,8 +109,8 @@ let count: int = 0
 
 `action` and `can` mean the same as `func`. Hot functions are compiled to
 machine code automatically, with nothing for you to switch on: on the
-[benchmarks in the README](../README.md#-performance) GlowLang finishes 1.4x to
-8.8x sooner than CPython 3.14.
+[benchmarks in the README](../README.md#-performance) GlowLang finishes 1.6x to
+7.3x sooner than CPython 3.14.
 
 ## 6. Classes
 

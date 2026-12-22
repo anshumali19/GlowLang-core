@@ -1,54 +1,18 @@
 # Security Policy
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-If you discover a security vulnerability in GlowLang, please report it responsibly.
+Please report it privately, not in a public issue: open the repository's
+[Security tab](https://github.com/anshumali19/GlowLang-core/security/advisories/new) and choose
+**Report a vulnerability**. Only the maintainers, Anshumali Sharma and Anamika Mukherjee, see the report.
 
-Do NOT publicly disclose security issues before they have been reviewed and addressed.
+Include what goes wrong, the affected part (interpreter, JIT, a module, `gdu`, an editor extension), a
+small program or steps that show it, the version (`glowlang --version`) and the operating system.
+Please keep it private until a fixed version is released.
 
-Please include:
+## Supported versions
 
-* a clear description of the vulnerability,
-* affected components,
-* reproduction steps,
-* potential impact,
-* and any suggested fixes if available.
-
-## Contact
-
-Security reports should be sent to the GlowLang maintainers directly.
-
-Primary maintainers:
-
-* Anshumali Sharma
-* Anamika Mukherjee
-
-Until an official security email/domain is established, security discussions should remain private and coordinated through approved repository communication channels.
-
-## Supported Versions
-
-Only actively maintained versions of GlowLang may receive security patches and updates.
-
-## Responsible Disclosure
-
-We appreciate responsible disclosure practices that help improve the safety and reliability of the GlowLang ecosystem.
-
-Please avoid:
-
-* public exploit releases,
-* weaponized proof-of-concepts,
-* or harmful disclosure practices.
-
-## Scope
-
-This policy applies to:
-
-* compiler components,
-* runtime systems,
-* package management tools,
-* official extensions,
-* standard libraries,
-* and officially maintained GlowLang ecosystem software.
+Fixes go into the next release. Older versions are not patched, so update to the latest one.
 
 ## How the binaries are built
 

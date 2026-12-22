@@ -8,8 +8,8 @@ The same small JSON API, `GET /notes/:id` returning
 - [node_server.js](node_server.js): Node.js's built-in `http` module
 
 [load.py](load.py) sends requests from 1 or 8 processes at once, each over a
-new connection (GlowWeb closes every connection, so all three are measured
-the same way), and reports requests per second and the median and 99th
+new connection (when this was measured, GlowWeb closed every connection; it
+keeps them open since 1.13.0), and reports requests per second and the median and 99th
 percentile time per request.
 
 ```bash
@@ -33,7 +33,7 @@ one.
 | Node.js (http) | 8 | 16,588 | 0.45 ms | 0.85 ms |
 
 With one client GlowWeb and Node answer at the same rate, about three
-times Python's. With 8 clients Node pulls ahead: GlowWeb answers each
+times as fast as Python. With 8 clients Node pulls ahead: GlowWeb answers each
 request in a thread, and the threads share the GIL, so more clients do not
 add throughput.
 

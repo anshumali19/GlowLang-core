@@ -82,7 +82,7 @@ picks another file name. It prints each module it packed:
 
 ```
   + helpers.glow (helpers.glow)
-  + cli (/usr/local/lib/glowlang/lib/cli.glow)
+  + cli (/home/you/glowlang/lib/cli.glow)
 Package created: deploy (3 files)
 ```
 

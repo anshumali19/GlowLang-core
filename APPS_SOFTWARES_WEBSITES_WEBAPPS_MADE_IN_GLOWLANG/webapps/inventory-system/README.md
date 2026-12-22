@@ -1,9 +1,9 @@
-# GlowLang Inventory Management System
+# Inventory
 
-- `inventory.glow` – interactive menu app; saves to `inventory.json` next to where you run it
-- `server.glow` + `index.html` – web app (browser dashboard + JSON API, SQLite in `inventory.db`)
-- `run-web.bat` – double-click on Windows to start the server and open the browser
-- `demo.glow` – scripted in-memory demo of the same operations
+- `server.glow` and `index.html`: a web page and JSON API; data in `inventory.db` (SQLite)
+- `inventory.glow`: a menu in the terminal; saves to `inventory.json` in the current folder
+- `demo.glow`: the same operations as a script, in memory
+- `run-web.bat`: on Windows, starts the server and opens the browser
 
 ## Features
 Add items (SKU, name, qty, price, reorder level; duplicates rejected), sell and
@@ -11,25 +11,11 @@ restock with stock checks, remove items, report with total stock value,
 low-stock list, activity log, automatic save/load as JSON.
 
 ## Run
-Install the toolchain (https://github.com/anshumali19/GlowLang-docs):
+From this folder, with [GlowLang installed](../../../README.md#-install):
 
-    gdu.exe install glowlang      # Windows
-
-Then, from this folder:
-
-    glowlang server.glow          # then open http://localhost:8080
-    glowlang inventory.glow       # terminal menu
-    glowlang demo.glow
-
-## Tested
-Run against a GlowLang build from GlowLang-core (main, Nov 2026) on Linux:
-demo output and a scripted menu session (add, sell, oversell refusal, report,
-history, save, reload) match hand-calculated results. Not tested on Windows.
-Note: f-strings can't contain string literals, so fields use dot access (`{it.name}`).
+    glowlang run server.glow      # then open http://localhost:8080
+    glowlang run inventory.glow
+    glowlang run demo.glow
 
 ## Web API
 GET /api/items, /api/report, /api/log; POST /api/items, /api/sell, /api/restock, /api/remove (JSON bodies).
-The web server was tested on Linux (API via curl, UI in headless Chrome).
-
-## Ideas
-CSV export, authentication, search/filter, categories.

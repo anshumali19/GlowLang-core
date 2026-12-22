@@ -35,8 +35,8 @@
   `gui.open`, so headless servers and minimal containers run without X11
   packages installed.
 - **Browser playground and local runner.** All 12 built-in examples in
-  [`web/playground/`](../web/playground/index.html) use current GlowLang
-  syntax, and [`examples/playground/server.glow`](../examples/playground/server.glow)
+  [`websites/playground/`](../APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/websites/playground/README.md) use current GlowLang
+  syntax, and `examples/playground/server.glow` (now `playground.glow` there)
   serves the playground locally with `/api/run` and `/api/fmt` backed by
   `glowlang`.
 - **VS Code extension, Docker build and Homebrew formula.** The

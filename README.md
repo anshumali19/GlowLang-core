@@ -104,7 +104,7 @@ without running anything, and `gdu install <package>` adds a package to the proj
 | `glowlang test` | Runs the `test_` functions in every `test_*.glow` file ([guide](docs/testing_your_code.md)) |
 | `glowlang fmt` | Re-indents every `.glow` file the same way (`--check` for CI) |
 | `glowlang package app.glow` | One executable to copy anywhere; `--target linux-x64` and friends build for another system |
-| `glowlang build --c app.glow` | The same executable, with its typed `int`/`float`/`bool` functions compiled to C (Linux and Windows: [how](docs/language_reference.md#compiling-typed-functions-to-c)) |
+| `glowlang build --c app.glow` | The same executable, with its typed functions on numbers and buffers compiled to C ([how](docs/language_reference.md#compiling-typed-functions-to-c)) |
 | `glowlang profile app.glow` | Runs it, then lists the lines that ran most and the time each function took |
 
 ## 🏗️ The language at a glance
@@ -341,34 +341,9 @@ Node.js's JIT uses less energy than GlowLang on every steady row except Lists + 
 is [benchmarks/RESULTS-energy-windows.md](benchmarks/RESULTS-energy-windows.md). Repeated runs on
 this laptop agree within about 27%, so read the ratios as rough.
 
-In 1.15.0, flat text `<` and `==` run in 7.6 ns in compiled loops (from 18.0 and 13.8 ns; sorting
-200,000 strings drops from 67 to 48 ms), `url.parse` reaches 352,284 calls/s (ahead of Python's
-`urllib.parse` at 330,629), `semver` sorts 1,000 versions at 980 calls/s (Python `packaging`: 580),
-and `parallel.Pool` runs 20 small batches in 41 ms against 133 ms with `parallel.map`
-([benchmarks/libs](benchmarks/libs/README.md)).
-
-In 1.14.0, `toml.parse` reads 1.7× as fast as before (now level with Python's `tomllib`),
-`url.encode` 31× (5.7× as fast as Python's `quote`), `csv` about twice and sorting versions 2.4×;
-`ini` parses 5.1× as fast as `configparser` and `textwrap` wraps 4.3× as fast as Python's
-([benchmarks/libs](benchmarks/libs/README.md)).
-In 1.13.0, GlowWeb keeps connections open (21,988 requests a second from 8 clients that reuse
-their connection), patterns are compiled once (`re.find` 52% faster), and the new modules are
-timed against Python in [benchmarks/libs](benchmarks/libs/README.md): `yaml` parses 6.6× as fast as
-PyYAML's Python parser, `schema` checks 2× to 3.6× as fast as `jsonschema`, `diff` is 7× as fast
-as `difflib`, while `url`, `semver` and `toml` are slower than their Python counterparts.
-In 1.12.0, a web server under concurrent load answers up to 22× more requests a second:
-GlowWeb serves 9,324 requests a second to 8 clients, where 1.11.0 served 412, Python's
-`http.server` 3,532 and Node.js 16,588 ([benchmarks/web](benchmarks/web/README.md)).
-In 1.11.0, `name = value` calls to methods are 3× faster and to constructors 2× faster, a function
-that uses `show` or `throw` is compiled (calls to it about 4× faster), and `parallel.map` spreads
-work over worker processes (`207 ms` on one core to `44 ms` on 8 workers;
-[benchmarks/libs](benchmarks/libs/README.md#parallel)).
-In 1.10.0, a call with `name = value` arguments to a function defined in the program runs as fast
-as a plain call, 3× faster than in 1.9.0 ([release notes](docs/release_notes_1.10.0.md)). 1.9.0
-made `name = value` and `...spread` calls 23 to 43% faster than 1.8.0
-([1.9.0 release notes](docs/release_notes_1.9.0.md)). 1.8.0 made binary_trees 21% faster and cut its
-memory from 138 MB to 76 MB compared with 1.7.0
-([1.8.0 release notes](docs/release_notes_1.8.0.md)).
+How the standard modules compare with their Python counterparts is in
+[benchmarks/libs](benchmarks/libs/README.md), and web servers under load are in
+[benchmarks/web](benchmarks/web/README.md). The release notes say what each version made faster.
 
 ## ✨ Features
 
