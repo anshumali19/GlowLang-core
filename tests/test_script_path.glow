@@ -1,0 +1,28 @@
+# A program runs from a folder of any name, with its module, its arguments and
+# as a package. Windows used to hand GlowLang such names in its old code page.
+let dir = fs.join(os.temp_dir(), "glow é 日本 " + str(os.pid()))
+fs.mkdirs(dir)
+
+func result(r):
+    return [r["code"], r["stdout"].replace("\r\n", "\n").strip(), r["stderr"].strip()]
+end
+
+try:
+    let main = fs.join(dir, "main ü.glow")
+    fs.write(fs.join(dir, "helper.glow"), "func twice(n):\n    return n * 2\nend\n")
+    fs.write(main, "use \"helper.glow\"\nshow twice(21), os.args, os.getenv(\"GLOW_NAME\")\n")
+    let env = {"env": {"GLOW_NAME": "名前"}}
+    show result(process.run([process.executable, main, "ñ 本"], env))
+    show result(process.run([process.executable, "run", main, "ñ 本"], env))
+    show result(process.run([process.executable, "check", main], {}))
+    let app = fs.join(dir, "app 本")
+    when os.platform == "windows":
+        app = app + ".exe"
+    end
+    show process.run([process.executable, "package", main, "-o", app], {})["code"], fs.exists(app)
+    fs.remove(main)
+    fs.remove(fs.join(dir, "helper.glow"))
+    show result(process.run([app, "ñ 本"], env))
+finally:
+    fs.remove_all(dir)
+end

@@ -199,6 +199,7 @@ if(MSVC)
     # first time one of its functions is called instead.
     target_link_options(glowlang PRIVATE /DELAYLOAD:dbghelp.dll /DELAYLOAD:crypt32.dll /DELAYLOAD:user32.dll)
     target_link_libraries(glowlang PRIVATE delayimp)
+    target_sources(glowlang PRIVATE src/windows.manifest)
     # `glowlang build --c` links libglowlang.lib, found next to glowlang.exe
     # with glowlang_embed.h. It holds OpenSSL and SQLite as well, so the
     # Windows download can build programs without vcpkg.
@@ -229,6 +230,7 @@ target_link_libraries(gdu PRIVATE ${GLOW_SQLITE} OpenSSL::SSL)
 if(MSVC)
     # Static OpenSSL/SQLite on Windows require these system libs.
     target_link_libraries(gdu PRIVATE ws2_32 crypt32 advapi32 user32)
+    target_sources(gdu PRIVATE src/windows.manifest)
 endif()
 
 # Other tools from Makefile

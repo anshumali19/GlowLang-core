@@ -99,7 +99,7 @@ $common = @('/nologo', '/MT', '/D_CRT_SECURE_NO_WARNINGS', '/D_CRT_NONSTDC_NO_DE
 # /Zi + /DEBUG write a .pdb next to the executable so crash reports name
 # functions; /OPT:REF,ICF keep the release binary as small as without it.
 $opt = if ($DebugBuild) { @('/Od', '/Zi') } else { @('/O2', '/DNDEBUG', '/Zi') }
-$linkOpt = @('/DEBUG', '/OPT:REF', '/OPT:ICF')
+$linkOpt = @('/DEBUG', '/OPT:REF', '/OPT:ICF', '/MANIFEST:EMBED', '/MANIFESTINPUT:src\windows.manifest')
 if ($Compiler -eq 'clang') {
     $cc = $clangCl
     if (-not (Test-Path $cc)) { throw 'clang-cl not found (install LLVM, or use -Compiler msvc).' }
