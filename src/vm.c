@@ -525,6 +525,86 @@ static inline int is_inexact_double(Value v);
 static inline BigInt* value_to_bigint(Value v);
 static inline int value_cmp(Value a, Value b);
 
+/* The pairs of lists and dicts a walk has met, as a hash set. */
+typedef struct { Value *slots; size_t cap, len; } PairSet;
+static int pair_add(PairSet *s, Value a, Value b) {       /* 0: it was there already */
+    if (s->len * 2 >= s->cap) {
+        PairSet big = { NULL, s->cap ? s->cap * 2 : 1024, 0 };
+        big.slots = calloc(big.cap, 2 * sizeof(Value));
+        if (!big.slots) { fprintf(stderr, "Fatal: out of memory (comparing)\n"); abort(); }
+        for (size_t i = 0; i < s->cap; i++) if (s->slots[2 * i]) pair_add(&big, s->slots[2 * i], s->slots[2 * i + 1]);
+        free(s->slots);
+        *s = big;
+    }
+    size_t i = ((a * 0x9E3779B97F4A7C15ull ^ b) * 0x9E3779B97F4A7C15ull >> 32) & (s->cap - 1);
+    for (; s->slots[2 * i]; i = (i + 1) & (s->cap - 1))
+        if (s->slots[2 * i] == a && s->slots[2 * i + 1] == b) return 0;
+    s->slots[2 * i] = a; s->slots[2 * i + 1] = b;
+    s->len++;
+    return 1;
+}
+/* Finds the first items that differ in two lists, or two dicts, nested more
+   than EQ_LEVELS deep, and puts them in *a and *b; returns 0 when there are
+   none. With `ordered` (for <) a longer list differs only after its common
+   items, and the two lengths take the place of the items.
+   It keeps its own stack, so nesting cannot use up the C stack, and looks at
+   each pair once, so it ends for lists that contain themselves. Once is
+   enough: a difference in the pair would have ended the walk. */
+#define EQ_LEVELS 200
+static GLOW_NOINLINE int first_difference(Value *a, Value *b, int ordered) {
+    typedef struct { Value a, b; int i; } Level;
+    Level *up = NULL;                                       /* the levels above this one */
+    int cap = 0, n = 0, i = 0, found = 0;
+    PairSet seen = { NULL, 0, 0 };
+    Value la = *a, lb = *b, x = la, y = lb;
+    for (;;) {
+        List *p = NULL, *q = NULL;
+        Dict *d = NULL, *e = NULL;
+        int inner = 0, end;
+        if (GET_TYPE(la) == VAL_LIST) {
+            p = AS_LIST(la); q = AS_LIST(lb);
+            if (p->size != q->size && !ordered) { found = 1; break; }
+            end = p->size < q->size ? p->size : q->size;
+        } else {
+            d = AS_DICT(la); e = AS_DICT(lb);
+            if (d->size != e->size) { found = 1; break; }
+            end = d->capacity;
+        }
+        for (; i < end && !found && !inner; i++) {
+            if (p) { x = p->items[i]; y = q->items[i]; }
+            else {
+                if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
+                int j = dict_get_idx(e, DICT_KEY_TEXT(d->keys[i]));
+                if (j < 0) { found = 1; break; }
+                x = d->values[i]; y = e->values[j];
+            }
+            if (x != y && GET_TYPE(x) == GET_TYPE(y) && (GET_TYPE(x) == VAL_LIST || (GET_TYPE(x) == VAL_DICT && !ordered)))
+                inner = pair_add(&seen, x, y);
+            else found = !val_eq(x, y);
+        }
+        if (p && !found && !inner && p->size != q->size) { found = 1; x = value_int(p->size); y = value_int(q->size); }
+        if (found) break;
+        if (inner) {
+            if (n == cap) {
+                cap = cap ? cap * 2 : 1024;
+                up = realloc(up, (size_t)cap * sizeof *up);
+                if (!up) { fprintf(stderr, "Fatal: out of memory (comparing)\n"); abort(); }
+            }
+            up[n++] = (Level){ la, lb, i };
+            la = x; lb = y; i = 0;
+        } else {
+            if (n == 0) break;
+            la = up[--n].a; lb = up[n].b; i = up[n].i;
+        }
+    }
+    free(up);
+    free(seen.slots);
+    *a = x; *b = y;
+    return found;
+}
+
+/* Set when the last lists or dicts compared were nested more than EQ_LEVELS deep. */
+static THREAD_LOCAL int eq_deep = 0;
 int val_eq(Value a, Value b) {
     /* Every NaN is CANON_NAN, and a NaN equals nothing, not even itself. */
     if (a == b) return a != CANON_NAN;
@@ -548,24 +628,27 @@ int val_eq(Value a, Value b) {
         const char *s1 = str_bytes(a, &l1), *s2 = str_bytes(b, &l2);
         return string_equal_simd(s1, l1, s2, l2);
     }
-    /* Lists and dicts compare by contents ([1, 2] == [1, 2]); the depth
-       limit stops self-referencing structures from recursing forever. */
+    /* Lists and dicts compare by contents ([1, 2] == [1, 2]). Past EQ_LEVELS
+       every level returns, and the first one starts over with first_difference. */
     static THREAD_LOCAL int eq_depth = 0;
-    if (eq_depth > 200) return 0;
+    if (eq_depth > EQ_LEVELS) { eq_deep = 1; return 0; }
     if (is_set(a) && is_set(b)) return glow_set_eq(a, b);
     if (ta == VAL_LIST && tb == VAL_LIST) {
         List *la = AS_LIST(a), *lb = AS_LIST(b);
         if (la->size != lb->size) return 0;
-        eq_depth++;
+        if (!eq_depth++) eq_deep = 0;
         int same = 1;
-        for (int i = 0; i < la->size && same; i++) same = val_eq(la->items[i], lb->items[i]);
-        eq_depth--;
+        for (int i = 0; i < la->size && same; i++) {
+            Value x = la->items[i], y = lb->items[i];
+            same = (x == y && x != CANON_NAN) || val_eq(x, y);   /* most are the same bits: no call */
+        }
+        if (!--eq_depth && eq_deep) return !first_difference(&a, &b, 0);
         return same;
     }
     if (ta == VAL_DICT && tb == VAL_DICT) {
         Dict *da = AS_DICT(a), *db = AS_DICT(b);
         if (da->size != db->size) return 0;
-        eq_depth++;
+        if (!eq_depth++) eq_deep = 0;
         int same = 1;
         for (int i = 0; i < da->capacity && same; i++) {
             if (GET_TYPE(da->keys[i]) == VAL_NONE) continue;
@@ -573,7 +656,7 @@ int val_eq(Value a, Value b) {
             int j = dict_get_idx(db, k);
             same = (j >= 0) && val_eq(da->values[i], db->values[j]);
         }
-        eq_depth--;
+        if (!--eq_depth && eq_deep) return !first_difference(&a, &b, 0);
         return same;
     }
     return 0;
@@ -669,19 +752,28 @@ static int values_comparable(Value a, Value b) {
     return 0;
 }
 int glow_values_comparable(Value a, Value b) { return values_comparable(a, b); }
+/* Lists are ordered by their first items that differ, which may be lists too:
+   puts those items in *a and *b, or the two lengths if one list ends first.
+   Returns 0 for lists that are equal or cannot be ordered. */
+static GLOW_NOINLINE int list_order(Value *a, Value *b) {
+    do {
+        List *x = AS_LIST(*a), *y = AS_LIST(*b);
+        int n = x->size < y->size ? x->size : y->size, i = 0;
+        eq_deep = 0;
+        while (i < n && ((x->items[i] == y->items[i] && x->items[i] != CANON_NAN) || val_eq(x->items[i], y->items[i]))) i++;
+        if (eq_deep) return first_difference(a, b, 1) && values_comparable(*a, *b);
+        *a = i < n ? x->items[i] : value_int(x->size);
+        *b = i < n ? y->items[i] : value_int(y->size);
+        if (!values_comparable(*a, *b)) return 0;
+    } while (GET_TYPE(*a) == VAL_LIST);
+    return 1;
+}
 static inline int value_cmp(Value a, Value b) {
     int64_t ia, ib;
-    /* Lists are ordered by their first items that differ, which may be lists
-       too. The limit ends the search in lists that contain themselves. */
-    for (int depth = 0; ; depth++) {
-        if (GET_TYPE(a) == VAL_STRING && GET_TYPE(b) == VAL_STRING) return str_cmp(a, b);
-        if (GET_TYPE(a) != VAL_LIST || GET_TYPE(b) != VAL_LIST) break;
-        List *x = AS_LIST(a), *y = AS_LIST(b);
-        int n = x->size < y->size ? x->size : y->size, i = 0;
-        while (i < n && val_eq(x->items[i], y->items[i])) i++;
-        if (i == n) return (x->size > y->size) - (x->size < y->size);
-        a = x->items[i]; b = y->items[i];
-        if (depth == 10000 || !values_comparable(a, b)) return 0;
+    if (GET_TYPE(a) == VAL_STRING && GET_TYPE(b) == VAL_STRING) return str_cmp(a, b);
+    if (GET_TYPE(a) == VAL_LIST && GET_TYPE(b) == VAL_LIST) {
+        if (!list_order(&a, &b)) return 0;
+        if (GET_TYPE(a) == VAL_STRING) return str_cmp(a, b);
     }
     if (GET_TYPE(a) == VAL_BOOL) a = value_int(AS_BOOL(a));
     if (GET_TYPE(b) == VAL_BOOL) b = value_int(AS_BOOL(b));
