@@ -3242,9 +3242,8 @@ static void a64_index_below(A64 *a, int r_idx, A64Jumps *fail) {
     a64_jumps_add(fail, a64_bcond_fwd(a, A64_HS));
 }
 
-/* x0 = R[r_coll][R[r_idx]] for a list; not_list is taken with x0 = R[r_coll]. */
-static void a64_list_get(A64 *a, int r_coll, int r_idx, A64Jumps *not_list, A64Jumps *fail) {
-    a64_load_reg(a, 0, r_coll);
+/* x0 = x0[R[r_idx]] for a list; x0 stays when it is not one. */
+static void a64_list_get(A64 *a, int r_idx, A64Jumps *not_list, A64Jumps *fail) {
     a64_untag(a, VAL_LIST, not_list);
     a64_emit(a, a64_ldr_w(10, 9, offsetof(List, size)));
     a64_index_below(a, r_idx, fail);
@@ -3252,12 +3251,10 @@ static void a64_list_get(A64 *a, int r_coll, int r_idx, A64Jumps *not_list, A64J
     a64_emit(a, a64_ldr_elem(0, 2, 1));
 }
 
-/* R[r_coll][R[r_idx]] = R[r_val] for a list, with the write barrier of
+/* x0[R[r_idx]] = R[r_val] for a list, with the write barrier of
    emit_fast_store_index: a young list, or an old one already remembered from
-   an index at or below this one; any other old list goes to the helper.
-   not_list is taken with x0 = R[r_coll]. */
-static void a64_list_put(A64 *a, int r_coll, int r_idx, int r_val, A64Jumps *not_list, A64Jumps *fail) {
-    a64_load_reg(a, 0, r_coll);
+   an index at or below this one; any other old list goes to the helper. */
+static void a64_list_put(A64 *a, int r_idx, int r_val, A64Jumps *not_list, A64Jumps *fail) {
     a64_untag(a, VAL_LIST, not_list);
     a64_emit(a, a64_ldr_w(10, 9, offsetof(List, size)));
     a64_index_below(a, r_idx, fail);
@@ -3315,79 +3312,81 @@ static uint32_t a64_buffer_dtype_not(A64 *a, BufferDtype t) {
     a64_emit(a, a64_cmp_imm(12, t));
     return a64_bcond_fwd(a, A64_NE);
 }
+/* The types compiled code handles; the helper does float16. */
+static const BufferDtype jit_dtypes[] = { BUF_FLOAT32, BUF_INT32, BUF_UINT8, BUF_INT8 };
 
-/* x0 = x0[R[r_idx]] for a buffer, then a jump to done; fail does the rest
-   (float16 too). */
-static void a64_buffer_get(A64 *a, int r_idx, A64Jumps *fail, A64Jumps *done) {
-    a64_buffer_at(a, r_idx, fail);
-    uint32_t not_f32 = a64_buffer_dtype_not(a, BUF_FLOAT32);
-    a64_emit(a, a64_ldr_s_reg(0, 2, 1));
-    a64_emit(a, a64_fcvt_d_s(0, 0));
-    a64_emit(a, a64_fcmp(0, 0));
-    a64_jumps_add(fail, a64_bcond_fwd(a, A64_VS));   /* NaN has one stored form */
-    a64_emit(a, a64_fmov_x_d(0, 0));
-    a64_jumps_add(done, a64_b_fwd(a));
-    a64_link_here(a, not_f32);
-    uint32_t not_i32 = a64_buffer_dtype_not(a, BUF_INT32);
-    a64_emit(a, a64_ldrsw_reg(0, 2, 1));
+/* x0 = the number x1 of the numbers at x2, of type t. */
+static void a64_buffer_load(A64 *a, BufferDtype t, A64Jumps *fail) {
+    if (t == BUF_FLOAT32) {
+        a64_emit(a, a64_ldr_s_reg(0, 2, 1));
+        a64_emit(a, a64_fcvt_d_s(0, 0));
+        a64_emit(a, a64_fcmp(0, 0));
+        a64_jumps_add(fail, a64_bcond_fwd(a, A64_VS));   /* NaN has one stored form */
+        a64_emit(a, a64_fmov_x_d(0, 0));
+        return;
+    }
+    a64_emit(a, t == BUF_INT32 ? a64_ldrsw_reg(0, 2, 1) : t == BUF_UINT8 ? a64_ldrb_reg(0, 2, 1) : a64_ldrsb_reg(0, 2, 1));
     a64_box_int(a);
-    a64_jumps_add(done, a64_b_fwd(a));
-    a64_link_here(a, not_i32);
-    uint32_t not_u8 = a64_buffer_dtype_not(a, BUF_UINT8);
-    a64_emit(a, a64_ldrb_reg(0, 2, 1));
-    a64_box_int(a);
-    a64_jumps_add(done, a64_b_fwd(a));
-    a64_link_here(a, not_u8);
-    a64_jumps_add(fail, a64_buffer_dtype_not(a, BUF_INT8));
-    a64_emit(a, a64_ldrsb_reg(0, 2, 1));
-    a64_box_int(a);
+}
+
+/* Stores R[r_val] as the number x1 of the numbers at x2, of type t, then jumps
+   to done; fail when it does not fit. As on x86, adding 2^51 overflows for a
+   boxed non-double alone, and a whole number fits when its low bits, boxed
+   again, are the same value. */
+static void a64_buffer_store(A64 *a, BufferDtype t, int r_val, A64Jumps *fail, A64Jumps *done) {
+    a64_load_reg(a, 3, r_val);
+    if (t == BUF_FLOAT32) {
+        a64_emit(a, a64_movz(10, 8, 3));
+        a64_emit(a, a64_cmn(3, 10));
+        uint32_t not_double = a64_bcond_fwd(a, A64_VS);
+        a64_emit(a, a64_fmov_d_x(0, 3));
+        a64_emit(a, a64_fcvt_s_d(0, 0));
+        a64_emit(a, a64_str_s_reg(0, 2, 1));
+        a64_jumps_add(done, a64_b_fwd(a));
+        a64_link_here(a, not_double);
+        a64_emit(a, a64_eor_ones(9, 3, 51, 12));
+        a64_emit(a, a64_lsr_imm(10, 9, 48));
+        a64_jumps_add(fail, a64_here(a));
+        a64_emit(a, a64_cbnz(10, 0));                    /* not an int */
+        a64_emit(a, a64_sbfx(9, 3, 0, 48));
+        a64_emit(a, a64_scvtf_s(0, 9));
+        a64_emit(a, a64_str_s_reg(0, 2, 1));
+    } else {
+        a64_emit(a, t == BUF_INT32 ? a64_sbfx(0, 3, 0, 32) : t == BUF_UINT8 ? a64_ubfx(0, 3, 0, 8) : a64_sbfx(0, 3, 0, 8));
+        a64_box_int(a);
+        a64_emit(a, a64_cmp(0, 3));
+        a64_jumps_add(fail, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, t == BUF_INT32 ? a64_str_w_reg(3, 2, 1) : a64_strb_reg(3, 2, 1));
+    }
     a64_jumps_add(done, a64_b_fwd(a));
 }
 
-/* x0[R[r_idx]] = R[r_val] for a buffer, then a jump to done. As on x86, adding
-   2^51 overflows for a boxed non-double alone, and a whole number fits when
-   its low bits, boxed again, are the same value. */
-static void a64_buffer_put(A64 *a, int r_idx, int r_val, A64Jumps *fail, A64Jumps *done) {
-    a64_buffer_at(a, r_idx, fail);
-    a64_load_reg(a, 3, r_val);
-    uint32_t not_f32 = a64_buffer_dtype_not(a, BUF_FLOAT32);
-    a64_emit(a, a64_movz(10, 8, 3));
-    a64_emit(a, a64_cmn(3, 10));
-    uint32_t not_double = a64_bcond_fwd(a, A64_VS);
-    a64_emit(a, a64_fmov_d_x(0, 3));
-    a64_emit(a, a64_fcvt_s_d(0, 0));
-    a64_emit(a, a64_str_s_reg(0, 2, 1));
+/* x0 = R[r1][R[r2]], or R[r0][R[r1]] = R[r2], for a list or a buffer, then a
+   jump to done; helper does the rest. The type of buffer the interpreter last
+   saw here (pc->type) comes first. */
+static void a64_index(A64 *a, Instruction *pc, A64Jumps *helper, A64Jumps *done) {
+    int put = pc->op == OP_STORE_INDEX, r_idx = put ? pc->r1 : pc->r2;
+    A64Jumps not_seen = {0}, not_list = {0};
+    a64_load_reg(a, 0, put ? pc->r0 : pc->r1);
+    for (int k = 0; k < 4; k++) if (pc->type == 1 + jit_dtypes[k]) {
+        a64_buffer_at(a, r_idx, &not_seen);
+        a64_jumps_add(&not_seen, a64_buffer_dtype_not(a, jit_dtypes[k]));
+        if (put) a64_buffer_store(a, jit_dtypes[k], pc->r2, helper, done);
+        else { a64_buffer_load(a, jit_dtypes[k], helper); a64_jumps_add(done, a64_b_fwd(a)); }
+    }
+    a64_jumps_link_here(a, &not_seen);
+    if (put) a64_list_put(a, r_idx, pc->r2, &not_list, helper);
+    else a64_list_get(a, r_idx, &not_list, helper);
     a64_jumps_add(done, a64_b_fwd(a));
-    a64_link_here(a, not_double);
-    a64_emit(a, a64_eor_ones(0, 3, 51, 12));
-    a64_emit(a, a64_lsr_imm(10, 0, 48));
-    a64_jumps_add(fail, a64_here(a));
-    a64_emit(a, a64_cbnz(10, 0));                    /* not an int */
-    a64_emit(a, a64_sbfx(0, 3, 0, 48));
-    a64_emit(a, a64_scvtf_s(0, 0));
-    a64_emit(a, a64_str_s_reg(0, 2, 1));
-    a64_jumps_add(done, a64_b_fwd(a));
-    a64_link_here(a, not_f32);
-    uint32_t not_i32 = a64_buffer_dtype_not(a, BUF_INT32);
-    a64_emit(a, a64_sbfx(0, 3, 0, 32));
-    a64_box_int(a);
-    a64_emit(a, a64_cmp(0, 3));
-    a64_jumps_add(fail, a64_bcond_fwd(a, A64_NE));
-    a64_emit(a, a64_str_w_reg(3, 2, 1));
-    a64_jumps_add(done, a64_b_fwd(a));
-    a64_link_here(a, not_i32);
-    uint32_t not_u8 = a64_buffer_dtype_not(a, BUF_UINT8);
-    a64_emit(a, a64_ubfx(0, 3, 0, 8));
-    uint32_t byte = a64_b_fwd(a);
-    a64_link_here(a, not_u8);
-    a64_jumps_add(fail, a64_buffer_dtype_not(a, BUF_INT8));
-    a64_emit(a, a64_sbfx(0, 3, 0, 8));
-    a64_link_here(a, byte);
-    a64_box_int(a);
-    a64_emit(a, a64_cmp(0, 3));
-    a64_jumps_add(fail, a64_bcond_fwd(a, A64_NE));
-    a64_emit(a, a64_strb_reg(3, 2, 1));
-    a64_jumps_add(done, a64_b_fwd(a));
+    a64_jumps_link_here(a, &not_list);
+    a64_buffer_at(a, r_idx, helper);
+    for (int k = 0; k < 4; k++) {
+        uint32_t other = a64_buffer_dtype_not(a, jit_dtypes[k]);
+        if (put) a64_buffer_store(a, jit_dtypes[k], pc->r2, helper, done);
+        else { a64_buffer_load(a, jit_dtypes[k], helper); a64_jumps_add(done, a64_b_fwd(a)); }
+        a64_link_here(a, other);
+    }
+    a64_jumps_link_here(a, helper);
 }
 
 /* R[r0] = R[r1].name with the same cached fast path as the x86
@@ -3769,12 +3768,8 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                     a64_call(A, (const void*)glow_index_key_jit);
                     a64_deopt_check(A, i);
                 } else {
-                    A64Jumps not_list = {0}, helper = {0}, done = {0};
-                    a64_list_get(A, pc->r1, pc->r2, &not_list, &helper);
-                    a64_jumps_add(&done, a64_b_fwd(A));
-                    a64_jumps_link_here(A, &not_list);
-                    a64_buffer_get(A, pc->r2, &helper, &done);
-                    a64_jumps_link_here(A, &helper);
+                    A64Jumps helper = {0}, done = {0};
+                    a64_index(A, pc, &helper, &done);
                     a64_call_binop(A, pc->r1, pc->r2, (const void*)glow_index_jit);
                     a64_deopt_check(A, i);
                     a64_jumps_link_here(A, &done);
@@ -3784,14 +3779,8 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             }
             case OP_STORE_INDEX: {
                 int literal_key = jit_const_key(pc, i, targets, pc->r1);
-                A64Jumps not_list = {0}, helper = {0}, done = {0};
-                if (!literal_key) {
-                    a64_list_put(A, pc->r0, pc->r1, pc->r2, &not_list, &helper);
-                    a64_jumps_add(&done, a64_b_fwd(A));
-                    a64_jumps_link_here(A, &not_list);
-                    a64_buffer_put(A, pc->r1, pc->r2, &helper, &done);
-                    a64_jumps_link_here(A, &helper);
-                }
+                A64Jumps helper = {0}, done = {0};
+                if (!literal_key) a64_index(A, pc, &helper, &done);
                 a64_load_reg(A, 0, pc->r0);
                 a64_load_reg(A, 1, pc->r1);
                 a64_load_reg(A, 2, pc->r2);
