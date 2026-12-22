@@ -1277,13 +1277,14 @@ static void emit_buffer_get(JITBuffer *buf, Instruction *pc, JumpList *fail, Jum
     JumpList not_f32 = {0}, not_i32 = {0}, not_u8 = {0}, box = {0};
     emit_buffer_at(buf, pc->r2, fail);
     emit_buffer_dtype_is(buf, BUF_FLOAT32, &not_f32);
-    /* Without the sign, every NaN is above infinity; it has one stored form. */
+    /* Without the sign, every NaN is above infinity; it has one stored form.
+       The number is read once: a mapped file may change between two reads. */
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // mov eax, [r10 + rcx*4]
-    jit_emit_byte(buf, 0x01); jit_emit_byte(buf, 0xc0); // add eax, eax
-    jit_emit_byte(buf, 0x3d); jit_emit_u32(buf, 0xff000000u); // cmp eax, infinity * 2
+    jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x14); jit_emit_byte(buf, 0x00); // lea edx, [rax + rax]
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_u32(buf, 0xff000000u); // cmp edx, infinity * 2
     emit_jcc_to(buf, 0x87, fail); // ja
-    jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x57); jit_emit_byte(buf, 0xc0); // xorps xmm0, xmm0 (cvtss2sd keeps the upper half: a false dependency)
-    jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x5a); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // cvtss2sd xmm0, [r10 + rcx*4]
+    jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x6e); jit_emit_byte(buf, 0xc0); // movd xmm0, eax
+    jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x5a); jit_emit_byte(buf, 0xc0); // cvtss2sd xmm0, xmm0
     jit_emit_byte(buf, 0xf2); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x11); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r0 * 8); // movsd [R + r0*8], xmm0
     emit_jmp_to(buf, done);
     jump_list_patch(buf, &not_f32, buf->size);
