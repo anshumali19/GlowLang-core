@@ -1,0 +1,8 @@
+  add goes to C
+  divide goes to C
+  outer stays GlowLang: a call to a buffer writer
+  negative goes to C
+  after_store stays GlowLang: an indexed write cannot be replayed
+  partial goes to C
+  bytes_of stays GlowLang: its return value is not declared int, float or bool
+  fill goes to C

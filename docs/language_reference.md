@@ -759,7 +759,7 @@ Package created: fib (1 file)
 A top-level function goes to C when:
 - its return type is `int`, `float` or `bool`. Parameters have one of these
   types or a typed buffer annotation, without defaults;
-- it uses only those scalar values and indexed reads from buffer parameters;
+- it uses those scalar values and the buffer operations described below;
 - it uses only `let`, `=`, the compound assignments, `when`/`eif`/`otherwise`,
   `while`, `for x from a to b`, `stop`, `skip`, `return`, arithmetic,
   comparisons, `and`/`or`/`not` and `value when c otherwise d`;
@@ -770,14 +770,23 @@ element type. Both `run` and `build --c` check the type at the call. The
 element types are `float32`, `float16`, `int32`, `int8` and `uint8`.
 Generated C reads directly from the view. It checks integer indices against
 the view length and counts negative indices from the end. On an out-of-range
-index the original body runs and raises the usual error. Functions that write
-to a buffer stay in GlowLang so a fallback cannot repeat a write.
+index the original body runs and raises the usual error. A function with one range
+loop and no calls can write numbers to a float32 buffer or integers to a uint8
+buffer. The only store must be the last statement of each iteration.
+Every buffer access must use the loop counter as its index. Other writers
+and functions that pass a buffer to a writer stay in GlowLang.
+
+The generated function runs twice. The first pass checks the call without
+writing so that a fallback cannot repeat an earlier write. The second
+starts with the original arguments and performs the stores. A negative
+start, a mapped buffer or two views of the destination's storage with
+different starting offsets send the call to GlowLang instead.
 
 A range loop reads its upper bound once, before the first iteration.
 Changing the bound variable inside the loop does not change the range.
 
-Such a function changes nothing but its result, so when the C code cannot
-carry on, the GlowLang body runs the same call instead and the program
+When the C code declines a call before any writes, the GlowLang body runs
+the same call instead and the program
 behaves exactly as under `glowlang run`. The C code gives up when:
 - an int would pass 64 bits (the GlowLang body then gives a big integer);
 - a float addition, subtraction or multiplication would convert an integer

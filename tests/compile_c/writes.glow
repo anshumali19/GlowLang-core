@@ -1,0 +1,112 @@
+func add(x: buffer[uint8], y: buffer[uint8], n: int) -> int:
+    every i from 0 to n - 1:
+        y[i] = y[i] + x[i]
+    end
+    return n
+end
+func divide(x: buffer[float32], y: buffer[float32], n: int) -> int:
+    every i from 0 to n - 1:
+        y[i] = y[i] / x[i]
+    end
+    return n
+end
+func outer(x: buffer[uint8], y: buffer[uint8], n: int) -> int:
+    return add(x, y, n)
+end
+func negative(y: buffer[uint8]) -> int:
+    every i from -3 to 2:
+        y[i] = y[i] * 10
+    end
+    return 1
+end
+func after_store(x: buffer[uint8], y: buffer[uint8]) -> int:
+    let s = 0
+    every i from 0 to 2:
+        y[i] = x[i] + 1
+        s = s + y[i]
+    end
+    return s
+end
+func partial(y: buffer[uint8]) -> int:
+    let s = 0
+    every i from 0 to 9:
+        when i == 1:
+            skip
+        end
+        when i == 3:
+            stop
+        end
+        s = s + y[i]
+        y[i] = s
+    end
+    return s
+end
+func bytes_of(items):
+    return buffer.from_list(items, "uint8")
+end
+let y = bytes_of([3, 4, 5])
+try:
+    show outer(bytes_of([1, 2]), y, 3)
+catch e:
+    show e
+end
+show y.to_list()
+y = bytes_of([3, 4, 255])
+try:
+    show add(bytes_of([1, 2, 3]), y, 3)
+catch e:
+    show e
+end
+show y.to_list()
+y = buffer.from_list([4, 6, 8], "float32")
+try:
+    show divide(buffer.from_list([2, 2, 0], "float32"), y, 3)
+catch e:
+    show e
+end
+show y.to_list()
+show divide(buffer.from_list([2, 2, 2], "float32"), y, 3), y.to_list()
+y = bytes_of([1, 2, 3])
+try:
+    show add([1, 2, 3], y, 3)
+catch e:
+    show e
+end
+show y.to_list()
+try:
+    show negative(y)
+catch e:
+    show e
+end
+show y.to_list()
+y = bytes_of([1, 2, 3])
+show after_store(y, y), y.to_list()
+show partial(y), y.to_list()
+y = bytes_of([1, 2, 3, 4])
+show add(y, y, 0), y.to_list()
+show add(y.slice(0, 3), y.slice(1, 3), 3), y.to_list()
+let part = y.slice(1, 2)
+show add(part, part, 2), y.to_list()
+let path = fs.join(os.temp_dir(), "write_view_" + str(os.pid()))
+try:
+    fs.write(path, "abcd")
+    let mapped = fs.mmap_buffer(path, "uint8")
+    show add(bytes_of([1, 2]), mapped.slice(1, 2), 2)
+    show mapped.to_list(), fs.read(path)
+finally:
+    fs.remove(path)
+end
+func fill(y: buffer[float32], value: int, n: int) -> int:
+    every i from 0 to n - 1:
+        y[i] = value
+    end
+    return n
+end
+y = buffer.zeros(2, "float32")
+show fill(y, 18014399583223809, 2), y.to_list()
+try:
+    show fill(y, 7, 3)
+catch e:
+    show e
+end
+show y.to_list()
