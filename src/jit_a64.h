@@ -56,6 +56,14 @@ static inline uint32_t a64_ldr_w(int rt, int rn, uint32_t off) { return 0xB94000
 static inline uint32_t a64_str_w(int rt, int rn, uint32_t off) { return 0xB9000000u | ((off / 4) << 10) | (A64_R(rn) << 5) | A64_R(rt); }
 static inline uint32_t a64_ldr_reg(int rt, int rn, int rm) { return 0xF8606800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
 static inline uint32_t a64_str_reg(int rt, int rn, int rm) { return 0xF8206800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
+/* Base plus index register; the index counts elements (lsl #2 for 4 bytes). */
+static inline uint32_t a64_ldrsw_reg(int rt, int rn, int rm) { return 0xB8A07800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
+static inline uint32_t a64_ldrb_reg(int rt, int rn, int rm) { return 0x38606800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
+static inline uint32_t a64_ldrsb_reg(int rt, int rn, int rm) { return 0x38A06800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
+static inline uint32_t a64_str_w_reg(int rt, int rn, int rm) { return 0xB8207800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
+static inline uint32_t a64_strb_reg(int rt, int rn, int rm) { return 0x38206800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
+static inline uint32_t a64_ldr_s_reg(int st, int rn, int rm) { return 0xBC607800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(st); }
+static inline uint32_t a64_str_s_reg(int st, int rn, int rm) { return 0xBC207800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(st); }
 /* Frame records: stp rt, rt2, [sp, #-imm]! / ldp rt, rt2, [sp], #imm, and
    the plain signed-offset forms. Offsets are bytes, multiples of 8. */
 static inline uint32_t a64_stp_pre(int rt, int rt2, int rn, int off) { return 0xA9800000u | (((uint32_t)(off / 8) & 0x7Fu) << 15) | (A64_R(rt2) << 10) | (A64_R(rn) << 5) | A64_R(rt); }
@@ -86,6 +94,8 @@ static inline uint32_t a64_fmul(int dd, int dn, int dm) { return 0x1E600800u | (
 static inline uint32_t a64_fdiv(int dd, int dn, int dm) { return 0x1E601800u | (A64_R(dm) << 16) | (A64_R(dn) << 5) | A64_R(dd); }
 static inline uint32_t a64_fcmp(int dn, int dm) { return 0x1E602000u | (A64_R(dm) << 16) | (A64_R(dn) << 5); }
 static inline uint32_t a64_fcmp_zero(int dn) { return 0x1E602008u | (A64_R(dn) << 5); }
+static inline uint32_t a64_fcvt_d_s(int dd, int sn) { return 0x1E22C000u | (A64_R(sn) << 5) | A64_R(dd); }
+static inline uint32_t a64_fcvt_s_d(int sd, int dn) { return 0x1E624000u | (A64_R(dn) << 5) | A64_R(sd); }
 
 /* Patch the offset of the branch at `at` (b, b.cond, cbz/cbnz, tbz/tbnz)
    so it lands on `target`; both are byte positions in the same buffer.

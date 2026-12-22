@@ -1,0 +1,103 @@
+float32 [0, 97, 98, 99] float
+float16 [0, 97, 98, 99] float
+int32 [0, 97, 98, 99] int
+int8 [0, 97, 98, 99] int
+uint8 [0, 97, 98, 99] int
+[3000, 2997, 2998, 2999]
+float32 [-1.5, 0.10000000149011612, 16777216, inf, 7] [-1.5, 0.10000000149011612, 16777216, inf, 7] true
+float16 [-1.5, 0.0999755859375, 65504, inf, 7] [-1.5, 0.0999755859375, 65504, inf, 7] true
+int32 [-2147483648, 2147483647, 0, -1, 7] [-2147483648, 2147483647, 0, -1, 7] true
+int8 [-128, 127, 0, -1, 7] [-128, 127, 0, -1, 7] true
+uint8 [0, 255, 128, 1, 7] [0, 255, 128, 1, 7] true
+float32 2147483648 2147483648
+float32 -2147483649 -2147483648
+float32 128 128
+float32 -129 -129
+float32 256 256
+float32 -1 -1
+float32 1.5 1.5
+float32 4 4
+float32 true a bool does not fit in a buffer of float32 (it holds numbers) true
+float32 7 a string does not fit in a buffer of float32 (it holds numbers) true
+float32 none a none does not fit in a buffer of float32 (it holds numbers) true
+float32 [1] a list does not fit in a buffer of float32 (it holds numbers) true
+float32 140737488355327 140737488355328
+float32 -140737488355328 -140737488355328
+float32 100000000000000000000 1.0000000200408773e+20
+float16 2147483648 inf
+float16 -2147483649 -inf
+float16 128 128
+float16 -129 -129
+float16 256 256
+float16 -1 -1
+float16 1.5 1.5
+float16 4 4
+float16 true a bool does not fit in a buffer of float16 (it holds numbers) true
+float16 7 a string does not fit in a buffer of float16 (it holds numbers) true
+float16 none a none does not fit in a buffer of float16 (it holds numbers) true
+float16 [1] a list does not fit in a buffer of float16 (it holds numbers) true
+float16 140737488355327 inf
+float16 -140737488355328 -inf
+float16 100000000000000000000 inf
+int32 2147483648 2147483648 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int32 -2147483649 -2147483649 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int32 128 128
+int32 -129 -129
+int32 256 256
+int32 -1 -1
+int32 1.5 1.5 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int32 4 4
+int32 true a bool does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int32 7 a string does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int32 none a none does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int32 [1] a list does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int32 140737488355327 140737488355327 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int32 -140737488355328 -140737488355328 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int32 100000000000000000000 100000000000000000000 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) true
+int8 2147483648 2147483648 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 -2147483649 -2147483649 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 128 128 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 -129 -129 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 256 256 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 -1 -1
+int8 1.5 1.5 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 4 4
+int8 true a bool does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 7 a string does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 none a none does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 [1] a list does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 140737488355327 140737488355327 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 -140737488355328 -140737488355328 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+int8 100000000000000000000 100000000000000000000 does not fit in a buffer of int8 (it holds whole numbers from -128 to 127) true
+uint8 2147483648 2147483648 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 -2147483649 -2147483649 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 128 128
+uint8 -129 -129 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 256 256 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 -1 -1 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 1.5 1.5 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 4 4
+uint8 true a bool does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 7 a string does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 none a none does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 [1] a list does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 140737488355327 140737488355327 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 -140737488355328 -140737488355328 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+uint8 100000000000000000000 100000000000000000000 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) true
+2 3 9 3
+-1 3 9 3
+-3 1 9 1
+3 Buffer index out of range (index 3, length 3) Buffer index out of range (index 3, length 3) List index out of range (index 3, length 3)
+-4 Buffer index out of range (index -4, length 3) Buffer index out of range (index -4, length 3) List index out of range (index -4, length 3)
+140737488355327 Buffer index out of range (index 140737488355327, length 3) Buffer index out of range (index 140737488355327, length 3) List index out of range (index 140737488355327, length 3)
+-140737488355328 Buffer index out of range (index -140737488355328, length 3) Buffer index out of range (index -140737488355328, length 3) List index out of range (index -140737488355328, length 3)
+1 2 9 2
+1.5 Buffer index must be a whole number Buffer index must be a whole number List index must be a whole number
+true Buffer index must be a whole number Buffer index must be a whole number List index must be a whole number
+1 Buffer index must be a whole number Buffer index must be a whole number List index must be a whole number
+none Buffer index must be a whole number Buffer index must be a whole number List index must be a whole number
+[9, 9, 9] Buffer index out of range
+[inf, -inf, nan] true false float nan
+0 0 2997 0 1498500
+[233, 234, 235, 236, 237, 238, 239, 240, 241, 242] [233, 234, 235, 236, 237, 238, 239, 240, 241, 242]
+[6, 7, 8, 9, 8, 9, 5]
