@@ -58,5 +58,5 @@ attempt("ping and pong:", r.ping)
 when os.getenv("GLOW_VM_STACK") == none:
     let small = process.run([process.executable, "run", "tests/test_method_recursion.glow"], {"env": {"GLOW_VM_STACK": "65536"}})
     show "small VM stack:", small["code"]
-    show small["stdout"]
+    show small["stdout"].replace("\r", "")
 end
