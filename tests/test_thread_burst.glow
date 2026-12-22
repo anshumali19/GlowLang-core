@@ -1,0 +1,52 @@
+# A burst of spawns can start more threads than the number at which spawn
+# raises "too many threads". Every task that starts keeps its values while the
+# others run and the collector works.
+let gate = threads.lock()
+let ready = []
+let right = []
+func task(i):
+    let mine = [i, "n" + str(i), [i]]
+    ready.push(i)
+    gate.acquire()
+    when mine == [i, "n" + str(i), [i]]:
+        right.push(i)
+    end
+    gate.release()
+end
+
+# Just below that number of threads, all waiting at the gate, then the burst.
+gate.acquire()
+let started = 118
+every i from 1 to started:
+    spawn task(i)
+end
+while len(ready) < started:
+    os.sleep(1)
+end
+every i from 1 to 60:
+    try:
+        spawn task(i)
+        started = started + 1
+    catch e:
+        skip
+    end
+end
+while len(ready) < started:
+    os.sleep(1)
+end
+try:
+    spawn task(0)
+catch e:
+    show e
+end
+
+# Enough garbage for a few collections, minor and major.
+every i from 1 to 4:
+    let big = buffer.zeros(40000000, "uint8")
+    every k from 1 to 2000:
+        let small = [k, "n" + str(k), [k]]
+    end
+end
+gate.release()
+threads.join_all()
+show len(right) == started, started > 126
