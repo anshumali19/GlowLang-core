@@ -1757,6 +1757,9 @@ Without `host`, only this computer can connect (the server listens on 127.0.0.1)
 `listen(8080, "0.0.0.0")` lets every network reach it, and one of the computer's addresses
 limits it to that network. `net.listen(port, host)` and `ssl.listen(port, cert, key, host)`
 work the same way.
+`ssl.accept(listener)` waits for a client of `ssl.listen` and gives its connection as a
+[`tcp` value](#tcp-tcp), whose `send` and `recv` go through TLS. It gives `none` when the client does
+not speak TLS or goes quiet for 10 seconds during the handshake. `cert` and `key` are PEM files.
 `read(client)` returns one whole request (headers and the `Content-Length` body), or `none` when
 the client closes the connection before the request is complete. With `seconds`, the request line
 and headers must arrive within that time, and the body may pause no longer than that; otherwise

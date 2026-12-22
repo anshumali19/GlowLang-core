@@ -1,0 +1,119 @@
+# ssl.listen and ssl.accept: a TLS server whose connections are tcp values.
+let digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+func from_base64(text):
+    let bytes = []
+    let bits = 0
+    let count = 0
+    for each c in text:
+        when digits.contains(c):
+            bits = (bits * 64 + digits.find(c)) % 65536
+            count = count + 6
+            when count >= 8:
+                count = count - 8
+                bytes.push((bits >> count) & 255)
+            end
+        end
+    end
+    return bytes
+end
+func to_base64(bytes):
+    let text = ""
+    let bits = 0
+    let count = 0
+    for each b in bytes + [0, 0]:
+        bits = (bits * 256 + b) % 65536
+        count = count + 8
+        while count >= 6:
+            count = count - 6
+            text = text + digits[(bits >> count) & 63]
+        end
+    end
+    let size = (len(bytes) + 2) // 3 * 4
+    let used = (len(bytes) * 8 + 5) // 6
+    return text[0:used] + "=" * (size - used)
+end
+# One ASN.1 item: its tag, its length and what it holds.
+func item(tag, bytes):
+    when len(bytes) < 128:
+        return [tag, len(bytes)] + bytes
+    end
+    return [tag, 130, len(bytes) // 256, len(bytes) % 256] + bytes
+end
+func text_bytes(text):
+    return [ord(c) for each c in text]
+end
+
+# A new key with a certificate. The client below does not check
+# certificates, so the signature in it is filler.
+func make_pem():
+    let key = crypto.generate_keypair("ES256")
+    let body = ""
+    for each line in key["public"].split("\n"):
+        when not line.contains("-----"):
+            body = body + line.trim()
+        end
+    end
+    let ecdsa = item(48, item(6, [42, 134, 72, 206, 61, 4, 3, 2]))
+    let name = item(48, item(49, item(48, item(6, [85, 4, 3]) + item(12, text_bytes("test")))))
+    let dates = item(48, item(23, text_bytes("200101000000Z")) + item(23, text_bytes("490101000000Z")))
+    let signed = item(48, item(2, [1]) + ecdsa + name + dates + name + from_base64(body))
+    let cert = to_base64(item(48, signed + ecdsa + item(3, [0] + [1] * 70)))
+    let lines = [cert[i * 64:i * 64 + 64] for each i in range((len(cert) + 63) // 64)]
+    return key["private"].trim() + "\n-----BEGIN CERTIFICATE-----\n" + lines.join("\n") + "\n-----END CERTIFICATE-----\n"
+end
+let pem = fs.join(os.temp_dir(), "glow_tls_" + str(os.pid()) + ".pem")
+
+func try_show(f):
+    try:
+        show f()
+    catch e:
+        show e
+    end
+end
+
+func no_listener():
+    return ssl.accept(http.listen(0))
+end
+try_show(no_listener)
+show "wrong arguments:", ssl.listen("0", pem, pem), ssl.listen(0, 1, 2), ssl.listen(0, "no such file", pem)
+
+let listener = -1
+try:
+    fs.write(pem, make_pem())
+    listener = ssl.listen(0, pem, pem)
+finally:
+    fs.remove(pem)
+end
+let port = http.port(listener)
+let seen = {}
+
+func serve():
+    let c = ssl.accept(listener)
+    show type(c), str(c).starts_with("<tcp 127.0.0.1:")
+    let got = ""
+    while not got.contains("\r\n\r\n"):
+        got = got + c.recv(10, 10)
+    end
+    seen["request"] = got.split("\r\n")[0]
+    seen["quiet"] = c.recv(10, 0.05)
+    let body = "x" * 300000
+    c.send("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 300000\r\n\r\n")
+    c.send(body)
+    c.close()
+    c.close()
+    seen["closed"] = str(c)
+    # A client that does not speak TLS.
+    seen["plain"] = ssl.accept(listener)
+    seen["done"] = true
+end
+spawn serve()
+
+let r = http.request("GET", "https://127.0.0.1:" + str(port) + "/hello", {"verify": false, "timeout": 10})
+show r["status"], len(r["body"]), r["body"] == "x" * 300000
+let plain = tcp.connect("127.0.0.1", port)
+plain.send("GET / HTTP/1.1\r\n\r\n")
+threads.join_all()
+plain.close()
+show seen
+http.close(listener)

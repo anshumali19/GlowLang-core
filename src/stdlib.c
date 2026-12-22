@@ -4159,6 +4159,8 @@ static Value tcp_open(const char *who, int argc, Value *args, int keep_timeout) 
     GlowTcp *t = gc_alloc(sizeof(GlowTcp), OBJ_TCP);
     t->sock = (intptr_t)s;
     t->wait = keep_timeout ? secs : 0;
+    t->busy = 0;
+    t->ssl = NULL;
     snprintf(t->where, sizeof t->where, "%s:%d", host, (int)port);
     return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)t);
 }
@@ -4188,6 +4190,14 @@ static size_t tcp_send_all(http_sock_t s, const char *p, size_t total) {
     return sent;
 }
 
+/* A TLS session is for one thread at a time: OpenSSL's state would break
+   when a second one used it, or closed it, during a wait without the GIL. */
+static int tcp_tls_busy(GlowTcp *t) {
+    if (!t->busy) return 0;
+    tcp_fail("tcp: another thread is using this TLS connection");
+    return 1;
+}
+
 /* conn.send(text): sends all of text, waiting while the other side is slow
    to take it; an error when the connection fails first. */
 Value glow_tcp_send(int argc, Value *args) {
@@ -4195,10 +4205,17 @@ Value glow_tcp_send(int argc, Value *args) {
     if (t->sock < 0) return tcp_fail("tcp.send: the connection is closed");
     if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return tcp_fail("tcp.send(text) needs text");
     const char *p = AS_STRING(args[1]);
-    size_t total = rope_length(args[1]);
+    size_t total = rope_length(args[1]), sent = 0;
+    if (tcp_tls_busy(t)) return value_none();
+    t->busy = t->ssl != NULL;
     glow_gil_release();
-    size_t sent = tcp_send_all((http_sock_t)t->sock, p, total);
+    if (t->ssl) {
+        size_t n;
+        ERR_clear_error();
+        while (sent < total && SSL_write_ex(t->ssl, p + sent, total - sent, &n) == 1) sent += n;
+    } else sent = tcp_send_all((http_sock_t)t->sock, p, total);
     glow_gil_acquire();
+    t->busy = 0;
     if (sent < total) return tcp_fail("tcp.send: the connection failed before all of the text was sent");
     return value_none();
 }
@@ -4218,17 +4235,31 @@ Value glow_tcp_recv(int argc, Value *args) {
     if (want > TCP_RECV_CHUNK) want = TCP_RECV_CHUNK;
     double secs = tcp_seconds(argc, args, 2);
     if (secs == -2) return tcp_fail("tcp.recv: seconds must be a number of 0 or more");
+    if (tcp_tls_busy(t)) return value_none();
     char *buf = malloc((size_t)want);
     if (!buf) return tcp_fail("tcp.recv: out of memory");
     http_sock_t s = (http_sock_t)t->sock;
     int got = -1, ready;
+    t->busy = t->ssl != NULL;
     glow_gil_release();
-    ready = secs < 0 ? 1 : sock_wait(s, 0, secs * 1000);
-    if (ready != 0) {
+    ready = secs < 0 || (t->ssl && SSL_pending(t->ssl) > 0) ? 1 : sock_wait(s, 0, secs * 1000);
+    if (ready != 0 && t->ssl) {
+        /* Part of a TLS record is not data yet: seconds also limits the wait for the rest. */
+        http_set_timeouts(s, secs > 0 ? secs : secs == 0 ? 0.001 : 0);
+        ERR_clear_error();
+        got = SSL_read(t->ssl, buf, (int)want);
+        if (got <= 0) {
+            int why = SSL_get_error(t->ssl, got);
+            got = why == SSL_ERROR_ZERO_RETURN ? 0 : -1;
+            if (why == SSL_ERROR_WANT_READ) ready = 0;
+        }
+        http_set_timeouts(s, 0);
+    } else if (ready != 0) {
         do got = (int)recv(s, buf, (int)want, 0);
         while (got < 0 && errno == EINTR);
     }
     glow_gil_acquire();
+    t->busy = 0;
     Value r = value_none();   /* the time ran out */
     if (ready != 0) r = got < 0 ? tcp_fail("tcp.recv: the connection failed") : value_string_copy_len(buf, (size_t)got);
     free(buf);
@@ -4238,12 +4269,25 @@ Value glow_tcp_recv(int argc, Value *args) {
 /* conn.close(): closes the connection; closing it again does nothing. */
 Value glow_tcp_close(int argc, Value *args) {
     (void)argc;
-    glow_tcp_destroy(AS_TCP(args[0]));
+    GlowTcp *t = AS_TCP(args[0]);
+    if (tcp_tls_busy(t)) return value_none();
+    if (t->ssl) {   /* tell the client that nothing was cut off */
+        t->busy = 1;
+        glow_gil_release();
+        http_set_timeouts((http_sock_t)t->sock, 1);
+        ERR_clear_error();
+        SSL_shutdown(t->ssl);
+        glow_gil_acquire();
+        t->busy = 0;
+    }
+    glow_tcp_destroy(t);
     return value_none();
 }
 
 void glow_tcp_destroy(GlowTcp *t) {
     if (t->sock < 0) return;
+    SSL_free(t->ssl);
+    t->ssl = NULL;
     http_closesock((http_sock_t)t->sock);
     t->sock = -1;
 }
@@ -6086,7 +6130,7 @@ static const char *listen_host(int argc, Value *args, int i) {
 static SSL_CTX *ssl_ctx = NULL;
 static void ssl_init_native() { SSL_library_init(); OpenSSL_add_all_algorithms(); SSL_load_error_strings(); ssl_ctx = SSL_CTX_new(TLS_server_method()); }
 static Value ssl_listen(int argc, Value *args) {
-    if (argc < 3) return value_int(-1);
+    if (argc < 3 || !IS_INT(args[0]) || GET_TYPE(args[1]) != VAL_STRING || GET_TYPE(args[2]) != VAL_STRING) return value_int(-1);
     int64_t port = AS_INT(args[0]); const char *cert = AS_STRING(args[1]), *key = AS_STRING(args[2]);
     pthread_mutex_lock(&tls_ctx_mutex);
     if (!ssl_ctx) ssl_init_native();
@@ -6096,19 +6140,38 @@ static Value ssl_listen(int argc, Value *args) {
     int sockfd = listen_socket(port, listen_host(argc, args, 3), 10);
     return value_int(sockfd < 0 ? -4 : sockfd);
 }
+/* ssl.accept(listener): the next client's connection, a tcp value whose send
+   and recv go through TLS; none when the client does not speak TLS or goes
+   quiet for 10 seconds during the handshake. */
 static Value ssl_accept(int argc, Value *args) {
-    if (argc < 1) return value_none();
+    if (argc < 1 || !IS_INT(args[0])) return value_none();
+    if (!ssl_ctx) return tcp_fail("ssl.accept: open the listener with ssl.listen");
     int server_fd = AS_INT(args[0]);
+    struct sockaddr_in addr;
+    socklen_t len = sizeof addr;
     glow_gil_release();
-    int client_fd = accept(server_fd, NULL, NULL);
+    http_sock_t client = accept(server_fd, (struct sockaddr *)&addr, &len);
+    SSL *ssl = client == HTTP_BAD_SOCK ? NULL : SSL_new(ssl_ctx);
+    int ok = 0;
+    if (ssl && SSL_set_fd(ssl, (int)client)) {
+        http_set_timeouts(client, 10);
+        ERR_clear_error();
+        ok = SSL_accept(ssl) == 1;
+        http_set_timeouts(client, 0);
+    }
     glow_gil_acquire();
-    if (client_fd < 0) return value_none();
-    SSL *ssl = SSL_new(ssl_ctx); SSL_set_fd(ssl, client_fd);
-    glow_gil_release();
-    int accept_res = SSL_accept(ssl);
-    glow_gil_acquire();
-    if (accept_res <= 0) { SSL_free(ssl); close(client_fd); return value_none(); }
-    return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)ssl);
+    if (!ok) {
+        SSL_free(ssl);
+        if (client != HTTP_BAD_SOCK) http_closesock(client);
+        return value_none();
+    }
+    GlowTcp *t = gc_alloc(sizeof(GlowTcp), OBJ_TCP);
+    t->sock = (intptr_t)client;
+    t->wait = 0;
+    t->busy = 0;
+    t->ssl = ssl;
+    snprintf(t->where, sizeof t->where, "%s:%d", inet_ntoa(addr.sin_addr), ntohs(addr.sin_port));
+    return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)t);
 }
 static Value net_listen(int argc, Value *args) {
     if (argc < 1) return value_int(-1);

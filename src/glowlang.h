@@ -172,6 +172,8 @@ typedef struct GlowTcp {
     GCObject obj;
     intptr_t sock;
     double wait;               /* seconds a reply may take (redis); 0: no limit */
+    void *ssl;                 /* the TLS session (ssl.accept), or NULL */
+    int busy;                  /* a thread is using ssl without the GIL */
     char where[272];           /* "host:port", for printing */
 } GlowTcp;
 
