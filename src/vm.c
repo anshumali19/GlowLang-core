@@ -3848,6 +3848,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                 int64_t i;
                 if (!glow_buffer_pos(AS_BUFFER(coll), idx_arg, &i)) { glow_buffer_index_error(AS_BUFFER(coll), idx_arg); goto l_OP_THROW; }
                 R(pc->r0) = glow_buffer_at(AS_BUFFER(coll), i);
+                pc->type = (unsigned char)(1 + AS_BUFFER(coll)->dtype);   /* the JIT tries this type first */
             } else R(pc->r0) = value_none();
         } else if (GET_TYPE(coll) == VAL_DICT) {
             char *owned_key;
@@ -3924,6 +3925,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                 int64_t i;
                 if (!glow_buffer_pos(AS_BUFFER(coll), idx, &i)) { glow_buffer_index_error(AS_BUFFER(coll), idx); goto l_OP_THROW; }
                 if (!glow_buffer_put(AS_BUFFER(coll), i, val)) { glow_buffer_value_error(AS_BUFFER(coll), val); goto l_OP_THROW; }
+                pc->type = (unsigned char)(1 + AS_BUFFER(coll)->dtype);
             }
         } else if (GET_TYPE(coll) == VAL_DICT) {
             if (!glow_dict_store(AS_DICT(coll), idx, val)) goto l_OP_THROW;

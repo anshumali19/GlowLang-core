@@ -1,7 +1,6 @@
 /* AArch64 (A64) instruction encodings for the ARM64 JIT backend in jit.c.
  * Pure functions: each returns one 32-bit instruction word, so the
- * encodings can be checked on any host (tools/jit_a64_check.c compares them
- * with the system assembler). Registers are numbered 0-31; 31 is sp or xzr
+ * encodings can be compared with an assembler's on any host. Registers are numbered 0-31; 31 is sp or xzr
  * depending on the instruction, as in the architecture manual. */
 #ifndef GLOWLANG_JIT_A64_H
 #define GLOWLANG_JIT_A64_H
@@ -39,12 +38,19 @@ static inline uint32_t a64_sdiv(int rd, int rn, int rm) { return 0x9AC00C00u | (
 /* msub xd, xn, xm, xa: xd = xa - xn * xm */
 static inline uint32_t a64_msub(int rd, int rn, int rm, int ra) { return 0x9B008000u | (A64_R(rm) << 16) | (A64_R(ra) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_eor(int rd, int rn, int rm) { return 0xCA000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
+/* rd = rn ^ (n ones from bit lo up). */
+static inline uint32_t a64_eor_ones(int rd, int rn, int lo, int n) { return 0xD2400000u | ((uint32_t)((64 - lo) & 63) << 16) | ((uint32_t)(n - 1) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
+static inline uint32_t a64_cmn(int rn, int rm) { return 0xAB000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | 31u; }   /* flags of rn + rm */
 static inline uint32_t a64_smulh(int rd, int rn, int rm) { return 0x9B407C00u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 /* Bitfield moves: sbfx/ubfx extract `width` bits from `lsb`; asr/lsr. */
 static inline uint32_t a64_sbfx(int rd, int rn, int lsb, int width) { return 0x93400000u | ((uint32_t)lsb << 16) | ((uint32_t)(lsb + width - 1) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_ubfx(int rd, int rn, int lsb, int width) { return 0xD3400000u | ((uint32_t)lsb << 16) | ((uint32_t)(lsb + width - 1) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_asr_imm(int rd, int rn, int sh) { return 0x9340FC00u | ((uint32_t)sh << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_lsr_imm(int rd, int rn, int sh) { return 0xD340FC00u | ((uint32_t)sh << 16) | (A64_R(rn) << 5) | A64_R(rd); }
+/* When cond holds, the flags of a compare; else the flags nzcv (4 is "equal").
+   Joins several checks into one branch: the core takes only two per cycle. */
+static inline uint32_t a64_ccmp(int rn, int rm, int nzcv, int cond) { return 0xFA400000u | (A64_R(rm) << 16) | ((uint32_t)cond << 12) | (A64_R(rn) << 5) | (uint32_t)nzcv; }
+static inline uint32_t a64_ccmp_imm(int rn, uint32_t imm5, int nzcv, int cond) { return 0xFA400800u | ((imm5 & 31u) << 16) | ((uint32_t)cond << 12) | (A64_R(rn) << 5) | (uint32_t)nzcv; }
 /* cset xd, cond (csinc xd, xzr, xzr, !cond) */
 static inline uint32_t a64_cset(int rd, int cond) { return 0x9A9F07E0u | ((uint32_t)(cond ^ 1) << 12) | A64_R(rd); }
 
@@ -56,7 +62,10 @@ static inline uint32_t a64_ldr_w(int rt, int rn, uint32_t off) { return 0xB94000
 static inline uint32_t a64_str_w(int rt, int rn, uint32_t off) { return 0xB9000000u | ((off / 4) << 10) | (A64_R(rn) << 5) | A64_R(rt); }
 static inline uint32_t a64_ldr_reg(int rt, int rn, int rm) { return 0xF8606800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
 static inline uint32_t a64_str_reg(int rt, int rn, int rm) { return 0xF8206800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
-/* Base plus index register; the index counts elements (lsl #2 for 4 bytes). */
+static inline uint32_t a64_ldrb(int rt, int rn, uint32_t off) { return 0x39400000u | (off << 10) | (A64_R(rn) << 5) | A64_R(rt); }
+/* Base plus index register; the index counts elements (lsl #3 for 8 bytes, #2 for 4). */
+static inline uint32_t a64_ldr_elem(int rt, int rn, int rm) { return 0xF8607800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
+static inline uint32_t a64_str_elem(int rt, int rn, int rm) { return 0xF8207800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
 static inline uint32_t a64_ldrsw_reg(int rt, int rn, int rm) { return 0xB8A07800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
 static inline uint32_t a64_ldrb_reg(int rt, int rn, int rm) { return 0x38606800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
 static inline uint32_t a64_ldrsb_reg(int rt, int rn, int rm) { return 0x38A06800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rt); }
@@ -87,6 +96,7 @@ static inline uint32_t a64_ret(void) { return 0xD65F03C0u; }
 static inline uint32_t a64_fmov_d_x(int dd, int xn) { return 0x9E670000u | (A64_R(xn) << 5) | A64_R(dd); }
 static inline uint32_t a64_fmov_x_d(int xd, int dn) { return 0x9E660000u | (A64_R(dn) << 5) | A64_R(xd); }
 static inline uint32_t a64_scvtf(int dd, int xn) { return 0x9E620000u | (A64_R(xn) << 5) | A64_R(dd); }
+static inline uint32_t a64_scvtf_s(int sd, int xn) { return 0x9E220000u | (A64_R(xn) << 5) | A64_R(sd); }
 static inline uint32_t a64_fcvtzs(int xd, int dn) { return 0x9E780000u | (A64_R(dn) << 5) | A64_R(xd); }
 static inline uint32_t a64_fadd(int dd, int dn, int dm) { return 0x1E602800u | (A64_R(dm) << 16) | (A64_R(dn) << 5) | A64_R(dd); }
 static inline uint32_t a64_fsub(int dd, int dn, int dm) { return 0x1E603800u | (A64_R(dm) << 16) | (A64_R(dn) << 5) | A64_R(dd); }

@@ -1,0 +1,62 @@
+# Compiled stores into a list that has lived through many collections: the
+# collector (one run per 32 MB made) must learn of each new value, whatever
+# order the indexes come in.
+func fill(xs, first, past, move, round):
+    let i = first
+    while i != past:
+        xs[i] = [round, i]
+        i = i + move
+    end
+    return xs
+end
+func wrong(xs, round):
+    let bad = 0
+    every i from 0 to len(xs) - 1:
+        when xs[i][0] != round or xs[i][1] != i:
+            bad = bad + 1
+        end
+    end
+    return bad
+end
+func garbage(n):
+    let last = none
+    every i from 1 to n:
+        last = [-i, -i]
+    end
+    return last
+end
+
+let old = []
+every i from 1 to 2000:
+    old.push(none)
+end
+garbage(1000000)
+let bad = 0
+every round from 1 to 5:
+    # Down first, so each store is below the last one remembered.
+    fill(old, 1999, 999, -1, round)
+    fill(old, 0, 1000, 1, round)
+    garbage(600000)
+    bad = bad + wrong(old, round)
+end
+show len(old), bad, old[0], old[1999], old[-1]
+
+# Indexes and values the direct path leaves to the ordinary one.
+func put(xs, i, v):
+    xs[i] = v
+    return xs[i]
+end
+func attempt(xs, i):
+    try:
+        return put(xs, i, 9)
+    catch e:
+        return str(e)
+    end
+end
+every n from 1 to 2000:
+    put(old, n % 2000, n)
+end
+every i in [0, 2, -1, -3, 3, -4, 1.0, 1.5, true, "1", none]:
+    show i, attempt([1, 2, 3], i)
+end
+show attempt({"a": 1}, "a"), attempt([], 0)
