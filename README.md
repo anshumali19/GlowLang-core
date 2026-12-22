@@ -267,7 +267,7 @@ Intel Core i7-14650HX.
 In short:
 
 - GlowLang finished first against CPython (1.6× to 7.5×), Node.js (2.0× to 7.9×) and Ruby
-  (2.3× to 6.3×) on all seven programs. Most of Node.js's time here is its 63 ms start-up.
+  (2.3× to 6.3×) on all seven programs. Most of Node.js's time here is its 60 ms start-up.
 - PyPy was slower on six and faster on Dijkstra (1.1×, within run-to-run noise). Lua 5.4 was
   slower on four; the loop, Ackermann and Dijkstra were within 10% of each other.
 - PHP was faster on Strings, and on Lists + dict by 1.2× (within noise); GlowLang on the other five.
