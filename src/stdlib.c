@@ -7134,6 +7134,137 @@ static Value native_profile_stop(int argc, Value *args) {
 void glow_profile_begin(void) { native_profile_start(0, NULL); }
 void glow_profile_report(void) { native_profile_stop(0, NULL); }
 
+/* glowlang profile --energy program.glow: the energy the CPU used while the
+   program ran, from the processor's own counters (RAPL). */
+#define MAX_PACKAGES 16
+static double energy_before[MAX_PACKAGES], energy_watts;
+static int energy_packages;
+static uint64_t energy_began;
+
+/* Reads every CPU package's counter into joules[] and returns how many there
+   are; with none, says why on stderr. */
+#ifdef _WIN32
+#include <pdh.h>
+static int energy_read(double *joules) {
+    static PDH_HQUERY query;
+    static PDH_HCOUNTER counters[MAX_PACKAGES];
+    static PDH_STATUS (WINAPI *collect)(PDH_HQUERY);
+    static PDH_STATUS (WINAPI *raw_value)(PDH_HCOUNTER, LPDWORD, PPDH_RAW_COUNTER);
+    if (!query) {
+        /* Loaded here, not linked: every other run would load it as well. */
+        HMODULE pdh = LoadLibraryExW(L"pdh.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        PDH_STATUS (WINAPI *open_query)(LPCWSTR, DWORD_PTR, PDH_HQUERY *) = NULL;
+        PDH_STATUS (WINAPI *add)(PDH_HQUERY, LPCWSTR, DWORD_PTR, PDH_HCOUNTER *) = NULL;
+        if (pdh) {
+            open_query = (void *)GetProcAddress(pdh, "PdhOpenQueryW");
+            add = (void *)GetProcAddress(pdh, "PdhAddEnglishCounterW");
+            collect = (void *)GetProcAddress(pdh, "PdhCollectQueryData");
+            raw_value = (void *)GetProcAddress(pdh, "PdhGetRawCounterValue");
+        }
+        if (open_query && add && collect && raw_value && open_query(NULL, 0, &query) == ERROR_SUCCESS)
+            for (int i = 0; i < MAX_PACKAGES; i++) {
+                wchar_t name[64];
+                swprintf(name, 64, L"\\Energy Meter(RAPL_Package%d_PKG)\\Energy", i);
+                if (add(query, name, 0, &counters[i]) != ERROR_SUCCESS) counters[i] = NULL;
+            }
+    }
+    int n = 0;
+    if (query && collect(query) == ERROR_SUCCESS)
+        for (; n < MAX_PACKAGES && counters[n]; n++) {
+            PDH_RAW_COUNTER raw;
+            if (raw_value(counters[n], NULL, &raw) != ERROR_SUCCESS ||
+                (raw.CStatus != PDH_CSTATUS_VALID_DATA && raw.CStatus != PDH_CSTATUS_NEW_DATA)) break;
+            joules[n] = raw.FirstValue * 3.6e-9;   /* picowatt-hours */
+        }
+    if (!n) fprintf(stderr, "glowlang profile --energy: Windows has no CPU energy counter on this computer\n");
+    return n;
+}
+#elif defined(__linux__)
+/* A number from one package's folder, in joules. */
+static int energy_file(int package, const char *name, double *joules) {
+    char path[96];
+    snprintf(path, sizeof(path), "/sys/class/powercap/intel-rapl:%d/%s", package, name);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int ok = fscanf(f, "%lf", joules) == 1;
+    fclose(f);
+    *joules /= 1e6;
+    return ok;
+}
+static int energy_read(double *joules) {
+    int n = 0;
+    while (n < MAX_PACKAGES && energy_file(n, "energy_uj", &joules[n])) n++;
+    if (!n) fprintf(stderr, access("/sys/class/powercap/intel-rapl:0", F_OK) == 0
+        ? "glowlang profile --energy: only root may read the CPU's energy counter here (docs/profiler_guide.md says what to do)\n"
+        : "glowlang profile --energy: Linux has no CPU energy counter on this computer\n");
+    return n;
+}
+#else
+static int energy_read(double *joules) {
+    (void)joules;
+    fprintf(stderr, "glowlang profile --energy: works on Linux and Windows only\n");
+    return 0;
+}
+#endif
+
+/* Joules used since before[] was read for n packages, or -1 when they can no
+   longer all be read. */
+static double energy_since(const double *before, int n) {
+    double now[MAX_PACKAGES], used = 0;
+    if (energy_read(now) != n) return -1;
+    for (int i = 0; i < n; i++) {
+        double d = now[i] - before[i];
+#ifdef __linux__
+        /* shortcut: sees one restart of the counter from zero; it restarts
+           every 262 kJ on most CPUs, 44 minutes at 100 W. */
+        double range;
+        if (d < 0 && energy_file(i, "max_energy_range_uj", &range)) d += range;
+#endif
+        used += d;
+    }
+    return used;
+}
+
+/* What the CPU draws, in watts, while the program is not running. */
+static double energy_idle(void) {
+    double before[MAX_PACKAGES];
+    int n = energy_read(before);
+    if (!n) return -1;
+    uint64_t t = glow_monotonic_ns();
+    sleep(2);
+    double used = energy_since(before, n);
+    return used < 0 ? -1 : used / ((glow_monotonic_ns() - t) / 1e9);
+}
+
+/* 0 when there is no counter to read. */
+int glow_energy_begin(void) {
+    energy_watts = energy_idle();
+    if (energy_watts < 0) return 0;
+    energy_packages = energy_read(energy_before);
+    energy_began = glow_monotonic_ns();
+    return energy_packages;
+}
+
+/* 0 when the counter could no longer be read. */
+int glow_energy_report(void) {
+    double used = energy_since(energy_before, energy_packages), secs = (glow_monotonic_ns() - energy_began) / 1e9;
+    double after = used < 0 ? -1 : energy_idle();
+    if (after < 0) {
+        fprintf(stderr, "glowlang profile --energy: the CPU's energy counter stopped working during the run\n");
+        return 0;
+    }
+    /* The idle draw during the run is taken to lie between the two readings. */
+    double own = used - (energy_watts + after) / 2 * secs, off = fabs(energy_watts - after) / 2 * secs;
+    printf("\n--- Energy ---\n");
+    printf("  Time:         %10.2f s\n", secs);
+    printf("  Whole CPU:    %10.2f J (%.1f W)\n", used, used / secs);
+    printf("  Idle:         %10.1f W before, %.1f W after\n", energy_watts, after);
+    if (own > off) printf("  This program: %10.2f J above idle, give or take %.2f J\n", own, off);
+    else printf("  This program: too little to tell from what else was running\n");
+    printf("--------------\n");
+    return 1;
+}
+
 void print_error_trace(Value exception);
 
 static Value os_sleep(int argc, Value *args) {

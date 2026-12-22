@@ -1348,6 +1348,8 @@ int glow_main(int argc, char **argv) {
         printf("  check <file.glow> Perform syntax and static analysis only\n");
         printf("  trace <file.glow> Execute with frame-by-frame VM tracing\n");
         printf("  profile <file.glow> Execute, then list the busiest lines and the time per function\n");
+        printf("  profile --energy <file.glow>\n");
+        printf("                    Execute at full speed, then show the energy the CPU used\n");
         printf("  debug <file.glow> Execute with interactive step-by-step debugger\n");
         printf("  package <src>     Create a standalone executable binary\n");
         printf("  build --c <src>   Package it with its typed int/float/bool functions compiled to C\n");
@@ -1469,6 +1471,9 @@ int glow_main(int argc, char **argv) {
             allow[n_allow++] = argv[first + 1];
             first += 2;
         }
+        int energy_mode = profile_mode && argc > 2 && strcmp(argv[2], "--energy") == 0;
+        if (energy_mode) { profile_mode = 0; first = 3; }
+        if (energy_mode && argc < 4) { fprintf(stderr, "Usage: glowlang profile --energy <file.glow>\n"); return 1; }
 
         if (strcmp(subcommand, "--dump-bc") == 0) {
             dump_bc = 1;
@@ -1539,6 +1544,7 @@ int glow_main(int argc, char **argv) {
                     }
 
                     if (!check_only) {
+                        if (energy_mode && !glow_energy_begin()) return 1;
                         if (profile_mode) glow_profile_begin();
                         run_bytecode(main_bc, NULL, NULL, 0);
                         if (profile_mode) { fflush(stdout); glow_profile_report(); }
@@ -1549,6 +1555,7 @@ int glow_main(int argc, char **argv) {
                             return 1;
                         }
                         glow_threads_join_all();
+                        if (energy_mode) { fflush(stdout); if (!glow_energy_report()) return 1; }
                         glow_gen_close_all();
                     } else {
                         printf("Syntax Check: OK\n");
