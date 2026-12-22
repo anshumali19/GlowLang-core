@@ -80,6 +80,9 @@ jobs:
       - name: Fuzz the TOML, YAML, CSV and INI readers for 2 minutes
         run: make fuzz-formats FORMAT_SECONDS=120
 
+      - name: Call every built-in with odd arguments
+        run: make fuzz-builtins
+
       - name: Keep the inputs that crashed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

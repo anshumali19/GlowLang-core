@@ -83,6 +83,25 @@ seed. Its first runs, about 24 million inputs, found six bugs, now fixed:
 - INI: `[]` named the section that holds the keys before the first
   section.
 
+## Built-in functions: `make fuzz-builtins`
+
+`tools/fuzz/builtins.py` calls every built-in function, and every method on
+28 kinds of value, with random odd arguments: huge numbers, `nan`, lists
+that contain themselves, functions that throw. It runs on a build with
+AddressSanitizer and UndefinedBehaviorSanitizer. A call may return a value
+or raise an error; a crash or undefined behaviour fails the run, and the
+call that caused it is printed.
+
+```bash
+make fuzz-builtins                      # a new seed each time; it is printed
+make fuzz-builtins BUILTINS_SEED=1234   # the same calls again
+```
+
+The programs run with [module permissions](module_permissions.md): they can
+write only in a temporary folder, connect only to 127.0.0.1 and start no
+process. CI runs it on every push. Its first runs found five crashes, now
+fixed.
+
 ## Differential fuzzer: `tools/fuzz/difffuzz.py`
 
 The C harnesses look for crashes and memory errors. `fuzz_inputs` accepts `FUZZ_SEED` and `FUZZ_ITERS` environment variables to replay or lengthen runs, and compiles as a libFuzzer target when built with `clang -fsanitize=fuzzer,address -DGLOW_LIBFUZZER`. Most of GlowLang's

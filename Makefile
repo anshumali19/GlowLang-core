@@ -172,7 +172,18 @@ FORMAT_SECONDS ?= 120
 fuzz-formats: $(GLOWLANG_BIN)
 	./$(GLOWLANG_BIN) tools/fuzz/formats.glow $(FORMAT_SECONDS)
 
-fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats
+# Every built-in function and method with odd arguments, on a build that
+# reports memory errors and undefined behaviour. The seed is printed; give it
+# again (BUILTINS_SEED=...) to repeat a run.
+BUILTINS_SEED ?= $(shell date +%s)
+fuzz-builtins: $(DEPS)
+	mkdir -p $(BIN_DIR)
+	$(generate)
+	$(CC) $(ALL_SRC) -o $(BIN_DIR)/glowlang_ubsan $(CFLAGS_ASAN) -fsanitize=undefined -fno-sanitize=alignment $(LDFLAGS)
+	$(clean-generated)
+	python3 tools/fuzz/builtins.py --glow $(BIN_DIR)/glowlang_ubsan --seed $(BUILTINS_SEED)
+
+fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins
 	@echo "All fuzzers completed successfully."
 
 # Standalone tools
@@ -239,4 +250,4 @@ wasm: $(DEPS)
 	emcc $(filter-out $(SRC_DIR)/ffi.c,$(ALL_SRC)) -o $(BIN_DIR)/glowlang.js $(WASM_FLAGS)
 	$(clean-generated)
 
-.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-all tools verify clean wasm
+.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins fuzz-all tools verify clean wasm
