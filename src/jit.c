@@ -183,6 +183,25 @@ static int jit_const_key(const Instruction *pc, int i, const unsigned char *targ
     return pc[-1].op == OP_CONST_STRING && pc[-1].r0 == key_reg && pc[-1].ptr;
 }
 
+/* Instruction i calls the value the instruction before it loaded from a
+   global. If that global holds the built-in len right now, returns that value,
+   else 0. The JIT then emits: "still that very value, and the argument is a
+   list or a buffer -> its size", with the ordinary call for the rest. */
+static Value jit_len_callee(Instruction *pc, int i, const unsigned char *targets) {
+    if (pc->op != OP_CALL_VALUE || pc->arg != 1 || pc->is_method) return 0;
+    if (i < 1 || !targets || targets[i]) return 0;
+    if (pc[-1].op != OP_LOAD_VAR || pc[-1].r0 != pc->r1) return 0;
+    if (pc[-1].arg < 0 || pc[-1].arg >= glow_vm->globals.count) return 0;
+    Value fn = glow_vm->globals.values[pc[-1].arg];
+    if (GET_TYPE(fn) != VAL_OBJECT || !(fn & MASK_PAYLOAD) || GET_OBJ_TYPE(fn) != OBJ_NATIVE_FUNC) return 0;
+    if (AS_NATIVE_FUNC(fn)->func != native_len) return 0;
+    /* The code compares against this object's address, so it must never be
+       freed (and its address reused) while the code lives. */
+    static THREAD_LOCAL Value rooted = 0;
+    if (rooted != fn) { gc_register_constant_root(fn); rooted = fn; }
+    return fn;
+}
+
 static unsigned char *jit_jump_targets(const Bytecode *bc) {
     unsigned char *t = calloc((size_t)bc->count + 1, 1);
     if (!t) return NULL;
@@ -1033,25 +1052,12 @@ static void emit_list_append_fast(JITBuffer *buf, Instruction *pc, uint32_t *jne
     *(uint32_t*)&buf->code[jl_below + 2] = buf->size - (jl_below + 6);
 }
 
-/* len(xs) with xs a list or a buffer, without a call. Instruction i calls the value the
-   instruction before it loaded from a global; if that global holds the
-   built-in len right now, emit: "still that very value, and the argument is
-   a list or a buffer -> its size". A test failing jumps to the ordinary call
-   that the caller emits next; the jump over that call is returned in *done.
-   Returns 0 and emits nothing when the call is not such a len. */
+/* len(xs) with xs a list or a buffer, without a call; a test that fails jumps
+   to the ordinary call that the caller emits next, and *done is the jump over
+   it. Returns 0 and emits nothing when the call is not such a len. */
 static int emit_len_fast(JITBuffer *buf, Instruction *pc, int i, const unsigned char *targets, uint32_t *done) {
-    if (pc->op != OP_CALL_VALUE || pc->arg != 1 || pc->is_method) return 0;
-    if (i < 1 || !targets || targets[i]) return 0;
-    if (pc[-1].op != OP_LOAD_VAR || pc[-1].r0 != pc->r1) return 0;
-    if (pc[-1].arg < 0 || pc[-1].arg >= glow_vm->globals.count) return 0;
-    Value fn = glow_vm->globals.values[pc[-1].arg];
-    if (GET_TYPE(fn) != VAL_OBJECT || !(fn & MASK_PAYLOAD) || GET_OBJ_TYPE(fn) != OBJ_NATIVE_FUNC) return 0;
-    if (AS_NATIVE_FUNC(fn)->func != native_len) return 0;
-    /* The code compares against this object's address, so it must never be
-       freed (and its address reused) while the code lives. */
-    static THREAD_LOCAL Value rooted = 0;
-    if (rooted != fn) { gc_register_constant_root(fn); rooted = fn; }
-
+    Value fn = jit_len_callee(pc, i, targets);
+    if (!fn) return 0;
     JumpList call = {0}, not_list = {0};
     emit_mov_rax_reg(buf, pc->r1);
     emit_mov_rcx_imm64(buf, (uint64_t)fn);
@@ -3037,9 +3043,7 @@ static void a64_load_ints(A64 *a, int r1, int r2, A64Jumps *fail) {
 
 /* x0 (a 64-bit integer known to fit 48 bits) -> inline int value. */
 static void a64_box_int(A64 *a) {
-    a64_emit(a, a64_ubfx(0, 0, 0, 48));
-    a64_emit(a, a64_movz(9, 0x7FF8, 3));
-    a64_emit(a, a64_orr(0, 0, 9));
+    a64_emit(a, a64_movk(0, 0x7FF8, 3));
 }
 
 /* Call a two-argument helper on R[r1], R[r2]; result in x0. */
@@ -3209,36 +3213,102 @@ static void a64_int_mod(A64 *a, int r0, int r1, int r2, int i) {
 }
 
 /* Ordered comparison of two ints into a bool; otherwise the helper. */
-/* x<rd> = the low byte of the GCObject type field of the object at x<rn>
-   (a 32-bit load and a bit-field extract: there is no byte load here). */
-static void a64_load_obj_type(A64 *a, int rd, int rn) {
-    size_t off = offsetof(GCObject, type);
-    a64_emit(a, a64_ldr_w(rd, rn, (uint32_t)(off & ~(size_t)3)));
-    a64_emit(a, a64_ubfx(rd, rd, (int)(off & 3) * 8, 8));
+/* x9 = x0 without its tag when its top 16 bits are 0x7FF8 | type, else a jump
+   to fail; x0 stays. A tag is one run of ones, so one xor both removes and
+   tests it. Uses x10. */
+static void a64_untag(A64 *a, ValueType type, A64Jumps *fail) {
+    int lo = type == VAL_LIST ? 50 : 49;
+    _Static_assert(VAL_LIST == 4 && VAL_OBJECT == 6, "0x7FFC and 0x7FFE: ones from bit 50 or 49 to 62");
+    a64_emit(a, a64_eor_ones(9, 0, lo, 63 - lo));
+    a64_emit(a, a64_lsr_imm(10, 9, 48));
+    a64_jumps_add(fail, a64_here(a));
+    a64_emit(a, a64_cbnz(10, 0));
+}
+/* x9 = the GlowBuffer in x0, else a jump to fail. Uses x10. */
+static void a64_buffer_ptr(A64 *a, A64Jumps *fail) {
+    a64_untag(a, VAL_OBJECT, fail);
+    a64_jumps_add(fail, a64_here(a));
+    a64_emit(a, a64_cbz(9, 0));
+    a64_emit(a, a64_ldrb(10, 9, offsetof(GCObject, type)));
+    a64_emit(a, a64_cmp_imm(10, OBJ_BUFFER));
+    a64_jumps_add(fail, a64_bcond_fwd(a, A64_NE));
+}
+/* x1 = the index in R[r_idx] when it is below the count in x10, else a jump to
+   fail: without the int tag, only an int from 0 up is below any count. */
+static void a64_index_below(A64 *a, int r_idx, A64Jumps *fail) {
+    a64_load_reg(a, 1, r_idx);
+    a64_emit(a, a64_eor_ones(1, 1, 51, 12));
+    a64_emit(a, a64_cmp(1, 10));
+    a64_jumps_add(fail, a64_bcond_fwd(a, A64_HS));
+}
+
+/* x0 = R[r_coll][R[r_idx]] for a list; not_list is taken with x0 = R[r_coll]. */
+static void a64_list_get(A64 *a, int r_coll, int r_idx, A64Jumps *not_list, A64Jumps *fail) {
+    a64_load_reg(a, 0, r_coll);
+    a64_untag(a, VAL_LIST, not_list);
+    a64_emit(a, a64_ldr_w(10, 9, offsetof(List, size)));
+    a64_index_below(a, r_idx, fail);
+    a64_emit(a, a64_ldr(2, 9, offsetof(List, items)));
+    a64_emit(a, a64_ldr_elem(0, 2, 1));
+}
+
+/* R[r_coll][R[r_idx]] = R[r_val] for a list, with the write barrier of
+   emit_fast_store_index: a young list, or an old one already remembered from
+   an index at or below this one; any other old list goes to the helper.
+   not_list is taken with x0 = R[r_coll]. */
+static void a64_list_put(A64 *a, int r_coll, int r_idx, int r_val, A64Jumps *not_list, A64Jumps *fail) {
+    a64_load_reg(a, 0, r_coll);
+    a64_untag(a, VAL_LIST, not_list);
+    a64_emit(a, a64_ldr_w(10, 9, offsetof(List, size)));
+    a64_index_below(a, r_idx, fail);
+    a64_emit(a, a64_ldrb(10, 9, offsetof(GCObject, generation)));
+    uint32_t young = a64_here(a);
+    a64_emit(a, a64_cbz(10, 0));
+    a64_emit(a, a64_ldrb(10, 9, offsetof(GCObject, in_remembered_set)));
+    a64_jumps_add(fail, a64_here(a));
+    a64_emit(a, a64_cbz(10, 0));
+    a64_emit(a, a64_ldr_w(10, 9, offsetof(List, dirty_from)));
+    a64_emit(a, a64_sbfx(10, 10, 0, 32));
+    a64_emit(a, a64_cmp(1, 10));
+    a64_jumps_add(fail, a64_bcond_fwd(a, A64_LT));
+    a64_link_here(a, young);
+    a64_emit(a, a64_ldr(2, 9, offsetof(List, items)));
+    a64_load_reg(a, 3, r_val);
+    a64_emit(a, a64_str_elem(3, 2, 1));
+}
+
+/* The ARM64 twin of emit_len_fast. */
+static int a64_len_fast(A64 *a, Instruction *pc, int i, const unsigned char *targets, uint32_t *done) {
+    Value fn = jit_len_callee(pc, i, targets);
+    if (!fn) return 0;
+    A64Jumps call = {0}, not_list = {0};
+    a64_load_reg(a, 0, pc->r1);
+    a64_mov_imm(a, 9, (uint64_t)fn);
+    a64_emit(a, a64_cmp(0, 9));
+    a64_jumps_add(&call, a64_bcond_fwd(a, A64_NE));
+    a64_load_reg(a, 0, pc->r2);
+    a64_untag(a, VAL_LIST, &not_list);
+    a64_emit(a, a64_ldr_w(0, 9, offsetof(List, size)));
+    uint32_t have_size = a64_b_fwd(a);
+    a64_jumps_link_here(a, &not_list);
+    a64_buffer_ptr(a, &call);
+    a64_emit(a, a64_ldr(0, 9, offsetof(GlowBuffer, count)));
+    a64_link_here(a, have_size);
+    a64_box_int(a);
+    a64_store_reg(a, 0, pc->r0);
+    *done = a64_b_fwd(a);
+    a64_jumps_link_here(a, &call);
+    return 1;
 }
 
 /* The ARM64 twin of emit_buffer_at: x1 = the index, x2 = the numbers and
-   x12 = their type, or a jump to fail. Uses x0, x9 and x10. */
-static void a64_buffer_at(A64 *a, int r_coll, int r_idx, A64Jumps *fail) {
-    a64_load_reg(a, 0, r_coll);
-    a64_emit(a, a64_lsr_imm(9, 0, 48));
-    a64_emit(a, a64_movz_w(10, 0x7FF8 | VAL_OBJECT));
-    a64_emit(a, a64_cmp(9, 10));
-    a64_jumps_add(fail, a64_bcond_fwd(a, A64_NE));
-    a64_emit(a, a64_ubfx(0, 0, 0, 48));
-    a64_jumps_add(fail, a64_here(a));
-    a64_emit(a, a64_cbz(0, 0));
-    a64_load_obj_type(a, 9, 0);
-    a64_emit(a, a64_cmp_imm(9, OBJ_BUFFER));
-    a64_jumps_add(fail, a64_bcond_fwd(a, A64_NE));
-    a64_load_reg(a, 1, r_idx);
-    a64_emit(a, a64_movz(10, 0x7FF8, 3));
-    a64_emit(a, a64_sub(1, 1, 10));   /* only an int from 0 up can stay below the count */
-    a64_emit(a, a64_ldr(9, 0, offsetof(GlowBuffer, count)));
-    a64_emit(a, a64_cmp(1, 9));
-    a64_jumps_add(fail, a64_bcond_fwd(a, A64_HS));
-    a64_emit(a, a64_ldr_w(12, 0, offsetof(GlowBuffer, dtype)));
-    a64_emit(a, a64_ldr(2, 0, offsetof(GlowBuffer, data)));
+   x12 = their type when x0 is a buffer, or a jump to fail. Uses x9 and x10. */
+static void a64_buffer_at(A64 *a, int r_idx, A64Jumps *fail) {
+    a64_buffer_ptr(a, fail);
+    a64_emit(a, a64_ldr(10, 9, offsetof(GlowBuffer, count)));
+    a64_index_below(a, r_idx, fail);
+    a64_emit(a, a64_ldr_w(12, 9, offsetof(GlowBuffer, dtype)));
+    a64_emit(a, a64_ldr(2, 9, offsetof(GlowBuffer, data)));
 }
 /* The jump taken when the numbers are not of type t. */
 static uint32_t a64_buffer_dtype_not(A64 *a, BufferDtype t) {
@@ -3246,51 +3316,65 @@ static uint32_t a64_buffer_dtype_not(A64 *a, BufferDtype t) {
     return a64_bcond_fwd(a, A64_NE);
 }
 
-/* x0 = R[r_coll][R[r_idx]] for a buffer; fail does the rest (float16 too). */
-static void a64_buffer_get(A64 *a, int r_coll, int r_idx, A64Jumps *fail) {
-    a64_buffer_at(a, r_coll, r_idx, fail);
+/* x0 = x0[R[r_idx]] for a buffer, then a jump to done; fail does the rest
+   (float16 too). */
+static void a64_buffer_get(A64 *a, int r_idx, A64Jumps *fail, A64Jumps *done) {
+    a64_buffer_at(a, r_idx, fail);
     uint32_t not_f32 = a64_buffer_dtype_not(a, BUF_FLOAT32);
     a64_emit(a, a64_ldr_s_reg(0, 2, 1));
     a64_emit(a, a64_fcvt_d_s(0, 0));
     a64_emit(a, a64_fcmp(0, 0));
     a64_jumps_add(fail, a64_bcond_fwd(a, A64_VS));   /* NaN has one stored form */
     a64_emit(a, a64_fmov_x_d(0, 0));
-    uint32_t f32_done = a64_b_fwd(a);
+    a64_jumps_add(done, a64_b_fwd(a));
     a64_link_here(a, not_f32);
     uint32_t not_i32 = a64_buffer_dtype_not(a, BUF_INT32);
     a64_emit(a, a64_ldrsw_reg(0, 2, 1));
-    uint32_t from_i32 = a64_b_fwd(a);
+    a64_box_int(a);
+    a64_jumps_add(done, a64_b_fwd(a));
     a64_link_here(a, not_i32);
     uint32_t not_u8 = a64_buffer_dtype_not(a, BUF_UINT8);
     a64_emit(a, a64_ldrb_reg(0, 2, 1));
-    uint32_t from_u8 = a64_b_fwd(a);
+    a64_box_int(a);
+    a64_jumps_add(done, a64_b_fwd(a));
     a64_link_here(a, not_u8);
     a64_jumps_add(fail, a64_buffer_dtype_not(a, BUF_INT8));
     a64_emit(a, a64_ldrsb_reg(0, 2, 1));
-    a64_link_here(a, from_i32);
-    a64_link_here(a, from_u8);
     a64_box_int(a);
-    a64_link_here(a, f32_done);
+    a64_jumps_add(done, a64_b_fwd(a));
 }
 
-/* R[r_coll][R[r_idx]] = R[r_val] for a buffer. As on x86, a whole number fits
-   when its low bits, boxed again, are the same value. */
-static void a64_buffer_put(A64 *a, int r_coll, int r_idx, int r_val, A64Jumps *fail) {
-    a64_buffer_at(a, r_coll, r_idx, fail);
+/* x0[R[r_idx]] = R[r_val] for a buffer, then a jump to done. As on x86, adding
+   2^51 overflows for a boxed non-double alone, and a whole number fits when
+   its low bits, boxed again, are the same value. */
+static void a64_buffer_put(A64 *a, int r_idx, int r_val, A64Jumps *fail, A64Jumps *done) {
+    a64_buffer_at(a, r_idx, fail);
+    a64_load_reg(a, 3, r_val);
     uint32_t not_f32 = a64_buffer_dtype_not(a, BUF_FLOAT32);
-    a64_load_number(a, r_val, 0, 0, fail);
+    a64_emit(a, a64_movz(10, 8, 3));
+    a64_emit(a, a64_cmn(3, 10));
+    uint32_t not_double = a64_bcond_fwd(a, A64_VS);
+    a64_emit(a, a64_fmov_d_x(0, 3));
     a64_emit(a, a64_fcvt_s_d(0, 0));
     a64_emit(a, a64_str_s_reg(0, 2, 1));
-    uint32_t f32_done = a64_b_fwd(a);
+    a64_jumps_add(done, a64_b_fwd(a));
+    a64_link_here(a, not_double);
+    a64_emit(a, a64_eor_ones(0, 3, 51, 12));
+    a64_emit(a, a64_lsr_imm(10, 0, 48));
+    a64_jumps_add(fail, a64_here(a));
+    a64_emit(a, a64_cbnz(10, 0));                    /* not an int */
+    a64_emit(a, a64_sbfx(0, 3, 0, 48));
+    a64_emit(a, a64_scvtf_s(0, 0));
+    a64_emit(a, a64_str_s_reg(0, 2, 1));
+    a64_jumps_add(done, a64_b_fwd(a));
     a64_link_here(a, not_f32);
-    a64_load_reg(a, 3, r_val);
     uint32_t not_i32 = a64_buffer_dtype_not(a, BUF_INT32);
     a64_emit(a, a64_sbfx(0, 3, 0, 32));
     a64_box_int(a);
     a64_emit(a, a64_cmp(0, 3));
     a64_jumps_add(fail, a64_bcond_fwd(a, A64_NE));
     a64_emit(a, a64_str_w_reg(3, 2, 1));
-    uint32_t i32_done = a64_b_fwd(a);
+    a64_jumps_add(done, a64_b_fwd(a));
     a64_link_here(a, not_i32);
     uint32_t not_u8 = a64_buffer_dtype_not(a, BUF_UINT8);
     a64_emit(a, a64_ubfx(0, 3, 0, 8));
@@ -3303,8 +3387,7 @@ static void a64_buffer_put(A64 *a, int r_coll, int r_idx, int r_val, A64Jumps *f
     a64_emit(a, a64_cmp(0, 3));
     a64_jumps_add(fail, a64_bcond_fwd(a, A64_NE));
     a64_emit(a, a64_strb_reg(3, 2, 1));
-    a64_link_here(a, f32_done);
-    a64_link_here(a, i32_done);
+    a64_jumps_add(done, a64_b_fwd(a));
 }
 
 /* R[r0] = R[r1].name with the same cached fast path as the x86
@@ -3319,7 +3402,7 @@ static void a64_get_property(A64 *a, Instruction *pc, Instruction *orig_pc, int 
     a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));              /* not an object */
     a64_emit(a, a64_ubfx(9, 0, 0, 48));
     a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(9, 0));
-    a64_load_obj_type(a, 10, 9);
+    a64_emit(a, a64_ldrb(10, 9, offsetof(GCObject, type)));
     a64_emit(a, a64_cmp_imm(10, OBJ_INSTANCE));
     a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
     a64_emit(a, a64_ldr(9, 9, (uint32_t)offsetof(Instance, properties)));
@@ -3351,7 +3434,7 @@ static void a64_get_property(A64 *a, Instruction *pc, Instruction *orig_pc, int 
     uint32_t not_obj = a64_bcond_fwd(a, A64_NE);
     a64_emit(a, a64_ubfx(13, 0, 0, 48));
     uint32_t null_obj = a64_here(a); a64_emit(a, a64_cbz(13, 0));
-    a64_load_obj_type(a, 15, 13);
+    a64_emit(a, a64_ldrb(15, 13, offsetof(GCObject, type)));
     a64_emit(a, a64_cmp_imm(15, OBJ_BOUND_METHOD));
     a64_jumps_add(&slow, a64_bcond_fwd(a, A64_EQ));
     a64_link_here(a, not_obj);
@@ -3633,6 +3716,8 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             case OP_CALL: case OP_CALL_VALUE: {
                 /* Always through the runtime helpers (see the x86 backend). */
                 FuncEntry *target_fe = (pc->op == OP_CALL) ? func_get((const char*)pc->ptr) : NULL;
+                uint32_t len_done;
+                int len_fast = a64_len_fast(A, pc, i, targets, &len_done);
                 a64_addr_reg(A, 2, pc->r2);
                 a64_mov_imm(A, 3, (uintptr_t)orig_pc);
                 a64_mov_imm(A, 1, (uint64_t)pc->arg);
@@ -3642,6 +3727,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_deopt_check(A, i);
                 a64_store_reg(A, 0, pc->r0);
                 a64_exception_check(A, i);
+                if (len_fast) a64_link_here(A, len_done);
                 break;
             }
             case OP_CALL_METHOD:
@@ -3683,25 +3769,28 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                     a64_call(A, (const void*)glow_index_key_jit);
                     a64_deopt_check(A, i);
                 } else {
-                    A64Jumps not_buffer = {0};
-                    a64_buffer_get(A, pc->r1, pc->r2, &not_buffer);
-                    uint32_t done = a64_b_fwd(A);
-                    a64_jumps_link_here(A, &not_buffer);
+                    A64Jumps not_list = {0}, helper = {0}, done = {0};
+                    a64_list_get(A, pc->r1, pc->r2, &not_list, &helper);
+                    a64_jumps_add(&done, a64_b_fwd(A));
+                    a64_jumps_link_here(A, &not_list);
+                    a64_buffer_get(A, pc->r2, &helper, &done);
+                    a64_jumps_link_here(A, &helper);
                     a64_call_binop(A, pc->r1, pc->r2, (const void*)glow_index_jit);
                     a64_deopt_check(A, i);
-                    a64_link_here(A, done);
+                    a64_jumps_link_here(A, &done);
                 }
                 a64_store_reg(A, 0, pc->r0);
                 break;
             }
             case OP_STORE_INDEX: {
                 int literal_key = jit_const_key(pc, i, targets, pc->r1);
-                A64Jumps not_buffer = {0};
-                uint32_t done = 0;
+                A64Jumps not_list = {0}, helper = {0}, done = {0};
                 if (!literal_key) {
-                    a64_buffer_put(A, pc->r0, pc->r1, pc->r2, &not_buffer);
-                    done = a64_b_fwd(A);
-                    a64_jumps_link_here(A, &not_buffer);
+                    a64_list_put(A, pc->r0, pc->r1, pc->r2, &not_list, &helper);
+                    a64_jumps_add(&done, a64_b_fwd(A));
+                    a64_jumps_link_here(A, &not_list);
+                    a64_buffer_put(A, pc->r1, pc->r2, &helper, &done);
+                    a64_jumps_link_here(A, &helper);
                 }
                 a64_load_reg(A, 0, pc->r0);
                 a64_load_reg(A, 1, pc->r1);
@@ -3709,7 +3798,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 if (literal_key) a64_call(A, (const void*)glow_store_index_key_jit);
                 else a64_call(A, (const void*)glow_store_index_jit);
                 a64_deopt_check(A, i);
-                if (!literal_key) a64_link_here(A, done);
+                a64_jumps_link_here(A, &done);
                 break;
             }
             case OP_MOD: a64_int_mod(A, pc->r0, pc->r1, pc->r2, i); break;
