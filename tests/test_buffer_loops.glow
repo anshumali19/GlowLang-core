@@ -1,0 +1,133 @@
+# Buffers in compiled loops: the JIT reads and writes them itself, and every
+# value or index it does not take must act as it does in the interpreter.
+func copy_into(dst, src, n):
+    every i from 0 to n - 1:
+        dst[i] = src[i]
+    end
+    return dst
+end
+func put(b, i, v):
+    b[i] = v
+    return b[i]
+end
+func get(b, i):
+    return b[i]
+end
+func attempt(f, args):
+    try:
+        when len(args) == 2:
+            return f(args[0], args[1])
+        end
+        return f(args[0], args[1], args[2])
+    catch e:
+        return str(e)
+    end
+end
+
+let kinds = ["float32", "float16", "int32", "int8", "uint8"]
+let ends = {"float32": [-1.5, 0.1, 16777217, 1e300, 7], "float16": [-1.5, 0.1, 65504, 1e300, 7],
+    "int32": [-2147483648, 2147483647, 0, -1, 7], "int8": [-128, 127, 0, -1, 7], "uint8": [0, 255, 128, 1, 7]}
+
+# Warm: put and get are compiled by now, and see every type and a list.
+every k in kinds:
+    let b = buffer.zeros(4, k)
+    every n from 1 to 3000:
+        put(b, n % 4, n % 100)
+    end
+    show k, b, type(get(b, 1))
+end
+let plain = [0, 0, 0, 0]
+every n from 1 to 3000:
+    put(plain, n % 4, n)
+end
+show plain
+
+every k in kinds:
+    let src = ends[k]
+    let b = copy_into(buffer.zeros(5, k), src, 5)
+    show k, b, copy_into([0, 0, 0, 0, 0], b, 5), b.to_list() == buffer.from_list(src, k).to_list()
+end
+
+# Refused values leave the buffer as it was.
+let keep = {}
+every k in kinds:
+    keep[k] = buffer.from_list([1, 2, 3], k)
+    every v in [2147483648, -2147483649, 128, -129, 256, -1, 1.5, 4.0, true, "7", none, [1], 140737488355327, -140737488355328, 100000000000000000000]:
+        put(keep[k], 1, 2)
+        let r = attempt(put, [keep[k], 1, v])
+        when type(r) == "string":
+            show k, v, r, keep[k][1] == 2
+        otherwise:
+            show k, v, r
+        end
+    end
+end
+
+# Indexes: from the end, outside, and not whole numbers.
+every i in [2, -1, -3, 3, -4, 140737488355327, -140737488355328, 1.0, 1.5, true, "1", none]:
+    show i, attempt(get, [keep["int8"], i]), attempt(put, [keep["float32"], i, 9]), attempt(get, [[1, 2, 3], i])
+end
+show keep["float32"], attempt(get, [buffer.zeros(0, "int32"), 0])
+
+# Not a number and infinity keep their stored form.
+let inf = 1e308 * 10
+let odd = copy_into(buffer.zeros(3, "float32"), [inf, -inf, inf - inf], 3)
+show odd, get(odd, 0) == inf, get(odd, 2) == get(odd, 2), type(get(odd, 2)), get(odd, 2) + 1
+
+# A slice writes into its owner, and the owner may be gone.
+let whole = buffer.zeros(3000, "int32")
+let part = whole.slice(1000, 1000)
+copy_into(part, whole, 1000)
+every i from 0 to 999:
+    part[i] = i * 3
+end
+show whole[999], whole[1000], whole[1999], whole[2000], sum(part)
+func tail():
+    let big = buffer.zeros(2000, "uint8")
+    every i from 0 to 1999:
+        big[i] = i % 251
+    end
+    return big.slice(1990, 10)
+end
+let tails = []
+every n from 1 to 200:
+    tails.push(tail())
+end
+show tails[0], tails[199]
+
+# len in a compiled loop, for a buffer and for everything else.
+func lens(x, n):
+    let s = 0
+    every i from 1 to n:
+        s = s + len(x)
+    end
+    return s
+end
+let floats = buffer.zeros(9, "float32")
+every x in [floats, floats.slice(2, 5), buffer.zeros(0, "uint8"), buffer.zeros(70000, "int8"), [1, 2], [], "abc", {"a": 1}, {1, 2, 3}, none, 5, 1.5]:
+    show lens(x, 3000)
+end
+func hundred(x):
+    return 100
+end
+let builtin_len = len
+len = hundred
+show lens(floats, 3000)
+len = builtin_len
+show lens(floats, 3000)
+
+# One function with more index operations than its other code has room for.
+let lines = ["func many(b, c):", "    let s = 0"]
+every n from 0 to 2999:
+    lines.push("    b[" + str(n % 7) + "] = c[" + str(n % 5) + "]")
+    lines.push("    s = s + len(c)")
+end
+lines.push("    return s")
+lines.push("end")
+let path = fs.join(os.temp_dir(), "glow_many_" + str(os.pid()) + ".glow")
+fs.write(path, "\n".join(lines) + "\nlet b = buffer.zeros(7, \"int32\")\nlet c = buffer.from_list([5, 6, 7, 8, 9], \"uint8\")\nlet s = 0\nevery n from 1 to 300:\n    s = many(b, c)\nend\nshow b, s\n")
+try:
+    show process.run([process.executable, path], {})["stdout"].strip()
+finally:
+    fs.remove(path)
+end
