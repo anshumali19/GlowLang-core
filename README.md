@@ -22,8 +22,9 @@ It ships with what scripts, tools and web services need: an HTTP server and clie
 SQLite, WebSockets, JSON, TOML, YAML, JWT / OAuth logins, single-file packaging (`glowlang package`)
 and its own package manager, `gdu`.
 
-The current version is **1.16.7** ([what's new](docs/release_notes_1.16.7.md): typed number buffers,
-and idle WebSockets that no longer wake once a second on Windows). 1.16.0 ([what's new](docs/release_notes_1.16.0.md)) brought
+The current version is **1.16.7** ([what's new](docs/release_notes_1.16.7.md): a fix for
+conditions such as `when name:` in compiled code, typed number buffers, and idle WebSockets that no
+longer wake once a second on Windows). 1.16.0 ([what's new](docs/release_notes_1.16.0.md)) brought
 declared types for parameters, return values and variables, `glowlang build --c` to compile typed
 functions to C, module permissions, `threads.lock()`, `parallel` workers as threads, `fs.watch`,
 and the playground running in the browser.

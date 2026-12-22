@@ -553,14 +553,21 @@ int val_eq(Value a, Value b) {
 
 
 int value_truthy(Value v) {
+    if ((v & ~(Value)1) == value_bool(0)) return (int)(v & 1);   /* first: conditions are mostly bools */
     if (IS_FLOAT_BITS(v)) return AS_FLOAT(v) != 0.0;
     uint64_t type = (v & MASK_TYPE) >> 48;
     if (type == VAL_INT) return AS_INT(v) != 0;
-    if (type == VAL_BOOL) return AS_BOOL(v);
-    if (type == VAL_STRING) return AS_STRING(v) && AS_STRING(v)[0] != '\0';
+    if (type == VAL_STRING) return rope_length(v) > 0;
     if (type == VAL_LIST) return AS_LIST(v) && AS_LIST(v)->size > 0;
-    if (is_buffer(v)) return AS_BUFFER(v)->count > 0;
-    return 0;
+    if (type == VAL_DICT) return AS_DICT(v) && AS_DICT(v)->size > 0;
+    if (type != VAL_OBJECT || !(v & MASK_PAYLOAD)) return 0;
+    switch (GET_OBJ_TYPE(v)) {
+        case OBJ_SET: return AS_DICT(AS_SET(v)->map)->size > 0;
+        case OBJ_BUFFER: return AS_BUFFER(v)->count > 0;
+        case OBJ_PACKED_ARRAY: return AS_PACKED_ARRAY(v)->size > 0;
+        case OBJ_BIGINT: return AS_BIGINT(v)->nlimbs > 1 || AS_BIGINT(v)->limbs[0] != 0;
+        default: return 1;
+    }
 }
 
 /* ---- Numeric tower (stage 1): keep exact integers inline when they fit the

@@ -1,0 +1,87 @@
+# What counts as true, in when, while, and, or, not and bool(). Every value is
+# tested once by the interpreter and again after the function was compiled.
+blueprint Point:
+    action init(self):
+        self.x = 1
+    end
+end
+
+func in_when(v):
+    when v:
+        return true
+    end
+    return false
+end
+
+func in_while(v):
+    let rounds = 0
+    while v:
+        rounds = rounds + 1
+        when rounds == 3:
+            return true
+        end
+    end
+    return false
+end
+
+func in_and(v):
+    let r = v and "right"
+    return r == "right"
+end
+
+func in_or(v):
+    let r = v or "right"
+    return r != "right"
+end
+
+func every_way(v):
+    return [in_when(v), in_while(v), in_and(v), in_or(v), not (not v), bool(v)]
+end
+
+let big = 2 ** 70
+let cases = [
+    ["zero", 0, false],
+    ["even number", 2, true],
+    ["odd number", 3, true],
+    ["negative even", -4, true],
+    ["0.0", 0.0, false],
+    ["2.5", 2.5, true],
+    ["big integer", big, true],
+    ["big integer less itself", big - big, false],
+    ["false", false, false],
+    ["true", true, true],
+    ["none", none, false],
+    ["empty text", "", false],
+    ["text", "Asha", true],
+    ["joined text", "As" + "ha", true],
+    ["empty list", [], false],
+    ["list", [0], true],
+    ["empty dict", {}, false],
+    ["dict", {"a": 0}, true],
+    ["empty set", set(), false],
+    ["set", {0}, true],
+    ["empty buffer", buffer.zeros(0, "int8"), false],
+    ["buffer", buffer.zeros(1, "int8"), true],
+    ["object", Point(), true],
+    ["function", in_when, true],
+    ["class", Point, true],
+    ["lock", threads.lock(), true]
+]
+
+every c in cases:
+    let cold = every_way(c[1])
+    show c[0], cold
+    when cold != [c[2], c[2], c[2], c[2], c[2], c[2]]:
+        show "  wrong before compiling"
+    end
+end
+
+let wrong = 0
+every round from 1 to 200:
+    every c in cases:
+        when every_way(c[1]) != [c[2], c[2], c[2], c[2], c[2], c[2]]:
+            wrong = wrong + 1
+        end
+    end
+end
+show "wrong after compiling:", wrong

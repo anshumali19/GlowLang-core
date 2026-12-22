@@ -346,12 +346,7 @@ static Value core_float(int argc, Value *args) {
 }
 
 static Value core_bool(int argc, Value *args) {
-    if (argc < 1) return value_bool(0);
-    Value v = args[0];
-    if (GET_TYPE(v) == VAL_STRING) return value_bool(rope_length(v) > 0);
-    if (GET_TYPE(v) == VAL_LIST) return value_bool(AS_LIST(v)->size > 0);
-    if (GET_TYPE(v) == VAL_DICT) return value_bool(AS_DICT(v)->size > 0);
-    return value_bool(value_truthy(v));
+    return value_bool(argc >= 1 && value_truthy(args[0]));
 }
 
 /* ---- string methods ---- */
