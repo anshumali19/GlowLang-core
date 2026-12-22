@@ -1,2 +1,3 @@
 close waited for the answer: true
+receiver returned promptly: true
 receiver woken with the close: {"type": "close", "code": 1000, "reason": "bye"}
