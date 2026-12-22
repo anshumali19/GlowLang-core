@@ -1,0 +1,93 @@
+# Buffers given to C functions as pointers (tests/ffi/testlib.c).
+func dir_of(p):
+    let parts = p.replace("\\", "/").split("/")
+    parts.pop()
+    return parts.join("/")
+end
+let lib = ffi.open(dir_of(process.executable) + "/" + ffi.lib_name("ffi_testlib"))
+let sum_f32 = lib.function("t_sum_f32", ["pointer", "int64"], "double")
+let scale = lib.function("t_scale_f32", ["pointer", "int64", "float"], "void")
+let dot = lib.function("t_dot_i8", ["pointer", "pointer", "int64"], "int64")
+let invert = lib.function("t_invert_u8", ["pointer", "int64"], "void")
+let fill = lib.function("t_fill", ["pointer", "int32"], "void")
+let is_null = lib.function("t_is_null", ["pointer"], "bool")
+let address = lib.function("t_ptr", ["pointer"], "pointer")
+
+# C reads the numbers, and writes them where GlowLang sees them.
+let x = buffer.from_list([1, 2, 3, 4.5], "float32")
+show "sum:", sum_f32(x, len(x))
+scale(x, len(x), 2)
+show "scaled:", x
+let squares = buffer.zeros(5, "int32")
+fill(squares, 5)
+show "filled:", squares
+show "dot:", dot(buffer.from_list([1, -2, 3], "int8"), buffer.from_list([4, 5, -128], "int8"), 3)
+
+# A slice starts at its own first number, and nothing outside it changes.
+let pixels = buffer.from_list([0, 1, 2, 3, 255], "uint8")
+invert(pixels.slice(1, 3), 3)
+show "slice:", pixels
+invert(pixels.slice(1, 3).slice(2, 1), 1)
+show "slice of a slice:", pixels
+show "offset in bytes:", address(x.slice(3, 1)) - address(x)
+show "aligned:", address(x) % 64
+
+show "empty:", sum_f32(buffer.zeros(0, "float32"), 0)
+show "null:", is_null(none), is_null(x)
+
+# Only a pointer parameter takes a buffer.
+let strlen = lib.function("t_len", ["string"], "size_t")
+let half = lib.function("t_i32", ["int32"], "int32")
+every f in [strlen, half]:
+    try:
+        f(x)
+        show "not refused"
+    catch e:
+        show "refused:", e
+    end
+end
+
+# The same from compiled code.
+func total(b, rounds):
+    let t = 0
+    every i from 1 to rounds:
+        t = t + sum_f32(b, len(b))
+    end
+    return t
+end
+every i from 1 to 100:
+    total(x, 2)
+end
+show "compiled:", total(x, 200)
+
+# A buffer nothing else holds stays alive while C reads it without the GIL and
+# another thread fills the heap with garbage.
+let slow_sum = lib.function("t_slow_sum", ["pointer", "int64", "int64"], "int64", {"release_gil": true})
+let state = {"stop": false, "made": 0}
+func make_garbage():
+    while not state["stop"]:
+        let b = buffer.zeros(1000, "uint8")
+        b[0] = 7
+        state["made"] = state["made"] + 1
+    end
+end
+func ones():
+    let b = buffer.zeros(1000, "uint8")
+    every i from 0 to 999:
+        b[i] = 1
+    end
+    return b
+end
+spawn make_garbage()
+let wrong = 0
+every i from 1 to 20:
+    when slow_sum(ones(), 1000, 3000) != 3000000:
+        wrong = wrong + 1
+    end
+    when slow_sum(ones().slice(500, 500), 500, 3000) != 1500000:
+        wrong = wrong + 1
+    end
+end
+state["stop"] = true
+threads.join_all()
+show "wrong sums:", wrong, "garbage was made:", state["made"] > 0

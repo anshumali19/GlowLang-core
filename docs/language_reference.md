@@ -1701,6 +1701,9 @@ The first element of a buffer made by `zeros` or `from_list` lies on a 64-byte b
 starts wherever its first element is, and keeps the whole buffer in memory for as long as the
 slice is used.
 
+A C function gets a buffer's memory directly through a `pointer` parameter, without a copy; see
+[Passing buffers](ffi_guide.md#passing-buffers).
+
 ### HTTP (`http.`)
 Server: `listen(port, host)`, `port(server)`, `accept(server)`, `read(client, seconds, max_body)`, `send(client, data)`, `close(handle)`, `wait(sockets, ms)`, `pair()`.
 `listen` returns -1 when it cannot listen: the port is taken (on Windows too) or is not

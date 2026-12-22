@@ -70,7 +70,7 @@ For a bare name (`"sqlite3.dll"`, `"libz.so.1"`):
 | `longlong` `ulonglong` | `long long` | int |
 | `size_t` `ssize_t` `intptr` `uintptr` | pointer-sized integers | int |
 | `float` `double` | | float |
-| `pointer` | any pointer (`void *`, `int *`, `FILE *` …) | an integer address, or `none` for NULL |
+| `pointer` | any pointer (`void *`, `int *`, `FILE *` …) | an integer address, `none` for NULL, or a [buffer](#passing-buffers) (in only) |
 | `string` | `const char *` | text. In: a NUL-terminated copy valid during the call. Out: copied into a GlowLang string, with NULL as `none` |
 
 Integers are checked against their C range. `c_abs(5000000000)` raises an
@@ -129,6 +129,33 @@ ffi.free(pt)
 
 Memory from `ffi.alloc` is not freed automatically. Free it once C no longer
 uses it.
+
+## Passing buffers
+
+A [buffer](language_reference.md#buffers-buffer) holds its numbers the way a
+C array does. Give one to a `pointer` parameter and C reads and writes its
+memory directly, with nothing copied:
+
+```glow
+# void scale(float *x, int64_t n, float by);
+let scale = lib.function("scale", ["pointer", "int64", "float"], "void")
+let x = buffer.from_list([1, 2, 3, 4], "float32")
+scale(x, len(x), 10)                             # x is now [10, 20, 30, 40]
+scale(x.slice(2, 2), 2, 0)                       # a slice: x is now [10, 20, 0, 0]
+```
+
+| Buffer | C pointer |
+|---|---|
+| `float32` | `float *` |
+| `float16` | `_Float16 *`, or `uint16_t *` for the raw bits |
+| `int32` | `int32_t *` |
+| `int8` | `int8_t *` |
+| `uint8` | `uint8_t *` |
+
+C gets only the address, so pass the length too, and check that the
+buffer's type matches the C parameter. C that writes past the end damages
+other memory. The buffer stays alive until the call returns; C must not keep
+the pointer after that.
 
 ## Errors from C
 

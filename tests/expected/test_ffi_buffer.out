@@ -1,0 +1,14 @@
+sum: 10.5
+scaled: [2, 4, 6, 9]
+filled: [0, 1, 4, 9, 16]
+dot: -390
+slice: [0, 254, 253, 252, 255]
+slice of a slice: [0, 254, 253, 3, 255]
+offset in bytes: 12
+aligned: 0
+empty: 0
+null: true false
+refused: t_len: argument 1 must be a string or none (declare it "pointer" to pass C memory)
+refused: t_i32: argument 1 must be a whole number for int32
+compiled: 4200
+wrong sums: 0 garbage was made: true

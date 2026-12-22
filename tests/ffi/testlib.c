@@ -62,6 +62,18 @@ EXPORT const char *t_null_string(void) { return NULL; }
 EXPORT size_t t_len(const char *s) { return s ? strlen(s) : 0; }
 EXPORT void t_upper(char *s) { for (; *s; s++) if (*s >= 'a' && *s <= 'z') *s = (char)(*s - 32); }
 
+/* Arrays, passed as GlowLang buffers. */
+EXPORT double t_sum_f32(const float *x, int64_t n) { double s = 0; for (int64_t i = 0; i < n; i++) s += x[i]; return s; }
+EXPORT void t_scale_f32(float *x, int64_t n, float by) { for (int64_t i = 0; i < n; i++) x[i] *= by; }
+EXPORT int64_t t_dot_i8(const int8_t *a, const int8_t *b, int64_t n) { int64_t s = 0; for (int64_t i = 0; i < n; i++) s += a[i] * b[i]; return s; }
+EXPORT void t_invert_u8(uint8_t *x, int64_t n) { for (int64_t i = 0; i < n; i++) x[i] = (uint8_t)(255 - x[i]); }
+/* Adds up x many times over, so that other threads run meanwhile. */
+EXPORT int64_t t_slow_sum(const volatile uint8_t *x, int64_t n, int64_t rounds) {
+    int64_t s = 0;
+    for (int64_t r = 0; r < rounds; r++) for (int64_t i = 0; i < n; i++) s += x[i];
+    return s;
+}
+
 /* A global for lib.symbol. */
 EXPORT int32_t t_counter = 41;
 EXPORT void t_bump(void) { t_counter++; }

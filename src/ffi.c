@@ -575,6 +575,9 @@ static Value ffi_call_native(int argc, Value *args) {
             }
         } else if (t == T_POINTER) {
             if (GET_TYPE(v) == VAL_NONE) slots[i] = 0;
+            /* The numbers themselves, not a copy: a buffer never moves, and the
+               caller's argument keeps it alive while the call runs. */
+            else if (is_buffer(v)) slots[i] = (I)(uintptr_t)AS_BUFFER(v)->data;
             else if (!integer_arg(v, T_U64, &slots[i], f->name, i)) goto fail;
         } else if (t == T_BOOL) {
             if (GET_TYPE(v) == VAL_BOOL) slots[i] = (v & 1) ? 1 : 0;
