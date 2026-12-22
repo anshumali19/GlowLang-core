@@ -216,6 +216,7 @@ typedef struct {
     char *name;
     int nargs;
     FfiType args[16];
+    int buffer[16];   /* "float32*" and so on: the BufferDtype a T_POINTER takes, else -1 */
     FfiType ret;
     int release_gil;
 } FfiFn;
@@ -373,6 +374,15 @@ static Value lib_func(int argc, Value *args) {
     for (int i = 0; i < types->size; i++) {
         char what[32];
         snprintf(what, sizeof(what), "argument %d", i + 1);
+        const char *s = is_str(types->items[i]) ? AS_STRING(types->items[i]) : "";
+        size_t n = strlen(s);
+        f.buffer[i] = -1;
+        if (n && s[n - 1] == '*') {
+            f.buffer[i] = glow_buffer_dtype_find(s, n - 1);
+            if (f.buffer[i] < 0) return ffi_error("%s: unknown type \"%s\" for argument %d (float32*, float16*, int32*, int8* or uint8* for a buffer, \"pointer\" for any other pointer)", name, s, i + 1);
+            f.args[i] = T_POINTER;
+            continue;
+        }
         if (!parse_type(types->items[i], &f.args[i], name, what)) return value_none();
         if (f.args[i] == T_VOID) return ffi_error("%s: argument %d cannot be void", name, i + 1);
     }
@@ -575,6 +585,11 @@ static Value ffi_call_native(int argc, Value *args) {
             }
         } else if (t == T_POINTER) {
             if (GET_TYPE(v) == VAL_NONE) slots[i] = 0;
+            else if (f->buffer[i] >= 0 && !(is_buffer(v) && (int)AS_BUFFER(v)->dtype == f->buffer[i])) {
+                ffi_error("%s: argument %d must be a buffer of %s or none, not %s%s", f->name, i + 1, glow_buffer_dtype_name(f->buffer[i]),
+                          is_buffer(v) ? "one of " : "another value", is_buffer(v) ? glow_buffer_dtype_name(AS_BUFFER(v)->dtype) : "");
+                goto fail;
+            }
             /* The numbers themselves, not a copy: a buffer never moves, and the
                caller's argument keeps it alive while the call runs. */
             else if (is_buffer(v)) slots[i] = (I)(uintptr_t)AS_BUFFER(v)->data;
