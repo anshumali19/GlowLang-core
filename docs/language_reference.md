@@ -1672,6 +1672,7 @@ A buffer holds a fixed number of numbers of one type, side by side in memory. A 
 |----------|-------------|
 | `buffer.zeros(count, dtype)` | New buffer of `count` zeros |
 | `buffer.from_list(items, dtype)` | New buffer with the numbers of a list |
+| `fs.mmap_buffer(path, dtype)` | The numbers stored in a file, read from the disk as they are used (see below) |
 | `b[i]`, `b[i] = x` | Element access. A negative `i` counts from the end; one outside the buffer raises an error |
 | `b.slice(offset, count)` | `count` elements from `offset` on, as a view: it shares the memory, so a write through either is seen by both |
 | `b.to_list()` | The numbers, copied into a list |
@@ -1705,9 +1706,26 @@ Other functions that take a list need `b.to_list()`. `==` is true only for the s
 object; compare contents with `a.to_list() == b.to_list()`. An item for `parallel.map` must be a
 list too: a buffer arrives in the worker as `none`.
 
-The first element of a buffer made by `zeros` or `from_list` lies on a 64-byte boundary. A slice
-starts wherever its first element is, and keeps the whole buffer in memory for as long as the
-slice is used.
+`fs.mmap_buffer` maps the file into memory instead of reading it, so opening a large file is quick
+and only the parts a program uses take up memory:
+
+```glow
+let weights = fs.mmap_buffer("weights.bin", "float32")
+show len(weights), weights[0]
+let layer = weights.slice(0, 1000)
+```
+
+- The file must hold nothing but the numbers, lowest byte first, as `tofile` in NumPy writes them
+  on a PC. Its size must be a whole number of elements.
+- The file is never changed. A write such as `weights[0] = 1` changes only this buffer.
+- Another program must not shorten the file while the buffer is in use. Windows refuses that; on
+  Linux and macOS the program stops with a crash when it reads the missing part.
+- Windows sets aside memory for the whole file, because every element may be written. A file
+  larger than the free memory and page file together cannot be mapped there.
+
+The first element of a buffer made by `zeros`, `from_list` or `mmap_buffer` lies on a 64-byte
+boundary. A slice starts wherever its first element is, and keeps the whole buffer in memory for as
+long as the slice is used.
 
 A C function gets a buffer's memory directly through a parameter such as `float32*`, without a copy; see
 [Passing buffers](ffi_guide.md#passing-buffers).
@@ -2106,7 +2124,8 @@ parents), `copy(src, dst)`, `move(src, dst)`, `list(dir)` / `readdir(dir)`,
 `walk(dir)` (every file below dir), `glob(pattern)` (`*`, `?`, `[a-z]`,
 `**`), `size(path)`, `stat(path)` (`{"size", "is_dir", "modified"}`, the last in
 seconds since 1970), and path pieces `join(a, b, ...)`,
-`basename`, `dirname`, `extension`, `abspath`.
+`basename`, `dirname`, `extension`, `abspath`. `mmap_buffer(path, dtype)` opens a file of
+numbers as a [buffer](#buffers-buffer).
 
 `read`, `write`, `append` and `copy` keep a file's bytes exactly as they
 are, on every system: zero bytes, bytes that are not UTF-8, and `\r\n` line

@@ -1,0 +1,18 @@
+[0.8882198929786682, -8.680811061298477e-14]
+[816.5, 1.8466796875, 44800, -0.045013427734375]
+[1063477857, -1446807176]
+[97, 98, 99, 63, 120, 121, -61, -87]
+[97, 98, 99, 63, 120, 121, 195, 169] 8 uint8 buffer 962
+[7, 98, 99, 63, 120, 121, 195, 9] [97, 98, 99, 63, 120, 121, 195, 169]
+true
+[195, 169] 189000
+40008 104 104
+false 97
+0
+fs.mmap_buffer: DIR/odd has 5 bytes, which is not a whole number of int32
+fs.mmap_buffer: cannot open DIR/missing
+fs.mmap_buffer: cannot open DIR
+fs.mmap_buffer: unknown type 'float64' (float32, float16, int32, int8 or uint8)
+fs.mmap_buffer needs a type: float32, float16, int32, int8 or uint8
+fs.mmap_buffer: expected a string
+false

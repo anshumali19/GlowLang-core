@@ -1,0 +1,69 @@
+# fs.mmap_buffer: a file's numbers as a buffer, without reading it first.
+
+func error_of(f, a, b):
+    try:
+        f(a, b)
+    catch e:
+        return e.replace(dir, "DIR").replace("\\", "/")
+    end
+    return "no error"
+end
+
+let dir = fs.join(os.temp_dir(), "glow mmap é " + str(os.pid()))
+fs.mkdirs(dir)
+let path = fs.join(dir, "data.bin")
+try:
+    # --- the bytes, in each type (every system here is little-endian) ---
+    let bytes = "abc?xyé"   # 97, 98, 99, 63, 120, 121, 195, 169
+    fs.write(path, bytes)
+    show fs.mmap_buffer(path, "float32")
+    show fs.mmap_buffer(path, "float16")
+    show fs.mmap_buffer(path, "int32")
+    show fs.mmap_buffer(path, "int8")
+    let b = fs.mmap_buffer(path, "uint8")
+    show b, len(b), b.dtype, type(b), sum(b.to_list())
+
+    # --- a write stays in this buffer: not in the file, not in another one ---
+    b[0] = 7
+    b.slice(4, 4)[3] = 9
+    show b, fs.mmap_buffer(path, "uint8")
+    show fs.read(path) == bytes
+
+    # --- a slice keeps the mapping after the buffer itself is gone ---
+    func tail_of(p):
+        return fs.mmap_buffer(p, "uint8").slice(6, 2)
+    end
+    let tail = tail_of(path)
+    let total = 0
+    every i from 1 to 3000:
+        total = total + fs.mmap_buffer(path, "uint8")[3]
+    end
+    every i from 1 to 30:
+        buffer.zeros(10000000, "uint8")
+    end
+    show tail, total
+
+    # --- the last element of a file longer than a memory page ---
+    let long = fs.join(dir, "long.bin")
+    fs.write(long, "abcdefgh" * 5001)
+    let l = fs.mmap_buffer(long, "uint8")
+    show len(l), l[-1], l[40007]
+
+    # --- a file that is removed while in use is still there for the buffer ---
+    fs.remove(long)
+    show fs.exists(long), l[4096]
+
+    # --- refused ---
+    fs.write(fs.join(dir, "empty"), "")
+    show len(fs.mmap_buffer(fs.join(dir, "empty"), "int32"))
+    fs.write(fs.join(dir, "odd"), "12345")
+    show error_of(fs.mmap_buffer, fs.join(dir, "odd"), "int32")
+    show error_of(fs.mmap_buffer, fs.join(dir, "missing"), "int32")
+    show error_of(fs.mmap_buffer, dir, "int8").replace("not a file:", "cannot open")
+    show error_of(fs.mmap_buffer, path, "float64")
+    show error_of(fs.mmap_buffer, path, 5)
+    show error_of(fs.mmap_buffer, 5, "int8")
+finally:
+    fs.remove_all(dir)
+end
+show fs.exists(dir)

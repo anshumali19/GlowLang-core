@@ -57,6 +57,7 @@ try:
     show "--- files"
     show lim_read(fs.join(inside, "a.txt"))
     show denied(lim_read, secret)
+    show lim_map(fs.join(inside, "a.txt")), denied(lim_map, secret)
     show denied(lim_read, fs.join(inside, "..", "secret.txt"))
     show denied(lim_read, fs.join(inside, "missing", "..", "..", "secret.txt"))
     lim_write(fs.join(out, "b.txt"), "written")

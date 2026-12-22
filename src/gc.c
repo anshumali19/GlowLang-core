@@ -805,6 +805,7 @@ static void gc_free_object_payload(GCObject *unmarked) {
     else if (unmarked->type == OBJ_GENERATOR) { free(((Generator*)unmarked)->regs); }
     else if (unmarked->type == OBJ_LOCK) glow_lock_destroy((GlowLock*)unmarked);
     else if (unmarked->type == OBJ_TCP) glow_tcp_destroy((GlowTcp*)unmarked);
+    else if (unmarked->type == OBJ_BUFFER) { GlowBuffer *b = (GlowBuffer*)unmarked; if (b->mapped) glow_unmap_file(b->data, b->mapped); }
     else if (unmarked->type == OBJ_SQLITE_ITER) { if (((SQLiteIter*)unmarked)->stmt) sqlite3_finalize(((SQLiteIter*)unmarked)->stmt); }
     /* close_v2: the handle and its query iterators may be swept in any order. */
     else if (unmarked->type == OBJ_SQLITE_HANDLE) { if (((SQLiteHandle*)unmarked)->db) sqlite3_close_v2(((SQLiteHandle*)unmarked)->db); }
@@ -822,8 +823,8 @@ static void gc_free_object_payload(GCObject *unmarked) {
 }
 
 /* Types whose objects always own memory outside the heap. Lists, dicts and
-   instances only do once their storage outgrows the inline slots, which
-   gc_note_external_storage records. */
+   instances only do once their storage outgrows the inline slots, and
+   buffers only when they map a file, which gc_note_external_storage records. */
 static inline int gc_type_always_final(ObjType t) {
     switch (t) {
         case OBJ_CLASS: case OBJ_TRAIT: case OBJ_PACKED_ARRAY: case OBJ_STRING_BUILDER:
@@ -852,6 +853,7 @@ static void gc_check_skipped(GCObject *o) {
         case OBJ_LIST: { List *l = (List*)o; owns = l->items && (void*)l->items != (void*)(l + 1); break; }
         case OBJ_DICT: { Dict *d = (Dict*)o; owns = d->keys && (void*)d->keys != (void*)(d + 1); break; }
         case OBJ_INSTANCE: { Dict *d = &((Instance*)o)->fields; owns = d->keys && (void*)d->keys != (void*)(d + 1); break; }
+        case OBJ_BUFFER: owns = ((GlowBuffer*)o)->mapped != 0; break;
         default: owns = gc_type_always_final((ObjType)o->type); break;
     }
     if (owns) {

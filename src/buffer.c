@@ -2,15 +2,17 @@
 
    buffer.zeros(count, dtype)      -> count zeros
    buffer.from_list(items, dtype)  -> the numbers of a list
+   fs.mmap_buffer(path, dtype)     -> the numbers of a file (process.c)
    b[i], b[i] = x, len(b), b.dtype, for each x in b
    b.slice(offset, count)          -> a view of the same memory
    b.to_list()                     -> the numbers, copied into a list
 
    The elements lie side by side inside the buffer's own GC object, from its
    first 64-byte boundary on. So the collector counts and frees them with the
-   object, and never looks at them. A slice is a buffer object without
-   elements: data points into the buffer it was made from, which owner keeps
-   alive.
+   object, and never looks at them. Those of a mapped file lie in the mapping,
+   which the collector ends when it frees the object. A slice is a buffer
+   object without elements: data points into the buffer it was made from,
+   which owner keeps alive.
 
    Every store goes through glow_buffer_put, which refuses a value the type
    cannot hold: nothing wraps around and no fraction is dropped. */
@@ -39,6 +41,7 @@ static Value fail(const char *msg) {
 }
 
 const char *glow_buffer_dtype_name(BufferDtype t) { return dtypes[t].name; }
+int glow_buffer_dtype_size(BufferDtype t) { return dtypes[t].size; }
 
 /* The type whose name is the first n bytes of s, or -1. */
 int glow_buffer_dtype_find(const char *s, size_t n) {
@@ -134,7 +137,7 @@ void glow_buffer_value_error(const GlowBuffer *b, Value v) {
 static Value buffer_value(GlowBuffer *b) { return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)b); }
 
 /* The type args[1] names; -1 with an error raised. */
-static int dtype_arg(int argc, Value *args, const char *fn) {
+int glow_buffer_dtype_arg(int argc, Value *args, const char *fn) {
     char msg[200];
     if (argc >= 2 && GET_TYPE(args[1]) == VAL_STRING) {
         int t = glow_buffer_dtype_find(AS_STRING(args[1]), strlen(AS_STRING(args[1])));
@@ -166,7 +169,7 @@ static GlowBuffer *buffer_new(int64_t count, BufferDtype dtype) {
 static Value buffer_zeros(int argc, Value *args) {
     int64_t count;
     if (argc < 1 || !index_value(args[0], &count) || count < 0) return fail("buffer.zeros needs a count: a whole number, 0 or more");
-    int dtype = dtype_arg(argc, args, "buffer.zeros");
+    int dtype = glow_buffer_dtype_arg(argc, args, "buffer.zeros");
     if (dtype < 0) return value_none();
     GlowBuffer *b = buffer_new(count, (BufferDtype)dtype);
     return b ? buffer_value(b) : value_none();
@@ -174,7 +177,7 @@ static Value buffer_zeros(int argc, Value *args) {
 
 static Value buffer_from_list(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_LIST) return fail("buffer.from_list needs a list of numbers");
-    int dtype = dtype_arg(argc, args, "buffer.from_list");
+    int dtype = glow_buffer_dtype_arg(argc, args, "buffer.from_list");
     if (dtype < 0) return value_none();
     List *l = AS_LIST(args[0]);
     GlowBuffer *b = buffer_new(l->size, (BufferDtype)dtype);
@@ -182,6 +185,19 @@ static Value buffer_from_list(int argc, Value *args) {
     for (int i = 0; i < l->size; i++) {
         if (!glow_buffer_put(b, i, l->items[i])) { glow_buffer_value_error(b, l->items[i]); return value_none(); }
     }
+    return buffer_value(b);
+}
+
+/* The numbers in a mapped file; the buffer ends the mapping when it is freed.
+   bytes is a whole number of elements. An empty file has no mapping. */
+Value glow_buffer_of_mapping(void *data, size_t bytes, BufferDtype dtype) {
+    if (!bytes) { GlowBuffer *b = buffer_new(0, dtype); return b ? buffer_value(b) : value_none(); }
+    GlowBuffer *b = gc_alloc(sizeof *b, OBJ_BUFFER);
+    b->data = data;
+    b->count = (int64_t)(bytes / (size_t)dtypes[dtype].size);
+    b->dtype = dtype;
+    b->mapped = bytes;
+    gc_note_external_storage(&b->obj);
     return buffer_value(b);
 }
 

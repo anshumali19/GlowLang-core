@@ -7,6 +7,10 @@ func lim_read(path):
     return fs.read(path)
 end
 
+func lim_map(path):
+    return fs.mmap_buffer(path, "uint8")
+end
+
 func lim_write(path, text):
     fs.write(path, text)
 end
