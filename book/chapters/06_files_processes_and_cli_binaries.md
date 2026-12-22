@@ -77,7 +77,9 @@ show "Fallback env:  ", os.getenv("GLOW_NONEXISTENT_VAR_99", "default_val")
 
 ## 6.3 Linear-Time Regular Expressions (`lib/re.glow`)
 
-GlowLang uses a non-backtracking engine in `src/regex.c`. For a fixed pattern, matching time grows linearly with the length of the text.
+The matcher in `src/regex.c` backtracks. It remembers which pairs of
+split instruction and text position already failed. This bounds the
+worst-case matching time by O(pattern length times text length).
 
 ### Supported Pattern Syntax
 
