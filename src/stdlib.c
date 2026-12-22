@@ -6336,13 +6336,8 @@ static Value http_wait(int argc, Value *args) {
     return value_list(out);
 }
 
-/* http.pair(): two sockets connected to each other, as a list [a, b]: what
-   is sent on one can be read on the other. GlowWeb's threads wake its
-   http.wait through one. */
-static Value http_pair(int argc, Value *args) {
-    (void)argc; (void)args;
-    http_sock_t s[2];
 #ifdef _WIN32
+int glow_win_socket_pair(SOCKET s[2]) {
     /* Windows has no socketpair(): connect through a listener on 127.0.0.1,
        and take only the connection whose address is our own socket's. */
     s[0] = s[1] = HTTP_BAD_SOCK;
@@ -6366,8 +6361,20 @@ static Value http_pair(int argc, Value *args) {
     if (lis != INVALID_SOCKET) closesocket(lis);
     if (s[1] == INVALID_SOCKET) {
         if (s[0] != INVALID_SOCKET) closesocket(s[0]);
-        return http_raise("http.pair: cannot connect two sockets");
+        return 0;
     }
+    return 1;
+}
+#endif
+
+/* http.pair(): two sockets connected to each other, as a list [a, b]: what
+   is sent on one can be read on the other. GlowWeb's threads wake its
+   http.wait through one. */
+static Value http_pair(int argc, Value *args) {
+    (void)argc; (void)args;
+    http_sock_t s[2];
+#ifdef _WIN32
+    if (!glow_win_socket_pair(s)) return http_raise("http.pair: cannot connect two sockets");
 #else
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return http_raise("http.pair: cannot connect two sockets");
