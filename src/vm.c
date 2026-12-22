@@ -527,19 +527,28 @@ static inline int value_cmp(Value a, Value b);
 
 /* The pairs of lists and dicts a walk has met, as a hash set. */
 typedef struct { Value *slots; size_t cap, len; } PairSet;
+/* Where a pair is in slots, or where it belongs. */
+static size_t pair_slot(const Value *slots, size_t cap, Value a, Value b) {
+    size_t i = ((a * 0x9E3779B97F4A7C15ull ^ b) * 0x9E3779B97F4A7C15ull >> 32) & (cap - 1);
+    while (slots[2 * i] && (slots[2 * i] != a || slots[2 * i + 1] != b)) i = (i + 1) & (cap - 1);
+    return 2 * i;
+}
 static int pair_add(PairSet *s, Value a, Value b) {       /* 0: it was there already */
     if (s->len * 2 >= s->cap) {
-        PairSet big = { NULL, s->cap ? s->cap * 2 : 1024, 0 };
-        big.slots = calloc(big.cap, 2 * sizeof(Value));
-        if (!big.slots) { fprintf(stderr, "Fatal: out of memory (comparing)\n"); abort(); }
-        for (size_t i = 0; i < s->cap; i++) if (s->slots[2 * i]) pair_add(&big, s->slots[2 * i], s->slots[2 * i + 1]);
+        size_t cap = s->cap ? s->cap * 2 : 1024;
+        Value *slots = calloc(cap, 2 * sizeof(Value));
+        if (!slots) { fprintf(stderr, "Fatal: out of memory (comparing)\n"); abort(); }
+        for (size_t i = 0; i < 2 * s->cap; i += 2) {
+            if (!s->slots[i]) continue;
+            size_t j = pair_slot(slots, cap, s->slots[i], s->slots[i + 1]);
+            slots[j] = s->slots[i]; slots[j + 1] = s->slots[i + 1];
+        }
         free(s->slots);
-        *s = big;
+        s->slots = slots; s->cap = cap;
     }
-    size_t i = ((a * 0x9E3779B97F4A7C15ull ^ b) * 0x9E3779B97F4A7C15ull >> 32) & (s->cap - 1);
-    for (; s->slots[2 * i]; i = (i + 1) & (s->cap - 1))
-        if (s->slots[2 * i] == a && s->slots[2 * i + 1] == b) return 0;
-    s->slots[2 * i] = a; s->slots[2 * i + 1] = b;
+    size_t i = pair_slot(s->slots, s->cap, a, b);
+    if (s->slots[i]) return 0;
+    s->slots[i] = a; s->slots[i + 1] = b;
     s->len++;
     return 1;
 }
