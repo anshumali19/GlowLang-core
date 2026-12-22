@@ -766,6 +766,9 @@ A top-level function goes to C when:
   comparisons, `and`/`or`/`not` and `value when c otherwise d`;
 - it calls only functions that also go to C.
 
+A range loop reads its upper bound once, before the first iteration.
+Changing the bound variable inside the loop does not change the range.
+
 Such a function changes nothing but its result, so when the C code cannot
 carry on, the GlowLang body runs the same call instead and the program
 behaves exactly as under `glowlang run`. The C code gives up when:

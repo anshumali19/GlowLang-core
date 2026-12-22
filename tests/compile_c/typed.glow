@@ -151,3 +151,13 @@ try:
 catch e:
     show e
 end
+
+func countup(n: int) -> int:
+    let total = 0
+    every i from 1 to n:
+        total = total + 1
+        n = 1
+    end
+    return total
+end
+show countup(4), countup(1), countup(0)
