@@ -183,6 +183,9 @@ static int jit_const_key(const Instruction *pc, int i, const unsigned char *targ
     return pc[-1].op == OP_CONST_STRING && pc[-1].r0 == key_reg && pc[-1].ptr;
 }
 
+/* The types compiled code handles; the helper does float16. */
+static const BufferDtype jit_dtypes[] = { BUF_FLOAT32, BUF_INT32, BUF_UINT8, BUF_INT8 };
+
 /* Instruction i calls the value the instruction before it loaded from a
    global. If that global holds the built-in len right now, returns that value,
    else 0. The JIT then emits: "still that very value, and the argument is a
@@ -881,10 +884,10 @@ static void emit_jmp_to(JITBuffer *buf, JumpList *l) {
 }
 
 static void emit_buffer_ptr(JITBuffer *buf, JumpList *fail);
-static void emit_buffer_get(JITBuffer *buf, Instruction *pc, JumpList *fail, JumpList *done);
-static void emit_buffer_put(JITBuffer *buf, Instruction *pc, JumpList *fail, JumpList *done);
+static void emit_buffer_index(JITBuffer *buf, Instruction *pc, JumpList *fail, JumpList *done);
 static void emit_deopt_check(JITBuffer *buf, int i);
 static void emit_fast_index(JITBuffer *buf, Instruction *pc, int i) {
+    JumpList not_buffer = {0}, buffer_done = {0};
     emit_mov_rax_reg(buf, pc->r1); // RAX = coll
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2); // mov rdx, rax
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
@@ -914,9 +917,8 @@ static void emit_fast_index(JITBuffer *buf, Instruction *pc, int i) {
     uint32_t jmp_done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
 
     /* Not a list: a buffer, or the fallback. */
-    JumpList not_buffer = {0}, buffer_done = {0};
     *(uint32_t*)&buf->code[jne_list + 2] = buf->size - (jne_list + 6);
-    emit_buffer_get(buf, pc, &not_buffer, &buffer_done);
+    emit_buffer_index(buf, pc, &not_buffer, &buffer_done);
 
     // Fallback:
     uint32_t fb_pos = buf->size;
@@ -944,6 +946,7 @@ _Static_assert(offsetof(GCObject, in_remembered_set) == JIT_OFF_REMEMBERED, "GCO
 _Static_assert(offsetof(List, dirty_from) == JIT_OFF_DIRTY_FROM, "List.dirty_from moved");
 _Static_assert(offsetof(List, size) == 36 && offsetof(List, capacity) == 40 && offsetof(List, items) == 48, "List layout moved");
 static void emit_fast_store_index(JITBuffer *buf, Instruction *pc, int i) {
+    JumpList not_buffer = {0}, buffer_done = {0};
     emit_mov_rax_reg(buf, pc->r0); // RAX = coll
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2); // mov rdx, rax
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
@@ -985,9 +988,8 @@ static void emit_fast_store_index(JITBuffer *buf, Instruction *pc, int i) {
     uint32_t jmp_done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
 
     /* Not a list: a buffer, or the fallback. */
-    JumpList not_buffer = {0}, buffer_done = {0};
     *(uint32_t*)&buf->code[jne_list + 2] = buf->size - (jne_list + 6);
-    emit_buffer_put(buf, pc, &not_buffer, &buffer_done);
+    emit_buffer_index(buf, pc, &not_buffer, &buffer_done);
 
     // Fallback:
     uint32_t fb_pos = buf->size;
@@ -1276,91 +1278,97 @@ static void emit_buffer_dtype_is(JITBuffer *buf, BufferDtype t, JumpList *other)
     emit_jcc_to(buf, 0x85, other); // jne
 }
 
-/* R[r0] = R[r1][R[r2]] for a buffer (see emit_buffer_at for the registers it
-   expects), then a jump to done; fail reads float16 and everything that is
-   not a buffer. */
-static void emit_buffer_get(JITBuffer *buf, Instruction *pc, JumpList *fail, JumpList *done) {
-    JumpList not_f32 = {0}, not_i32 = {0}, not_u8 = {0}, box = {0};
-    emit_buffer_at(buf, pc->r2, fail);
-    emit_buffer_dtype_is(buf, BUF_FLOAT32, &not_f32);
-    /* Without the sign, every NaN is above infinity; it has one stored form.
-       The number is read once: a mapped file may change between two reads. */
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // mov eax, [r10 + rcx*4]
-    jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x14); jit_emit_byte(buf, 0x00); // lea edx, [rax + rax]
-    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_u32(buf, 0xff000000u); // cmp edx, infinity * 2
-    emit_jcc_to(buf, 0x87, fail); // ja
-    jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x6e); jit_emit_byte(buf, 0xc0); // movd xmm0, eax
-    jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x5a); jit_emit_byte(buf, 0xc0); // cvtss2sd xmm0, xmm0
-    jit_emit_byte(buf, 0xf2); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x11); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r0 * 8); // movsd [R + r0*8], xmm0
-    emit_jmp_to(buf, done);
-    jump_list_patch(buf, &not_f32, buf->size);
-    emit_buffer_dtype_is(buf, BUF_INT32, &not_i32);
-    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // movsxd rax, dword [r10 + rcx*4]
-    emit_jmp_to(buf, &box);
-    jump_list_patch(buf, &not_i32, buf->size);
-    emit_buffer_dtype_is(buf, BUF_UINT8, &not_u8);
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xb6); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x0a); // movzx eax, byte [r10 + rcx]
-    emit_jmp_to(buf, &box);
-    jump_list_patch(buf, &not_u8, buf->size);
-    emit_buffer_dtype_is(buf, BUF_INT8, fail);
-    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xbe); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x0a); // movsx rax, byte [r10 + rcx]
-    jump_list_patch(buf, &box, buf->size);
+/* R[r0] = the number rcx of the numbers at r10, when they are of type t, then
+   a jump to done; other is taken for another type. */
+static void emit_buffer_get(JITBuffer *buf, Instruction *pc, BufferDtype t, JumpList *other, JumpList *fail, JumpList *done) {
+    emit_buffer_dtype_is(buf, t, other);
+    if (t == BUF_FLOAT32) {
+        /* Without the sign, every NaN is above infinity; it has one stored form.
+           The number is read once: a mapped file may change between two reads. */
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // mov eax, [r10 + rcx*4]
+        jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x14); jit_emit_byte(buf, 0x00); // lea edx, [rax + rax]
+        jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_u32(buf, 0xff000000u); // cmp edx, infinity * 2
+        emit_jcc_to(buf, 0x87, fail); // ja
+        jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x6e); jit_emit_byte(buf, 0xc0); // movd xmm0, eax
+        jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x5a); jit_emit_byte(buf, 0xc0); // cvtss2sd xmm0, xmm0
+        jit_emit_byte(buf, 0xf2); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x11); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r0 * 8); // movsd [R + r0*8], xmm0
+        emit_jmp_to(buf, done);
+        return;
+    }
+    if (t == BUF_INT32) {
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // movsxd rax, dword [r10 + rcx*4]
+    } else if (t == BUF_UINT8) {
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xb6); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x0a); // movzx eax, byte [r10 + rcx]
+    } else {
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xbe); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x0a); // movsx rax, byte [r10 + rcx]
+    }
     emit_box_int_rax(buf);
     emit_mov_reg_rax(buf, pc->r0);
     emit_jmp_to(buf, done);
 }
 
-/* R[r0][R[r1]] = R[r2] for a buffer, then a jump to done. Nothing is stored
-   before the value is known to fit, so fail can start over (and raise). */
-static void emit_buffer_put(JITBuffer *buf, Instruction *pc, JumpList *fail, JumpList *done) {
-    JumpList not_f32 = {0}, not_double = {0}, not_i32 = {0}, not_u8 = {0};
-    emit_buffer_at(buf, pc->r1, fail);
-    emit_buffer_dtype_is(buf, BUF_FLOAT32, &not_f32);
-    /* The boxed non-doubles are the 2^51 values from the int tag up to the
-       sign bit, so adding 2^51 overflows for them alone. */
-    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0xb9); jit_emit_u64(buf, 1ULL << 51); // mov r9, 2^51
-    jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x03); jit_emit_byte(buf, 0x8c); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // add r9, [R + r2*8]
-    emit_jcc_to(buf, 0x80, &not_double); // jo
-    jit_emit_byte(buf, 0xf2); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x10); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // movsd xmm0, [R + r2*8]
-    jit_emit_byte(buf, 0xf2); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x5a); jit_emit_byte(buf, 0xc0); // cvtsd2ss xmm0, xmm0
-    jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x11); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // movss [r10 + rcx*4], xmm0
-    emit_jmp_to(buf, done);
-    jump_list_patch(buf, &not_double, buf->size);
-    jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc8); // mov rax, r9
-    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe9); jit_emit_byte(buf, 0x30); // shr r9, 48
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, 0x8000); // cmp r9d, 0x8000 (the int tag, moved up by the addition)
-    emit_jcc_to(buf, 0x85, fail); // jne
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10); // shl rax, 16
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0x10); // sar rax, 16
-    jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x57); jit_emit_byte(buf, 0xc0); // xorps xmm0, xmm0 (cvtsi2ss keeps the upper half: a false dependency)
-    jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x2a); jit_emit_byte(buf, 0xc0); // cvtsi2ss xmm0, rax
-    jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x11); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // movss [r10 + rcx*4], xmm0
-    emit_jmp_to(buf, done);
-    jump_list_patch(buf, &not_f32, buf->size);
+/* The number rcx of the numbers at r10 = R[r2], when they are of type t, then a
+   jump to done; other is taken for another type. Nothing is stored before the
+   value is known to fit, so fail can start over (and raise). */
+static void emit_buffer_put(JITBuffer *buf, Instruction *pc, BufferDtype t, JumpList *other, JumpList *fail, JumpList *done) {
+    emit_buffer_dtype_is(buf, t, other);
+    if (t == BUF_FLOAT32) {
+        JumpList not_double = {0};
+        /* The boxed non-doubles are the 2^51 values from the int tag up to the
+           sign bit, so adding 2^51 overflows for them alone. */
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0xb9); jit_emit_u64(buf, 1ULL << 51); // mov r9, 2^51
+        jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x03); jit_emit_byte(buf, 0x8c); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // add r9, [R + r2*8]
+        emit_jcc_to(buf, 0x80, &not_double); // jo
+        jit_emit_byte(buf, 0xf2); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x10); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // movsd xmm0, [R + r2*8]
+        jit_emit_byte(buf, 0xf2); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x5a); jit_emit_byte(buf, 0xc0); // cvtsd2ss xmm0, xmm0
+        jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x11); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // movss [r10 + rcx*4], xmm0
+        emit_jmp_to(buf, done);
+        jump_list_patch(buf, &not_double, buf->size);
+        jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc8); // mov rax, r9
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe9); jit_emit_byte(buf, 0x30); // shr r9, 48
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, 0x8000); // cmp r9d, 0x8000 (the int tag, moved up by the addition)
+        emit_jcc_to(buf, 0x85, fail); // jne
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10); // shl rax, 16
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0x10); // sar rax, 16
+        jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x57); jit_emit_byte(buf, 0xc0); // xorps xmm0, xmm0 (cvtsi2ss keeps the upper half: a false dependency)
+        jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x2a); jit_emit_byte(buf, 0xc0); // cvtsi2ss xmm0, rax
+        jit_emit_byte(buf, 0xf3); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x11); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // movss [r10 + rcx*4], xmm0
+        emit_jmp_to(buf, done);
+        return;
+    }
     /* A whole number fits when its low bits, boxed again, are the same value. */
-    emit_buffer_dtype_is(buf, BUF_INT32, &not_i32);
-    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // movsxd rax, dword [R + r2*8]
+    if (t == BUF_INT32) {
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // movsxd rax, dword [R + r2*8]
+    } else if (t == BUF_UINT8) {
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xb6); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // movzx eax, byte [R + r2*8]
+    } else {
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xbe); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // movsx rax, byte [R + r2*8]
+    }
     emit_box_int_rax(buf);
     emit_cmp_rax_reg(buf, pc->r2);
     emit_jcc_to(buf, 0x85, fail); // jne: not a whole number, or too big for the type
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // mov [r10 + rcx*4], eax
+    if (t == BUF_INT32) {
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8a); // mov [r10 + rcx*4], eax
+    } else {
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x88); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x0a); // mov [r10 + rcx], al
+    }
     emit_jmp_to(buf, done);
-    jump_list_patch(buf, &not_i32, buf->size);
-    emit_buffer_dtype_is(buf, BUF_UINT8, &not_u8);
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xb6); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // movzx eax, byte [R + r2*8]
-    emit_box_int_rax(buf);
-    emit_cmp_rax_reg(buf, pc->r2);
-    emit_jcc_to(buf, 0x85, fail); // jne: not a whole number, or too big for the type
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x88); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x0a); // mov [r10 + rcx], al
-    emit_jmp_to(buf, done);
-    jump_list_patch(buf, &not_u8, buf->size);
-    emit_buffer_dtype_is(buf, BUF_INT8, fail);
-    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xbe); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, pc->r2 * 8); // movsx rax, byte [R + r2*8]
-    emit_box_int_rax(buf);
-    emit_cmp_rax_reg(buf, pc->r2);
-    emit_jcc_to(buf, 0x85, fail); // jne: not a whole number, or too big for the type
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x88); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x0a); // mov [r10 + rcx], al
-    emit_jmp_to(buf, done);
+}
+
+/* R[r1][R[r2]] or R[r0][R[r1]] = R[r2], with the buffer in rax, for the types
+   compiled code handles, the one the interpreter last saw here (pc->type) first.
+   Falls through for float16. */
+static void emit_buffer_index(JITBuffer *buf, Instruction *pc, JumpList *fail, JumpList *done) {
+    int put = pc->op == OP_STORE_INDEX;
+    emit_buffer_at(buf, put ? pc->r1 : pc->r2, fail);
+    BufferDtype order[4];
+    memcpy(order, jit_dtypes, sizeof order);
+    for (int k = 1; k < 4; k++) if (pc->type == 1 + order[k]) { order[k] = order[0]; order[0] = pc->type - 1; }
+    for (int k = 0; k < 4; k++) {
+        JumpList other = {0};
+        (put ? emit_buffer_put : emit_buffer_get)(buf, pc, order[k], &other, fail, done);
+        jump_list_patch(buf, &other, buf->size);
+    }
 }
 
 /* R[r1] op R[r2] in doubles, boxed into rax; jumps to fail when the
@@ -3315,8 +3323,6 @@ static uint32_t a64_buffer_dtype_not(A64 *a, BufferDtype t) {
     a64_emit(a, a64_cmp_imm(12, t));
     return a64_bcond_fwd(a, A64_NE);
 }
-/* The types compiled code handles; the helper does float16. */
-static const BufferDtype jit_dtypes[] = { BUF_FLOAT32, BUF_INT32, BUF_UINT8, BUF_INT8 };
 
 /* x0 = the number x1 of the numbers at x2, of type t. */
 static void a64_buffer_load(A64 *a, BufferDtype t) {
