@@ -157,7 +157,9 @@ fuzz-program: $(DEPS)
 	# Fork mode exits with the code of the last program it skipped: 70 for
 	# a timeout, 71 for running out of memory. What fails the run is a
 	# crash-* file, or any other code (the fuzzer itself did not work).
-	ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 ./$(BIN_DIR)/fuzz_program fuzz-corpus \
+	# A request for too much memory gives NULL, as it does outside ASan, so
+	# the error a program gets for it is what runs.
+	ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0:allocator_may_return_null=1 ./$(BIN_DIR)/fuzz_program fuzz-corpus \
 		-fork=2 -ignore_timeouts=1 -ignore_ooms=1 -timeout=5 -max_len=8192 -close_fd_mask=1 -max_total_time=$(FUZZ_SECONDS); \
 	code=$$?; \
 	if ls crash-* >/dev/null 2>&1; then echo "fuzz-program: found a crash, saved as $$(ls crash-*)"; exit 1; fi; \
