@@ -1,66 +1,53 @@
-# GlowLang CI/CD Setup Guide
+# Continuous integration
 
-## GitHub Actions
+How to run the tests of a GlowLang project on every push, and what this
+repository's own CI checks.
 
-Create `.github/workflows/ci.yml` (included in this repo):
+## For your project
+
+`glowlang test` runs every `test_*.glow` file and exits with 1 when a test
+fails, which is all a CI system needs ([testing your code](testing_your_code.md)).
+With GitHub Actions, put this in `.github/workflows/test.yml`:
 
 ```yaml
-name: GlowLang CI
-on:
-  push:
-    branches: [ main, develop ]
-  pull_request:
-    branches: [ main ]
+name: test
+on: [push, pull_request]
 
 jobs:
-  build-and-test:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install dependencies
-        run: sudo apt-get install -y flex bison libfl-dev libsqlite3-dev libssl-dev
-      - name: Build
-        run: make clean && make
-      - name: Test
-        run: ./run_all_tests.sh
-      - name: ASan build
+      - name: Install GlowLang
         run: |
-          flex -o src/lex.yy.c src/glowlang.l
-          bison -Wnone -d -o src/glowlang.tab.c src/glowlang.y
-          gcc src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c \
-              src/opt.c src/compiler.c src/vm.c src/gc.c src/stdlib.c \
-              -o bin/glowlang_asan -O1 -g -fsanitize=address \
-              -lm -pthread -lssl -lcrypto -mavx2 -msse4.2 -lfl -lsqlite3 -ldl
-      - name: Test under ASan
-        run: ASAN_OPTIONS=detect_leaks=0 GLOWLANG_BIN=./bin/glowlang_asan ./run_all_tests.sh
-      - name: Fuzz
-        run: make fuzz-parser
+          mkdir -p ~/glowlang
+          curl -fsSL https://github.com/anshumali19/GlowLang-packages/releases/latest/download/glowlang-linux-x64.tar.gz | tar -xz -C ~/glowlang
+          echo "$HOME/glowlang" >> "$GITHUB_PATH"
+      - run: glowlang fmt --check      # fails when a file is not formatted
+      - run: gdu install               # only if the project has a Glow.deps
+      - run: glowlang test
 ```
 
-## Local CI
+To stay on one version, replace `latest/download` with
+`download/v1.16.9` or whichever release you use.
 
-```bash
-chmod +x scripts/ci.sh
-./scripts/ci.sh
-```
+## This repository
 
-This runs:
-1. Clean build
-2. Full test suite (94 tests)
-3. AddressSanitizer build + tests
-4. ThreadSanitizer build + tests (with ASLR workaround)
-5. Parser fuzzing (1000 iterations)
+`.github/workflows/ci.yml` runs five jobs on every pull request and on every
+push to `main`:
 
-## Sanitizer Notes
+| Job | What it checks |
+|---|---|
+| `build-and-test` | Linux: the test suite compiled, interpreted only, under GC stress and with AddressSanitizer; the fuzzers; the C embedding and `build --c` tests |
+| `build-macos` | Apple silicon: the test suite, embedding, `build --c`, and that the ARM64 compiler ran |
+| `build-windows` | the test suite, embedding, `build --c`, and that Control Flow Guard is on |
+| `postgres` | the PostgreSQL client against a real PostgreSQL 17 server with TLS |
+| `websocket` | the WebSocket client and server against Node.js, Python and the Autobahn test suite |
 
-- **ASan**: Detects memory errors. Run with `ASAN_OPTIONS=detect_leaks=0` (GlowLang uses arena allocation).
-- **TSan**: Detects data races. Requires `setarch $(uname -m) -R` on kernel >= 6.6 due to ASLR.
+`codeql.yml` runs GitHub's code scanning. `release.yml` builds, tests and
+publishes a release when a version tag is pushed, and `verify-release.yml`
+then downloads each published archive on a clean machine, checks its checksum
+and runs the test suite with it.
 
-## Release Checklist
-
-1. All 94 tests pass
-2. ASan build: no errors
-3. TSan build: no data races
-4. Parser fuzzer: 1000 iterations clean
-5. `gdu (Glow Dependency Utility) verify`: all packages pass SHA-256
-6. Documentation updated
+To run the same tests on your own computer before you push, see
+[testing GlowLang itself](integration_testing.md).

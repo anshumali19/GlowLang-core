@@ -1,44 +1,20 @@
 ---
 name: Feature request
-about: Suggest an idea for this project
-title: "[FEATURE]:"
+about: Suggest something GlowLang should do
+title: "[FEATURE]: "
 labels: ''
 assignees: ''
 
 ---
 
-## Feature Summary
-Describe the feature clearly.
+**What you want to do, and what makes it hard today**
 
----
 
-## Problem Statement
-What problem does this solve?
+**How it could work**
 
----
-
-## Proposed Solution
-Explain how the feature should work.
-
----
-
-## Possible Syntax (Optional)
 ```glow
-# Example GlowLang syntax here
+# what the code could look like
+```
 
-##Alternatives Considered
+**Other ways you considered**
 
-Describe alternative approaches if any.
-
-##Compatibility Impact
-
-Will this affect:
-
-compiler behavior
-runtime
-syntax
-packages
-tooling
-benchmarks
-
-Explain if relevant.

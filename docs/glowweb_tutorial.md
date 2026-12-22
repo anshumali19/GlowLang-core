@@ -1,35 +1,19 @@
-# GlowWeb Tutorial — Web Development in GlowLang
+# GlowWeb Tutorial
 
-## Introduction
-
-GlowWeb provides HTTP server capabilities built on GlowLang's native `http.*` API.
-It supports routing, request handling, and concurrent client processing via `spawn`.
+GlowWeb is the web framework that comes with GlowLang (`lib/web.glow`): routes, JSON, cookies,
+templates and WebSockets. The [web guide](web_guide.md) builds an API with a database and tests
+step by step; this page describes the parts.
 
 ## Quick Start
 
-### Hello World Server
-```
-let server = http.listen(8080)
-show "Server running on port 8080"
-
-while true:
-    let client = http.accept(server)
-    when client >= 0:
-        let request = http.read(client)
-        http.send(client, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nHello from GlowLang!")
-        http.close(client)
-    end
-end
-```
-
 ### Using the GlowWeb Library
-```
+```glow
 use "lib/web.glow"
 
 let app = Server(8080)
 
 app.route("/", lambda(req): "<h1>Welcome to GlowLang</h1>")
-app.route("/api/health", lambda(req): '{"status":"ok"}')
+app.route("/api/health", lambda(req): {"status": "ok"})
 
 app.start()
 ```
@@ -38,7 +22,7 @@ app.start()
 listening at once and returns the port; `start()` calls it when you have not.
 Tests use this so they never clash over a fixed port:
 
-```
+```glow
 let app = Server(0)
 let port = app.bind()
 spawn app.start()
@@ -73,7 +57,7 @@ request path, and what it matched is in `req.params`, decoded
 `req.query_params`, are decoded too, with `+` as a space. Routes without such
 parts are tried first, so `/notes/latest` wins over `/notes/:id`.
 
-```
+```glow
 @app.get("/notes/:id")
 func note(req):
     return {"id": req.params["id"]}
@@ -97,7 +81,7 @@ with an error, so a value cannot add headers of its own. A header set with
 client gets `500` and the server prints an error, because text from a
 request could otherwise add its own headers to the response.
 
-```
+```glow
 @app.get("/login")
 func login(req, res):
     res.set_cookie("session", "s3cret", {"max_age": 86400, "secure": true})
@@ -116,7 +100,7 @@ end
 HTML-escaped, so text from users cannot add tags to the page. Compile a
 template once, outside the handler:
 
-```
+```glow
 import "template"
 let notes_page = template.compile(fs.read("views/notes.html"))
 
@@ -130,7 +114,7 @@ end
 `import "schema"` checks data against a JSON Schema and lists every problem,
 so a handler can answer 400 with all of them at once:
 
-```
+```glow
 import "schema"
 let new_note = {"type": "object", "required": ["text"], "additionalProperties": false,
     "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 500}}}
@@ -157,109 +141,46 @@ that file out of git, and variables set in the environment win over it. Run
 `glowlang watch app.glow` runs it and restarts it each time you save. `glowlang
 package app.glow` turns it into one file to copy to a server.
 
-## HTTP API Reference
+## Without GlowWeb: the `http` functions
 
-### Core Functions
+GlowWeb is built on these functions, and a program can use them directly:
+
 | Function | Description |
 |----------|-------------|
 | `http.listen(port, host)` | Create a TCP listener on the given port; 0 picks a free port, -1 means it failed. Without `host` only this computer can connect; `"0.0.0.0"` opens it to every network |
 | `http.port(server)` | The port a listener is bound to |
-| `http.accept(server)` | Accept an incoming connection (blocking) |
+| `http.accept(server)` | Wait for a connection |
 | `http.read(client, seconds, max_body)` | Read one whole HTTP request as a string; `none` when the client closes or, with `seconds`, is too slow |
-| `http.send(client, data)` | Send response data to the client |
+| `http.send(client, data)` | Send data to the client |
 | `http.close(handle)` | Close a server or client connection |
-| `http.request(method, url, headers, body)` | Make an outbound HTTP request |
+| `http.request(method, url, headers, body)` | Make an HTTP request to another server |
 
-### Building Responses
-```
-func send_json(client, status, data):
-    let body = json.stringify(data)
-    let response = "HTTP/1.1 " + status + "\r\n"
-    response = response + "Content-Type: application/json\r\n"
-    response = response + "Content-Length: " + len(body) + "\r\n"
-    response = response + "\r\n"
-    response = response + body
-    http.send(client, response)
-end
-```
+Each connection gets its own thread here, so a slow client does not hold up the others:
 
-### Parsing Requests
-```
-func parse_request(raw):
-    let result = {}
-    let lines = raw.split("\n")
-    when len(lines) > 0:
-        let first_line = lines[0].split(" ")
-        when len(first_line) >= 2:
-            result["method"] = first_line[0]
-            result["path"] = first_line[1]
+```glow
+func handle(client):
+    try:
+        let req = http.read(client, 10)
+        when req != none:
+            let path = req.split(" ")[1]
+            let body = json.stringify({"path": path})
+            http.send(client, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                      str(body.byte_len()) + "\r\nConnection: close\r\n\r\n" + body)
         end
+    finally:
+        http.close(client)
     end
-    return result
-end
-```
-
-## REST API Pattern
-```
-let db = sqlite.open("api.db")
-sqlite.exec(db, "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT, price REAL)")
-
-func handle_request(client):
-    let raw = http.read(client)
-    let req = parse_request(raw)
-    
-    when req["path"] == "/api/items":
-        let rows = sqlite.query(db, "SELECT * FROM items")
-        send_json(client, "200 OK", rows)
-    otherwise:
-        send_json(client, "404 Not Found", {"error": "not found"})
-    end
-    
-    http.close(client)
 end
 
 let server = http.listen(8080)
 while true:
     let client = http.accept(server)
     when client >= 0:
-        spawn handle_request(client)
+        spawn handle(client)
     end
 end
 ```
 
-## Concurrent Request Handling
-
-GlowLang processes requests concurrently using `spawn`:
-```
-func handle_client(client):
-    let request = http.read(client)
-    # Process request...
-    let response = "HTTP/1.1 200 OK\r\n\r\nOK"
-    http.send(client, response)
-    http.close(client)
-end
-
-let server = http.listen(8080)
-while true:
-    let client = http.accept(server)
-    spawn handle_client(client)
-end
-```
-
-## JSON API Helpers
-```
-# Parse JSON request body
-let data = json.parse(request_body)
-
-# Build JSON response
-let response = json.stringify({"status": "ok", "count": 42})
-```
-
-## Best Practices
-
-1. **Always close connections** — use `http.close(client)` after sending response
-2. **Use spawn for concurrency** — handle each client in its own thread
-3. **Set Content-Length** — always include Content-Length header for proper HTTP
-4. **Error handling** — wrap request handlers in try/catch
-5. **Database connections** — share a single SQLite connection (WAL mode for concurrency)
-6. **Timeouts** — GlowWeb closes slow clients after `app.timeout` seconds; a server of your own can pass `seconds` to `http.read`
+`Content-Length` counts bytes, so it uses `byte_len()`: `len()` counts characters, and text such as
+`é` has more bytes than characters. Without `Content-Length` the client must wait for the connection
+to close. GlowWeb takes care of all of this, of keep-alive and of limits on what a client may send.

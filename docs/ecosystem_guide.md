@@ -1,50 +1,92 @@
-# GlowLang Ecosystem Guide
+# Modules and packages
 
-## Module System
+Where a GlowLang program finds code it did not write itself: the modules
+built into GlowLang, the standard library, your own files, and packages.
 
-GlowLang uses the `use` keyword exclusively for module imports. **Do not use `import` or `require`.**
+## Built-in modules
+
+These are part of the `glowlang` program and need no `import`:
+
+| Module | What it is for |
+|---|---|
+| `os`, `fs` | time, environment, exit codes; files and folders |
+| `math`, `crypto` | mathematics; hashes, signatures, random values |
+| `json`, `sqlite`, `redis` | JSON; the SQLite and Redis databases |
+| `http`, `tcp` | HTTP client and server; plain TCP connections |
+| `buffer`, `tensor` | typed number arrays; arrays of decimals with vector instructions |
+| `threads`, `debug` | waiting for threads and locks; stack traces and profiling |
+
+The [language reference](language_reference.md#18-standard-library) lists
+every function.
+
+## Standard library
+
+Files written in GlowLang that come with it, in `lib/`. Load one by name:
 
 ```glow
-use "lib/web.glow"
-use "lib/orm.glow"
-use "lib/tensor_utils.glow"
+import "csv"
+show csv.parse("name,age\nAda,36\n")     # [[name, age], [Ada, 36]]
 ```
 
-## Standard Library
+| For | Libraries |
+|---|---|
+| Web and services | `web`, `websocket`, `middleware`, `http_client`, `jwt`, `oauth`, `rest`, `schema`, `url` |
+| Files and settings | `csv`, `toml`, `yaml`, `ini`, `dotenv` |
+| Text | `re`, `template`, `markdown`, `textwrap`, `humanize`, `diff` |
+| Databases | `orm`, `db`, `postgres` |
+| Programs and processes | `cli`, `shell`, `parallel`, `async`, `sync`, `log`, `retry`, `cron` |
+| Data and numbers | `collections`, `lru`, `datetime`, `semver`, `tensor_utils`, `glownum`, `glowframe`, `glowlearn`, `ai` |
+| Outside services | `sheets`, `sms`, `whatsapp`, `razorpay` ([services.md](services.md)) |
+| Other languages | `bridge`, for Python and Node.js ([bridge_guide.md](bridge_guide.md)) |
 
-| Module | Description | Key Functions |
-|--------|-------------|---------------|
-| `os` | Operating system | `os.time()`, `os.exit(code)`, `os.sleep(ms)`, `os.system(cmd)` |
-| `math` | Mathematics | `math.abs()`, `math.min()`, `math.max()`, `math.sqrt()`, `math.floor()`, `math.ceil()`, `math.round()` |
-| `fs` | Filesystem | `fs.read(path)`, `fs.write(path, data)`, `fs.exists(path)`, `fs.size(path)`, `fs.mkdir(path)`, `fs.remove(path)`, `fs.list(path)` |
-| `json` | JSON handling | `json.parse(str)`, `json.stringify(val)` |
-| `http` | HTTP client | `http.get(url)`, `http.post(url, body)` |
-| `tensor` | Tensor ops | `tensor.create(n)`, `tensor.zeros(n)`, `tensor.ones(n)`, `tensor.dot(a, b)` |
+## Your own files
 
-## Package Manager (gdu (Glow Dependency Utility))
+```glow
+import "lib/prices.glow"          # a path, seen from this file
+```
+
+`import` and `use` do the same thing. A path ending in `.glow` is a file; a
+bare name such as `"csv"` is looked up next to the importing file, then in
+`.glow_pkg/`, then in the standard library. Neither ever downloads anything.
+
+`use "report.glow" with ["read:data/"]` limits what a file may do: see
+[module permissions](module_permissions.md).
+
+## Packages
+
+`gdu` (Glow Dependency Utility) is the package manager. It comes with
+GlowLang and installs from the
+[GlowLang-packages](https://github.com/anshumali19/GlowLang-packages) registry
+into `.glow_pkg/` inside your project.
 
 ```bash
-gdu init                   # Initialize project
-gdu add web                # Add dependency
-gdu add web 1.2.0          # Add with version
-gdu install                # Install all deps
-gdu resolve                # Generate Glow.lock
-gdu verify                 # Verify SHA-256 checksums
-gdu list                   # List installed
-gdu search <query>         # Search registry
-gdu outdated               # Check for updates
-gdu cache clean            # Clear cache
+gdu init                    # make Glow.deps and .glow_pkg/
+gdu search json             # search the registry by name and description
+gdu install middleware      # download a package and add it to Glow.deps
+gdu install                 # install everything in Glow.deps
+gdu resolve                 # write Glow.lock: versions with SHA-256 checksums
+gdu verify                  # check the installed files against Glow.lock
+gdu list                    # what is installed
+gdu outdated                # what has a newer version
+gdu remove middleware
 ```
 
-## Project Structure
+Commit `Glow.deps` and `Glow.lock`. With a lock file, `gdu install` refuses a
+download whose checksum differs. How `gdu` works is described in
+[GDU_DESIGN.md](../tools/gdu/GDU_DESIGN.md); how to publish, in
+[package_authoring.md](package_authoring.md).
+
+## Layout of a project
 
 ```
 my_project/
-├── Glow.deps          # Dependencies
-├── Glow.lock          # Locked versions with SHA-256
-├── .glow_pkg/         # Installed packages
-│   └── .cache/        # Download cache
-├── lib/               # Local libraries
-├── tests/             # Test files
-└── main.glow          # Entry point
+├── app.glow           # where the program starts
+├── lib/               # your own modules
+├── test_app.glow      # tests: glowlang test
+├── Glow.deps          # packages the project needs
+├── Glow.lock          # their exact versions and checksums
+└── .glow_pkg/         # the installed packages (not committed)
 ```
+
+`glowlang new my_project` makes a web API to start from, and
+`glowlang new my_tool --cli` a command-line tool.

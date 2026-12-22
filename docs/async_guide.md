@@ -1,407 +1,176 @@
-# GlowLang Async & Concurrency Guide
+# Threads, tasks and parallel work
 
-A comprehensive guide to writing concurrent and asynchronous programs in GlowLang — covering thread spawning, tasks, the GIL, synchronization patterns, and real-world examples.
+GlowLang has two ways to do several things at once. Which one helps depends on
+what the program spends its time on:
 
----
+| The program | Use | Why |
+|---|---|---|
+| waits: network, timers, other programs | threads: `spawn`, `lib/async.glow` | waiting threads let the others run |
+| computes | workers: `lib/parallel.glow` | each worker has its own interpreter and runs on its own core |
 
-## Concurrency Model Overview
+Threads share one interpreter lock (the GIL): only one of them runs GlowLang
+code at any moment. They do not make computing faster.
 
-GlowLang provides concurrency through **OS-level threads** with a **Global Interpreter Lock (GIL)**. This model offers:
+## Starting a thread
 
-- **Simple mental model** — no data races on GlowLang objects
-- **True I/O concurrency** — the GIL is released during blocking I/O
-- **Lightweight spawning** — create threads with a single `spawn` keyword
-
-```
-Main Thread ─────────────────────────────────────▶
-                 │           │           │
-              spawn       spawn       spawn
-                 │           │           │
-Worker 1 ────────┘           │           │
-Worker 2 ────────────────────┘           │
-Worker 3 ────────────────────────────────┘
-```
-
----
-
-## 1. Basic Spawning
-
-### The `spawn` Keyword
-Use `spawn` to launch a function in a new OS thread:
+`spawn` calls a function on a new thread and goes on at once:
 
 ```glow
 func greet(name):
-    show f"Hello from thread: {name}"
+    os.sleep(50)
+    show "hello from", name
 end
 
-spawn greet("Worker-A")
-spawn greet("Worker-B")
-
-show "Main thread continues immediately"
-os.sleep(100)   # Wait for workers to finish
+spawn greet("a thread")
+show "main goes on"
+threads.join_all()          # wait for every spawned thread
 ```
 
-**Output (order may vary):**
 ```
-Main thread continues immediately
-Hello from thread: Worker-A
-Hello from thread: Worker-B
+main goes on
+hello from a thread
 ```
 
-### Spawning with Arguments
-```glow
-func compute(id, iterations):
-    let sum = 0
-    let i = 0
-    while i < iterations:
-        sum = sum + i
-        i = i + 1
-    end
-    show f"Worker {id}: sum = {sum}"
-end
+- `spawn` is a statement and gives nothing back. For a result, use a `Task`.
+- A program waits for its threads before it ends. `threads.join_all()` waits
+  earlier, when the next line needs their work to be done.
+- An error in a thread is printed and ends only that thread. The program
+  carries on, and its exit code stays 0: catch errors inside the function if
+  they matter.
 
-spawn compute(1, 1000)
-spawn compute(2, 2000)
-spawn compute(3, 3000)
-
-os.sleep(2000)
-show "All workers complete"
-```
-
----
-
-## 2. Tasks with Results (`lib/async.glow`)
-
-`spawn` starts a function and forgets it. To get a result back, or an error,
-use `Task` and `TaskGroup` from `lib/async.glow`:
+## Results: tasks
 
 ```glow
 import "async"
 
-func fetch_page(url):
-    os.sleep(500)   # waiting (I/O, sleep) lets other threads run
-    return "HTML of " + url
+func fetch(name):
+    os.sleep(200)                   # stands for a slow request
+    return "page " + name
 end
 
-# One task: start it on a background thread, wait for its result.
-let t = Task("home", lambda(): fetch_page("https://example.com"))
-t.start()
-show t.wait()                       # HTML of https://example.com
-show t.status                       # done
-
-# Several at once: about 0.5 s in total, not 1.5 s.
 let group = TaskGroup("pages")
-group.create("a", lambda(): fetch_page("a.example"))
-group.create("b", lambda(): fetch_page("b.example"))
-group.create("c", lambda(): fetch_page("c.example"))
-show group.start_all()              # [HTML of a.example, HTML of b.example, HTML of c.example]
-group.summary()                     # TaskGroup 'pages': 3 tasks, 3 done, 0 failed
+group.create("a", lambda(): fetch("a"))
+group.create("b", lambda(): fetch("b"))
+group.create("c", lambda(): fetch("c"))
+show group.start_all()              # [page a, page b, page c], after about 0.2 s
 
-# An error inside a task is kept, not lost.
 let bad = Task("bad", lambda(): 1 / 0)
 bad.start()
 bad.wait()
 show bad.status, bad.error          # failed Division by zero
 ```
 
-`Task(name, fn)` has `start()` (run on a background thread), `run()` (run
-now, on this thread), `wait()` (the result), and `.status` (`pending`,
-`running`, `done`, `failed`), `.result` and `.error`. `TaskGroup` has
-`create(name, fn)`, `start_all()` (all at once; returns their results in
-order), `run_all()` (one after another), `wait_all()`, `results()` and
-`summary()`. The library also has `Channel` (a message queue between
-threads), `Timer` and `Periodic`.
+| | |
+|---|---|
+| `Task(name, fn)` | `start()` runs `fn` on a thread, `run()` on this one; `wait()` gives the result; `.status` is `pending`, `running`, `done` or `failed`; `.error` holds what went wrong |
+| `TaskGroup(name)` | `create(name, fn)` adds a task; `start_all()` runs all at once and returns their results in order; `run_all()` runs one after another |
+| `Timer(name, ms, fn)` | `start()` calls `fn` once, after `ms` milliseconds |
+| `Periodic(name, ms, fn)` | `start()` calls `fn` every `ms` milliseconds until `stop()`, or as often as `set_max(n)` says |
 
----
+## Passing messages: channels
 
-## 3. Understanding the GIL
+A `Channel` is a queue that threads can share. One side sends, the other
+receives, and neither touches the other's variables:
 
-### How the GIL Works
-
-The Global Interpreter Lock ensures only one thread executes GlowLang bytecode at a time:
-
-```
-Time ────────────────────────────────────────────▶
-
-Thread 1:  [CPU work] ─── [I/O: release GIL] ─── [CPU work]
-Thread 2:  [waiting]  ─── [CPU work] ──────────── [waiting]
-Thread 3:  [waiting]  ─── [waiting]  ──────────── [CPU work]
-```
-
-### When the GIL is Released
-The GIL is automatically released during native I/O operations:
-
-| Operation | GIL Released? | True Concurrency? |
-|-----------|:-------------:|:-----------------:|
-| `os.sleep()` | ✅ | ✅ |
-| `http.accept()` | ✅ | ✅ |
-| `http.read()` | ✅ | ✅ |
-| `http.send()` | ✅ | ✅ |
-| `sqlite.query()` | ✅ | ✅ |
-| `sqlite.exec()` | ✅ | ✅ |
-| `redis.get()` | ✅ | ✅ |
-| `fs.read()` | ✅ | ✅ |
-| Pure computation | ❌ | ❌ |
-| `tensor.add()` | ✅ | ✅ (SIMD native) |
-
-### Implication
-- **I/O-bound workloads** achieve true parallelism
-- **CPU-bound workloads** are serialized (one thread at a time)
-- **Tensor operations** run outside the GIL for maximum SIMD throughput
-
----
-
-## 4. Concurrent Server Pattern
-
-### Multi-Client Web Server
 ```glow
-func handle_client(client):
-    let request = http.read(client)
-    show "Received request"
+import "async"
 
-    # Simulate processing
-    os.sleep(100)
+let jobs = Channel("jobs")
 
-    let body = "{\"status\": \"ok\"}"
-    let response = "HTTP/1.1 200 OK\r\n"
-    response = response + "Content-Type: application/json\r\n"
-    response = response + "Content-Length: " + len(body) + "\r\n\r\n"
-    response = response + body
-
-    http.send(client, response)
-    http.close(client)
-    show "Client served"
-end
-
-show "Starting concurrent server on port 8080..."
-let server = http.listen(8080)
-
-let count = 0
-while count < 100:
-    let client = http.accept(server)    # GIL released here
-    spawn handle_client(client)         # Handle in new thread
-    count = count + 1
-end
-
-http.close(server)
-```
-
-Each client connection is handled in its own thread, and `http.accept()` releases the GIL so other threads can run.
-
----
-
-## 5. Worker Pool Pattern
-
-### Fan-Out / Fan-In
-```glow
-let results = []
-
-func worker(id, data):
-    show f"Worker {id} processing..."
-    os.sleep(200)
-
-    # Simulate work
-    let result = len(data) * 2
-    show f"Worker {id} done: {result}"
-    append(results, result)
-end
-
-# Fan out: distribute work across workers
-let datasets = ["data-a", "data-bb", "data-ccc", "data-dddd"]
-let i = 0
-for each data in datasets:
-    spawn worker(i, data)
-    i = i + 1
-end
-
-# Fan in: wait for all results
-os.sleep(1000)
-show "All results:", results
-```
-
----
-
-## 6. Periodic Task Pattern
-
-### Background Timer
-```glow
-func health_check():
-    let count = 0
-    while count < 5:
-        show f"Health check #{count}: OK"
-        os.sleep(2000)   # Check every 2 seconds
-        count = count + 1
-    end
-    show "Health check monitor stopped"
-end
-
-func main_work():
-    show "Main application running..."
-    os.sleep(10000)
-    show "Main application done"
-end
-
-# Launch health check in background
-spawn health_check()
-
-# Main work continues
-main_work()
-```
-
----
-
-## 7. Concurrent I/O Pattern
-
-### Parallel Data Fetching
-```glow
-func fetch_users():
-    show "Fetching users from database..."
-    let db = sqlite.open("app.db")
-    let users = sqlite.query(db, "SELECT * FROM users")
-    sqlite.close(db)
-    show "Users fetched:", len(users), "records"
-end
-
-func fetch_config():
-    show "Fetching config from Redis..."
-    try:
-        with redis.connect("127.0.0.1", 6379, 2) as r:
-            let config = redis.get(r, "app_config")
-            show "Config fetched:", config
+func worker():
+    while true:
+        let job = jobs.receive_wait(1000)      # wait up to 1 s; none if nothing came
+        when job is none:
+            stop
         end
-    catch e:
-        show "Redis unavailable, using defaults"
+        show "did", job
     end
 end
 
-func send_notification():
-    show "Sending notification..."
-    os.sleep(300)   # Simulate HTTP call
-    show "Notification sent"
+spawn worker()
+every i from 1 to 3:
+    jobs.send(i)
 end
-
-# Launch all I/O operations concurrently
-spawn fetch_users()
-spawn fetch_config()
-spawn send_notification()
-
-show "All I/O tasks launched"
-os.sleep(2000)
-show "Application ready"
+jobs.send(none)                                # tells the worker to stop
+threads.join_all()
 ```
 
----
+`receive()` does not wait, and `drain()` takes every message at once.
 
-## 8. Error Handling in Concurrent Code
+## Sharing data: locks
 
-### Thread-Safe Exception Handling
-Each spawned thread has its own exception handler chain:
+A thread can lose its turn between any two steps, so a change that takes more
+than one step needs a lock. `with` takes it and always gives it back, also
+after an error:
 
 ```glow
-func risky_worker(id):
-    try:
-        show f"Worker {id} starting"
+use "lib/sync.glow"
 
-        when id == 2:
-            throw f"Worker {id} encountered an error!"
-        end
+let balance = 100
+let lock = Mutex()
 
-        show f"Worker {id} completed successfully"
-    catch e:
-        show f"Worker {id} error: {e}"
-    end
-end
-
-spawn risky_worker(1)
-spawn risky_worker(2)
-spawn risky_worker(3)
-
-os.sleep(500)
-show "Main thread: all workers have been handled"
-```
-
-### Defensive Spawning Pattern
-```glow
-func safe_spawn(task_fn, task_name):
-    func wrapper():
-        try:
-            task_fn()
-        catch e:
-            show f"[ERROR] Task '{task_name}' failed: {e}"
+func withdraw(amount):
+    with lock:
+        when balance >= amount:
+            balance = balance - amount
         end
     end
-    spawn wrapper()
 end
 
-func dangerous_work():
-    throw "Unexpected failure!"
+repeat 5 times:
+    spawn withdraw(30)
 end
-
-safe_spawn(dangerous_work, "data-sync")
-os.sleep(500)
+threads.join_all()
+show balance                       # 10
 ```
 
----
+`lib/sync.glow` also has `AtomicCounter` (a shared number), `WaitGroup` (wait
+until a number of jobs is done) and `Barrier` (wait until all have arrived).
+They are built on `threads.lock()`: see the
+[language reference](language_reference.md#threads-threads).
 
-## 9. Concurrency with Classes
+## What lets other threads run
 
-### Thread-Safe Service
+While a thread is inside one of these, the others run:
+
+- `os.sleep`, `os.system`, `input`, reading standard input;
+- HTTP, TCP, TLS, WebSocket, Redis and PostgreSQL calls;
+- `process` calls that run, read from or wait for another program;
+- `fs.watch`, password hashing and key generation;
+- waiting for a lock, a task, a worker or `threads.join_all()`;
+- C functions loaded with `ffi` and marked `release_gil`.
+
+These hold the lock until they finish: SQLite queries, `fs.read` and
+`fs.write`, and the `tensor` functions. Computing GlowLang code gives the
+others a turn at loops and calls.
+
+## Computing on every core
+
 ```glow
-blueprint WorkerPool:
-    action init(size):
-        self.size = size
-        self.active = 0
+# work.glow
+func count(limit):
+    let n = 0
+    every i from 1 to limit:
+        when i % 7 == 0:
+            n = n + 1
+        end
     end
-
-    action submit(task_fn, task_id):
-        show f"Submitting task {task_id}"
-        self.active = self.active + 1
-        spawn task_fn(task_id)
-    end
-
-    action status():
-        show f"Pool: {self.active} tasks submitted (pool size: {self.size})"
-    end
+    return n
 end
-
-func do_work(id):
-    show f"Task {id} executing..."
-    os.sleep(500)
-    show f"Task {id} complete"
-end
-
-let pool = WorkerPool(4)
-pool.init(4)
-pool.submit(do_work, 1)
-pool.submit(do_work, 2)
-pool.submit(do_work, 3)
-pool.status()
-
-os.sleep(2000)
 ```
 
----
+```glow
+# main.glow
+import "parallel"
+show parallel.map("work.glow", "count", [1000000, 2000000, 3000000])     # [142857, 285714, 428571]
+```
 
-## 10. Best Practices
+Workers do not share variables with the program: the items and results are
+copied. The [process guide](process_guide.md#using-every-core-import-parallel)
+explains `parallel.map` and `parallel.Pool`.
 
-### Do's
-- ✅ Use `spawn` for I/O-bound tasks (HTTP, database, file I/O)
-- ✅ Use `try/catch` inside spawned functions for error isolation
-- ✅ Use `os.sleep()` to wait for spawned threads when needed
-- ✅ Keep shared state minimal between threads
-- ✅ Use `task` keyword to document concurrent-intended functions
+## A server
 
-### Don'ts
-- ❌ Don't rely on thread execution order
-- ❌ Don't spawn hundreds of threads for CPU-bound work (GIL limits benefit)
-- ❌ Don't modify shared lists from multiple threads without coordination
-- ❌ Don't forget to wait for spawned threads before program exit
-
-### Performance Tips
-- For CPU-bound parallelism, use `tensor.*` operations (they release the GIL and use SIMD)
-- For I/O parallelism, spawn freely — the GIL is released during all I/O
-- Profile with `os.time()` to measure actual concurrency gains
-
----
-
-*GlowLang Async & Concurrency Guide v1.0*
+You do not need threads of your own for a web server:
+[GlowWeb](glowweb_tutorial.md) answers each request on a thread, up to 100 at a
+time.

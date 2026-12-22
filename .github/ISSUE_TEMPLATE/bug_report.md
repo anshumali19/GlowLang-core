@@ -1,47 +1,23 @@
 ---
 name: Bug report
-about: Create a report to help us improve
-title: "[BUG}:"
+about: Something does not work as it should
+title: "[BUG]: "
 labels: ''
 assignees: ''
 
 ---
 
-## Bug Description
-Clearly describe the issue.
+**What happens**
 
----
 
-## Steps To Reproduce
-1. 
-2. 
-3. 
+**A small program that shows it**
 
----
+```glow
 
-## Expected Behavior
-What should have happened?
+```
 
----
+**What you expected**
 
-## Actual Behavior
-What actually happened?
 
----
-
-## GlowLang Version
-Example:
-v0.1-alpha
-
----
-
-## Operating System
-- Windows
-- Linux
-- macOS
-- Other
-
----
-
-## Additional Context
-Screenshots, logs, compiler output, or extra information.
+**Version and system**
+Output of `glowlang --version`, and your operating system:

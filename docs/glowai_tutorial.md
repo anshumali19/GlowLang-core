@@ -1,118 +1,93 @@
-# GlowAI Tutorial — Machine Learning in GlowLang
+# A small neural network
 
-## Introduction
+`lib/ai.glow` is a neural-network library written in GlowLang, for learning
+how training works and for small models. It runs on one CPU core. For large
+models or a GPU, call PyTorch through the [Python bridge](bridge_guide.md).
 
-GlowAI provides neural network building blocks on top of GlowLang's native tensor engine.
-All tensor operations use SIMD-accelerated C code via the `tensor.*` native API.
+This page trains two networks. [tensor_guide.md](tensor_guide.md) explains
+tensors, which hold the numbers.
 
-## Getting Started
+## Learn a line
 
-### Creating Tensors
-```
-# Fixed-size tensor filled with zeros
-let data = tensor.zeros(10)
+The network sees four points of `y = 2x + 1` and has to find the 2 and the 1:
 
-# Create and fill manually
-let weights = tensor.create(5)
-tensor.set(weights, 0, 0.5)
-tensor.set(weights, 1, -0.3)
-tensor.set(weights, 2, 0.8)
-tensor.set(weights, 3, -0.1)
-tensor.set(weights, 4, 0.6)
-```
-
-### Tensor Operations
-```
-let a = tensor.zeros(5)
-let b = tensor.zeros(5)
-
-# Fill with data
-let i = 0
-while i < 5:
-    tensor.set(a, i, i * 1.0)
-    tensor.set(b, i, i * 2.0)
-    i = i + 1
-end
-
-# Element-wise operations
-let c = tensor.add(a, b)    # [0, 3, 6, 9, 12]
-let d = tensor.mul(a, b)    # [0, 2, 8, 18, 32]
-
-# Dot product
-let dot = tensor.dot(a, b)  # 0+2+8+18+32 = 60
-```
-
-## Building Neural Networks
-
-### Layer Blueprint
-```
+```glow
 use "lib/ai.glow"
 
-blueprint Layer:
-    action init(in_dim, out_dim):
-        self.weights = tensor.create(in_dim * out_dim)
-        self.bias = tensor.zeros(out_dim)
-    end
+let xs = []
+let ys = []
+for each x in [0.0, 1.0, 2.0, 3.0]:
+    xs.push(list_to_tensor([x]))
+    ys.push(list_to_tensor([2 * x + 1]))
+end
 
-    action forward(input):
-        return tensor.add(tensor.dot(input, self.weights), self.bias)
-    end
+let net = NeuralNet([1, 1])                  # one number in, one number out
+let training = TrainingLoop(net, Optimizer(0.05), LossFunction("mse"))
+training.train(xs, ys, 200, 1)               # 200 rounds, 1 output
+
+show round(net.predict(list_to_tensor([10.0]))[0], 2)      # 21
+```
+
+- `NeuralNet([1, 1])` has one layer. `NeuralNet([10, 8, 1])` would take 10
+  numbers, pass them through a hidden layer of 8 and give 1.
+- `Optimizer(0.05)` changes the weights after every example by 0.05 times the
+  gradient. A larger number learns faster, until the loss grows instead of
+  shrinking.
+- `LossFunction("mse")` is the mean squared error. `"cross_entropy"` is for
+  yes-or-no answers.
+- `train` prints the loss every 10 rounds and returns the loss of every round.
+
+## Learn yes or no
+
+A layer can end with `"relu"`, `"sigmoid"` or `"tanh"`. A sigmoid gives a number
+between 0 and 1, which suits a yes-or-no answer. This one learns "or":
+
+```glow
+use "lib/ai.glow"
+
+let inputs = [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
+let answers = [0.0, 1.0, 1.0, 1.0]
+
+let net = NeuralNet([2, 1])
+net.set_layer_activation(0, "sigmoid")
+let training = TrainingLoop(net, Optimizer(0.5), LossFunction("cross_entropy"))
+training.train([list_to_tensor(x) for each x in inputs], [list_to_tensor([a]) for each a in answers], 500, 1)
+
+for each x in inputs:
+    show x, net.predict(list_to_tensor(x))[0] > 0.5
 end
 ```
 
-### Simple Neural Network
-```
-blueprint SimpleNet:
-    action init():
-        self.l1 = Layer(10, 5)
-        self.l2 = Layer(5, 1)
-    end
-
-    action predict(input):
-        let x = self.l1.forward(input)
-        return self.l2.forward(x)
-    end
-end
-
-let net = SimpleNet()
-let input = tensor.zeros(10)
-let output = net.predict(input)
-show "Prediction: ", output
-```
-
-## Tensor Utilities
-
-The `lib/tensor_utils.glow` library provides higher-level operations:
+It ends with:
 
 ```
-use "lib/tensor_utils.glow"
-
-# Statistical operations
-let data = tensor.create(5)
-tensor.set(data, 0, 1.0)
-tensor.set(data, 1, 2.0)
-tensor.set(data, 2, 3.0)
-tensor.set(data, 3, 4.0)
-tensor.set(data, 4, 5.0)
-
-let mean = tensor_mean(data, 5)     # 3.0
-let max_v = tensor_max(data, 5)     # 5.0
-let min_v = tensor_min(data, 5)     # 1.0
-
-# Activation functions
-let relu_out = tensor_relu(data, 5)
-let sigmoid_out = tensor_sigmoid(data, 5)
-let softmax_out = tensor_softmax(data, 5)
-
-# Matrix operations (row-major flat tensors)
-let mat_a = tensor.create(6)  # 2x3 matrix
-let mat_b = tensor.create(6)  # 3x2 matrix
-let result = mat_multiply(mat_a, mat_b, 2, 3, 2)  # 2x2 result
+[0, 0] false
+[0, 1] true
+[1, 0] true
+[1, 1] true
 ```
 
-## Performance Tips
+## Save and load
 
-1. **Use tensor.zeros() for large allocations** — pre-allocates contiguous memory
-2. **SIMD acceleration** — tensor.add(), tensor.mul() use AVX2/SSE4.2 for large tensors
-3. **Batch operations** — process multiple samples at once rather than one-by-one
-4. **Minimize tensor creation** — reuse tensors where possible to reduce GC pressure
+```glow
+save_model(net, "or.json")
+
+let copy = NeuralNet([2, 1])            # the same shape
+load_model(copy, "or.json")
+```
+
+The file holds the weights as JSON.
+
+## Other helpers
+
+| Function | What it does |
+|---|---|
+| `normalize_tensor(t, n)` | shifts and scales to mean 0 and standard deviation 1 |
+| `min_max_normalize(t, n)` | scales to the range 0 to 1 |
+| `one_hot_encode(value, classes)` | a tensor of zeros with a 1 at `value` |
+| `list_to_tensor(list)`, `tensor_to_list(t, n)` | conversions |
+
+`lib/tensor_utils.glow` has `tensor_mean`, `tensor_variance`, `tensor_softmax`
+and similar functions. For larger networks with automatic gradients there is
+`lib/glowgrad.glow`: [ai_libraries.md](ai_libraries.md) describes it and the
+other data libraries.

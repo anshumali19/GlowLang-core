@@ -1,52 +1,97 @@
-# GlowLang Tensor & ML Guide
+# Tensors
 
-## Creating Tensors
+A tensor is a fixed-size array of decimal numbers (64-bit floats) stored side
+by side. The functions of the built-in `tensor` module work on whole tensors at
+once, in C, and use AVX2 and FMA vector instructions when the processor has
+them.
 
-```glow
-t = tensor.create(100)     # Uninitialized float64 array
-z = tensor.zeros(50)       # Zero-filled
-o = tensor.ones(50)        # One-filled
-```
+For arrays of other number types, data shared with C, or files mapped into
+memory, use a [buffer](language_reference.md#buffers-buffer) instead.
 
-## Element-wise Operations
-
-Tensors support SIMD-accelerated element-wise operations:
+## Making and filling one
 
 ```glow
-a = tensor.ones(1000)
-b = tensor.ones(1000)
-
-c = tensor.add(a, b)    # Element-wise add (AVX2 when the CPU has it)
-d = tensor.sub(a, b)    # Element-wise subtract
-e = tensor.mul(a, b)    # Element-wise multiply
+let z = tensor.zeros(5)
+let o = tensor.ones(5)
+z[0] = 3.5
+show z                 # [3.5, 0, 0, 0, 0]
+show z[0], len(o)      # 3.5 5
 ```
 
-The `+`, `-` and `*` operators do not work on tensors; use these functions.
+`tensor.create(n)` is the same as `tensor.zeros(n)`. A tensor holds at most
+10,000,000 numbers: `create`, `zeros` and `ones` give `none` for more. An index
+outside the tensor gives `none` as well; it is not an error.
 
-## Indexing
+From a list, and back:
 
 ```glow
-t = tensor.create(10)
-t[0] = 3.14
-t[1] = 2.71
-show t[0]          # 3.14
+use "lib/tensor_utils.glow"
+let t = tensor_from_list([1.0, 2.0, 3.0])
+show tensor_to_list(t, 3)      # [1, 2, 3]
 ```
 
-## Matrix Multiplication
+## Arithmetic
 
 ```glow
-a = tensor.create(9)   # 3x3 matrix stored flat
-b = tensor.create(9)
-# Fill matrices...
-result = tensor.dot(a, b)
+let a = tensor.ones(4)
+let b = tensor.ones(4)
+b[3] = 5
+
+show tensor.add(a, b)      # [2, 2, 2, 6]
+show tensor.sub(a, b)      # [0, 0, 0, -4]
+show tensor.mul(a, b)      # [1, 1, 1, 5]
+show tensor.dot(a, b)      # 8
 ```
 
-## Memory Layout
+- Each function returns a new tensor; `dot` returns one number, the sum of the
+  products.
+- The second tensor of `add`, `sub` and `mul` may be shorter when its length
+  divides the first one's: it is then repeated. For other lengths the result is
+  `none`.
+- `+`, `-` and `*` do not work on tensors.
 
-Tensors are backed by `PackedArray` objects with `PACKED_FLOAT64` type. They are contiguous float64 arrays managed by the GC, with SIMD alignment for vectorized operations.
+## Matrices
 
-## Performance Notes
+A matrix is a tensor that holds its rows one after another. The functions take
+the number of rows and columns:
 
-- Element-wise add, subtract, multiply, dot and matmul use AVX2 + FMA when the CPU has them (checked at run time), and plain scalar code otherwise (also on ARM64, and with GLOW_NO_SIMD=1)
-- The work happens inside the native `tensor.*` functions; a loop over elements in GlowLang code is much slower than one call such as `tensor.add`
-- Maximum tensor size: 10,000,000 elements (`tensor.create`, `zeros` and `ones` return `none` for larger sizes)
+```glow
+let m = tensor.zeros(6)            # 2 rows, 3 columns
+every i from 0 to 5:
+    m[i] = i + 1                   # [1, 2, 3, 4, 5, 6]
+end
+
+show tensor.transpose(m, 2, 3)     # [1, 4, 2, 5, 3, 6]
+
+# (2 x 3) times (3 x 2) is a 2 x 2 matrix
+show tensor.matmul(m, 2, 3, tensor.transpose(m, 2, 3), 3, 2)     # [14, 32, 32, 77]
+```
+
+`tensor.dot` is not matrix multiplication.
+
+`tensor.reshape(t, [rows, cols])` gives a view with a shape: the same numbers,
+not a copy.
+
+```glow
+let grid = tensor.reshape(m, [2, 3])
+show tensor.shape(grid)            # [2, 3]
+show tensor.get(grid, [1, 2])      # 6
+tensor.set(grid, [0, 0], 10)
+show m[0]                          # 10
+```
+
+## Speed
+
+Adding two tensors of 1,000,000 numbers took 1.9 ms; a list comprehension that
+adds two lists of the same length took 18 ms (Intel i7-14650HX, Linux under
+WSL 2, best of 7 runs, 2026-12-23). A loop of your own that reads `t[i]` one at
+a time does not gain from vector instructions.
+
+There are no vector versions for ARM64: there the same functions run as plain
+C. `GLOW_NO_SIMD=1` turns the vector versions off.
+
+## Neural networks
+
+`lib/ai.glow` trains small networks ([tutorial](glowai_tutorial.md)). For large
+models or a GPU, call NumPy or PyTorch through the
+[Python bridge](bridge_guide.md).

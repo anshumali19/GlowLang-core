@@ -1,9 +1,10 @@
-# GlowLang Concurrency & Async Guide
+# Concurrency Guide
 
 ## Overview
 
-GlowLang provides concurrency through the `spawn` keyword, which creates OS-level threads
-protected by a Global Interpreter Lock (GIL). This guide covers verified concurrency patterns.
+`spawn` runs a function on an operating system thread. A global interpreter lock (GIL) lets one thread
+run GlowLang code at a time. The [async guide](async_guide.md) covers tasks, channels and work on
+several cores.
 
 ## Spawning Threads
 
@@ -19,16 +20,15 @@ spawn worker("B")
 ```
 
 ### Important: GIL Semantics
-- GlowLang uses a GIL (Global Interpreter Lock) for thread safety
-- Only one thread executes GlowLang bytecode at a time
-- The GIL is released during `os.sleep`, `os.system` and HTTP/TLS socket calls (not during SQLite calls)
+- Only one thread runs GlowLang code at a time
+- A thread releases the GIL while it waits: sleeping, network and TLS calls, child processes, reading
+  input (not during SQLite calls)
 - A running thread hands the GIL to a waiting one at loop back-edges and function calls, once that
   thread has waited 1 ms (the switch interval); a thread whose blocking call returns takes the GIL at
   once if it is free
 - A thread whose spawned function has returned waits up to 10 seconds for the next `spawn`, which
   reuses it, so spawning per request or connection is cheap (a few microseconds instead of about 0.5 ms)
-- Spawned threads do not run GlowLang code at the same time — use spawn for I/O-bound concurrency,
-  and [`parallel.map`](process_guide.md#using-every-core-import-parallel) to run GlowLang on every core
+- Threads help a program that waits, not one that computes; use [`parallel.map`](process_guide.md#using-every-core-import-parallel) to compute on every core
 
 ### Waiting for threads
 ```
@@ -161,13 +161,12 @@ spawn delayed_action(5000, "cleanup")
 
 ## Best Practices
 
-1. **Avoid shared mutable state** — prefer message passing via shared lists
+1. **Pass messages** through a `Channel` instead of changing shared variables from several threads
 2. **Wait with `WaitGroup`, `Channel` or a lock's `wait()`**, not a loop around `os.sleep()`:
    a waiting thread is woken at once instead of on its next poll
-3. **Keep critical sections short** — minimize time between reads and writes
-4. **Use lists as mutable cells** — `let counter = [0]` allows cross-thread mutation
-5. **Graceful shutdown** — use a shared flag to signal threads to stop
-6. **Timeout patterns** — always include timeouts in wait loops
+3. **Hold a lock only while you use the shared data**, not while you wait for something else
+4. **Stop threads with a shared flag** that they check; a thread cannot be ended from outside
+5. **Give waits a time limit** when the other side may never answer
 
 ## Known Limitations
 

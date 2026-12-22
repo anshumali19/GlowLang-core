@@ -1,6 +1,6 @@
 # Getting Started with GlowLang
 
-Welcome to **GlowLang** — a programming language with natural-language readability, a bytecode VM with a tiered JIT, and a batteries-included standard library. This guide will have you writing and running GlowLang programs in minutes.
+This guide installs GlowLang, runs a first program and shows the basics of the language.
 
 ---
 
@@ -149,7 +149,7 @@ show f"Pi is approximately {pi}"
 ```
 
 ### Functions
-GlowLang supports multiple function declaration keywords — `func`, `action`, and `can` — all behave identically:
+`func`, `action` and `can` mean the same:
 
 ```glow
 func add(a, b):
@@ -165,7 +165,7 @@ show multiply(3, 4)   # 12
 ```
 
 ### Control Flow
-GlowLang offers two styles of conditionals:
+Conditions can be written in two styles:
 
 ```glow
 # Traditional style
@@ -242,7 +242,7 @@ Launch the REPL for interactive exploration:
 ./bin/glowlang
 ```
 
-Type GlowLang expressions directly and see results instantly. Perfect for learning and prototyping.
+Type an expression to see its value:
 
 ```
 glow> let xs = [3, 1, 2]
@@ -307,7 +307,7 @@ the [language reference](language_reference.md#18-standard-library).
 
 ## Running Examples
 
-GlowLang ships with a rich set of examples:
+The repository has example programs, among them:
 
 ```bash
 # Interactive Playground Studio
@@ -350,28 +350,25 @@ my_project/
 # Import a local file
 import "lib/helpers.glow"
 
-# Import a remote package (via gdu (Glow Dependency Utility))
-import "https://github.com/user/math.glow"
+# Import a package installed with gdu, or a standard module
+import "math_tools"
 ```
 
 ---
 
-## Package Management with gdu (Glow Dependency Utility)
+## Packages with gdu
 
-GlowLang's built-in package manager `gdu (Glow Dependency Utility)` handles dependencies:
+`gdu`, the GlowLang Dependency Utility, comes with GlowLang:
 
 ```bash
-# Add a dependency
-gdu add https://github.com/user/package.glow
-
-# Install all dependencies from Glow.deps
-gdu install
-
-# List installed packages
-gdu list
+gdu search text      # find a package in the registry
+gdu install web      # install it and add it to Glow.deps
+gdu install          # install everything in Glow.deps
+gdu resolve          # write Glow.lock with a checksum per package
+gdu list             # list installed packages
 ```
 
-Dependencies are declared in `Glow.deps` and locked in `Glow.lock` for reproducible builds.
+See [writing a package](package_authoring.md) for versions, the lock file and publishing.
 
 ---
 
@@ -379,16 +376,12 @@ Dependencies are declared in `Glow.deps` and locked in `Glow.lock` for reproduci
 
 | Guide | Description |
 |-------|-------------|
-| [Language Reference](language_reference.md) | Complete syntax and semantics |
-| [Async Guide](async_guide.md) | Concurrency with `spawn` and tasks |
-| [AI/ML Guide](ai_ml_guide.md) | Tensor operations and neural networks |
+| [Language Reference](language_reference.md) | Every statement, operator and built-in |
+| [Async Guide](async_guide.md) | Threads, tasks and parallel work |
+| [AI/ML Guide](ai_ml_guide.md) | Tables, models and training in GlowLang |
 | [Web Guide](web_guide.md) | Building web servers and APIs |
 | [Runtime Internals](runtime_internals.md) | VM, JIT, and GC architecture |
-| [Optimization Guide](optimization_guide.md) | Performance tips and best practices |
+| [Optimization Guide](optimization_guide.md) | Making a program faster |
 | [Process Guide](process_guide.md) | Child processes and `parallel.Pool` |
 | [Embedding Guide](embedding_guide.md) | Embedding GlowLang in C and C++ |
 | [Deployment Guide](deployment_guide.md) | Packaging and deploying GlowLang apps |
-
----
-
-*GlowLang: Natural Language, Native Speed.*

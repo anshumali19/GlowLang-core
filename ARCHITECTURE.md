@@ -3,11 +3,13 @@
 ## Overview
 
 GlowLang is implemented in C. A `.glow` file is lexed, parsed to an AST, compiled to register-based
-bytecode, optimized, and run by a virtual machine that compiles hot functions and loops to x86-64
-machine code. Memory is managed by a non-moving, generational mark-and-sweep garbage collector.
+bytecode, optimized, and run by a virtual machine that compiles hot functions and loops to x86-64 or
+ARM64 machine code. Memory is managed by a non-moving, generational mark-and-sweep garbage collector.
 
 This document describes what the code does today. Measured performance is in
-[benchmarks/RESULTS.md](benchmarks/RESULTS.md).
+[benchmarks/RESULTS-linux.md](benchmarks/RESULTS-linux.md).
+[docs/runtime_internals.md](docs/runtime_internals.md) has more detail on the VM, the JIT and the
+garbage collector.
 
 ---
 
@@ -36,15 +38,23 @@ Source (.glow)
 | File | Role |
 |------|------|
 | `glowlang.l` | Flex lexer; also the identifier/string intern table (resizable). |
-| `glowlang.y` | Bison grammar and the `main` entry point (subcommands `run`, `repl`, `check`, `trace`, `debug`, `package`). |
+| `glowlang.y` | Bison grammar and `glow_main()`, which handles the command line (`glowlang --help` lists the subcommands). |
+| `main.c` | `main`; calls `glow_main()`. |
+| `embed.c`, `glowlang_embed.h` | The C API for running GlowLang inside another program ([guide](docs/embedding_guide.md)). |
 | `glowlang.h` | `Value` representation, object layouts, opcodes. |
 | `compiler.c` | AST → register bytecode. Python-like scoping: a name assigned anywhere in a function is local to the whole function unless it is a declared global. |
-| `opt.c` | Bytecode passes: constant folding and type inference, scalar replacement, tail-call and self-call marking. |
+| `opt.c` | Bytecode passes: constant folding and type inference, scalar replacement, tail-call and self-call marking, direct calls for known functions and methods. |
+| `cgen.c` | `glowlang build --c`: typed functions as C source. |
 | `vm.c` | Interpreter loop, calls and frames, exceptions, threads and the GIL, imports. |
-| `jit.c` | x86-64 template JIT, Microsoft x64 and System V ABIs. |
+| `jit.c`, `jit_a64.h` | The JIT: a baseline and an optimizing x86-64 back end (Microsoft x64 and System V ABIs) and an ARM64 back end. |
+| `worker.c` | Workers: interpreters with their own heap and lock, which run in parallel. |
+| `perms.c` | Permissions (`run --allow`, module permissions), enforced by the kernel on Linux (Landlock, seccomp). |
 | `gc.c` | Garbage collector. |
 | `stdlib.c` | Native modules (`http`, `sqlite`, `tensor`, `fs`, `json`, `os`, `crypto`, `threads`, …). |
-| `regex.c` | Backtracking regular-expression engine used on every OS. |
+| `corelib.c` | Methods of strings, lists, dicts and sets, locks, random numbers. |
+| `buffer.c` | Typed buffers and memory-mapped files. |
+| `process.c`, `fswatch.c`, `websocket.c`, `ffi.c`, `datetime.c`, `blake3.c` | Child processes, file watching, WebSocket, calls into C libraries, dates, the BLAKE3 hash. |
+| `regex.c` | Backtracking regular-expression engine used on every OS. It remembers the states that failed, so nested repeats do not take exponential time. |
 | `bigint.c` | Arbitrary-precision integers. |
 | `lsp.c` | Language Server Protocol (JSON-RPC 2.0). |
 | `arena.c` | Bump allocator for AST nodes. (`glow_alloc_guarded`, a guard-page allocator, is defined here but nothing uses it yet.) |
@@ -55,30 +65,30 @@ Source (.glow)
 
 Values are NaN-boxed into a `uint64_t`. Doubles are stored as themselves; other types carry a tag in
 the high bits. Integers are 48-bit inline values. Arithmetic that leaves that range promotes to an
-exact double (up to 2^53) and then to a heap big integer, so integers never wrap. A consequence:
-`type()` reports `float` for integers between 2^47 and 2^53, although they print and compare as exact
-integers.
+exact double (up to 2^53) and then to a heap big integer, so integers never wrap. `type()` says `int`
+for all of them.
 
 ### Virtual Machine
 
 A register VM. Frames for GlowLang-to-GlowLang calls are pushed on an explicit frame array, not the C
 stack. Each `run_bytecode` activation (for example a native callback) uses its own slice of that
-array. Dispatch uses computed `goto` when built with GCC or Clang, and a `switch` with MSVC (the
-default Windows build). Recursion is limited to 65,500 nested calls (about 61,000 when the calls
+array. Dispatch uses computed `goto` when built with GCC or Clang (the Windows releases use clang-cl)
+and a `switch` when built with MSVC. Recursion is limited to 65,500 nested calls (about 61,000 when the calls
 run as JIT-compiled code, which uses more machine stack per call) and also stops before the
 thread's machine stack runs out; both raise a catchable "Maximum recursion depth exceeded" error.
 
 ### JIT
 
-- A function is compiled by the **baseline JIT** after it has run 5 times and by the **optimizing
-  JIT** after 50. Functions called 10+ times with stable argument types also get a type-specialized
-  version.
+- A function is compiled by the **baseline JIT** after about 5 to 10 calls and by the **optimizing
+  JIT** after 50; loop iterations count too. A function called more than 10 times also gets a version
+  for each combination of argument types it sees, up to 8.
 - **Hot loops** are compiled mid-execution (on-stack replacement) after 1,000 back-edge iterations.
 - Compiled code reads and writes the same VM register file as the interpreter. Anything it cannot
   handle exactly (an unsupported operation, a failed type guard, a raised exception) leaves compiled
   code at that instruction and the interpreter continues in the same frame.
 - Integer arithmetic checks for overflow and falls back to the numeric tower.
 - x86-64 and ARM64 (Apple Silicon, ARM Linux); on other CPUs everything runs in the interpreter.
+- Memory for compiled code is never writable and executable at the same time.
 
 ### Garbage Collector
 
@@ -106,10 +116,13 @@ thread's machine stack runs out; both raise a catchable "Maximum recursion depth
 ### Concurrency
 
 `spawn f(args)` starts an OS thread. All threads share globals and the heap, so a **global
-interpreter lock** (a FIFO ticket lock) lets one thread run GlowLang code at a time. It is released
-during `os.sleep`, `os.system` and HTTP/TLS socket calls, and handed to a waiting thread at loop
-back-edges and calls. `threads.join_all()` waits for spawned threads, and so does program exit (except
-`whenever` monitors, which are daemon threads). There is no parallel execution of GlowLang code.
+interpreter lock** lets one thread run GlowLang code at a time. A thread gives it up while it waits
+(sleeping, network calls, child processes, reading input, slow password hashing) and hands it over at
+a loop back-edge or call when another thread has waited 1 ms. `threads.join_all()` waits for spawned
+threads, and so does program exit (except `whenever` monitors, which are daemon threads).
+
+For parallel work, **workers** (used through `lib/parallel.glow`) are separate interpreters, each on its own thread
+with its own heap, collector and lock. Values passed between them are copied.
 
 ### Strings
 
@@ -127,7 +140,7 @@ scalar code. The binary itself does not require AVX2.
 
 ## Standard Library
 
-- **Native modules** in `src/stdlib.c`.
+- **Native modules** in `src/` (see the table above).
 - **GlowLang modules** in `lib/` (`web.glow`, `db.glow`, `orm.glow`, `ai.glow`, `glowtorch*`,
   `dataframe.glow`, `testing.glow`, …), loaded with `use "lib/x.glow"` or `import "lib/x.glow"`.
   A module's top-level variables are globals, visible to its functions and to the importer.
@@ -138,12 +151,12 @@ scalar code. The binary itself does not require AVX2.
 
 | Platform | Command | Notes |
 |---|---|---|
-| Windows | `build.bat` → `scripts\build-windows.ps1` | MSVC by default (`-Compiler clang` for clang-cl), static OpenSSL/SQLite from vcpkg, writes a `.pdb` for symbolized crash reports, signs with `scripts\sign-windows.ps1`. |
+| Windows | `build.bat` → `scripts\build-windows.ps1` | clang-cl when it is installed, otherwise MSVC (`-Compiler` picks one); static OpenSSL and SQLite from vcpkg; writes a `.pdb` for readable crash reports; signs with `scripts\sign-windows.ps1`. |
 | Linux | `make` | GCC, Flex, Bison, libsqlite3, libssl. |
-| Any | `CMakeLists.txt` | Used by CI on Linux, macOS and Windows. |
+| Any | `CMakeLists.txt` | Used by CI on macOS and Windows, and by the releases. |
 
-Other make targets: `make test`, `make test-sanitized` (ASan + TSan), `make fuzz-all`, `make tools`,
-`make wasm` (Emscripten, interpreter only; see docs/wasm_deployment.md).
+Other make targets: `make test`, `make test-sanitized`, `make test-embed`, `make test-build-c`,
+`make fuzz-all`, `make tools`, `make wasm` (Emscripten, interpreter only; see docs/wasm_deployment.md).
 
 ---
 
@@ -156,8 +169,11 @@ Other make targets: `make test`, `make test-sanitized` (ASan + TSan), `make fuzz
   `tests/expected/modes.txt` marks thread tests whose lines may interleave.
 - Useful modes: `GLOW_NOJITEXEC=1` (interpreter only), `GLOWLANG_GC_STRESS=1` (collect every 64 KB),
   `GLOW_FORCEFULL=1` (collect on every allocation; slow), `GLOW_NO_SIMD=1`.
-- `tests/c_harness/` — C fuzz harnesses.
-- `benchmarks/run-benchmarks.ps1` regenerates `benchmarks/RESULTS.md`.
+- `scripts/test-all-modes.sh` runs the suite with the JIT, without it, with collections every 64 KB,
+  with AddressSanitizer, and with the last two plus the collector's own checks.
+  `scripts/test-tsan.sh` runs it with ThreadSanitizer.
+- `tests/c_harness/` and `tools/fuzz/`: fuzzers ([guide](docs/fuzzing.md)).
+- `benchmarks/run-benchmarks.sh` writes `benchmarks/RESULTS-linux.md`.
 
 ---
 
@@ -168,11 +184,13 @@ GlowLang/
 ├── src/            # C core: lexer, parser, compiler, VM, JIT, GC, stdlib, regex, LSP
 ├── lib/            # standard library written in GlowLang
 ├── tests/          # .glow tests, tests/expected/, C fuzz harnesses
-├── benchmarks/     # benchmark programs, runner, RESULTS.md
-├── scripts/        # Windows build/sign scripts, test runners
-├── APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/ # Showcase apps, webapps, tools and Playground Studio
+├── benchmarks/     # benchmark programs, runner, results
+├── scripts/        # build and signing scripts, test runners
+├── APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/ # apps, websites and tools written in GlowLang
 ├── editors/        # editor integrations
-├── tools/          # gdu, debugger, profiler, inspector
+├── tools/          # gdu, debugger, profiler, inspector, fuzzers
+├── packaging/      # Homebrew formula, Microsoft Store package
+├── book/           # a book about GlowLang, with runnable examples
 ├── docs/           # guides and language reference
 ├── Makefile
 └── CMakeLists.txt

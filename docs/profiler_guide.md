@@ -8,7 +8,7 @@ use "lib/profiler.glow"
 profiler.start()
 
 # Code to profile
-every i in from 1 to 1000:
+every i from 1 to 1000:
     x = i * i
 end
 
@@ -23,8 +23,6 @@ profiler.report()
 | `profiler.start()` | Begin profiling |
 | `profiler.stop()` | Stop profiling |
 | `profiler.report()` | Print profiling report |
-| `profiler.time(name, func)` | Time a function call |
-| `profiler.memory()` | Get current memory usage |
 
 ## Line Profiling from the Command Line
 

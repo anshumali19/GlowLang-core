@@ -27,8 +27,7 @@ coding agents alike: the strict rules, how a change is made and tested, and how 
 5. Run the test suite — it compares every program's output, not just its exit code:
    * Windows: `.\run_all_tests.bat`
    * Linux/macOS: `make test`
-   For runtime changes, run `scripts/test-all-modes.sh`, which runs the suite with the JIT, with
-   the JIT off (`GLOW_NOJITEXEC=1`), under GC stress and under AddressSanitizer.
+   Then run `scripts/test-all-modes.sh`, which runs the suite in the five modes AGENTS.md describes.
 6. Commit with a sign-off (see below) and open a pull request against `main`.
 
 For large changes to the compiler, VM, JIT or GC, please open an issue or discussion first so
@@ -67,7 +66,7 @@ you agree that:
 * Focused: one fix or feature per pull request; no unrelated reformatting.
 * Tested: new behaviour has a test; the full suite passes.
 * Documented: user-visible changes are reflected in `docs/` or the README. Documentation states
-  only what the code really does — performance claims come from `benchmarks/run-benchmarks.ps1`.
+  only what the code really does — speed claims come from `benchmarks/run-benchmarks.sh`.
 * Matches the surrounding code style: naming, comment density and structure.
 
 ---
