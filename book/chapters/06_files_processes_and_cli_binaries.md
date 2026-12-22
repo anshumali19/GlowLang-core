@@ -77,7 +77,9 @@ show "Fallback env:  ", os.getenv("GLOW_NONEXISTENT_VAR_99", "default_val")
 
 ## 6.3 Linear-Time Regular Expressions (`lib/re.glow`)
 
-Backtracking regex engines can freeze a server for minutes when handed pathological input (`(a+)+b`). GlowLang's built-in regex engine (`src/regex.c`, exposed cleanly by `import "re"`) executes in **guaranteed linear worst-case time** $O(|\text{pattern}| \times |\text{text}|)$.
+The matcher in `src/regex.c` backtracks. It remembers which pairs of
+split instruction and text position already failed. This bounds the
+worst-case matching time by O(pattern length times text length).
 
 ### Supported Pattern Syntax
 
@@ -227,11 +229,18 @@ For long-lived worker processes or streaming protocols (such as `glowlang --lsp`
 
 ## 6.7 Compiling Standalone Executables (`glowlang package`)
 
-Once your CLI tool works with `glowlang run`, you can turn it into a single self-contained binary that runs on machines where GlowLang is **not** installed:
+Save the `ArgParser` and `TextTable` listing above as `tools/logsum.glow`
+in a core checkout. Create the output directory before packaging.
 
 ```bash
+mkdir -p dist
 glowlang package tools/logsum.glow -o dist/logsum
+./dist/logsum
 ```
+
+The sample passes a fixed list to `parser.parse`. It prints
+`true 3 /var/log/app.log` followed by the table. To read arguments
+from the command line, pass `os.args` to the parser instead.
 
 ### How `glowlang package` Works Internally
 
@@ -255,5 +264,5 @@ glowlang package tools/logsum.glow --target windows-x64 -o dist/logsum.exe
 
 - Use `fs.join`, `fs.dirname`, `fs.basename`, `fs.walk`, and `fs.glob` for cross-platform paths, check `fs.read(p) is none` for missing files, and remove temp folders inside `finally:`.
 - `re` guarantees linear-time matching; `RegexMatch` uses `.stop` (not `.end`), and `re.replace` accepts both string templates and transformation functions.
-- Always pass a `list` (`[bin, arg1, arg2]`) to `process.run` / `process.start` so untrusted arguments never touch a shell.
-- `glowlang package` bundles your script and its imported `.glow` modules onto the runtime binary for zero-dependency distribution.
+- Pass arguments separately in a list to `process.run` or `process.start`. Check the executable and its options before running it.
+- `glowlang package` bundles your script and its imported `.glow` modules onto the runtime binary for distribution. External data files and native libraries still need to be available.

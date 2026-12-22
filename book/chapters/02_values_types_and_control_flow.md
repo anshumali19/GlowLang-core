@@ -132,7 +132,7 @@ Floating-point literals use decimal point notation (`3.14159`), scientific notat
 
 ### How the Three-Stage Numeric Tower Works
 
-Internally, GlowLang represents integers seamlessly across three stages while exposing a unified `"int"` type to user code:
+The arithmetic helpers in `src/vm.c` use three representations for whole numbers. A literal such as `1.0` still has type `float`.
 
 1. **Stage 0 — Unboxed 48-bit Signed Integer (`VAL_INT`):**
    Integers in $[-2^{47},\; 2^{47} - 1]$ (`-140,737,488,355,328` to `+140,737,488,355,327`) live directly inside the 64-bit NaN-boxed `Value` word with zero heap allocation. Both the interpreter's quickened `*_INT` opcodes and the native JIT operate on these in CPU registers.

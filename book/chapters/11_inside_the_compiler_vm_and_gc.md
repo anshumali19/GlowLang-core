@@ -12,7 +12,7 @@ When you run `glowlang run app.glow`, the runtime moves through seven stages ins
 Source (.glow)
   ──▶ Flex Lexer (src/glowlang.l)        # Interns the program's names
   ──▶ Bison Parser (src/glowlang.y)      # Builds AST in 1 MB Arena chunks
-  ──▶ Compiler (src/compiler.c)          # Hoists locals; 129-op register IR
+  ──▶ Compiler (src/compiler.c)          # Hoists locals; register bytecode
   ──▶ Optimizer (src/opt.c)              # 7 passes: types, TCO, PICs
   ──▶ Register VM (src/vm.c)             # Computed-goto + int quickening
   ──⇄ Native JIT (src/jit.c, jit_a64.h)  # Tier 1/2 & OSR (x86-64, ARM64)
@@ -66,7 +66,7 @@ Heap objects (`VAL_STRING`, `VAL_LIST`, `VAL_DICT`, `VAL_OBJECT`) begin with a 3
 
 ## 11.4 Register Bytecode and Zero-C-Recursion Dispatch
 
-Unlike stack VMs (CPython, JVM) that push and pop operands on every sub-expression, GlowLang compiles ASTs to a **3-address register instruction set** with 129 opcodes (`struct Instruction` in `src/glowlang.h:540-559`).
+GlowLang uses register bytecode. See `Instruction` in `src/glowlang.h` for the current fields and opcode definitions.
 
 ### Function Register Layout
 
@@ -103,7 +103,7 @@ end
 ### Zero-C-Recursion `VMFrame` Stack and Inline Caches (`src/vm.c`)
 
 - **Fixed 8 MB `vm_stack`:** Each OS thread allocates a fixed, non-moving `vm_stack` of `1,048,576` `Value` slots (`8 MB`, configurable via `GLOW_VM_STACK`). Because it never `realloc`s, native JIT frames can hold raw `Value *R` pointers into `vm_stack` safely across nested calls.
-- **Flat `VMFrame` pool (`65,536` frames):** Interpreter-to-interpreter calls (`DO_CALL`) never recurse on the C call stack. Instead, they record `(caller_bc, caller_pc, caller_base, dest_reg)` in `frame_pool[call_depth++]` and slide `base_reg` directly onto the caller's outgoing argument window! Deep recursion up to ~65,500 frames uses virtually zero native C stack space.
+- **Interpreter calls.** The VM saves the caller in a `VMFrame` and moves the register window to the arguments. Recursion depth depends on both the available frames and the registers each call needs.
 - **Computed-Goto Dispatch, Quickening, and 4-Slot Inline Caches:**
   Under GCC and Clang, `run_bytecode` dispatches via a jump table (`goto *dt[pc->op]`). Generic arithmetic and comparison instructions (`OP_ADD`, `OP_LT`, `OP_EQ`) **quicken in place** to `OP_ADD_INT`, `OP_LT_INT`, `OP_EQ_INT` on seeing inline 48-bit ints (and de-quicken automatically if types change). Each `Instruction` also carries `CacheEntry cache[4]` to cache `Instance` property slot offsets (`OP_GET_PROPERTY` / `OP_SET_PROPERTY`) and class method lookups (`OP_CALL_METHOD`).
 
@@ -118,7 +118,7 @@ Before a `Bytecode` body ever executes, `optimize_bytecode(Bytecode *bc)` runs s
 3. **Pass 3 — Scalar Replacement:** Eliminates small non-escaping list literals (`<= 4` items) inside a basic block when indexed only by constants, mapping their slots straight to virtual registers.
 4. **Pass 4.5 — Call Devirtualization:** Rewrites `OP_LOAD_VAR` + `OP_CALL_VALUE` into a direct `OP_CALL` whenever the target function name is never reassigned.
 5. **Pass 5 — Tail-Call Optimization & Self-Call Fast Path:** Rewrites `OP_CALL` followed by `OP_RETURN` (outside `try` blocks and without `...rest`) into `OP_TAIL_CALL` (reusing the current frame in $O(1)$ stack space!), and rewrites non-tail self-recursion into `OP_CALL_SELF_FAST`.
-6. **Pass 6 — Method Superinstruction (`OP_CALL_METHOD`):** Fuses `OP_GET_PROPERTY` + `OP_CALL_VALUE` (`obj.method(x)`) into a single `OP_CALL_METHOD` opcode so calling a method never allocates a temporary `BoundMethod` object on the heap!
+6. **Pass 6 — Method Superinstruction (`OP_CALL_METHOD`):** Fuses `OP_GET_PROPERTY` + `OP_CALL_VALUE` (`obj.method(x)`) into a single `OP_CALL_METHOD` opcode so eligible calls can avoid creating a temporary bound method.
 7. **Pass 7 — Peephole Copy Propagation:** Eliminates redundant `OP_MOVE` instructions feeding binary operators when the temporary register has no other readers.
 
 ---
