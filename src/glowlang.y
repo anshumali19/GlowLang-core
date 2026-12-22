@@ -672,7 +672,7 @@ static void list_push_node(Node ***nodes, int *count, Node *n) {
 %type <node> item target name_item match_cases case_clause enum_members enum_member case_pat enum_inline with_item
 %type <dict_list> dict_elements
 %type <str_list> param_list param
-%type <type_val> type_name return_type
+%type <type_val> type_name param_type return_type
 %type <str_val> member_name
 
 %right WHEN OTHERWISE
@@ -798,16 +798,25 @@ param_list: param { $$ = $1; }
 param: ID { ONE_PARAM($$, $1, NULL, 0, 0); }
     | ID ASSIGN expr { ONE_PARAM($$, $1, $3, 0, 0); }
     /* n: int, or n as int */
-    | ID COLON type_name { ONE_PARAM($$, $1, NULL, 0, $3); }
-    | ID AS type_name { ONE_PARAM($$, $1, NULL, 0, $3); }
-    | ID COLON type_name ASSIGN expr { ONE_PARAM($$, $1, $5, 0, $3); }
-    | ID AS type_name ASSIGN expr { ONE_PARAM($$, $1, $5, 0, $3); }
+    | ID COLON param_type { ONE_PARAM($$, $1, NULL, 0, $3); }
+    | ID AS param_type { ONE_PARAM($$, $1, NULL, 0, $3); }
+    | ID COLON param_type ASSIGN expr { ONE_PARAM($$, $1, $5, 0, $3); }
+    | ID AS param_type ASSIGN expr { ONE_PARAM($$, $1, $5, 0, $3); }
     /* ...rest: the extra arguments, as a list (empty when there are none,
        which the default gives: a call with no extras leaves it none). */
     | ELLIPSIS ID { ONE_PARAM($$, $2, node_new(NODE_LIST_LITERAL), REST_LIST, 0); }
     /* **opts: the name = value arguments no other parameter takes, as a
        dict (a fresh empty one when there are none). */
     | POW ID { ONE_PARAM($$, $2, node_new(NODE_DICT_LITERAL), REST_KW, 0); };
+param_type: type_name { $$ = $1; }
+    | ID '[' ID ']' {
+        int dtype = glow_buffer_dtype_find($3, strlen($3));
+        if (strcmp($1, "buffer") != 0 || dtype < 0) {
+            error_at(line_num, "Expected buffer[float32], buffer[float16], buffer[int32], buffer[int8] or buffer[uint8]");
+            YYERROR;
+        }
+        $$ = (GlowType)(GT_BUFFER + dtype);
+    };
 type_name: ID {
         $$ = glow_type_by_name($1);
         if (!$$) {

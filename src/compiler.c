@@ -798,6 +798,8 @@ static void emit_c_body(const Node *n, const char *name) {
     unsigned types = 0;
     for (int i = 0; i < n->func_param_count; i++) {
         GlowType t = n->param_types ? n->param_types[i] : 0;
+        /* Zero marks a buffer. The generated wrapper checks its dtype. */
+        if (is_buffer_type(t)) continue;
         if (!c_body_type(t)) return;
         types |= (unsigned)t << (2 * i);
     }

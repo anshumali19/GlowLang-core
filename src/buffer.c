@@ -65,7 +65,7 @@ static uint16_t half_from_double(double d) {
     return sign | (uint16_t)(((e + 14) << 10) + ((int)rint(m * 2048.0) - 1024));
 }
 
-static double half_to_double(uint16_t h) {
+double glow_half_to_double(uint16_t h) {
     int e = (h >> 10) & 31, f = h & 1023;
     double a = e == 0 ? ldexp(f, -24) : e == 31 ? (f ? (double)NAN : (double)INFINITY) : ldexp(1024 + f, e - 25);
     return h & 0x8000 ? -a : a;
@@ -91,7 +91,7 @@ void glow_buffer_index_error(const GlowBuffer *b, Value idx) {
 Value glow_buffer_at(const GlowBuffer *b, int64_t i) {
     switch (b->dtype) {
         case BUF_FLOAT32: return value_float(((const float*)b->data)[i]);
-        case BUF_FLOAT16: return value_float(half_to_double(((const uint16_t*)b->data)[i]));
+        case BUF_FLOAT16: return value_float(glow_half_to_double(((const uint16_t*)b->data)[i]));
         case BUF_INT32:   return value_int(((const int32_t*)b->data)[i]);
         case BUF_INT8:    return value_int(((const int8_t*)b->data)[i]);
         case BUF_UINT8:   return value_int(((const uint8_t*)b->data)[i]);
@@ -236,7 +236,7 @@ Value glow_buffer_to_list(int argc, Value *args) {
     for (int64_t i_ = 0; i_ < (b)->count; i_++) { T x = ((const T*)(b)->data)[i_]; body }
 #define EACH_NUMBER(b, x, body) switch ((b)->dtype) { \
     case BUF_FLOAT32: EACH_AS(b, float, x, body) break; \
-    case BUF_FLOAT16: for (int64_t i_ = 0; i_ < (b)->count; i_++) { double x = half_to_double(((const uint16_t*)(b)->data)[i_]); body } break; \
+    case BUF_FLOAT16: for (int64_t i_ = 0; i_ < (b)->count; i_++) { double x = glow_half_to_double(((const uint16_t*)(b)->data)[i_]); body } break; \
     case BUF_INT32: EACH_AS(b, int32_t, x, body) break; \
     case BUF_INT8: EACH_AS(b, int8_t, x, body) break; \
     case BUF_UINT8: EACH_AS(b, uint8_t, x, body) break; \

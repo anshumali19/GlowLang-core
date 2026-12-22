@@ -7972,7 +7972,10 @@ const char *glow_type_name(Value v) {
 
 /* ---- Declared types (`n: int`, `n as int`), checked by OP_CHECK_TYPE ---- */
 
-static const char *const type_labels[GT_COUNT] = { NULL, "int", "float", "bool", "string", "list", "dict", "set" };
+static const char *const type_labels[GT_COUNT] = { NULL, "int", "float", "bool", "string", "list", "dict", "set",
+    [GT_BUFFER + BUF_FLOAT32] = "buffer[float32]", [GT_BUFFER + BUF_FLOAT16] = "buffer[float16]",
+    [GT_BUFFER + BUF_INT32] = "buffer[int32]", [GT_BUFFER + BUF_INT8] = "buffer[int8]",
+    [GT_BUFFER + BUF_UINT8] = "buffer[uint8]" };
 
 GlowType glow_type_by_name(const char *name) {
     for (int t = 1; t < GT_COUNT; t++) if (!strcmp(name, type_labels[t])) return (GlowType)t;
@@ -7982,6 +7985,8 @@ GlowType glow_type_by_name(const char *name) {
 const char *glow_type_label(GlowType t) { return t > 0 && t < GT_COUNT ? type_labels[t] : "?"; }
 
 Value glow_type_check(Value v, GlowType t) {
+    if (is_buffer_type(t))
+        return is_buffer(v) && AS_BUFFER(v)->dtype == t - GT_BUFFER ? v : VAL_DEOPT_SENTINEL;
     uint64_t tag = GET_TYPE(v);
     /* The common cases without naming the type. */
     if ((t == GT_INT && tag == VAL_INT) || (t == GT_FLOAT && tag == VAL_FLOAT) || (t == GT_BOOL && tag == VAL_BOOL) ||
