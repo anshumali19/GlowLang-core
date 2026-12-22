@@ -293,9 +293,8 @@ int glow_cond_timed_wait(pthread_cond_t *c, pthread_mutex_t *m, long ms) {
 #endif
 }
 
-void glow_gil_acquire(void) {
-    GlowVM *vm = glow_vm;
-    pthread_mutex_lock(&vm->gil.mutex);
+/* Takes the lock; gil.mutex is held. */
+static void gil_take(GlowVM *vm) {
     vm->gil.waiting++;
     while (vm->gil.locked)
         if (glow_cond_timed_wait(&vm->gil.freed, &vm->gil.mutex, GIL_SWITCH_MS) && vm->gil.locked)
@@ -306,6 +305,36 @@ void glow_gil_acquire(void) {
     /* The new holder gets a full interval before anyone asks again. */
     GLOW_STORE_RELAXED(&vm->gil.waiters, 0);
     pthread_cond_broadcast(&vm->gil.taken);
+}
+
+/* A thread is about to run code that may change variables. */
+static void gil_note_run(GlowVM *vm) {
+    vm->gil.runs++;
+    if (vm->gil.idle) pthread_cond_broadcast(&vm->gil.ran);
+}
+
+void glow_gil_acquire(void) {
+    GlowVM *vm = glow_vm;
+    pthread_mutex_lock(&vm->gil.mutex);
+    gil_take(vm);
+    gil_note_run(vm);
+    pthread_mutex_unlock(&vm->gil.mutex);
+}
+
+/* Takes the lock for a `whenever` monitor to check its condition again, once
+   another thread has had it since the last check: until then nothing the
+   condition reads can have changed, and the monitor sleeps instead of waking
+   the CPU every millisecond. ran: the monitor's own body ran since then. */
+void glow_gil_wait_run(int ran) {
+    static THREAD_LOCAL unsigned long seen;   /* gil.runs at the last check */
+    GlowVM *vm = glow_vm;
+    pthread_mutex_lock(&vm->gil.mutex);
+    if (ran) gil_note_run(vm);
+    vm->gil.idle++;
+    while (vm->gil.runs == seen) pthread_cond_wait(&vm->gil.ran, &vm->gil.mutex);
+    vm->gil.idle--;
+    gil_take(vm);
+    seen = vm->gil.runs;
     pthread_mutex_unlock(&vm->gil.mutex);
 }
 

@@ -1,0 +1,34 @@
+# Monitors of an idle program must not keep waking the CPU. They used to wake
+# every millisecond: about 900 times a second each.
+let level = 0
+let queue = []
+whenever level > 100:
+    show "high"
+end
+whenever len(queue) > 0:
+    show "queued"
+end
+
+# Linux counts how often each thread went to sleep.
+func sleeps():
+    let total = 0
+    for each task in fs.list("/proc/self/task"):
+        for each line in fs.read("/proc/self/task/" + task + "/status").split("\n"):
+            when line.starts_with("voluntary_ctxt_switches"):
+                total = total + int(line.split(":")[1].trim())
+            end
+        end
+    end
+    return total
+end
+
+when fs.exists("/proc/self/task"):
+    os.sleep(200)
+    let before = sleeps()
+    os.sleep(1000)
+    let n = sleeps() - before
+    when n > 100:
+        show "the idle program woke", n, "times in a second"
+    end
+end
+show "done"

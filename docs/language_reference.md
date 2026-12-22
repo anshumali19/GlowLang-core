@@ -1569,6 +1569,10 @@ whenever len(event_queue) > 0:
 end
 ```
 
+The condition is checked at most once a millisecond. If it calls no function
+other than `len()` and reads no `x[i]`, it is not checked while the rest of the
+program sleeps or waits.
+
 ---
 
 ## 17. List Comprehensions

@@ -122,10 +122,15 @@ whenever sensor_value > 100:
 end
 ```
 
-`whenever` starts a background monitor thread that checks the condition every
-millisecond and runs the body each time the condition changes from false to true.
-The monitor is a daemon thread: it does not keep the program alive. For custom
-polling, write the loop yourself:
+`whenever` starts a background monitor thread that checks the condition at most
+once a millisecond and runs the body each time the condition changes from false
+to true. The monitor is a daemon thread: it does not keep the program alive.
+
+When the condition uses only variables, their fields, `len()`, comparisons and
+arithmetic, the monitor sleeps while no other thread runs, because nothing can
+have changed: a waiting program uses no CPU for it. A condition that calls a
+function or reads `x[i]` is checked every millisecond, whether anything runs or
+not. For those, a longer interval saves power. Write the loop yourself:
 
 ```
 func monitor(data, threshold):

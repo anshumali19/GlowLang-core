@@ -575,6 +575,29 @@ static bool try_inline(FuncEntry *fe, int target_reg, int arg_count, int base_ar
    allocated, so a temporary from earlier in a loop can never share a register
    with a local declared later. Nested function, lambda, class and `whenever`
    bodies are scopes of their own and are not entered. */
+/* Can only running GlowLang code change the value of this expression? True for
+   variables, their fields, len() and operators on them. False for any other
+   call, which may read the clock or a file, and for x[i], as x may be a
+   buffer whose memory C code or another process writes. */
+static int reads_only_variables(Node *n) {
+    if (!n) return 1;
+    switch (n->type) {
+        case NODE_INT_LIT: case NODE_FLOAT_LIT: case NODE_BOOL_LIT: case NODE_STRING_LIT: case NODE_VAR:
+            return 1;
+        case NODE_ADD: case NODE_SUB: case NODE_MUL: case NODE_DIV: case NODE_MOD: case NODE_NEG:
+        case NODE_LT: case NODE_GT: case NODE_LTE: case NODE_GTE: case NODE_EQ: case NODE_NEQ:
+        case NODE_AND: case NODE_OR: case NODE_NOT: case NODE_NULLISH:
+            return reads_only_variables(n->left) && reads_only_variables(n->right);
+        case NODE_INDEX:
+            return n->name && reads_only_variables(n->left);
+        case NODE_CALL_EXPR:
+            return n->left && n->left->type == NODE_VAR && strcmp(n->left->name, "len") == 0 &&
+                   n->call_arg_count == 1 && reads_only_variables(n->call_args[0]);
+        default:
+            return 0;
+    }
+}
+
 /* Does this function body contain `yield`? Functions, lambdas and classes
    written inside it do not count: they are bodies of their own. */
 static int contains_yield(Node *n) {
@@ -1972,16 +1995,26 @@ static void compile_stmt(Node *n) {
             Node *action = newIfNode(trigger_cond, n->right, NULL);
             Node *update_last = newAssignNode(last_name, newVarNode(curr_name));
 
-            Node *os_var = newVarNode(intern_string("os"));
-            Node *sleep_var = node_new(NODE_INDEX);
-            sleep_var->left = os_var;
-            sleep_var->name = intern_string("sleep");
+            Node *sleep_call;
+            if (reads_only_variables(n->left)) {
+                Node **wait_args = arena_alloc(sizeof(Node*) * 2);
+                wait_args[0] = trigger_cond;   /* the body ran */
+                wait_args[1] = newVarNode(intern_string("len"));
+                sleep_call = node_new(NODE_CALL);
+                sleep_call->name = intern_string("__glow_whenever_wait");
+                sleep_call->call_args = wait_args; sleep_call->call_arg_count = 2; sleep_call->line = n->line;
+            } else {
+                Node *os_var = newVarNode(intern_string("os"));
+                Node *sleep_var = node_new(NODE_INDEX);
+                sleep_var->left = os_var;
+                sleep_var->name = intern_string("sleep");
 
-            Node **sleep_args = malloc(sizeof(Node*));
-            sleep_args[0] = newFloatNode(1.0); /* poll every millisecond */
-            Node *sleep_call = newCallExprNode(sleep_var, sleep_args, 1);
+                Node **sleep_args = malloc(sizeof(Node*));
+                sleep_args[0] = newFloatNode(1.0); /* poll every millisecond */
+                sleep_call = newCallExprNode(sleep_var, sleep_args, 1);
+            }
 
-            Node *loop_content = newSeqNode(get_curr, newSeqNode(action, newSeqNode(update_last, sleep_call)));
+            Node *loop_content = newSeqNode(get_curr, newSeqNode(action, newSeqNode(sleep_call, update_last)));
             Node *while_loop = newWhileNode(newBoolNode(1), loop_content);
             Node *lambda_body = newSeqNode(init_last, while_loop);
 

@@ -1,0 +1,74 @@
+# `whenever` monitors sleep while nothing runs that could change their
+# condition, and still see every change.
+let level = 0
+let queue = []
+let log = []
+
+whenever level > 100:
+    log.push("high")
+end
+whenever len(queue) > 0:
+    log.push("queued " + queue[0])
+    level = 500                       # the other monitor's condition
+end
+class Box:
+    func init(n):
+        self.n = n
+    end
+end
+let box = Box(1)
+whenever box.n == 7 and not (level < 0):
+    log.push("box")
+end
+
+func wait_for(n):
+    let start = time()
+    while len(log) < n and time() - start < 20:
+        os.sleep(5)
+    end
+end
+
+os.sleep(50)
+queue.push("job")
+wait_for(2)
+show log
+
+# Changed by another thread while the program waits.
+func later():
+    os.sleep(20)
+    box.n = 7
+end
+spawn later()
+wait_for(3)
+show log[2]
+
+# False again, then true again: the body runs again.
+level = 0
+os.sleep(500)
+level = 101
+wait_for(4)
+show log[3]
+
+# A condition that calls a function is still checked all the time: nothing in
+# the program runs when the file appears or the clock moves on.
+let start = time()
+whenever time() - start > 0.1:
+    log.push("time")
+end
+os.sleep(1500)
+show log[4]
+
+# Its own body changes the condition.
+let n = 0
+whenever n % 2 == 1:
+    n = n + 1
+    log.push(f"n is {n}")
+end
+os.sleep(50)
+n = 1
+wait_for(6)
+os.sleep(500)                         # the monitor sees it false first
+n = 3
+wait_for(7)
+show log[5], log[6]
+show len(log)
