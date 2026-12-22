@@ -1,0 +1,249 @@
+# Compiled loops look at a buffer once, before the loop. Every function here is
+# compiled for one type of buffer first, then gets what it was not made for.
+func apply(f, a):
+    when len(a) == 1:
+        return f(a[0])
+    eif len(a) == 2:
+        return f(a[0], a[1])
+    eif len(a) == 3:
+        return f(a[0], a[1], a[2])
+    eif len(a) == 4:
+        return f(a[0], a[1], a[2], a[3])
+    end
+    return f(a[0], a[1], a[2], a[3], a[4], a[5], a[6])
+end
+func warm(f, args):
+    every n from 1 to 12:
+        apply(f, args)
+    end
+end
+func ramp(kind, n):
+    let b = buffer.zeros(n, kind)
+    every i from 0 to n - 1:
+        b[i] = i % 100
+    end
+    return b
+end
+func attempt(f, args):
+    try:
+        return apply(f, args)
+    catch e:
+        return str(e)
+    end
+end
+
+func total(x, n):
+    let s = 0
+    every i from 0 to n - 1:
+        s = s + x[i]
+    end
+    return s
+end
+func fill(x, n, v):
+    every i from 0 to n - 1:
+        x[i] = v
+    end
+    return x[n - 1]
+end
+let kinds = ["float32", "float16", "int32", "int8", "uint8"]
+let text_keys = {}
+every i from 0 to 299:
+    text_keys[i] = i
+end
+every k in kinds:
+    warm(total, [ramp(k, 300), 300])
+    warm(fill, [ramp(k, 300), 300, 5])
+end
+every x in [ramp("float32", 300), ramp("float16", 300), ramp("int32", 300), ramp("int8", 300), ramp("uint8", 300), ramp("int32", 600).slice(100, 300), text_keys, range(0, 300)]:
+    show type(x), total(x, 300), total(x, 0), attempt(total, [x, 301]), fill(x, 300, 7), total(x, 300)
+end
+show attempt(total, ["abc", 3]), attempt(total, [none, 3]), attempt(total, [5, 3]), attempt(fill, [none, 3, 1])
+every v in [300, -1, 1.5, "1", none, 2147483648]:
+    let b = ramp("uint8", 4)
+    let c = ramp("int32", 4)
+    show v, attempt(fill, [b, 4, v]), b, attempt(fill, [c, 4, v]), c
+end
+
+# The buffer changes inside the loop: by assignment, by unpacking, to a list
+# and to a shorter one.
+func swap(x, y, n):
+    let s = 0
+    every i from 0 to n - 1:
+        s = s + x[i]
+        when i % 7 == 3:
+            x, y = y, x
+        end
+    end
+    return s
+end
+func swap_after(x, y, n, at):
+    let s = 0
+    every i from 0 to n - 1:
+        s = s + x[i]
+        x[i] = 1
+        when i == at:
+            x = y
+        end
+    end
+    return s
+end
+warm(swap, [ramp("int32", 300), ramp("int32", 300), 300])
+warm(swap_after, [ramp("int32", 300), ramp("int32", 300), 300, 150])
+let twos = [2] * 300
+show swap(ramp("int32", 300), ramp("float32", 300), 300), swap(ramp("int32", 300), twos, 300), swap(twos, ramp("uint8", 300), 300)
+show swap_after(ramp("int32", 300), ramp("uint8", 300), 300, 150), swap_after(ramp("int32", 300), twos, 300, 10), total(twos, 300)
+show attempt(swap_after, [ramp("int32", 300), ramp("int32", 20), 300, 10]), attempt(swap_after, [ramp("int32", 300), none, 300, 299])
+
+# The buffer comes from the loop itself, from a call or from a list of pairs.
+func firsts(rows, n):
+    let s = 0
+    every i, row in rows:
+        s = s + row[i % 3]
+        let made = ramp("uint8", 3)
+        s = s + made[2]
+    end
+    return s
+end
+func nested(rows, n):
+    let s = 0
+    every row in rows:
+        every i from 0 to n - 1:
+            s = s + row[i]
+            row[i] = i % 5
+        end
+    end
+    return s
+end
+let rows = []
+every n from 0 to 199:
+    rows.push(ramp("int32", 9))
+end
+warm(firsts, [rows, 9])
+warm(nested, [rows, 9])
+let mixed = [ramp("int32", 9), ramp("float32", 9), [1, 2, 3, 4, 5, 6, 7, 8, 9], ramp("int8", 9), ramp("int32", 9)]
+show firsts(rows, 9), firsts(mixed, 9), nested(mixed, 9), nested(mixed, 9), attempt(nested, [[ramp("int32", 9), ramp("int32", 8)], 9])
+
+# The buffer is what a call or a choice gives, and a loop inside has another.
+func pick(rows, i):
+    return rows[i % 3]
+end
+func picked(rows, n):
+    let s = 0
+    every i from 0 to n - 1:
+        s = s + pick(rows, i)[i]
+    end
+    return s
+end
+func chosen(x, y, n):
+    let s = 0
+    every i from 0 to n - 1:
+        s = s + (x ?? y)[i]
+    end
+    return s
+end
+func around(x, y, n, m):
+    let s = 0
+    every i from 0 to n - 1:
+        s = s + x[i]
+        every k from 0 to m:
+            s = s + y[k]
+        end
+        s = s + x[i] * 1000
+    end
+    return s
+end
+let tens = buffer.from_list([10] * 3000, "int32")
+let ones = buffer.from_list([1] * 3000, "int32")
+# Compiled while it runs: the last call's buffer is still there on entry.
+show picked([tens, ones, tens], 3000)
+warm(picked, [[tens, ones, tens], 90])
+warm(chosen, [tens, ones, 90])
+warm(around, [ones, tens, 90, 2])
+show picked([tens, ones, tens], 90), picked([ones, [5] * 90, tens], 90), chosen(tens, ones, 90), chosen(none, ones, 90), around(ones, tens, 90, 2), around(tens, ones, 90, 2)
+
+# More buffers in one loop than there are slots, one buffer twice, and an
+# index from the end.
+func six(a, b, c, d, e, f, n):
+    let s = 0
+    every i from 0 to n - 1:
+        f[i] = a[i] + b[i] + c[i] + d[i] + e[i]
+        s = s + f[-1 - i] + a[-n + i]
+    end
+    return s
+end
+let many = [ramp("int32", 90), ramp("uint8", 90), ramp("int8", 90), ramp("float32", 90), ramp("int32", 90), ramp("float32", 90)]
+let one = ramp("float32", 90)
+warm(six, many + [90])
+show apply(six, many + [90]), six(one, one, one, one, one, one, 20), one[0], one[19], one[89]
+
+# Two kinds of jump out of a loop and back to its start, and errors caught in it.
+func jumps(x, n):
+    let i = -1
+    let s = 0
+    while true:
+        i = i + 1
+        when i % 3 == 0:
+            skip
+        end
+        when i >= n:
+            stop
+        end
+        s = s + x[i]
+    end
+    return s
+end
+func caught(x, n):
+    let s = 0
+    every i from 0 to n - 1:
+        try:
+            s = s + x[i]
+        catch e:
+            s = s + 1000
+            x = [i] * n
+        end
+    end
+    return s
+end
+warm(jumps, [ramp("uint8", 500), 500])
+warm(caught, [ramp("int32", 500), 500])
+show jumps(ramp("uint8", 500), 500), jumps(ramp("float32", 500), 499), caught(ramp("int32", 500), 500), caught(ramp("int32", 400), 500)
+
+# Each call has its own buffers, also when the loop calls its own function.
+func depth(x, y, left):
+    let s = 0
+    every i from 0 to 2:
+        s = s + x[i]
+        when left > 0:
+            s = s + depth(y, x, left - 1)
+        end
+        s = s + x[i] * 10
+    end
+    return s
+end
+let left = buffer.from_list([1, 2, 3], "int32")
+let right = buffer.from_list([40, 50, 60], "int32")
+warm(depth, [left, right, 6])
+show depth(left, right, 6), depth(right, left, 5), depth(left, [7, 8, 9], 4)
+
+# The loop is the only thing that keeps its buffer, and it makes garbage.
+func keeps(n):
+    let part = ramp("int32", 4000).slice(1000, 2000)
+    let s = 0
+    every i from 0 to n - 1:
+        let waste = buffer.zeros(50, "int32")
+        waste[i % 50] = 1
+        s = s + part[i] + len(str(i))
+    end
+    return s
+end
+show keeps(2000), keeps(2000)
+warm(keeps, [100])
+show keeps(2000)
+
+# Not a number and infinity.
+let inf = 1e308 * 10
+let odd = buffer.zeros(300, "float32")
+odd[7] = inf
+show total(odd, 300), total(odd, 7)
+odd[8] = inf - inf
+show total(odd, 300), type(total(odd, 300))

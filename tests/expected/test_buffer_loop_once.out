@@ -1,0 +1,28 @@
+buffer 14850 0 Buffer index out of range (index 300, length 300) 7 2100
+buffer 14850 0 Buffer index out of range (index 300, length 300) 7 2100
+buffer 14850 0 Buffer index out of range (index 300, length 300) 7 2100
+buffer 14850 0 Buffer index out of range (index 300, length 300) 7 2100
+buffer 14850 0 Buffer index out of range (index 300, length 300) 7 2100
+buffer 14850 0 Buffer index out of range (index 300, length 300) 7 2100
+dict 44850 0 Cannot apply '+' to int and none 7 2100
+list 44850 0 List index out of range (index 300, length 300) 7 2100
+0abc Cannot apply '+' to int and none Cannot apply '+' to int and none none
+300 300 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) [0, 1, 2, 3] 300 [300, 300, 300, 300]
+-1 -1 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) [0, 1, 2, 3] -1 [-1, -1, -1, -1]
+1.5 1.5 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) [0, 1, 2, 3] 1.5 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) [0, 1, 2, 3]
+1 a string does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) [0, 1, 2, 3] a string does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) [0, 1, 2, 3]
+none a none does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) [0, 1, 2, 3] a none does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) [0, 1, 2, 3]
+2147483648 2147483648 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255) [0, 1, 2, 3] 2147483648 does not fit in a buffer of int32 (it holds whole numbers from -2147483648 to 2147483647) [0, 1, 2, 3]
+14850 8042 7408
+14850 633 311
+Buffer index out of range (index 20, length 20) 14850
+599 15 189 80 Buffer index out of range (index 8, length 8)
+21000
+630 480 900 90 92790 901170
+24030 3180 0 95 89
+16467 16368 24750 60400
+504570 168168 13926
+105890 105890
+105890
+inf 0
+nan float
