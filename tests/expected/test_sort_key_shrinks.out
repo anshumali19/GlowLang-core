@@ -1,0 +1,5 @@
+sort(): the key function removed items from the list
+100 item 999 item 900
+sort(): the key function removed items from the list
+[]
+[1, 2, 3, 0, 0, 0]

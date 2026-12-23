@@ -1,0 +1,47 @@
+# A key function that removes items from the list being sorted is an error;
+# the removed items used to come back into the list after they were freed.
+let xs = []
+let calls = 0
+func garbage():
+    let l = []
+    every i from 1 to 100000:
+        l = ["y" + str(i), "z" + str(i)]
+    end
+end
+func removes(v):
+    calls = calls + 1
+    when calls == 1:
+        every j from 1 to 100:
+            xs.pop()
+        end
+        garbage()
+    end
+    return 0 - calls
+end
+func clears(v):
+    xs.clear()
+    return v
+end
+func adds(v):
+    xs.push(0)
+    return v
+end
+every i from 1 to 200:
+    xs.push("item " + str(1000 - i))
+end
+try:
+    xs.sort(removes)
+catch e:
+    show e
+end
+garbage()
+show len(xs), xs[0], xs[99]
+try:
+    xs.sort(clears)
+catch e:
+    show e
+end
+show xs
+xs = [3, 1, 2]
+xs.sort(adds)
+show xs
