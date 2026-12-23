@@ -188,6 +188,14 @@ static Value buffer_from_list(int argc, Value *args) {
     return buffer_value(b);
 }
 
+/* A new buffer with the count numbers at data. */
+Value glow_buffer_copy(BufferDtype dtype, int64_t count, const void *data) {
+    GlowBuffer *b = buffer_new(count, dtype);
+    if (!b) return value_none();
+    memcpy(b->data, data, (size_t)count * (size_t)dtypes[dtype].size);
+    return buffer_value(b);
+}
+
 /* The numbers in a mapped file; the buffer ends the mapping when it is freed.
    bytes is a whole number of elements. An empty file has no mapping. */
 Value glow_buffer_of_mapping(void *data, size_t bytes, struct MappedFile *mapped, BufferDtype dtype) {

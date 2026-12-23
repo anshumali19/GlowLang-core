@@ -1405,6 +1405,7 @@ Value glow_buffer_extreme(const GlowBuffer *b, int want);
 int glow_buffer_has(const GlowBuffer *b, double d);
 int glow_buffer_dtype_size(BufferDtype t);
 int glow_buffer_dtype_arg(int argc, Value *args, const char *fn);
+Value glow_buffer_copy(BufferDtype dtype, int64_t count, const void *data);
 Value glow_buffer_of_mapping(void *data, size_t bytes, struct MappedFile *mapped, BufferDtype dtype);
 void glow_unmap_file(void *data, struct MappedFile *m);
 void glow_buffer_init(void);
