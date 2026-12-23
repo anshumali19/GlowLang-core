@@ -213,21 +213,19 @@ Value glow_buffer_copy(BufferDtype dtype, int64_t count, const void *data) {
 /* The memory outside the heap that b's numbers lie in, or NULL. */
 BufferMemory *glow_buffer_memory(const GlowBuffer *b) { return b->owner ? b->owner->memory : b->memory; }
 
-void glow_buffer_memory_keep(BufferMemory *m) {
+/* Adds n to *p, which threads of other heaps use too, and gives the sum. */
+static int64_t shared_add(int64_t *p, int64_t n) {
 #if defined(_MSC_VER) && !defined(__clang__)
-    InterlockedIncrement64((volatile LONG64 *)&m->users);
+    return InterlockedExchangeAdd64((volatile LONG64 *)p, n) + n;
 #else
-    __atomic_add_fetch(&m->users, 1, __ATOMIC_RELAXED);
+    return __atomic_add_fetch(p, n, __ATOMIC_ACQ_REL);
 #endif
 }
 
-/* One user less. The last one waits for what the others did (acquire). */
+void glow_buffer_memory_keep(BufferMemory *m) { shared_add(&m->users, 1); }
+
 void glow_buffer_memory_drop(BufferMemory *m) {
-#if defined(_MSC_VER) && !defined(__clang__)
-    if (InterlockedDecrement64((volatile LONG64 *)&m->users)) return;
-#else
-    if (__atomic_sub_fetch(&m->users, 1, __ATOMIC_ACQ_REL)) return;
-#endif
+    if (shared_add(&m->users, -1)) return;
     if (m->mapped) glow_unmap_file(m->data, m->mapped);
     free(m);
 }
