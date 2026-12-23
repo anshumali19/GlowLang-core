@@ -5,6 +5,7 @@ import "csv"
 show "--- parse"
 show csv.parse("a,b,c\n1,2,3\n")
 show csv.parse("name,note\n\"Lee, Ann\",\"said \"\"hi\"\"\"\nBo,\"two\nlines\"\n")
+show csv.parse(',"a,b",one,,two,"say ""yes""",')
 show csv.parse("x,y\r\n1,2\r\n\"a\r\nb\",3\r\n")
 show csv.parse("\n\na,,\n,\n\n")
 show csv.parse("5\" pipe,\"\",end")
