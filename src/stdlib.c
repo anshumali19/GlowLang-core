@@ -6377,9 +6377,10 @@ static Value http_write(int argc, Value *args) {
     int fd = AS_INT(args[0]);
     const char *resp = AS_STRING(args[1]);
     size_t total = rope_length(args[1]), sent = 0;
-#ifndef _WIN32
+#ifdef __linux__
     /* What fits in the socket's buffer is sent without giving up the GIL, as
-       in http_read. */
+       in http_read. Not on macOS: there send() waited in spite of the flag,
+       and with the GIL held the thread that would read never ran. */
     if (total <= 16384) {
         int res = (int)send(fd, resp, total, MSG_DONTWAIT);
         if (res == (int)total) return value_none();
