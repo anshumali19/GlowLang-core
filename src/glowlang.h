@@ -1218,6 +1218,7 @@ Value native_verify_gc(int argc, Value *args);
  *  VM INTERPRETER & THREADING (vm.c)
  * ================================================================ */
 Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure, int base_reg);
+void glow_run_main(Bytecode *bc);
 void print_bytecode(Bytecode *bc);
 void print_error_trace(Value exception);
 void print_error_line(const char *file, int line);
