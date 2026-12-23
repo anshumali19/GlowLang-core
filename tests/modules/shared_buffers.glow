@@ -56,7 +56,7 @@ func odd(b):
 end
 
 func to_c(b):
-    let strlen = ffi.open(none).function("strlen", ["pointer"], "size_t")
+    let strlen = ffi.open(ffi.libc()).function("strlen", ["pointer"], "size_t")
     return attempt(strlen, [b])
 end
 
