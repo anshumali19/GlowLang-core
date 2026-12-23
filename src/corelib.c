@@ -78,6 +78,8 @@ static int sort_list(List *l, Value key_fn, int descending) {
         Value k = l->items[i];
         if (GET_TYPE(key_fn) != VAL_NONE) {
             k = call_value(key_fn, 1, &l->items[i]);
+            /* Items the key function removed are gone: sorting would bring them back. */
+            if (!has_exception && l->size < n) raise("sort(): the key function removed items from the list");
             if (has_exception) { free(keys); free(ti); free(tk); return 0; }
         }
         list_push(key_list, k);

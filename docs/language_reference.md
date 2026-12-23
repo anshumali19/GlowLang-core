@@ -399,7 +399,7 @@ let r = range(10)            # [0, 1, 2, ..., 9]
 | `push(x)` / `append(x)`, `pop()`, `insert(i, x)`, `extend(list)` | Change the list |
 | `remove(x)` | Removes the first `x`; `true` if one was removed |
 | `index(x)`, `contains(x)` | Position (or `-1`), membership |
-| `sort(key, descending)`, `reverse()` | Reorder in place |
+| `sort(key, descending)`, `reverse()` | Reorder in place. The key function must not remove items from the list |
 | `map(f)`, `filter(f)`, `reduce(f, start)`, `each(f)` | Functional helpers |
 | `join(sep)`, `copy()`, `clear()`, `first()`, `last()`, `is_empty()` | |
 
