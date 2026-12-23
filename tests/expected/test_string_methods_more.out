@@ -6,6 +6,9 @@ kiwi....  12
 pad_start(width, fill) needs a whole-number width
 pad_start(width, fill): fill must be one character
 pad_start(width, fill): fill must be one character
+--- widths count like len(), broken bytes too
+2 5 5 5
+5 5 1 5 日本
 --- remove_prefix / remove_suffix
 report report.csv 1.2
 aa  abc

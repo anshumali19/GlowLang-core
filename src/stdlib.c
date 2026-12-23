@@ -2763,7 +2763,6 @@ static Value fmt_fail(const char *spec, const char *why) {
     has_exception = 1;
     return value_none();
 }
-static size_t utf8_chars(const char *s) { size_t n = 0; for (; *s; s++) if (((unsigned char)*s & 0xC0) != 0x80) n++; return n; }
 
 Value glow_format_value(Value v, const char *spec) {
     char fill = ' ', align = 0, sign = '-', type = 0, group = 0;
@@ -2797,7 +2796,7 @@ Value glow_format_value(Value v, const char *spec) {
         size_t n = strlen(body);
         if (prec >= 0) {   /* the first prec characters */
             size_t chars = 0, i = 0;
-            while (i < n && chars < (size_t)prec) { i++; while (i < n && ((unsigned char)body[i] & 0xC0) == 0x80) i++; chars++; }
+            while (i < n && chars < (size_t)prec) { i = glow_utf8_step(body, i, n); chars++; }
             body[i] = 0;
         }
         if (!align) align = '<';
@@ -2854,7 +2853,7 @@ Value glow_format_value(Value v, const char *spec) {
         if (!align) align = '>';
     }
     const char *signs = neg ? "-" : (is_num && type != 's' && sign == '+') ? "+" : (is_num && type != 's' && sign == ' ') ? " " : "";
-    size_t len = utf8_chars(body) + strlen(signs);
+    size_t len = glow_utf8_count(body, strlen(body)) + strlen(signs);
     size_t pad = (size_t)width > len ? (size_t)width - len : 0;
     char *out = malloc(strlen(body) + strlen(signs) + pad + 1);
     size_t o = 0;
