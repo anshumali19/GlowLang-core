@@ -1,0 +1,7 @@
+[["caught: List index out of range (index 20, length 1)", 20]]
+[["caught: List index out of range (index 20, length 1)", 40]]
+[["caught: List index out of range (index 20, length 1)", 60]]
+[["caught: List index out of range (index 20, length 1)", 80]]
+parallel.map: uncaught(1) failed: List index out of range (index 5, length 1)
+parallel.map: uncaught(2) failed: List index out of range (index 5, length 1)
+parallel.map: uncaught(3) failed: List index out of range (index 5, length 1)

@@ -1,0 +1,31 @@
+# Used by test_parallel_try.glow: a function that catches its own errors.
+let done = 0
+
+func fail_at(items, i):
+    return items[i]
+end
+
+func attempt(items, i):
+    try:
+        return fail_at(items, i)
+    catch e:
+        return "caught: " + str(e)
+    finally:
+        done = done + 1
+    end
+end
+
+func tries(x):
+    let last = none
+    every i from 1 to 20:
+        last = attempt([x], i)
+    end
+    return [last, done]
+end
+
+func uncaught(x):
+    every i from 1 to 20:
+        attempt([x], i)
+    end
+    return fail_at([x], 5)
+end
