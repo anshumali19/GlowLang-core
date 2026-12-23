@@ -2133,7 +2133,7 @@ plain (`é` is `e`, `ß` is `ss`); text in other scripts gives `""`.
 
 ### OS (`os.`)
 `time()`, `format_time(format, t)` (local time, with the format codes of `datetime` below; an unknown code raises an error), `sleep(ms)` (fractions allowed; releases the GIL), `system(cmd)`,
-`exit(code)`, `gc_info()` (a dict: this thread's heap's `allocated` bytes and the `threshold` for its next collection, and `system_blocks`, how many 1 MB GC blocks all heaps together have taken from the system rather than reused).
+`exit(code)`, `gc_info()` (a dict: this thread's heap's `allocated` bytes and the `threshold` for its next collection, `shared`, the bytes of `buffer.shared` memory its buffers use, and `system_blocks`, how many 1 MB GC blocks all heaps together have taken from the system rather than reused).
 Scripts: `args` (the arguments after the program file), `script` (its path),
 `getenv(name, default)` / `env(name)`, `env()` (all variables as a dict),
 `setenv(name, value)`, `unsetenv(name)`, `cwd()`, `chdir(dir)`, `home()`,

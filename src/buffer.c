@@ -128,7 +128,7 @@ int glow_buffer_put(GlowBuffer *b, int64_t i, Value v) {
 
 /* Raises the error for a value glow_buffer_put refused. */
 void glow_buffer_value_error(const GlowBuffer *b, Value v) {
-    if (b->readonly) { fail("this buffer is read-only: a worker may read a shared buffer, but not change it"); return; }
+    if (b->readonly) { fail("this buffer is read-only: shared numbers can be changed only through the buffer they were made with"); return; }
     char msg[200], what[64];
     if (GET_TYPE(v) == VAL_INT || GET_TYPE(v) == VAL_FLOAT || is_bigint(v)) {
         char *s = value_to_new_cstring(v);
