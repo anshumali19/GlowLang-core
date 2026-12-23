@@ -184,6 +184,7 @@ typedef struct BufferMemory {
     void *data;
     size_t bytes;              /* taken from the system's memory; 0 for a mapped file */
     struct MappedFile *mapped; /* the file mapped at data (process.c), or NULL */
+    int jobs;                  /* the parallel calls reading it, or -1 for the fill that writes it (worker.c) */
 } BufferMemory;
 
 /* A typed buffer (buffer.zeros(); buffer.c): count numbers of one type side
@@ -1433,6 +1434,7 @@ int glow_buffer_dtype_size(BufferDtype t);
 int glow_buffer_dtype_arg(int argc, Value *args, const char *fn);
 Value glow_buffer_copy(BufferDtype dtype, int64_t count, const void *data);
 BufferMemory *glow_buffer_memory(const GlowBuffer *b);
+int glow_buffer_memory_exists(void);
 void glow_buffer_memory_keep(BufferMemory *m);
 void glow_buffer_memory_drop(BufferMemory *m);
 void glow_buffer_free(GlowBuffer *b);        /* called by the GC */
@@ -1644,6 +1646,7 @@ typedef struct GlowVM {
     Value gen_exit;              /* what a closed generator raises inside */
     GlowInterns interns;
     struct Worker *worker;       /* the worker this interpreter is, or NULL (worker.c) */
+    GlowBuffer *fill_part;       /* the part of a buffer it writes for parallel.fill, or NULL */
     uint64_t rng[4];             /* random(): xoshiro256** state (corelib.c) */
     int rng_seeded;
     GlowRegexSlot regex_cache[GLOW_REGEX_CACHE];
