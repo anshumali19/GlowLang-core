@@ -1,0 +1,23 @@
+# Used by test_parallel_buffer.glow: functions that parallel.map runs in workers.
+func about(b):
+    return [type(b), b.dtype, len(b), b.to_list()]
+end
+
+func negate(b):
+    every i from 0 to len(b) - 1:
+        b[i] = -b[i]
+    end
+    return b
+end
+
+func nested(d):
+    return {"sum": sum(d["parts"][0]) + sum(d["parts"][1]), "again": [d["parts"][1], len]}
+end
+
+func counting(n):
+    let b = buffer.zeros(n, "int32")
+    every i from 0 to n - 1:
+        b[i] = i
+    end
+    return [b, b.slice(1, 2)]
+end
