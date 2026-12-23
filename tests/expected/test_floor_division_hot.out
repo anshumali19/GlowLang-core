@@ -1,0 +1,10 @@
+wrong: 0 0 0 0
+wrong at the ends of small whole numbers: 0 0 0
+-4 -4 3
+140737488355328 422550200076076467165567735125 -2
+4 -4 3
+Division by zero
+Cannot apply '//' to int and string
+Cannot apply '//' to int and none
+true
+[7812, 7812]

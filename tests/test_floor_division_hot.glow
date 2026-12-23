@@ -1,0 +1,61 @@
+# a // b inside loops that the JIT compiles: every kind of number, and errors.
+func div(a, b):
+    return a // b
+end
+
+# a == (a // b) * b + a % b, and the remainder has the sign of b.
+func check(from_a, to_a, b):
+    let wrong = 0
+    every a from from_a to to_a:
+        let q = a // b
+        let r = a - q * b
+        when r != a % b or (b > 0 and (r < 0 or r >= b)) or (b < 0 and (r > 0 or r <= b)):
+            wrong = wrong + 1
+        end
+    end
+    return wrong
+end
+show "wrong:", check(-3000, 3000, 7), check(-3000, 3000, -7), check(-3000, 3000, 1), check(-3000, 3000, -1)
+let big = 140737488355327
+show "wrong at the ends of small whole numbers:", check(big - 2000, big, 3), check(-big - 1, -big + 2000, 3), check(-big - 1, -big + 2000, big)
+
+every i from 1 to 3000:
+    div(i, 3)
+end
+show div(-7, 2), div(7, -2), div(-7, -2)
+show div(-big - 1, -1), div(2 ** 100, 3), div(-(2 ** 100), 2 ** 99 + 1)
+show div(0.5, 0.1), div(-7.5, 2), div(7, 2.0)
+
+func last_error(b):
+    let said = ""
+    every i from 1 to 2000:
+        try:
+            i // b
+        catch e:
+            said = str(e)
+        end
+    end
+    return said
+end
+show last_error(0)
+show last_error("x")
+show last_error(none)
+show last_error(2) == ""
+
+blueprint Box:
+    action init():
+        self.n = 1000000
+    end
+end
+func halve(box, items, rounds):
+    every i from 1 to rounds:
+        box.n //= 2
+        items[0] //= 2
+        when box.n == 0:
+            box.n = 1000000
+            items[0] = 1000000
+        end
+    end
+    return [box.n, items[0]]
+end
+show halve(Box(), [1000000], 5007)

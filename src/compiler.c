@@ -76,16 +76,6 @@ Node* newStringNode(const char *s) { Node *n = node_new(NODE_STRING_LIT); n->nam
 Node* newVarNode(const char *s) { Node *n = node_new(NODE_VAR); n->name = s; return n; }
 Node* newAssignNode(const char *s, Node *e) { Node *n = node_new(NODE_ASSIGN); n->name = s; n->left = e; return n; }
 Node* newBinOp(NodeType t, Node *l, Node *r) { Node *n = node_new(t); n->left = l; n->right = r; return n; }
-/* a // b: a call to the runtime's exact floor division. */
-Node* newFloorDivNode(Node *l, Node *r) {
-    Node **args = malloc(sizeof(Node*) * 2);
-    args[0] = l; args[1] = r;
-    Node *n = node_new(NODE_CALL);
-    n->name = intern_string("__glow_floordiv");
-    n->call_args = args; n->call_arg_count = 2;
-    n->line = l ? l->line : 0;
-    return n;
-}
 /* `for each a, b in coll:` iterates pairs(coll) — [index, item] for lists
    and strings, [key, value] for dicts — and unpacks each pair. */
 Node* newPairLoopNode(const char *a, const char *b, Node *coll, Node *body) {
@@ -584,7 +574,7 @@ static int reads_only_variables(Node *n) {
     switch (n->type) {
         case NODE_INT_LIT: case NODE_FLOAT_LIT: case NODE_BOOL_LIT: case NODE_STRING_LIT: case NODE_VAR:
             return 1;
-        case NODE_ADD: case NODE_SUB: case NODE_MUL: case NODE_DIV: case NODE_MOD: case NODE_NEG:
+        case NODE_ADD: case NODE_SUB: case NODE_MUL: case NODE_DIV: case NODE_MOD: case NODE_FLOORDIV: case NODE_NEG:
         case NODE_LT: case NODE_GT: case NODE_LTE: case NODE_GTE: case NODE_EQ: case NODE_NEQ:
         case NODE_AND: case NODE_OR: case NODE_NOT: case NODE_NULLISH:
             return reads_only_variables(n->left) && reads_only_variables(n->right);
@@ -2305,7 +2295,8 @@ static int compile_expr(Node *n, int target_reg) {
         case NODE_BITOR:
         case NODE_BITXOR:
         case NODE_SHL:
-        case NODE_SHR: {
+        case NODE_SHR:
+        case NODE_FLOORDIV: {
             int left = compile_expr(n->left, -1);
             int right = compile_expr(n->right, -1);
             if (target_reg == -1) reg = next_free_reg++;
@@ -2328,6 +2319,7 @@ static int compile_expr(Node *n, int target_reg) {
                 case NODE_BITXOR: op = OP_BITXOR; break;
                 case NODE_SHL: op = OP_SHL; break;
                 case NODE_SHR: op = OP_SHR; break;
+                case NODE_FLOORDIV: op = OP_FLOORDIV; break;
                 default: op = OP_ADD; break;
             }
             bc_emit_reg(compiling_bc, op, reg, left, right);

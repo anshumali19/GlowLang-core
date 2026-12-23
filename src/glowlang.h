@@ -493,6 +493,7 @@ Value jit_neg_helper(Value v);
 Value jit_bitand_helper(Value a, Value b);
 Value jit_bitor_helper(Value a, Value b);
 Value jit_bitxor_helper(Value a, Value b);
+Value jit_floordiv_helper(Value a, Value b);
 Value jit_shl_helper(Value a, Value b);
 Value jit_shr_helper(Value a, Value b);
 Value jit_bitnot_helper(Value v);
@@ -641,6 +642,7 @@ typedef enum {
     OP_BITXOR,      /* r0 = r1 ^ r2 */
     OP_SHL,         /* r0 = r1 << r2 */
     OP_SHR,         /* r0 = r1 >> r2 */
+    OP_FLOORDIV,    /* r0 = r1 // r2 */
     OP_BITNOT,      /* r0 = ~r1 */
     OP_YIELD,       /* hand r0 to whoever resumed this generator and pause */
     OP_CHECK_TYPE,  /* r0 = r1 when it has type arg (a GlowType), else raise;
@@ -849,7 +851,7 @@ typedef enum {
     NODE_WHENEVER,
     NODE_COND,         /* value when condition otherwise other */
     NODE_UNPACK,       /* let a, b = value / a, b = b, a (see compiler.c) */
-    NODE_BITAND, NODE_BITOR, NODE_BITXOR, NODE_SHL, NODE_SHR, NODE_BITNOT,
+    NODE_BITAND, NODE_BITOR, NODE_BITXOR, NODE_SHL, NODE_SHR, NODE_FLOORDIV, NODE_BITNOT,
     NODE_SPREAD,       /* ...expr in a call or list (the parser rewrites it) */
     NODE_NULLISH,      /* left ?? right */
     NODE_ENUM,         /* enum Name: members end (compiled in compiler.c) */
@@ -1096,7 +1098,6 @@ Node* newStringNode(const char *s);
 Node* newVarNode(const char *s);
 Node* newAssignNode(const char *s, Node *e);
 Node* newBinOp(NodeType t, Node *l, Node *r);
-Node* newFloorDivNode(Node *l, Node *r);
 Node* newSeqNode(Node *l, Node *r);
 Node* newPairLoopNode(const char *a, const char *b, Node *coll, Node *body);
 Node* newFuncNode(const char *n, int pc, char **ps, Node *b);
