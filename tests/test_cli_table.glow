@@ -1,0 +1,19 @@
+use "cli"
+
+let table = TextTable()
+show table.to_string()
+table.set_headers(["Item", "Qty"])
+table.add_row(["café", 2])
+table.add_row(["茶"])
+table.add_row(["oranges", 120])
+show table.to_string()
+
+let plain = TextTable()
+plain.add_row(["a", ""])
+plain.add_row(["long", 7])
+show plain.to_string()
+
+let parser = ArgParser("report", "Inventory")
+parser.flag("--brief", "Short output")
+parser.flag("--include-out-of-stock-products", "Show all products")
+show parser.usage()

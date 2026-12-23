@@ -1,0 +1,21 @@
++
++
++---------+-----+
+| Item    | Qty |
++---------+-----+
+| café    | 2   |
+| 茶       |     |
+| oranges | 120 |
++---------+-----+
++------+---+
+| a    |   |
+| long | 7 |
++------+---+
+Usage: report [options]
+
+Inventory
+
+Options:
+  --brief                  Short output
+  --include-out-of-stock-products Show all products
+  -h, --help               Show this help
