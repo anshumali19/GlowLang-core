@@ -1699,6 +1699,8 @@ A buffer holds a fixed number of numbers of one type, side by side in memory. A 
 | `fs.write(path, b)`, `fs.append(path, b)` | Store the buffer's bytes in a file, or add them to its end |
 | `b[i]`, `b[i] = x` | Element access. A negative `i` counts from the end; one outside the buffer raises an error |
 | `b.slice(offset, count)` | `count` elements from `offset` on, as a view: it shares the memory, so a write through either is seen by both |
+| `b.fill(x)` | Set every element to `x` and return `none`. The same checks as for `b[i] = x` apply even when the buffer is empty. |
+| `b.copy_from(other)` | Copy all elements from a buffer of the same type and length and return `none`. Overlapping slices work as if the source were copied first. |
 | `b.to_list()` | The numbers, copied into a list |
 | `b.dtype`, `len(b)` | The type's name and the number of elements |
 

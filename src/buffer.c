@@ -221,6 +221,43 @@ Value glow_buffer_slice(int argc, Value *args) {
     return buffer_value(s);
 }
 
+Value glow_buffer_fill(int argc, Value *args) {
+    if (argc != 2) return fail("fill(value) needs one value");
+    GlowBuffer *b = AS_BUFFER(args[0]);
+    /* Convert once with the indexed store rules, even for an empty view. */
+    union { float f; uint16_t h; int32_t i; int8_t s; uint8_t u; } x;
+    GlowBuffer one = { .data = &x, .count = 1, .dtype = b->dtype };
+    if (!glow_buffer_put(&one, 0, args[1])) {
+        glow_buffer_value_error(b, args[1]);
+        return value_none();
+    }
+    if (!b->count) return value_none();
+    switch (b->dtype) {
+        case BUF_FLOAT32:
+            for (int64_t i = 0; i < b->count; i++) ((float*)b->data)[i] = x.f;
+            break;
+        case BUF_FLOAT16:
+            for (int64_t i = 0; i < b->count; i++) ((uint16_t*)b->data)[i] = x.h;
+            break;
+        case BUF_INT32:
+            for (int64_t i = 0; i < b->count; i++) ((int32_t*)b->data)[i] = x.i;
+            break;
+        case BUF_INT8: memset(b->data, x.s, (size_t)b->count); break;
+        case BUF_UINT8: memset(b->data, x.u, (size_t)b->count); break;
+        case BUF_DTYPE_COUNT: break;
+    }
+    return value_none();
+}
+
+Value glow_buffer_copy_from(int argc, Value *args) {
+    if (argc != 2 || !is_buffer(args[1])) return fail("copy_from(other) needs one buffer");
+    GlowBuffer *b = AS_BUFFER(args[0]), *src = AS_BUFFER(args[1]);
+    if (b->dtype != src->dtype) return fail("copy_from: buffers must have the same element type");
+    if (b->count != src->count) return fail("copy_from: buffers must have the same length");
+    if (b->count) memmove(b->data, src->data, (size_t)b->count * dtypes[b->dtype].size);
+    return value_none();
+}
+
 Value glow_buffer_to_list(int argc, Value *args) {
     (void)argc;
     GlowBuffer *b = AS_BUFFER(args[0]);

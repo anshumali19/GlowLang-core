@@ -1,0 +1,50 @@
+# Compare each conversion with a single indexed store.
+for each pair in [["uint8", 255], ["int8", -128], ["int32", -123456], ["float16", 1.3], ["float32", 2.75]]:
+    let b = buffer.zeros(5, pair[0])
+    b[0] = pair[1]
+    b.slice(1, 3).fill(pair[1])
+    let dst = buffer.zeros(5, pair[0])
+    dst.copy_from(b)
+    show pair[0], dst.to_list(), dst[0] == dst[3]
+end
+
+let a = buffer.from_list([1, 2, 3, 4, 5], "uint8")
+a.slice(1, 4).copy_from(a.slice(0, 4))
+show a.to_list()
+a.slice(0, 4).copy_from(a.slice(1, 4))
+a.copy_from(a)
+show a.to_list()
+let empty = a.slice(5, 0)
+show empty.fill(1), empty.copy_from(empty), empty.to_list()
+
+func error_of(f):
+    try:
+        f()
+    catch e:
+        return e
+    end
+    return "no error"
+end
+show error_of(lambda(): empty.fill(256))
+show error_of(lambda(): a.fill(1.5))
+show error_of(lambda(): a.fill())
+show error_of(lambda(): a.copy_from([]))
+show error_of(lambda(): a.copy_from(empty))
+show error_of(lambda(): a.copy_from(buffer.zeros(5, "int8")))
+show a.to_list()
+
+let path = fs.join(os.temp_dir(), "glow_fill_" + str(os.pid()))
+try:
+    fs.write(path, "abcde")
+    let mapped = fs.mmap_buffer(path, "uint8")
+    mapped.slice(1, 2).fill(90)
+    a.copy_from(mapped)
+    show a.to_list(), fs.read(path)
+finally:
+    fs.remove(path)
+end
+for each kind in ["float32", "float16"]:
+    let zeros = buffer.zeros(2, kind)
+    zeros.fill(float("-0.0"))
+    show kind, math.atan2(zeros[0], -1) < 0, math.atan2(zeros[1], -1) < 0
+end

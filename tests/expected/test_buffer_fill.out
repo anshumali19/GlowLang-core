@@ -1,0 +1,18 @@
+uint8 [255, 255, 255, 255, 0] true
+int8 [-128, -128, -128, -128, 0] true
+int32 [-123456, -123456, -123456, -123456, 0] true
+float16 [1.2998046875, 1.2998046875, 1.2998046875, 1.2998046875, 0] true
+float32 [2.75, 2.75, 2.75, 2.75, 0] true
+[1, 1, 2, 3, 4]
+[1, 2, 3, 4, 4]
+none none []
+256 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255)
+1.5 does not fit in a buffer of uint8 (it holds whole numbers from 0 to 255)
+fill(value) needs one value
+copy_from(other) needs one buffer
+copy_from: buffers must have the same length
+copy_from: buffers must have the same element type
+[1, 2, 3, 4, 4]
+[97, 90, 90, 100, 101] abcde
+float32 true true
+float16 true true

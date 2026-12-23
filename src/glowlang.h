@@ -1398,6 +1398,8 @@ Value glow_buffer_at(const GlowBuffer *b, int64_t i);
 int glow_buffer_put(GlowBuffer *b, int64_t i, Value v);
 void glow_buffer_value_error(const GlowBuffer *b, Value v);
 Value glow_buffer_slice(int argc, Value *args);
+Value glow_buffer_fill(int argc, Value *args);
+Value glow_buffer_copy_from(int argc, Value *args);
 Value glow_buffer_to_list(int argc, Value *args);
 Value glow_buffer_sum(const GlowBuffer *b);
 Value glow_buffer_extreme(const GlowBuffer *b, int want);
