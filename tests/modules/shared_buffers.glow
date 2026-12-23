@@ -73,6 +73,10 @@ func read_kept(x):
     return kept["part"].to_list()
 end
 
+func untouched(n):
+    return buffer.shared(n, "int32")
+end
+
 func makes(n):
     let b = buffer.shared(n, "int32")
     set_all(b)

@@ -27,8 +27,8 @@
    buffer arrives as a buffer of its own, a slice without the rest of the
    buffer it views. Numbers in a BufferMemory (buffer.shared, a mapped file)
    are not copied: the buffer that arrives reads the same ones, and may only
-   read them. measure() refuses a list nested deeper
-   than MAX_DEPTH, or one that contains itself, before anything is sent.
+   read them. measure() refuses a list nested deeper than MAX_DEPTH, or one
+   that contains itself, before anything is sent.
 
    A value goes as a transfer, in one of two ways, chosen by its size:
    - packed: the sender writes it as bytes, the receiver builds it from
@@ -629,6 +629,7 @@ static Value worker_call(int argc, Value *args) {
     pthread_mutex_unlock(&w->mutex);
     glow_gil_acquire();
 
+    gc_collect_external();   /* earlier results the program is done with */
     Value out = transfer_take(&results);
     if (fatal[0]) return worker_fail("%s", fatal);
     return out;
