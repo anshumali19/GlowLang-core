@@ -6315,8 +6315,31 @@ static Value http_read(int argc, Value *args) {
     long long too_big = -1;       /* the Content-Length over max_body */
     int complete = 0, closed = 0;
     double deadline = secs >= 0 ? glow_monotonic_s() + secs : 0;
-    glow_gil_release();
+    int got = 0, held = 1;
+#ifndef _WIN32
+    /* A small request has mostly arrived already. Reading that much keeps the
+       GIL: other threads would wait longer for the switch than for the read. */
+    if (secs != 0) got = (int)recv(fd, buf, cap, MSG_DONTWAIT);
+#endif
     for (;;) {
+        if (got > 0) n += (size_t)got;
+        if (got > 0 && want < 0) {
+            const char *end = http_find_crlf2(buf, n);
+            if (!end) {
+                /* Not HTTP (no "HTTP/" in the first line): hand it over. */
+                int http_like = http_first_line_is_http(buf, n);
+                if (memchr(buf, '\n', n) && !http_like) { complete = 1; break; }
+                if (n >= HTTP_READ_MAX_HEADERS) { complete = !http_like; break; }
+            } else {
+                size_t head = (size_t)(end - buf) + 4;
+                long long body = http_content_length(buf, head);
+                if (body < 0) body = 0;
+                if (body > max_body) { too_big = body; break; }
+                want = (long long)head + body;
+            }
+        }
+        if (want >= 0 && (long long)n >= want) { complete = 1; break; }
+        if (held) { glow_gil_release(); held = 0; }
         if (secs >= 0) {
             /* The headers by the deadline; then no pause longer than secs. */
             double ms = want < 0 ? (deadline - glow_monotonic_s()) * 1000 : secs * 1000;
@@ -6328,27 +6351,10 @@ static Value http_read(int argc, Value *args) {
             if (!nb) break;
             buf = nb; cap = ncap;
         }
-        int got = (int)recv(fd, buf + n, (int)(cap - n), 0);
+        got = (int)recv(fd, buf + n, (int)(cap - n), 0);
         if (got <= 0) { closed = 1; break; }
-        n += (size_t)got;
-        if (want < 0) {
-            const char *end = http_find_crlf2(buf, n);
-            if (!end) {
-                /* Not HTTP (no "HTTP/" in the first line): hand it over. */
-                int http_like = http_first_line_is_http(buf, n);
-                if (memchr(buf, '\n', n) && !http_like) { complete = 1; break; }
-                if (n >= HTTP_READ_MAX_HEADERS) { complete = !http_like; break; }
-                continue;
-            }
-            size_t head = (size_t)(end - buf) + 4;
-            long long body = http_content_length(buf, head);
-            if (body < 0) body = 0;
-            if (body > max_body) { too_big = body; break; }
-            want = (long long)head + body;
-        }
-        if ((long long)n >= want) { complete = 1; break; }
     }
-    glow_gil_acquire();
+    if (!held) glow_gil_acquire();
     if (too_big >= 0 || (!complete && n >= HTTP_READ_MAX_HEADERS && want < 0)) {
         char msg[160];
         if (too_big >= 0) snprintf(msg, sizeof(msg), "http.read: body of %lld bytes is over the limit of %lld", too_big, max_body);
@@ -6371,6 +6377,16 @@ static Value http_write(int argc, Value *args) {
     int fd = AS_INT(args[0]);
     const char *resp = AS_STRING(args[1]);
     size_t total = rope_length(args[1]), sent = 0;
+#ifdef __linux__
+    /* What fits in the socket's buffer is sent without giving up the GIL, as
+       in http_read. Not on macOS: there send() waited in spite of the flag,
+       and with the GIL held the thread that would read never ran. */
+    if (total <= 16384) {
+        int res = (int)send(fd, resp, total, MSG_DONTWAIT);
+        if (res == (int)total) return value_none();
+        if (res > 0) sent = (size_t)res;
+    }
+#endif
     glow_gil_release();
     /* A socket write may take only part of the data; keep going. */
     while (sent < total) {
