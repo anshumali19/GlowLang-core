@@ -77,7 +77,7 @@ func fill_and_wait():
 end
 spawn fill_and_wait()
 while not fs.exists(seen):
-    os.sleep(0.01)
+    os.sleep(10)
 end
 try:
     show attempt(lambda(): parallel.fill(work, "number", busy))
@@ -93,8 +93,10 @@ show __glow_buffers_release([1, none, "x", buffer.zeros(1, "int8"), busy])
 # --- no thread left for the workers ---
 let gate = threads.lock()
 let open_to = 0   # the threads below this number may end
+let running = 0
 func waits(k):
     with gate:
+        running = running + 1
         while k >= open_to:
             gate.wait()
         end
@@ -112,6 +114,10 @@ func use_threads_up():
         while true:
             spawn waits(k)
             k = k + 1
+            # A thread counts once it runs: a burst would start far too many.
+            while running < k:
+                os.sleep(1)
+            end
         end
     catch e:
         return e
@@ -124,9 +130,9 @@ show attempt(lambda(): parallel.fill(work, "number", busy, [], workers = 2))
 # One thread is free: one worker starts and the other does not. The first is
 # slow, so that its thread is not free again before the second should start.
 open_gate(1)
-os.sleep(0.2)
+os.sleep(200)
 show attempt(lambda(): parallel.fill(work, "slow", busy, [], workers = 2))
-open_gate(1000)
+open_gate(running)
 threads.join_all()
 parallel.fill(work, "number", busy, [], workers = 2)
 show busy[0], busy[31]
