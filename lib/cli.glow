@@ -369,7 +369,10 @@ blueprint TextTable:
                 if c < len(r):
                     cell = str(r[c])
                 end
-                cell = cell.pad_end(widths[c])
+                # Checking the width costs less than calling pad_end on a full cell.
+                if len(cell) < widths[c]:
+                    cell = cell.pad_end(widths[c])
+                end
                 line = line + " " + cell + " |"
                 c = c + 1
             end
