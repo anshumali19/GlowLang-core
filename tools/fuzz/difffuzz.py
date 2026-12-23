@@ -13,8 +13,10 @@ the output folder as NNNN.glow plus NNNN.py, together with a NNNN.txt that
 says what went wrong.
 
 The programs use only features whose meaning is the same in both languages:
-integers kept small by m(), lists, if/eif/else, while, every, for each,
-functions (some recursive), classes, and try/throw.
+integers kept small by m(), floats cut to integers, bit operations, texts, lists,
+dicts, typed buffers (plain lists in Python), comprehensions, generators, lambdas,
+if/eif/else, while, every, for each, functions (some recursive), classes, and
+try/throw.
 
     python3 tools/fuzz/difffuzz.py --glow bin/glowlang --rounds 500
     python3 tools/fuzz/difffuzz.py --seed 1234 --rounds 1 --keep   # replay one
@@ -29,6 +31,7 @@ import sys
 import time
 
 MOD = 1000003
+BUF = 24   # numbers in each buffer
 
 
 class Gen:
@@ -37,6 +40,7 @@ class Gen:
         self.g = []   # GlowLang lines
         self.p = []   # Python lines
         self.ind = 0
+        self.comps = 0
 
     def emit(self, glow, py=None):
         pad = "    " * self.ind
@@ -67,7 +71,29 @@ class Gen:
             a, pa = self.expr(names, funcs, depth + 1)
             return f"m(len(xs) + {a})", f"m(len(xs) + {pa})"
         a, pa = self.expr(names, funcs, depth + 1)
-        return f"xs[m({a}) % len(xs)]", f"xs[m({pa}) % len(xs)]"
+        if choice < 0.95:
+            return f"xs[m({a}) % len(xs)]", f"xs[m({pa}) % len(xs)]"
+        return self.other_expr(a, pa, names, funcs, depth)
+
+    def other_expr(self, a, pa, names, funcs, depth):
+        r = self.r
+        b, pb = self.expr(names, funcs, depth + 1)
+        n = r.randint(1, 9)
+        # In GlowLang the variable belongs to the function, so each needs its own name.
+        self.comps += 1
+        q = f"q{self.comps}"
+        same = r.choice([
+            "m({a} & {b})", "m({a} | {b})", "m({a} ^ {b})", "m(({a} << 3) >> 1)", "m({a}) // %d" % n,
+            "m(int(m({a}) / %d))" % n, "m(int(m({a}) * 0.75 + m({b}) / 2.0))", "len(str(m({a})))",
+            "int(buf[m({a}) %% %d])" % BUF, "int(nums[m({a}) %% %d])" % BUF])
+        if r.random() < 0.7:
+            return same.format(a=a, b=b), same.format(a=pa, b=pb)
+        return r.choice([
+            (f'(kv.get("k" + str(m({a}) % 7)) ?? {n})', f'kv.get("k" + str(m({pa}) % 7), {n})'),
+            (f"sum([{q} % {n} for each {q} in xs when {q} > {b}])", f"sum([{q} % {n} for {q} in xs if {q} > {pb}])"),
+            (f"sum(xs[{n % 3}:{n}])", f"sum(xs[{n % 3}:{n}])"),
+            (f"(lambda(q): m(q * {n} + {b}))({a})", f"(lambda q: m(q * {n} + {pb}))({pa})"),
+        ])
 
     def cond(self, names, funcs):
         a, pa = self.expr(names, funcs, 1)
@@ -88,8 +114,9 @@ class Gen:
     @staticmethod
     def writable(names):
         # Loop variables are read-only: assigning to one changes how many
-        # times an `every` loop runs, while Python's for ignores it.
-        return [n for n in names if not (n == "round" or re.match(r"[it]\d+$", n))]
+        # times an `every` loop runs, while Python's for ignores it, and a
+        # `while` loop might never end.
+        return [n for n in names if not (n == "round" or re.match(r"[itw]\d+(_|$)", n))]
 
     # -- statements -------------------------------------------------------
     def block(self, names, funcs, n, depth):
@@ -165,7 +192,9 @@ class Gen:
             self.emit(f"{acc} = m({acc} + {t})")
             self.ind -= 1
             self.emit("end", "pass")
-        elif k < 0.94:
+        elif k < 0.90:
+            self.other_stmt(names, funcs, depth)
+        elif k < 0.95:
             e, pe = self.expr(names, funcs)
             v = r.choice(can_write)
             self.emit("try:")
@@ -187,6 +216,52 @@ class Gen:
             self.emit(f"box.add({v})")
             self.emit(f"{v} = m({v} + box.total)")
 
+    def other_stmt(self, names, funcs, depth):
+        r = self.r
+        e, pe = self.expr(names, funcs)
+        acc = r.choice(self.writable(names))
+        t, k, n = f"t{depth}", r.randrange(7), r.randint(1, 9)
+        # Not in a function: xs[f()] would find the old list in one language
+        # and the new one in the other.
+        if k == 0 and "round" in names:
+            self.emit(f"xs = [m({t} + {e}) for each {t} in xs when {t} % {n} != 1] + [{n}]",
+                      f"xs = [m({t} + {pe}) for {t} in xs if {t} % {n} != 1] + [{n}]")
+        elif k <= 1:
+            self.emit(f'kv["k" + str(m({e}) % 7)] = {acc}', f'kv["k" + str(m({pe}) % 7)] = {acc}')
+        elif k == 2:
+            self.emit(f"for each key, val in kv:", "for key, val in list(kv.items()):")
+            self.ind += 1
+            self.emit(f"{acc} = m({acc} * 2 + val + len(key))")
+            self.ind -= 1
+            self.emit("end", "pass")
+        elif k == 3:   # reads and writes one buffer in a loop, as the JIT treats apart
+            b, lim = r.choice([("buf", 100), ("nums", MOD)])
+            self.emit(f"every {t} from 0 to {BUF - 1}:", f"for {t} in range({BUF}):")
+            self.ind += 1
+            self.emit(f"{b}[{t}] = m({b}[{t}] + {t} * {acc}) % {lim}")
+            self.ind -= 1
+            self.emit("end", "pass")
+        elif k == 4:
+            b, lim = r.choice([("buf", 100), ("nums", MOD)])
+            self.emit(f"{b}[m({e}) % {BUF}] = m({acc}) % {lim}", f"{b}[m({pe}) % {BUF}] = m({acc}) % {lim}")
+        elif k == 5:
+            self.emit(f"for each {t} in count({n}, {acc}):", f"for {t} in count({n}, {acc}):")
+            self.ind += 1
+            self.emit(f"{acc} = m({acc} + {t})")
+            self.ind -= 1
+            self.emit("end", "pass")
+        else:
+            self.emit(f'word = word[-9:] + str(m({e})) + "x"', f'word = word[-9:] + str(m({pe})) + "x"')
+            self.emit(f"for each {t} in word:", f"for {t} in word:")
+            self.ind += 1
+            self.emit(f'if {t} == "{n}" or {t} == "x":')
+            self.ind += 1
+            self.emit(f"{acc} = m({acc} + len(word) + {n})")
+            self.ind -= 1
+            self.emit("end", "pass")
+            self.ind -= 1
+            self.emit("end", "pass")
+
     # -- whole program ------------------------------------------------------
     def program(self):
         r = self.r
@@ -196,8 +271,12 @@ class Gen:
                       "    func add(n):\n        self.total = m(self.total + n)\n        return self\n    end\nend")
         self.p.append("class Box:\n    def __init__(self):\n        self.total = 0\n"
                       "    def add(self, n):\n        self.total = m(self.total + n)\n        return self")
-        self.g.append("let xs = [1, 2, 3]\nlet box = Box()")
-        self.p.append("xs = [1, 2, 3]\nbox = Box()")
+        self.g.append("func count(n, step):\n    let i = 0\n    while i < n:\n        yield m(i * step)\n        i = i + 1\n    end\nend")
+        self.p.append("def count(n, step):\n    for i in range(n):\n        yield m(i * step)")
+        kind, big = r.choice(["int8", "uint8", "int32", "float16"]), r.choice(["int32", "float32"])
+        self.g.append("let xs = [1, 2, 3]\nlet box = Box()\nlet kv = {}\nlet word = \"w\"\n"
+                      f'let buf = buffer.zeros({BUF}, "{kind}")\nlet nums = buffer.zeros({BUF}, "{big}")')
+        self.p.append(f"xs = [1, 2, 3]\nbox = Box()\nkv = {{}}\nword = 'w'\nbuf = [0] * {BUF}\nnums = [0] * {BUF}")
 
         funcs = []
         for fi in range(r.randint(1, 4)):
@@ -207,6 +286,7 @@ class Gen:
             self.emit(f"func {name}({', '.join(params)}):",
                       f"def {name}({', '.join(params)}):")
             self.ind += 1
+            self.p.append("    global word")
             if fi == 0 and r.random() < 0.5:
                 # bounded recursion, also exercises tail calls
                 self.emit("if p0 % 16 < 1:", "if p0 % 16 < 1:")
@@ -249,6 +329,7 @@ class Gen:
         self.emit("show acc", "print(acc)")
         self.emit("show xs", "print('[' + ', '.join(str(x) for x in xs) + ']')")
         self.emit("show box.total", "print(box.total)")
+        self.emit("show word, len(kv), sum(buf), sum(nums)", "print(word, len(kv), sum(buf), sum(nums))")
         return "\n".join(self.g) + "\n", "\n".join(self.p) + "\n"
 
 
@@ -291,8 +372,8 @@ def main():
             skipped += 1
             print(f"seed {seed}: python failed ({rc_py}): {perr.strip().splitlines()[-1:]}")
             continue
-        rc_vm, out_vm, err_vm = run([a.glow, gpath], env=novm)
-        rc_jit, out_jit, err_jit = run([a.glow, gpath])
+        rc_vm, out_vm, err_vm = run([a.glow, gpath], env=novm, timeout=90)
+        rc_jit, out_jit, err_jit = run([a.glow, gpath], timeout=90)
 
         problems = []
         for label, rc, out, err in (("vm", rc_vm, out_vm, err_vm), ("jit", rc_jit, out_jit, err_jit)):
