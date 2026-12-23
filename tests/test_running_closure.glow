@@ -1,0 +1,38 @@
+# A lambda that nothing refers to any more keeps its variables while it runs,
+# also when a function it calls makes enough garbage for a collection.
+func garbage(n):
+    let l = none
+    every i from 1 to n:
+        l = [i, str(i), i + 2]
+    end
+    return 0
+end
+func called_in_place(p):
+    return (lambda(q): garbage(700000) + p[0] + q)(1)
+end
+func twice(p, name):
+    let first = (lambda(q): garbage(700000) + p[0] + q)(1)
+    return [first, (lambda(): str(garbage(700000)) + name + str(p[1]))()]
+end
+func nested(p):
+    return (lambda(a): garbage(400000) + (lambda(b): garbage(400000) + a + b + p[0])(2) + a)(10)
+end
+func maker(p):
+    return lambda(q): garbage(700000) + p[0] + q
+end
+
+show called_in_place([41])
+show twice([5, 6], "n" + str(7))
+show nested([100])
+show maker([1])(2)
+
+let results = []
+func work(k):
+    results.push(called_in_place([k]))
+end
+every k from 1 to 3:
+    spawn work(k)
+end
+threads.join_all()
+show sorted(results)
+show os.verify_gc()

@@ -1202,18 +1202,6 @@ Value jit_val_neq(Value a, Value b) { return value_bool(!val_eq(a, b)); }
 pthread_mutex_t gc_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void print_error_trace(Value exception);
-/* One frame of a call that run_bytecode makes without recursing in C. */
-typedef struct {
-    Bytecode *bc;
-    Instruction *pc;
-    Closure *closure;
-    int base_reg;
-    int ret_reg;
-    size_t old_arena_used;
-    int my_frame_idx;
-    int old_top;
-} VMFrame;
-
 #define GLOW_MAX_VM_FRAMES 65536
 
 /* Frames of the calls run_bytecode makes without recursing in C. All
@@ -1241,7 +1229,7 @@ void vm_stack_init(void) {
     vm_stack_top = 0;
     GlowVM *vm = glow_vm;
     pthread_mutex_lock(&vm->threads.mutex);
-    thread_stack = (ThreadStack){ vm->threads.stacks, &vm_stack, &vm_stack_top, &pending_exception, &glow_thread_ctx };
+    thread_stack = (ThreadStack){ vm->threads.stacks, &vm_stack, &vm_stack_top, &pending_exception, &glow_thread_ctx, &frame_pool, &frame_pool_used };
     vm->threads.stacks = &thread_stack;
     vm->threads.count++;
     pthread_mutex_unlock(&vm->threads.mutex);

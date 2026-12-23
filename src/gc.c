@@ -973,6 +973,11 @@ static void gc_mark_precise_roots(void (*mark_root)(Value)) {
             for (int j=0; j<lim; j++) mark_root(stk[j]);
         }
         mark_root(*s->pending_exc_ptr);
+        /* A lambda called where it is written has no other reference while a
+           function it calls runs. */
+        VMFrame *frames = *s->frames_ptr;
+        for (int i = 0; i < *s->frames_used_ptr; i++)
+            if (frames[i].closure) mark_root(make_value(VAL_OBJECT, (uintptr_t)frames[i].closure));
     }
 }
 
