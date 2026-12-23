@@ -361,6 +361,15 @@ static void jit_emit_u64(JITBuffer *buf, uint64_t v) {
  * mirrors the existing idiom in stdlib.c. Linux/macOS x86-64 are
  * unaffected and keep the full JIT.
  */
+/* The registers of fe's variables that are not parameters: they start as none
+   in every call. Those above *end are temporaries, written before they are
+   read, and cleared only so that the collector finds no old values there. */
+static void jit_variables(const Bytecode *bc, const FuncEntry *fe, int *start, int *end) {
+    *start = fe && fe->body ? fe->body->preserved_locals : 0;
+    *end = fe && fe->reg_floor < bc->local_count ? fe->reg_floor : bc->local_count;
+    if (*end < *start) *end = *start;
+}
+
 #if defined(__x86_64__) || defined(_M_X64)
 static void emit_mov_rax_imm64(JITBuffer *buf, uint64_t imm) {
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xb8); jit_emit_u64(buf, imm);
@@ -527,11 +536,7 @@ static void emit_prologue(JITBuffer *buf) {
 }
 
 static void emit_mov_reg_rax(JITBuffer *buf, int reg);
-static void emit_zero_locals(JITBuffer *buf, Bytecode *bc, FuncEntry *fe) {
-    if (!bc) return;
-    int start = (fe && fe->param_count > 0) ? fe->param_count : 0;
-    if (fe && fe->name && strchr(fe->name, ':')) start++;
-    int end = bc->local_count;
+static void emit_zero_registers(JITBuffer *buf, int start, int end) {
     if (start >= end) return;
     emit_mov_rax_imm64(buf, value_none());
     /* rep stosq is slow to start: on every call, recursive functions of 26,
@@ -2040,9 +2045,11 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
     int has_entry = x86_has_entry = fe && fe->body;
     emit_prologue(&buf);
     uint32_t direct_resume = buf.size;
-    emit_zero_locals(&buf, bc, fe);
-
-    uint32_t body_start = buf.size;
+    int vars, temps;
+    jit_variables(bc, fe, &vars, &temps);
+    emit_zero_registers(&buf, temps, bc->local_count);
+    uint32_t body_start = buf.size;   /* where a self tail call starts again */
+    emit_zero_registers(&buf, vars, temps);
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
     X86Jump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to four */
@@ -2233,6 +2240,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                         emit_mov_rax_reg(&buf, pc->r2 + k);
                         emit_mov_reg_rax(&buf, k);
                     }
+                    emit_zero_registers(&buf, pc->arg, fe->param_count);   /* arguments not given */
                     jit_emit_byte(&buf, 0xe9);
                     jumps[jump_count].instr_idx = -1; // Special index for body_start
                     jumps[jump_count].patch_pos = buf.size;
@@ -2532,9 +2540,11 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
     x86_self_call_count = 0;
     jit_baseline_emit_prologue(&buf);
     uint32_t direct_resume = buf.size;
-    if (!osr_mode) emit_zero_locals(&buf, bc, fe);
-
-    uint32_t body_start = buf.size;
+    int vars, temps;
+    jit_variables(bc, fe, &vars, &temps);
+    if (!osr_mode) emit_zero_registers(&buf, temps, bc->local_count);
+    uint32_t body_start = buf.size;   /* where a self tail call starts again */
+    if (!osr_mode) emit_zero_registers(&buf, vars, temps);
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
     X86Jump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to four */
@@ -2726,6 +2736,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                         emit_mov_rax_reg(&buf, pc->r2 + k);
                         emit_mov_reg_rax(&buf, k);
                     }
+                    emit_zero_registers(&buf, pc->arg, fe->param_count);   /* arguments not given */
                     jit_emit_byte(&buf, 0xe9);
                     jumps[jump_count].instr_idx = -1;
                     jumps[jump_count].patch_pos = buf.size;
@@ -3194,12 +3205,10 @@ static void a64_gil_poll(A64 *a) {
     a64_link_here(a, skip);
 }
 
-static void a64_zero_locals(A64 *a, Bytecode *bc, FuncEntry *fe) {
-    int start = (fe && fe->param_count > 0) ? fe->param_count : 0;
-    if (fe && fe->name && strchr(fe->name, ':')) start++;
-    if (start >= bc->local_count) return;
+static void a64_zero_registers(A64 *a, int start, int end) {
+    if (start >= end) return;
     a64_mov_imm(a, 0, value_none());
-    for (int r = start; r < bc->local_count; r++) a64_store_reg(a, 0, r);
+    for (int i = start; i < end; i++) a64_store_reg(a, 0, i);
 }
 
 /* x0 = R[r1], x1 = R[r2], both checked to be inline ints and sign-extended
@@ -3835,8 +3844,11 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
     JitLoops loops = jit_find_loops(bc);
     a64_loop_slots = loops.nslots;
     a64_prologue(A);
-    if (!osr) a64_zero_locals(A, bc, fe);
-    uint32_t body_start = a64_here(A);
+    int vars, temps;
+    jit_variables(bc, fe, &vars, &temps);
+    if (!osr) a64_zero_registers(A, temps, bc->local_count);
+    uint32_t body_start = a64_here(A);   /* where a self tail call starts again */
+    if (!osr) a64_zero_registers(A, vars, temps);
 
     uint32_t *offsets = calloc((size_t)bc->count + 1, sizeof(uint32_t));
     A64InstrJump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to three */
@@ -4001,6 +4013,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                         a64_load_reg(A, 0, pc->r2 + k);
                         a64_store_reg(A, 0, k);
                     }
+                    a64_zero_registers(A, pc->arg, fe->param_count);   /* arguments not given */
                     jumps[njumps].target = -1; jumps[njumps].at = a64_b_fwd(A); njumps++;
                 } else {
                     a64_addr_reg(A, 2, pc->r2);
