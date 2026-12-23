@@ -177,11 +177,7 @@ blueprint ArgParser:
     end
 
     action _column(label, text):
-        let pad = label
-        while len(pad) < 24:
-            pad = pad + " "
-        end
-        return "  " + pad + " " + text
+        return "  " + label.pad_end(24) + " " + text
     end
 
     action usage():
@@ -360,12 +356,7 @@ blueprint TextTable:
         end
         let rule = "+"
         for each w in widths:
-            let dash = ""
-            let k = 0
-            while k < w + 2:
-                dash = dash + "-"
-                k = k + 1
-            end
+            let dash = "-" * (w + 2)
             rule = rule + dash + "+"
         end
         let lines = [rule]
@@ -378,8 +369,9 @@ blueprint TextTable:
                 if c < len(r):
                     cell = str(r[c])
                 end
-                while len(cell) < widths[c]:
-                    cell = cell + " "
+                # Checking the width costs less than calling pad_end on a full cell.
+                if len(cell) < widths[c]:
+                    cell = cell.pad_end(widths[c])
                 end
                 line = line + " " + cell + " |"
                 c = c + 1
