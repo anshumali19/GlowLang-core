@@ -1,0 +1,13 @@
+3000 7000
+37510000 12502500 37510003.5 12502501
+[11, 2.75, "ab", [1, 2]]
+["outer", 1, 2, 3, 1513] global
+1007 200007 pong 7 ping 7
+2000 500
+over 5
+name 'nowhere' is not defined
+4
+[5, 200]
+4501500 9003000 27009000
+["d", 1, 5] ["d", 1, 2] ["d", none, 5]
+lambda() takes 2 arguments but 3 were given

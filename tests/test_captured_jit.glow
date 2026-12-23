@@ -1,0 +1,189 @@
+# Functions that use variables of the function around them, compiled.
+func counter(start):
+    let n = start
+    return lambda(step):
+        n = n + step
+        return n
+    end
+end
+let a = counter(0)
+let b = counter(1000)
+every i from 1 to 3000:
+    a(1)
+    b(2)
+end
+show a(0), b(0)
+
+# A loop in one, reading and changing captured variables.
+func summer(k, extra):
+    let total = 0
+    return lambda(n):
+        every i from 1 to n:
+            total = total + i * k + extra
+        end
+        return total
+    end
+end
+let s = summer(3, 0.5)
+let s2 = summer(1, 0)
+show s(5000), s2(5000), s(1), s2(1)
+
+# Different types under one name.
+func adder(x):
+    return lambda(y): 
+        return x + y
+    end
+end
+let adders = [adder(1), adder(2.5), adder("a"), adder([1])]
+let more = [10, 0.25, "b", [2]]
+let out = none
+every r from 1 to 500:
+    out = []
+    every i from 0 to 3:
+        out.push(adders[i](more[i]))
+    end
+end
+show out
+
+# Three levels, each with a variable of its own and one that hides another.
+let hidden = "global"
+func outer(a):
+    let hidden = "outer"
+    func middle(b):
+        let own = a * 10 + b
+        func inner(c):
+            own = own + 1
+            return [hidden, a, b, c, own]
+        end
+        return inner
+    end
+    return middle
+end
+let deep = outer(1)(2)
+every i from 1 to 1500:
+    deep(i)
+end
+show deep(3), hidden
+
+# Recursion, in a call and in a tail call, and between two functions.
+func recursive(k):
+    func down(n):
+        when n == 0:
+            return k
+        end
+        return 1 + down(n - 1)
+    end
+    func tail(n, acc):
+        when n == 0:
+            return acc + k
+        end
+        return tail(n - 1, acc + 1)
+    end
+    func ping(n):
+        when n == 0:
+            return "ping " + str(k)
+        end
+        return pong(n - 1)
+    end
+    func pong(n):
+        when n == 0:
+            return "pong " + str(k)
+        end
+        return ping(n - 1)
+    end
+    return [down, tail, ping, pong]
+end
+let rs = recursive(7)
+every i from 1 to 300:
+    rs[0](20)
+    rs[1](20, 0)
+    rs[2](21)
+end
+show rs[0](1000), rs[1](200000, 0), rs[2](1001), rs[3](1001)
+
+# Globals, an unknown name, an exception on the way out.
+let count = 0
+func uses_globals(limit):
+    return lambda(n):
+        count = count + 1
+        when n > limit:
+            throw "over " + str(limit)
+        end
+        when n < 0:
+            return nowhere
+        end
+        return n
+    end
+end
+let u = uses_globals(5)
+let caught = 0
+every i from 1 to 2000:
+    try:
+        u(i % 8)
+    catch e:
+        caught = caught + 1
+    end
+end
+show count, caught
+try:
+    u(9)
+catch e:
+    show e
+end
+try:
+    u(-1)
+catch e:
+    show e
+end
+show u(4)
+
+# One that lets go of a closure, with a collection while it runs.
+func chain(f, k):
+    return lambda(x):
+        f = none
+        os.verify_gc()
+        return [x, k]
+    end
+end
+let c = chain(a, 1)
+every i from 1 to 200:
+    c = chain(c, i)
+    c(i)
+end
+show c(5)
+
+# In threads.
+func work(k, out):
+    let seen = 0
+    let add = lambda(x):
+        seen = seen + x * k
+        return seen
+    end
+    every i from 1 to 3000:
+        add(i)
+    end
+    out[k] = add(0)
+end
+let results = {}
+every k from 1 to 6:
+    spawn work(k, results)
+end
+threads.join_all()
+show results[1], results[2], results[6]
+
+# Default and missing arguments, and too many.
+func options(d):
+    return lambda(x, y = 5):
+        return [d, x, y]
+    end
+end
+let o = options("d")
+every i from 1 to 400:
+    o(1)
+end
+show o(1), o(1, 2), o()
+try:
+    o(1, 2, 3)
+catch e:
+    show e
+end

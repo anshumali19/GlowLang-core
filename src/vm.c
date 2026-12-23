@@ -1567,7 +1567,7 @@ void print_bytecode(Bytecode *bc) {
    mode, machine stack nearly exhausted, VM stack full) this returns the deopt
    sentinel without running anything and without touching *deopt_pc; the
    interpreter then makes the call itself, which needs no native stack. */
-Value vm_call_jit_direct(Value (*f)(Value *, int *), FuncEntry *fe, int callee_base,
+Value vm_call_jit_direct(void *code, FuncEntry *fe, Closure *c, int callee_base,
                          int *deopt_pc, int *frame_base) {
     if (glow_nojitexec || glow_stack_low()) return VAL_DEOPT_SENTINEL;
     int new_base = vm_stack_top;
@@ -1579,7 +1579,7 @@ Value vm_call_jit_direct(Value (*f)(Value *, int *), FuncEntry *fe, int callee_b
     *frame_base = new_base;
     call_stack_push(fe, fe->body->code);
     call_depth++;
-    Value res = f(&vm_stack[new_base], deopt_pc);
+    Value res = jit_enter(fe->body->captures, c, code, &vm_stack[new_base], deopt_pc);
     call_depth--;
     call_stack_pop();
     vm_stack_top = saved_top;
@@ -2458,6 +2458,77 @@ static Closure *callee_closure(Closure *from, FuncEntry *fe) {
     return NULL;
 }
 
+/* Where closure c holds the variable that instruction pc (OP_LOAD_VAR or
+   OP_STORE_VAR) names, or NULL when it did not capture it. The place is the
+   same for every closure that shares its body's names, so pc remembers it. */
+static inline Value *captured_variable(Closure *c, Instruction *pc) {
+    const char **names = c->captured_names;
+    if (names && pc->cache[0].key == (void*)names)
+        return pc->cache[0].val < 0 ? NULL : &c->captured_values[pc->cache[0].val];
+    const char *name = glow_vm->globals.names[pc->arg];
+    if (!name) return NULL;
+    int i = 0;
+    while (i < c->captured_count && strcmp(names[i], name) != 0) i++;
+    if (i == c->captured_count) i = -1;
+    if (names && !c->own_names) { pc->cache[0].key = (void*)names; pc->cache[0].val = i; }
+    return i < 0 ? NULL : &c->captured_values[i];
+}
+
+/* The value of the global in slot, for code running with closure c (or NULL).
+   Returns 0 when nothing anywhere declares its name (a typo, or a variable
+   that does not exist); a declared global that holds none is fine. */
+static int load_global(int slot, Closure *c, Value *out) {
+    Value v = glow_vm->globals.values[slot];
+    if (GET_TYPE(v) == VAL_NONE) {
+        const char *name = glow_vm->globals.names[slot];
+        FuncEntry *fe = name ? func_get(name) : NULL;
+        if (fe) v = bound_method_new(value_none(), fe);
+        else if (!global_slot_declared(slot)) return 0;
+    }
+    /* A nested function used as a value, not called by name. */
+    if (c && GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_BOUND_METHOD &&
+        AS_BOUND_METHOD(v)->method && AS_BOUND_METHOD(v)->method->nested) {
+        Closure *nested = callee_closure(c, AS_BOUND_METHOD(v)->method);
+        if (nested) v = value_closure(nested);
+    }
+    *out = v;
+    return 1;
+}
+
+static void store_variable(Closure *c, Instruction *pc, Value v) {
+    Value *at = c ? captured_variable(c, pc) : NULL;
+    if (at) {
+        *at = v;
+        gc_write_barrier((GCObject*)c, v);
+        return;
+    }
+    glow_vm->globals.values[pc->arg] = v;
+    if (!global_slot_declared(pc->arg)) global_mark_declared(pc->arg); /* assigned, so defined */
+}
+
+/* OP_LOAD_VAR and OP_STORE_VAR in compiled code of a nested function. For an
+   undefined name the load returns the deopt sentinel, and the interpreter
+   raises the error. */
+Value jit_load_captured(Instruction *pc) {
+    Closure *c = glow_thread_ctx.closure;
+    Value *at = c ? captured_variable(c, pc) : NULL;
+    if (at) return *at;
+    Value v;
+    return load_global(pc->arg, c, &v) ? v : VAL_DEOPT_SENTINEL;
+}
+void jit_store_captured(Instruction *pc, Value v) { store_variable(glow_thread_ctx.closure, pc, v); }
+
+/* A call by name in compiled code of a nested function: see callee_closure. */
+Value jit_call_nested_helper(const char *name, int argc, Value *args, Instruction *pc) {
+    FuncEntry *fe = func_get(name);
+    Closure *c = fe && fe->body ? callee_closure(glow_thread_ctx.closure, fe) : NULL;
+    if (c) {
+        if (call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
+        return jit_call_closure(c, argc, args, pc);
+    }
+    return jit_call_helper_name(name, argc, args, pc);
+}
+
 /* The nested function c was just defined, among the variables of parent (at
    regs). Those defined before it in the same run of parent captured nothing
    under its name, or, when it is written after them in a loop, what an earlier
@@ -2608,31 +2679,41 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
    stops part-way (deopt, or an exception it leaves to the interpreter), the
    interpreter resumes it in the frame it was using. Neither case nests a C
    level run_bytecode, so recursion depth is bounded by the VM stack only. */
-#define CALL_VIA_JIT(jf, cfe) do { \
+#define CALL_VIA_JIT(jf, cfe, cclosure) do { \
     int _dpc = -1, _fbase = 0; \
-    Value _res = vm_call_jit_direct((Value (*)(Value *, int *))(jf), (cfe), base_reg + pc->r2, &_dpc, &_fbase); \
+    Value _res = vm_call_jit_direct((jf), (cfe), (cclosure), base_reg + pc->r2, &_dpc, &_fbase); \
     if (__builtin_expect(IS_DEOPT(_res), 0)) { \
-        if (_dpc < 0) DO_CALL((cfe)->body, NULL, base_reg + pc->r2, pc->r0); \
-        DO_CALL_AT((cfe)->body, NULL, _fbase, pc->r0, _dpc); \
+        if (_dpc < 0) DO_CALL((cfe)->body, (cclosure), base_reg + pc->r2, pc->r0); \
+        DO_CALL_AT((cfe)->body, (cclosure), _fbase, pc->r0, _dpc); \
     } \
     if (has_exception) { R(pc->r0) = pending_exception; goto l_OP_THROW; } \
     R(pc->r0) = _res; \
 } while (0)
 
+/* Call closure cc: through its compiled code when there is some. */
+#define CALL_CLOSURE(cc) do { \
+    Closure *_cc = (cc); \
+    FuncEntry *_cfe = _cc->body->owner; \
+    if (_cfe && _cfe->body == _cc->body && !glow_closure_stack_low()) { \
+        func_maybe_tier_up(_cfe); \
+        void *_code = _cc->body->jit_code ? _cc->body->jit_code : _cc->body->baseline_jit_code; \
+        if (_code) { CALL_VIA_JIT(_code, _cfe, _cc); pc++; goto l_DISPATCH; } \
+    } \
+    DO_CALL(_cc->body, _cc, base_reg + pc->r2, pc->r0); \
+} while (0)
+
 /* Loop back-edge: let a waiting thread run, count iterations, and once the
    loop is hot switch into compiled code at the loop header (on-stack
-   replacement). Closures with captured variables stay interpreted because
-   compiled LOAD_VAR/STORE_VAR address globals directly. */
+   replacement). */
 #define BACKEDGE(target_idx) do { \
     GLOW_GIL_POLL(vm); \
     if (__builtin_expect(++bc->loop_iterations > GLOW_OSR_THRESHOLD, 0) && !bc->osr_failed && !glow_nojitexec && \
-        !(trace_mode | debug_mode | profiling_active) && \
-        !(current_closure && current_closure->captured_count > 0)) { \
+        !(trace_mode | debug_mode | profiling_active)) { \
         if (!bc->osr_entries) jit_compile_osr(bc); \
         void *_osr = bc->osr_entries ? bc->osr_entries[(target_idx)] : NULL; \
         if (_osr) { \
             int _deopt_pc = 0; \
-            Value _res = ((Value (*)(Value *, int *))_osr)(&vm_stack[base_reg], &_deopt_pc); \
+            Value _res = jit_enter(bc->captures, current_closure, _osr, &vm_stack[base_reg], &_deopt_pc); \
             if (IS_DEOPT(_res)) { \
                 /* Exiting before doing any work: this entry cannot help. */ \
                 if (_deopt_pc == (target_idx)) bc->osr_entries[(target_idx)] = NULL; \
@@ -2677,15 +2758,11 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     /* Resuming at instruction 0 is a fresh call (callers use it when the JIT
        declines to run), so its locals still start out as none. */
     int resumed_mid_function = (start_pc != NULL && start_pc != bc->code);
-    /* Compiled LOAD_VAR/STORE_VAR address globals directly, so a closure
-       with captured variables must run in the interpreter. */
-    int closure_needs_interp = current_closure && current_closure->captured_count > 0;
-    if (!start_pc && !glow_nojitexec && !closure_needs_interp) {
+    if (!start_pc && !glow_nojitexec) {
         void *entry = bc->jit_code ? bc->jit_code : (glow_nobaseexec ? NULL : bc->baseline_jit_code);
         if (entry) {
-            typedef Value (*JITFunc)(Value *R, int *pc_idx);
             int deopt_pc = 0;
-            Value res = ((JITFunc)entry)(&vm_stack[base_reg], &deopt_pc);
+            Value res = jit_enter(bc->captures, current_closure, entry, &vm_stack[base_reg], &deopt_pc);
             if (__builtin_expect(IS_DEOPT(res), 0)) {
                 pc = &bc->code[deopt_pc];
                 resumed_mid_function = 1;
@@ -2980,74 +3057,25 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     l_OP_LOAD_VAR: {
         int slot = pc->arg;
         if (slot < 0 || slot >= vm->globals.count) { pending_exception = value_string_copy("LOAD_VAR slot out of bounds"); has_exception = 1; goto l_OP_THROW; }
-
-        bool found_in_closure = false;
-        if (current_closure) {
+        Value *at = current_closure ? captured_variable(current_closure, pc) : NULL;
+        Value v = at ? *at : vm->globals.values[slot];
+        if (!at && (current_closure || GET_TYPE(v) == VAL_NONE) && !load_global(slot, current_closure, &v)) {
+            char msg[320];
             const char *var_name = vm->globals.names[slot];
-            if (var_name) {
-                for (int i = 0; i < current_closure->captured_count; i++) {
-                    if (strcmp(current_closure->captured_names[i], var_name) == 0) {
-                        R(pc->r0) = current_closure->captured_values[i];
-                        found_in_closure = true;
-                        break;
-                    }
-                }
-            }
+            const char *suggestion = var_name ? glow_suggest_name(var_name) : NULL;
+            if (suggestion) snprintf(msg, sizeof(msg), "name '%.120s' is not defined; did you mean '%.120s'?", var_name, suggestion);
+            else snprintf(msg, sizeof(msg), "name '%.120s' is not defined", var_name ? var_name : "?");
+            pending_exception = value_string_copy(msg);
+            has_exception = 1;
+            goto l_OP_THROW;
         }
-
-        if (!found_in_closure) {
-            Value v = vm->globals.values[slot];
-            if (GET_TYPE(v) == VAL_NONE) {
-                const char *var_name = vm->globals.names[slot];
-                FuncEntry *fe = var_name ? func_get(var_name) : NULL;
-                if (fe) {
-                    v = bound_method_new(value_none(), fe);
-                } else if (!global_slot_declared(slot)) {
-                    /* Nothing anywhere declares this name (a typo, or a
-                       variable that does not exist); it used to read as
-                       none. A declared global that holds none is fine. */
-                    char msg[320];
-                    const char *suggestion = var_name ? glow_suggest_name(var_name) : NULL;
-                    if (suggestion) snprintf(msg, sizeof(msg), "name '%.120s' is not defined; did you mean '%.120s'?", var_name, suggestion);
-                    else snprintf(msg, sizeof(msg), "name '%.120s' is not defined", var_name ? var_name : "?");
-                    pending_exception = value_string_copy(msg);
-                    has_exception = 1;
-                    goto l_OP_THROW;
-                }
-            }
-            /* A nested function used as a value, not called by name. */
-            if (current_closure && GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_BOUND_METHOD &&
-                AS_BOUND_METHOD(v)->method && AS_BOUND_METHOD(v)->method->nested) {
-                Closure *c = callee_closure(current_closure, AS_BOUND_METHOD(v)->method);
-                if (c) v = value_closure(c);
-            }
-            R(pc->r0) = v;
-        }
+        R(pc->r0) = v;
         pc++; goto l_DISPATCH;
     }
     l_OP_STORE_VAR: {
         int slot = pc->arg;
         if (slot < 0 || slot >= vm->globals.count) { pending_exception = value_string_copy("STORE_VAR slot out of bounds"); has_exception = 1; goto l_OP_THROW; }
-
-        bool found_in_closure = false;
-        if (current_closure) {
-            const char *var_name = vm->globals.names[slot];
-            if (var_name) {
-                for (int i = 0; i < current_closure->captured_count; i++) {
-                    if (strcmp(current_closure->captured_names[i], var_name) == 0) {
-                        current_closure->captured_values[i] = R(pc->r0);
-                        gc_write_barrier((GCObject*)current_closure, R(pc->r0));
-                        found_in_closure = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (!found_in_closure) {
-            vm->globals.values[slot] = R(pc->r0);
-            if (!global_slot_declared(slot)) global_mark_declared(slot); /* assigned, so defined */
-        }
+        store_variable(current_closure, pc, R(pc->r0));
         pc++; goto l_DISPATCH;
     }
     l_OP_MOVE: R(pc->r0) = R(pc->r1); pc++; DISPATCH_CURRENT();
@@ -3282,7 +3310,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         call_stack[my_frame_idx].pc = pc; // Update current frame PC
         /* A nested function calling itself or one beside it. */
         Closure *callee_env = fe && fe->body ? callee_closure(current_closure, fe) : NULL;
-        if (callee_env) DO_CALL(fe->body, callee_env, base_reg + pc->r2, pc->r0);
+        if (callee_env) CALL_CLOSURE(callee_env);
         if (fe && fe->body) {
             TypeSignature sig = compute_signature(&vm_stack[base_reg + pc->r2], fe->param_count);
 
@@ -3301,7 +3329,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
                     pc->cache[0].val = 0;
                 } else {
                     if (glow_jitdbg) { fprintf(stderr, "[JITRUN] owner=%s SPEC base=%d\n", (fe&&fe->name)?fe->name:"?", base_reg + pc->r2); fflush(stderr); }
-                    CALL_VIA_JIT(jit, fe);
+                    CALL_VIA_JIT(jit, fe, NULL);
                     pc++; goto l_DISPATCH;
                 }
             }
@@ -3311,15 +3339,15 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
                 pc->cache[0].key = (void*)sig;
                 pc->cache[0].val = (intptr_t)jit;
 
-                CALL_VIA_JIT(jit, fe);
+                CALL_VIA_JIT(jit, fe, NULL);
             } else {
                 fe->used++;
                 func_maybe_tier_up(fe);
                 if (fe->body && fe->body->jit_code) {
-                    CALL_VIA_JIT(fe->body->jit_code, fe);
+                    CALL_VIA_JIT(fe->body->jit_code, fe, NULL);
                 } else if (fe->body && fe->body->baseline_jit_code && !fe->body->jit_code) {
                     if (glow_jitdbg) { fprintf(stderr, "[JITRUN] owner=%s BASELINE base=%d\n", (fe&&fe->name)?fe->name:"?", base_reg + pc->r2); fflush(stderr); }
-                    CALL_VIA_JIT(fe->body->baseline_jit_code, fe);
+                    CALL_VIA_JIT(fe->body->baseline_jit_code, fe, NULL);
                 } else {
                     if (fe->used > 10 && fe->spec_count < 8 && !fe->body->jit_failed) {
                         void *jit_check = func_get_specialization(fe, sig);
@@ -3440,7 +3468,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         if (fe && fe->body) CLEAR_MISSING_ARGS(base_reg + pc->r2, sac, fe->body->preserved_locals);
         if (fe && fe->body && current_closure && current_closure->body == fe->body) {
             call_stack[my_frame_idx].pc = pc;
-            DO_CALL(fe->body, current_closure, base_reg + pc->r2, pc->r0);
+            CALL_CLOSURE(current_closure);
         }
         if (fe && fe->body) {
             call_stack[my_frame_idx].pc = pc;
@@ -3450,15 +3478,15 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
             if (jit && jit != (void*)1) {
                 pc->cache[0].key = (void*)sig;
                 pc->cache[0].val = (intptr_t)jit;
-                CALL_VIA_JIT(jit, fe);
+                CALL_VIA_JIT(jit, fe, NULL);
             } else {
                 fe->used++;
                 func_maybe_tier_up(fe);
                 if (fe->body && fe->body->jit_code) {
-                    CALL_VIA_JIT(fe->body->jit_code, fe);
+                    CALL_VIA_JIT(fe->body->jit_code, fe, NULL);
                 } else if (fe->body && fe->body->baseline_jit_code && !fe->body->jit_code) {
                     if (glow_jitdbg) { fprintf(stderr, "[JITRUN] owner=%s BASELINE base=%d\n", (fe&&fe->name)?fe->name:"?", base_reg + pc->r2); fflush(stderr); }
-                    CALL_VIA_JIT(fe->body->baseline_jit_code, fe);
+                    CALL_VIA_JIT(fe->body->baseline_jit_code, fe, NULL);
                 } else {
                     if (fe->used > 10 && fe->spec_count < 8 && !fe->body->jit_failed) {
                         void *jit_check = func_get_specialization(fe, sig);
@@ -3588,10 +3616,9 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
 
             if (stack_arena_used > old_arena_used) gc_free_stack_arena_range(old_arena_used, stack_arena_used);
             stack_arena_used = old_arena_used;
-            if (bc->jit_code && !(current_closure && current_closure->captured_count > 0) && !glow_nojitexec) {
-                typedef Value (*JITFunc)(Value *R, int *pc_idx);
+            if (bc->jit_code && !glow_nojitexec) {
                 int deopt_pc = 0;
-                Value res = ((JITFunc)bc->jit_code)(&vm_stack[base_reg], &deopt_pc);
+                Value res = jit_enter(bc->captures, current_closure, bc->jit_code, &vm_stack[base_reg], &deopt_pc);
                 if (__builtin_expect(IS_DEOPT(res), 0)) { pc = &bc->code[deopt_pc]; goto l_DISPATCH; }
                 vm_ret_val = res; goto l_DO_RETURN;
             }
@@ -3836,7 +3863,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
                     }
                     CHECK_ARITY(CLOSURE_NAME(c), ac, c->param_count);
                     CLEAR_MISSING_ARGS(base_reg + pc->r2, ac + (pc->is_method ? 1 : 0), c->body->preserved_locals);
-                    DO_CALL(c->body, c, base_reg + pc->r2, pc->r0);
+                    CALL_CLOSURE(c);
                 } else R(pc->r0) = value_none();
             } else if (ot == OBJ_NATIVE_FUNC) {
                 Value *args = &R(pc->r2);
@@ -4418,30 +4445,41 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         if (parent_fe) capture_size += parent_fe->local_count;
         if (current_closure) capture_size += current_closure->captured_count;
         c->captured_count = capture_size;
+        c->own_names = 0;
         if (capture_size > 0) {
-            c->captured_names = malloc(sizeof(const char*) * capture_size);
+            /* Closures of one body nearly always capture the same names in
+               the same order: the enclosing function's, then those of the
+               closure it runs with, when that shares its names too. They
+               share one array, which stays as long as the body. */
+            const char **outer = current_closure ? current_closure->captured_names : NULL;
+            int outer_shared = !current_closure || !current_closure->own_names;
+            const char **names = NULL;
+            if (outer_shared && fe->body->captured_names && fe->body->captured_count == capture_size && fe->body->captured_outer == outer)
+                c->captured_names = fe->body->captured_names;
+            else c->captured_names = names = malloc(sizeof(const char*) * capture_size);
             c->captured_values = malloc(sizeof(Value) * capture_size);
             /* Lookups take the first match, so the enclosing function's own
                variables come before the ones it inherited. */
             int idx = 0;
             if (parent_fe) {
                 for (int i=0; i<parent_fe->local_count; i++) {
-                    c->captured_names[idx] = parent_fe->local_names[i];
+                    if (names) names[idx] = parent_fe->local_names[i];
                     c->captured_values[idx] = vm_stack[base_reg + (parent_fe->local_regs ? parent_fe->local_regs[i] : i)];
                     idx++;
                 }
             }
             if (current_closure) {
                 for (int i=0; i<current_closure->captured_count; i++) {
-                    c->captured_names[idx] = current_closure->captured_names[i];
+                    if (names) names[idx] = current_closure->captured_names[i];
                     c->captured_values[idx] = current_closure->captured_values[i];
                     idx++;
                 }
             }
-            /* A named nested function can call itself recursively. */
-            Value self_v = value_closure(c);
-            for (int i = 0; i < idx; i++)
-                if (fe->name && strcmp(c->captured_names[i], fe->name) == 0) c->captured_values[i] = self_v;
+            if (names && outer_shared && !fe->body->captured_names) {
+                fe->body->captured_names = names;
+                fe->body->captured_count = capture_size;
+                fe->body->captured_outer = outer;
+            } else if (names) c->own_names = 1;
         } else {
             c->captured_names = NULL;
             c->captured_values = NULL;
