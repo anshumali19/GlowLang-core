@@ -1,0 +1,11 @@
+whole request: 49 "56789"
+in four pieces: 49 "56789"
+no time limit: 49 "56789"
+not HTTP: 5 "ping\n"
+half a request: none
+nothing there: none
+no time at all: none
+then with time: 5 "late\n"
+body over the limit: http.read: body of 10 bytes is over the limit of 9
+full socket: 3000000 0
+closed peer: none

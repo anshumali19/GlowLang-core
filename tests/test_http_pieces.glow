@@ -1,0 +1,73 @@
+# http.read and http.send take a short way for small data that needs no
+# waiting. Everything else must still wait, and arrive whole.
+
+func later(s, parts):
+    for each p in parts:
+        os.sleep(30)
+        http.send(s, p)
+    end
+end
+
+func show_read(name, s, seconds, limit = none):
+    try:
+        let raw = http.read(s, seconds, limit)
+        when raw is none:
+            show name, "none"
+        otherwise:
+            show name, raw.byte_len(), json.stringify(raw[len(raw) - 5:])
+        end
+    catch e:
+        show name, str(e)
+    end
+end
+
+let p = http.pair()
+let head = "POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\n"
+
+http.send(p[1], head + "0123456789")
+show_read("whole request:", p[0], 5)
+spawn later(p[1], ["POST / HT", "TP/1.1\r\nContent-Length: 10\r", "\n\r\n01234", "56789"])
+show_read("in four pieces:", p[0], 5)
+spawn later(p[1], [head, "0123456789"])
+show_read("no time limit:", p[0], none)
+http.send(p[1], "ping\n")
+show_read("not HTTP:", p[0], 5)
+http.send(p[1], "GET / HTTP/1.1\r\nHost")
+show_read("half a request:", p[0], 0.05)
+show_read("nothing there:", p[0], 0.05)
+http.send(p[1], "late\n")
+show_read("no time at all:", p[0], 0)
+show_read("then with time:", p[0], 5)
+http.send(p[1], head + "0123456789")
+show_read("body over the limit:", p[0], 5, 9)
+http.close(p[0])
+http.close(p[1])
+
+# Small sends into a socket nobody reads yet: once it is full they wait,
+# while the other thread goes on and reads everything.
+let q = http.pair()
+let piece = "x" * 9999 + "\n"
+let failed = 0
+func fill(s):
+    for i in range(300):
+        when http.send(s, piece) is not none:
+            failed = failed + 1
+        end
+    end
+    http.close(s)
+end
+spawn fill(q[1])
+os.sleep(100)
+let bytes = 0
+let raw = http.read(q[0], 5)
+while raw is not none:
+    bytes = bytes + raw.byte_len()
+    raw = http.read(q[0], 5)
+end
+threads.join_all()
+show "full socket:", bytes, failed
+http.close(q[0])
+let r = http.pair()
+http.close(r[1])
+show_read("closed peer:", r[0], 5)
+http.close(r[0])
