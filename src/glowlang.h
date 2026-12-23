@@ -1277,8 +1277,18 @@ extern THREAD_LOCAL GlowThreadCtx glow_thread_ctx;
 #define GLOW_STACK_POS() ((char*)_AddressOfReturnAddress())
 #endif
 
+/* The frame address would keep a register busy in all of run_bytecode, which
+   has none to spare, so the stack pointer is compared where C can read it. */
 static inline int glow_stack_low(void) {
-    return GLOW_STACK_POS() < (char*)glow_thread_ctx.stack_limit;
+    char *sp;
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
+    __asm__("movq %%rsp, %0" : "=r"(sp));
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
+    __asm__("mov %0, sp" : "=r"(sp));
+#else
+    sp = GLOW_STACK_POS();
+#endif
+    return sp < (char*)glow_thread_ctx.stack_limit;
 }
 
 /* Global interpreter lock, one per interpreter (GlowVM.gil). Exactly one of
