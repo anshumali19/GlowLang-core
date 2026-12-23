@@ -345,7 +345,14 @@ void optimize_bytecode(Bytecode *bc) {
         }
     }
 
-    // Pass 7: Peephole Copy Propagation / Temporary Elimination for Binary Ops
+    /* Pass 7: an operand that a MOVE just before copied into a temporary is
+       read from where it came from, and the MOVE goes when nothing else reads
+       the temporary. A MOVE into a variable always stays: closures and
+       instructions that read registers by position (RETURN, SHOW, a call's
+       arguments) also read variables, which this scan does not see. */
+    signed char *is_local = nregs ? calloc(nregs, sizeof(signed char)) : NULL;
+    for (int k = 0; bc->owner && k < bc->owner->local_count; k++)
+        if (bc->owner->local_regs[k] < nregs) is_local[bc->owner->local_regs[k]] = 1;
     for (int iter = 0; iter < 3; iter++) {
     for (int i = 0; i < bc->count; i++) {
         Instruction *pc = &bc->code[i];
@@ -353,44 +360,27 @@ void optimize_bytecode(Bytecode *bc) {
                      (pc->op >= OP_ADD_INT && pc->op <= OP_EQ_INT);
         if (!is_bin) continue;
 
-        // Backward scan for r1 temporary move
-        int b1 = i - 1;
-        while (b1 >= 0 && bc->code[b1].op == OP_NOP && !is_jump_target[b1+1]) b1--;
-        if (b1 >= 0 && !is_jump_target[b1+1] && bc->code[b1].op == OP_MOVE && bc->code[b1].r0 == pc->r1) {
-            int target_reg = bc->code[b1].r0;
-            pc->r1 = bc->code[b1].r1;
-            // Only NOP the move if target_reg is not read anywhere else
+        unsigned short *operands[2] = { &pc->r1, &pc->r2 };
+        for (int o = 0; o < 2; o++) {
+            int b = i - 1;
+            while (b >= 0 && bc->code[b].op == OP_NOP && !is_jump_target[b+1]) b--;
+            if (b < 0 || is_jump_target[b+1] || bc->code[b].op != OP_MOVE || bc->code[b].r0 != *operands[o]) continue;
+            int temp = bc->code[b].r0;
+            *operands[o] = bc->code[b].r1;
+            if (is_local[temp]) continue;
             int is_read_elsewhere = 0;
             for (int k = 0; k < bc->count; k++) {
-                if (k == b1 || k == i) continue;
+                if (k == b) continue;
                 Instruction *inst = &bc->code[k];
                 if (inst->op == OP_NOP) continue;
-                if (inst->r1 == target_reg || inst->r2 == target_reg) { is_read_elsewhere = 1; break; }
+                if (inst->r1 == temp || inst->r2 == temp) { is_read_elsewhere = 1; break; }
             }
-            if (!is_read_elsewhere) bc->code[b1].op = OP_NOP;
+            if (!is_read_elsewhere) bc->code[b].op = OP_NOP;
         }
-
-        // Backward scan for r2 temporary move
-        int b2 = i - 1;
-        while (b2 >= 0 && bc->code[b2].op == OP_NOP && !is_jump_target[b2+1]) b2--;
-        if (b2 >= 0 && !is_jump_target[b2+1] && bc->code[b2].op == OP_MOVE && bc->code[b2].r0 == pc->r2) {
-            int target_reg = bc->code[b2].r0;
-            pc->r2 = bc->code[b2].r1;
-            // Only NOP the move if target_reg is not read anywhere else
-            int is_read_elsewhere = 0;
-            for (int k = 0; k < bc->count; k++) {
-                if (k == b2 || k == i) continue;
-                Instruction *inst = &bc->code[k];
-                if (inst->op == OP_NOP) continue;
-                if (inst->r1 == target_reg || inst->r2 == target_reg) { is_read_elsewhere = 1; break; }
-            }
-            if (!is_read_elsewhere) bc->code[b2].op = OP_NOP;
-        }
-
-        /* Forward scan output move disabled */
     }
     }
 
+    free(is_local);
     free(virtual_bases);
     free(virtual_sizes);
     free(const_vals);
