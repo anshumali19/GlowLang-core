@@ -259,8 +259,16 @@ func down(n):
     end
 end
 show sum([v for each v in down(100)])
+# The deepest call yields first. If every level did, each value would climb
+# through all levels above it: 160 million steps on Windows' large stack.
+func deep(n):
+    when n > 0:
+        yield from deep(n - 1)
+    end
+    yield n
+end
 try:
-    for each v in down(1000000):
+    for each v in deep(1000000):
         big = v
     end
 catch e:
