@@ -2,6 +2,7 @@
 
    buffer.zeros(count, dtype)      -> count zeros
    buffer.from_list(items, dtype)  -> the numbers of a list
+   buffer.shared(count, dtype)     -> count zeros that workers can read in place
    fs.mmap_buffer(path, dtype)     -> the numbers of a file (process.c)
    b[i], b[i] = x, len(b), b.dtype, for each x in b
    b.slice(offset, count)          -> a view of the same memory
@@ -9,10 +10,11 @@
 
    The elements lie side by side inside the buffer's own GC object, from its
    first 64-byte boundary on. So the collector counts and frees them with the
-   object, and never looks at them. Those of a mapped file lie in the mapping,
-   which the collector ends when it frees the object. A slice is a buffer
-   object without elements: data points into the buffer it was made from,
-   which owner keeps alive.
+   object, and never looks at them. Those of a shared buffer or a mapped file
+   lie outside the heap, in a BufferMemory. It counts the buffer objects that
+   use it, in any heap, and the last one the collector frees ends it. A slice is
+   a buffer object without elements: data points into the buffer it was made
+   from, which owner keeps alive.
 
    Every store goes through glow_buffer_put, which refuses a value the type
    cannot hold: nothing wraps around and no fraction is dropped. */
@@ -21,6 +23,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <windows.h>
+#endif
 
 #define BUFFER_ALIGN 64
 /* 1 TB, or a quarter of the address space where that is less (32-bit WASM). */
@@ -101,8 +106,9 @@ Value glow_buffer_at(const GlowBuffer *b, int64_t i) {
 }
 
 /* b[i] = v, for an i inside b. 0, with nothing stored, when the type cannot
-   hold v. */
+   hold v or b may only be read. */
 int glow_buffer_put(GlowBuffer *b, int64_t i, Value v) {
+    if (b->readonly) return 0;
     if (b->dtype == BUF_FLOAT32 || b->dtype == BUF_FLOAT16) {
         if (GET_TYPE(v) != VAL_INT && GET_TYPE(v) != VAL_FLOAT && !is_bigint(v)) return 0;
         double d = val_to_double(v);
@@ -122,6 +128,7 @@ int glow_buffer_put(GlowBuffer *b, int64_t i, Value v) {
 
 /* Raises the error for a value glow_buffer_put refused. */
 void glow_buffer_value_error(const GlowBuffer *b, Value v) {
+    if (b->readonly) { fail("this buffer is read-only: shared numbers can be changed only through the buffer they were made with"); return; }
     char msg[200], what[64];
     if (GET_TYPE(v) == VAL_INT || GET_TYPE(v) == VAL_FLOAT || is_bigint(v)) {
         char *s = value_to_new_cstring(v);
@@ -148,19 +155,24 @@ int glow_buffer_dtype_arg(int argc, Value *args, const char *fn) {
     return -1;
 }
 
+static Value no_memory(int64_t count, BufferDtype dtype) {
+    char msg[120];
+    snprintf(msg, sizeof msg, "not enough memory for a buffer of %lld %s", (long long)count, dtypes[dtype].name);
+    return fail(msg);
+}
+
+static void *first_element(void *after) {
+    return (void*)(((uintptr_t)after + BUFFER_ALIGN - 1) & ~(uintptr_t)(BUFFER_ALIGN - 1));
+}
+
 /* count zeros; NULL with an error raised when they cannot be had. */
 static GlowBuffer *buffer_new(int64_t count, BufferDtype dtype) {
     uint64_t size = (uint64_t)dtypes[dtype].size;
     GlowBuffer *b = NULL;
     if ((uint64_t)count <= BUFFER_MAX_BYTES / size)
         b = gc_alloc_or_null(sizeof *b + BUFFER_ALIGN - 1 + (size_t)((uint64_t)count * size), OBJ_BUFFER);
-    if (!b) {
-        char msg[120];
-        snprintf(msg, sizeof msg, "not enough memory for a buffer of %lld %s", (long long)count, dtypes[dtype].name);
-        fail(msg);
-        return NULL;
-    }
-    b->data = (void*)(((uintptr_t)(b + 1) + BUFFER_ALIGN - 1) & ~(uintptr_t)(BUFFER_ALIGN - 1));
+    if (!b) { no_memory(count, dtype); return NULL; }
+    b->data = first_element(b + 1);
     b->count = count;
     b->dtype = dtype;
     return b;
@@ -196,17 +208,78 @@ Value glow_buffer_copy(BufferDtype dtype, int64_t count, const void *data) {
     return buffer_value(b);
 }
 
-/* The numbers in a mapped file; the buffer ends the mapping when it is freed.
-   bytes is a whole number of elements. An empty file has no mapping. */
-Value glow_buffer_of_mapping(void *data, size_t bytes, struct MappedFile *mapped, BufferDtype dtype) {
-    if (!bytes) { GlowBuffer *b = buffer_new(0, dtype); return b ? buffer_value(b) : value_none(); }
+/* ---- memory outside the heaps ---- */
+
+/* The memory outside the heap that b's numbers lie in, or NULL. */
+BufferMemory *glow_buffer_memory(const GlowBuffer *b) { return b->owner ? b->owner->memory : b->memory; }
+
+/* Adds n to *p, which threads of other heaps use too, and gives the sum. */
+static int64_t shared_add(int64_t *p, int64_t n) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return InterlockedExchangeAdd64((volatile LONG64 *)p, n) + n;
+#else
+    return __atomic_add_fetch(p, n, __ATOMIC_ACQ_REL);
+#endif
+}
+
+void glow_buffer_memory_keep(BufferMemory *m) { shared_add(&m->users, 1); }
+
+void glow_buffer_memory_drop(BufferMemory *m) {
+    if (shared_add(&m->users, -1)) return;
+    if (m->mapped) glow_unmap_file(m->data, m->mapped);
+    free(m);
+}
+
+void glow_buffer_free(GlowBuffer *b) {
+    if (!b->memory) return;
+    glow_heap->external -= b->memory->bytes;
+    glow_buffer_memory_drop(b->memory);
+}
+
+/* A buffer of the count numbers at data, which lie in m. It takes over one
+   user of m from the caller. */
+Value glow_buffer_view(BufferMemory *m, void *data, int64_t count, BufferDtype dtype, int readonly) {
     GlowBuffer *b = gc_alloc(sizeof *b, OBJ_BUFFER);
     b->data = data;
-    b->count = (int64_t)(bytes / (size_t)dtypes[dtype].size);
+    b->count = count;
+    b->memory = m;
     b->dtype = dtype;
-    b->mapped = mapped;
+    b->readonly = readonly;
+    glow_heap->external += m->bytes;
     gc_note_external_storage(&b->obj);
     return buffer_value(b);
+}
+
+static Value buffer_shared(int argc, Value *args) {
+    int64_t count;
+    if (argc < 1 || !index_value(args[0], &count) || count < 0) return fail("buffer.shared needs a count: a whole number, 0 or more");
+    int dtype = glow_buffer_dtype_arg(argc, args, "buffer.shared");
+    if (dtype < 0) return value_none();
+    uint64_t size = (uint64_t)dtypes[dtype].size;
+    BufferMemory *m = NULL;
+    if ((uint64_t)count <= BUFFER_MAX_BYTES / size) {
+        size_t bytes = sizeof *m + BUFFER_ALIGN - 1 + (size_t)((uint64_t)count * size);
+        m = calloc(1, bytes);
+        glow_advise_huge_pages(m, bytes);
+        if (m) m->bytes = bytes;
+    }
+    if (!m) return no_memory(count, (BufferDtype)dtype);
+    m->users = 1;
+    m->data = first_element(m + 1);
+    glow_heap->allocated += m->bytes;   /* so that a loop that makes many starts a collection */
+    return glow_buffer_view(m, m->data, count, (BufferDtype)dtype, 0);
+}
+
+/* The numbers in a mapped file, which end the mapping when the last buffer that
+   uses them is freed. bytes is a whole number of elements. An empty file has no
+   mapping. */
+Value glow_buffer_of_mapping(void *data, size_t bytes, struct MappedFile *mapped, BufferDtype dtype) {
+    if (!bytes) { GlowBuffer *b = buffer_new(0, dtype); return b ? buffer_value(b) : value_none(); }
+    int64_t count = (int64_t)(bytes / (size_t)dtypes[dtype].size);
+    BufferMemory *m = malloc(sizeof *m);
+    if (!m) { glow_unmap_file(data, mapped); return no_memory(count, dtype); }
+    *m = (BufferMemory){ .users = 1, .data = data, .mapped = mapped };
+    return glow_buffer_view(m, data, count, dtype, 0);
 }
 
 /* ---- methods (args[0] is the buffer) ---- */
@@ -226,6 +299,7 @@ Value glow_buffer_slice(int argc, Value *args) {
     s->count = count;
     s->dtype = b->dtype;
     s->owner = b->owner ? b->owner : b;
+    s->readonly = b->readonly;
     return buffer_value(s);
 }
 
@@ -235,7 +309,7 @@ Value glow_buffer_fill(int argc, Value *args) {
     /* Convert once with the indexed store rules, even for an empty view. */
     union { float f; uint16_t h; int32_t i; int8_t s; uint8_t u; } x;
     GlowBuffer one = { .data = &x, .count = 1, .dtype = b->dtype };
-    if (!glow_buffer_put(&one, 0, args[1])) {
+    if (b->readonly || !glow_buffer_put(&one, 0, args[1])) {
         glow_buffer_value_error(b, args[1]);
         return value_none();
     }
@@ -262,6 +336,10 @@ Value glow_buffer_copy_from(int argc, Value *args) {
     GlowBuffer *b = AS_BUFFER(args[0]), *src = AS_BUFFER(args[1]);
     if (b->dtype != src->dtype) return fail("copy_from: buffers must have the same element type");
     if (b->count != src->count) return fail("copy_from: buffers must have the same length");
+    if (b->readonly) {
+        glow_buffer_value_error(b, value_none());
+        return value_none();
+    }
     if (b->count) memmove(b->data, src->data, (size_t)b->count * dtypes[b->dtype].size);
     return value_none();
 }
@@ -321,5 +399,6 @@ void glow_buffer_init(void) {
     Dict *m = dict_new(4);
     dict_set(m, "zeros", native_func_new("zeros", buffer_zeros));
     dict_set(m, "from_list", native_func_new("from_list", buffer_from_list));
+    dict_set(m, "shared", native_func_new("shared", buffer_shared));
     var_set("buffer", value_dict(m));
 }
