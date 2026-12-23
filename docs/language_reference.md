@@ -1727,8 +1727,8 @@ reads back from `float32` as `0.10000000149011612`, and a number too large for t
 
 `for each`, `in`, `show`, `sum`, `min`, `max` and `json.stringify` treat a buffer like a list.
 Other functions that take a list need `b.to_list()`. `==` is true only for the same buffer
-object; compare contents with `a.to_list() == b.to_list()`. An item for `parallel.map` must be a
-list too: a buffer arrives in the worker as `none`.
+object; compare contents with `a.to_list() == b.to_list()`. `parallel.map` copies buffers to its workers and
+back, as it does lists.
 
 `fs.mmap_buffer` maps the file into memory instead of reading it, so opening a large file is quick
 and only the parts a program uses take up memory:

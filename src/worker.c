@@ -22,9 +22,10 @@
 #include "glowlang_embed.h"
 
 /* ---- sending values between heaps ----
-   none, true/false, numbers, strings, and lists and dicts of those are
-   sent, which is what json.stringify takes; any other value arrives as
-   none, as it would through JSON. measure() refuses a list nested deeper
+   none, true/false, numbers, strings, buffers, and lists and dicts of those
+   are sent; any other value arrives as none, as it would through JSON. A
+   buffer arrives as a buffer of its own, a slice without the rest of the
+   buffer it views. measure() refuses a list nested deeper
    than MAX_DEPTH, or one that contains itself, before anything is sent.
 
    A value goes as a transfer, in one of two ways, chosen by its size:
@@ -56,6 +57,14 @@ static void *must(void *p) {
     return p;
 }
 
+static size_t buffer_bytes(const GlowBuffer *b) { return (size_t)b->count * (size_t)glow_buffer_dtype_size(b->dtype); }
+
+static Value new_buffer(BufferDtype dtype, int64_t count, const void *numbers) {
+    Value v = glow_buffer_copy(dtype, count, numbers);
+    must(AS_BUFFER(v));
+    return v;
+}
+
 /* Adds about the heap bytes v takes to *bytes; 0 if v nests too deep. */
 static int measure(Value v, int depth, size_t *bytes) {
     if (depth > MAX_DEPTH) return 0;
@@ -80,6 +89,9 @@ static int measure(Value v, int depth, size_t *bytes) {
         }
         return 1;
     }
+    case VAL_OBJECT:
+        if (is_buffer(v)) *bytes += sizeof(GlowBuffer) + 64 + buffer_bytes(AS_BUFFER(v));
+        return 1;
     default: return 1;
     }
 }
@@ -142,6 +154,10 @@ static void pack(Packed *b, Value v) {
         }
         return;
     }
+    case VAL_OBJECT:
+        if (!is_buffer(v)) break;
+        { GlowBuffer *n = AS_BUFFER(v); pk_tag(b, 'u'); pk_tag(b, (unsigned char)n->dtype); pk_u64(b, (uint64_t)n->count); pk_add(b, n->data, buffer_bytes(n)); }
+        return;
     default: break;
     }
     pk_tag(b, 'n');
@@ -186,6 +202,13 @@ static Value unpack(const unsigned char **p) {
             dict_set(d, key, unpack(p));
         }
         return out;
+    }
+    case 'u': {
+        BufferDtype dtype = (BufferDtype)*(*p)++;
+        int64_t count = (int64_t)up_u64(p);
+        Value v = new_buffer(dtype, count, *p);
+        *p += buffer_bytes(AS_BUFFER(v));
+        return v;
     }
     default: return value_none();
     }
@@ -247,6 +270,8 @@ static Value copy(Transfer *t, Value v) {
         }
         return value_dict(d);
     }
+    case VAL_OBJECT:
+        return is_buffer(v) ? new_buffer(AS_BUFFER(v)->dtype, AS_BUFFER(v)->count, AS_BUFFER(v)->data) : value_none();
     default: return value_none();
     }
 }

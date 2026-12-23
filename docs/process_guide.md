@@ -133,8 +133,10 @@ default there is one worker per CPU core (`os.cpu_count()`); `workers = 4`
 sets the number.
 
 - Items and results are copied between the interpreters: `none`, booleans,
-  numbers, strings, and lists and dicts of those. Other values (functions,
-  objects) arrive as `none`. A list that holds only numbers, booleans and
+  numbers, strings, buffers, and lists and dicts of those. Other values
+  (functions, objects) arrive as `none`. A write to a buffer in the worker
+  changes only the worker's copy; return the buffer to get its numbers back.
+  A slice arrives without the rest of its buffer. A list that holds only numbers, booleans and
   `none` is copied as one block rather than item by item. A worker copies
   results of 64 KB or more on its own thread into memory the program then
   takes over whole, so big results cost the program little while the
