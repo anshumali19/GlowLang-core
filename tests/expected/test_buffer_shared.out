@@ -9,6 +9,7 @@ not enough memory for a buffer of 1000000000000000 int32
 ["int8", [2, 2, 2], 7, "this buffer is read-only: shared numbers can be changed only through the buffer they were made with", true, true, [3, 0, 4]] [3, 0, 4]
 ["uint8", [2, 2, 2], 7, "this buffer is read-only: shared numbers can be changed only through the buffer they were made with", true, true, [3, 0, 4]] [3, 0, 4]
 ["this buffer is read-only: shared numbers can be changed only through the buffer they were made with", "Buffer index out of range (index 99, length 4)"]
+["this buffer is read-only: shared numbers can be changed only through the buffer they were made with", "this buffer is read-only: shared numbers can be changed only through the buffer they were made with", "this buffer is read-only: shared numbers can be changed only through the buffer they were made with", "this buffer is read-only: shared numbers can be changed only through the buffer they were made with"] [0, 1.5, 0, 7]
 strlen: argument 1 is a read-only buffer, which the C function could change
 [8.5, 1.5, 1.5]
 [108.5, 101.5]

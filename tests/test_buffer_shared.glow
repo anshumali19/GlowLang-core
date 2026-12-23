@@ -32,6 +32,7 @@ for each kind in ["float32", "float16", "int32", "int8", "uint8"]:
     show parallel.map(work, "writes", [s], workers = 1)[0], s
 end
 show parallel.map(work, "odd", [b], workers = 1)[0]
+show parallel.map(work, "whole", [b], workers = 1)[0], b
 show parallel.map(work, "to_c", [b], workers = 1)[0]
 
 # --- the same memory: a number written between two calls is seen ---

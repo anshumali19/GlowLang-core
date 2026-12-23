@@ -55,6 +55,16 @@ func odd(b):
     return [attempt(put, [b, 0, "x"]), attempt(put, [b, 99, 1])]
 end
 
+func fill(b):
+    b.fill(1)
+end
+func copy(b):
+    b.copy_from(buffer.zeros(len(b), b.dtype))
+end
+func whole(b):
+    return [attempt(fill, [b]), attempt(copy, [b]), attempt(fill, [b.slice(0, 0)]), attempt(copy, [b.slice(0, 0)])]
+end
+
 func to_c(b):
     let strlen = ffi.open(ffi.libc()).function("strlen", ["pointer"], "size_t")
     return attempt(strlen, [b])

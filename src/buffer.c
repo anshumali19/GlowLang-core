@@ -309,7 +309,7 @@ Value glow_buffer_fill(int argc, Value *args) {
     /* Convert once with the indexed store rules, even for an empty view. */
     union { float f; uint16_t h; int32_t i; int8_t s; uint8_t u; } x;
     GlowBuffer one = { .data = &x, .count = 1, .dtype = b->dtype };
-    if (!glow_buffer_put(&one, 0, args[1])) {
+    if (b->readonly || !glow_buffer_put(&one, 0, args[1])) {
         glow_buffer_value_error(b, args[1]);
         return value_none();
     }
@@ -336,6 +336,10 @@ Value glow_buffer_copy_from(int argc, Value *args) {
     GlowBuffer *b = AS_BUFFER(args[0]), *src = AS_BUFFER(args[1]);
     if (b->dtype != src->dtype) return fail("copy_from: buffers must have the same element type");
     if (b->count != src->count) return fail("copy_from: buffers must have the same length");
+    if (b->readonly) {
+        glow_buffer_value_error(b, value_none());
+        return value_none();
+    }
     if (b->count) memmove(b->data, src->data, (size_t)b->count * dtypes[b->dtype].size);
     return value_none();
 }
