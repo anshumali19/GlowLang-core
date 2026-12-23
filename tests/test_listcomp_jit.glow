@@ -1,0 +1,65 @@
+# List comprehensions in compiled code: hot functions and hot loops of the script.
+func squares(l):
+    return [x * x for each x in l]
+end
+func odd(l):
+    return [x for each x in l when x % 2 == 1]
+end
+func rows(l):
+    return [[x, {"n": str(x)}] for each x in l]
+end
+func table(n):
+    return [[r * c for each c in range(n)] for each r in range(n)]
+end
+func same_name(l):
+    let l = [l + 1 for each l in l]
+    return l
+end
+func adders(l):
+    return [lambda(y): x + y for each x in l]
+end
+func checked(l):
+    try:
+        return [10 // x for each x in l]
+    catch e:
+        return "error"
+    end
+end
+func first_big(l):
+    for each y in [x * 10 for each x in l]:
+        when y > 20:
+            return y
+        end
+    end
+    return none
+end
+
+let wrong = 0
+every i from 1 to 2000:
+    let l = [i, i + 1, i + 2]
+    when squares(l) != [i * i, (i + 1) * (i + 1), (i + 2) * (i + 2)] or len(odd(l)) != 1 + i % 2:
+        wrong = wrong + 1
+    end
+    when same_name(l) != [i + 1, i + 2, i + 3] or table(3) != [[0, 0, 0], [0, 1, 2], [0, 2, 4]]:
+        wrong = wrong + 1
+    end
+end
+show "wrong:", wrong
+show squares([]), squares([1.5, -2]), odd([1, 2, 3, 4, 5]), rows([7, 8])
+show first_big([1, 2, 3, 4]), first_big([])
+every i from 1 to 2000:
+    checked([1, 2, 5])
+end
+show checked([1, 2, 5]), checked([1, 0, 5]), checked([5])
+show len(adders([1, 2, 3])), adders([5])[0](1)
+
+# One long comprehension: the loop is compiled while it runs. The lists it made
+# before and after that must all be there after collections.
+let big = [[k, str(k)] for each k in range(200000)]
+let sum = 0
+for each pair in big:
+    sum = sum + pair[0] + len(pair[1])
+end
+show len(big), sum, big[0], big[199999]
+show len([c for each c in "abc" * 100000 when c == "b"])
+show os.verify_gc()

@@ -2006,6 +2006,9 @@ Value jit_dict_literal(Value *regs, int n) {
     return value_dict(d);
 }
 
+/* One item of a list comprehension: the interpreter's OP_APPEND. */
+void jit_append(Value list, Value v) { if (GET_TYPE(list) == VAL_LIST) list_push(AS_LIST(list), v); }
+
 Value jit_iter_start(Value coll) {
     if (GET_TYPE(coll) == VAL_OBJECT && (coll & MASK_PAYLOAD) && GET_OBJ_TYPE(coll) == OBJ_SQLITE_ITER) return coll;
     Iterator *it = gc_alloc(sizeof(Iterator), OBJ_ITERATOR);
