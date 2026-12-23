@@ -989,19 +989,13 @@ static Value set_m_is_empty(int argc, Value *args) { (void)argc; return value_bo
 
 /* ---- pad_start / pad_end, remove_prefix / remove_suffix, capitalize /
    title. Widths count characters (code points), not bytes. */
-static size_t utf8_count(const char *p, size_t n) {
-    size_t c = 0;
-    for (size_t i = 0; i < n; i++) if (((unsigned char)p[i] & 0xC0) != 0x80) c++;
-    return c;
-}
-
 static Value pad_impl(int argc, Value *args, int at_start, const char *name) {
     char msg[96];
     if (argc < 2 || !IS_INT(args[1])) { snprintf(msg, sizeof msg, "%s(width, fill) needs a whole-number width", name); return raise(msg); }
     const char *fill = " ";
     size_t fl = 1;
     if (argc > 2 && GET_TYPE(args[2]) != VAL_NONE) {
-        if (GET_TYPE(args[2]) != VAL_STRING || utf8_count(AS_STRING(args[2]), rope_length(args[2])) != 1) {
+        if (GET_TYPE(args[2]) != VAL_STRING || glow_str_len(args[2]) != 1) {
             snprintf(msg, sizeof msg, "%s(width, fill): fill must be one character", name);
             return raise(msg);
         }
@@ -1009,11 +1003,11 @@ static Value pad_impl(int argc, Value *args, int at_start, const char *name) {
         fl = rope_length(args[2]);
     }
     const char *s = AS_STRING(args[0]);
-    size_t n = rope_length(args[0]), have = utf8_count(s, n);
-    int64_t width = AS_INT(args[1]);
-    if (width <= (int64_t)have) return args[0];
+    size_t n = rope_length(args[0]);
+    int64_t width = AS_INT(args[1]), have = glow_str_len(args[0]);
+    if (width <= have) return args[0];
     if (width > 100000000) return raise("pad: the width is too large");
-    size_t add = (size_t)width - have;
+    size_t add = (size_t)(width - have);
     char *out;
     Value r = value_string_alloc(n + add * fl, &out);
     char *o = out;

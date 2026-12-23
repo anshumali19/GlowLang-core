@@ -19,6 +19,21 @@ for each bad in [["x", "3"], ["x", 3, "ab"], ["x", 3, ""]]:
     end
 end
 
+show "--- widths count like len(), broken bytes too"
+let raw = buffer.zeros(2, "uint8")
+raw[0] = 128
+raw[1] = 200
+let path = "pad_bytes.tmp"
+try:
+    fs.write(path, raw)
+    let s = fs.read(path)
+    let one = s[0:1]
+    show len(s), len(s.pad_end(5)), len(s.pad_start(5)), len("ab".pad_end(5, one))
+    show len(f"{s:5}"), len(f"{s:>5}"), len(f"{s:.1}"), len(f"{'日本':5}"), f"{'日本語':.2}"
+finally:
+    fs.remove(path)
+end
+
 show "--- remove_prefix / remove_suffix"
 show "report.csv".remove_suffix(".csv"), "report.csv".remove_suffix(".txt"), "v1.2".remove_prefix("v")
 show "aa".remove_prefix("aaa"), "".remove_prefix("x"), "abc".remove_prefix("")
