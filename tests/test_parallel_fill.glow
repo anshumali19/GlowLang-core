@@ -81,6 +81,7 @@ show attempt(lambda(): parallel.map(work, "read", [busy]))
 threads.join_all()
 show busy[31], parallel.map(work, "read", [busy, busy])
 parallel.fill(work, "number", busy)
+show __glow_buffers_release([1, none, "x", buffer.zeros(1, "int8"), busy])
 
 # --- a mapped file ---
 let path = fs.join(os.temp_dir(), "glow_pfill_" + str(os.pid()))

@@ -390,6 +390,7 @@ static void worker_run(Worker *w) {
     Value fn = (Value)glow_embed_get_global(w->name);
     if (GET_TYPE(fn) == VAL_NONE) {
         snprintf(w->fatal, sizeof w->fatal, "parallel: the module defines no function %s", w->name);
+        if (w->part.memory) glow_buffer_memory_drop(w->part.memory);
         return;
     }
     List *l = AS_LIST(items);
@@ -699,8 +700,8 @@ static int shared_buffers(Value v, int depth, List *list) {
 
 static void buffers_unclaim(const List *l, int n) {
     for (int i = 0; i < n; i++) {
-        BufferMemory *m = glow_buffer_memory(AS_BUFFER(l->items[i]));
-        m->jobs = m->jobs < 0 ? 0 : m->jobs - 1;
+        BufferMemory *m = is_buffer(l->items[i]) ? glow_buffer_memory(AS_BUFFER(l->items[i])) : NULL;
+        if (m && m->jobs) m->jobs += m->jobs < 0 ? 1 : -1;
     }
 }
 
