@@ -83,6 +83,36 @@ show busy[31], parallel.map(work, "read", [busy, busy])
 parallel.fill(work, "number", busy)
 show __glow_buffers_release([1, none, "x", buffer.zeros(1, "int8"), busy])
 
+# --- no thread left for the workers ---
+let hold = true
+let hold_first = true
+func waits(k):
+    while hold and (k > 0 or hold_first):
+        os.sleep(0.01)
+    end
+end
+func use_threads_up():
+    let k = 0
+    try:
+        while true:
+            spawn waits(k)
+            k = k + 1
+        end
+    catch e:
+        return e
+    end
+end
+use_threads_up()
+show attempt(lambda(): parallel.fill(work, "number", busy, [], workers = 2))
+# One thread is free: one worker starts and the other does not.
+hold_first = false
+os.sleep(0.2)
+show attempt(lambda(): parallel.fill(work, "number", busy, [], workers = 2))
+hold = false
+threads.join_all()
+parallel.fill(work, "number", busy, [], workers = 2)
+show busy[0], busy[31]
+
 # --- a mapped file ---
 let path = fs.join(os.temp_dir(), "glow_pfill_" + str(os.pid()))
 try:

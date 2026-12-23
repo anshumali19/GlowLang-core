@@ -156,11 +156,19 @@ func __parallel_run(job, n, count, claimed, label):
     job["finished"] = []
     job["stop"] = false
     job["lock"] = threads.lock()
-    every k from 0 to n - 1:
-        spawn __parallel_feed(job, k)
+    # When a thread cannot be started, those that run stop after their batch.
+    let started = 0
+    try:
+        while started < n:
+            spawn __parallel_feed(job, started)
+            started = started + 1
+        end
+    catch e:
+        job["failed"].push(str(e))
+        job["stop"] = true
     end
     with job["lock"]:
-        while len(job["finished"]) < n:
+        while len(job["finished"]) < started:
             job["lock"].wait()
         end
     end

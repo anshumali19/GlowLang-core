@@ -20,5 +20,8 @@ parallel.fill: workers are already using the memory of out
 parallel: workers cannot read a buffer in the memory that parallel.fill writes
 31 [0, 0]
 none
+Runtime Error: too many threads
+Runtime Error: too many threads
+0 31
 0 64 199 200
 true
