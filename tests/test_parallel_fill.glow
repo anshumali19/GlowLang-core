@@ -71,24 +71,39 @@ loop.push(loop)
 show attempt(lambda(): parallel.fill(work, "number", half, loop))
 
 let busy = buffer.shared(32, "int32")
-func fill_slowly():
-    parallel.fill(work, "slow", busy, [], workers = 1)
+let seen = fs.join(os.temp_dir(), "glow_pfill_seen_" + str(os.pid()))
+func fill_and_wait():
+    parallel.fill(work, "waits", busy, [seen], workers = 1)
 end
-spawn fill_slowly()
-os.sleep(0.1)
-show attempt(lambda(): parallel.fill(work, "number", busy))
-show attempt(lambda(): parallel.map(work, "read", [busy]))
+spawn fill_and_wait()
+while not fs.exists(seen):
+    os.sleep(0.01)
+end
+try:
+    show attempt(lambda(): parallel.fill(work, "number", busy))
+    show attempt(lambda(): parallel.map(work, "read", [busy]))
+finally:
+    fs.remove(seen)
+end
 threads.join_all()
 show busy[31], parallel.map(work, "read", [busy, busy])
 parallel.fill(work, "number", busy)
 show __glow_buffers_release([1, none, "x", buffer.zeros(1, "int8"), busy])
 
 # --- no thread left for the workers ---
-let hold = true
-let hold_first = true
+let gate = threads.lock()
+let open_to = 0   # the threads below this number may end
 func waits(k):
-    while hold and (k > 0 or hold_first):
-        os.sleep(0.01)
+    with gate:
+        while k >= open_to:
+            gate.wait()
+        end
+    end
+end
+func open_gate(n):
+    with gate:
+        open_to = n
+        gate.notify_all()
     end
 end
 func use_threads_up():
@@ -102,13 +117,16 @@ func use_threads_up():
         return e
     end
 end
+# The threads of the last fill end first: they could be used again.
+threads.join_all()
 use_threads_up()
 show attempt(lambda(): parallel.fill(work, "number", busy, [], workers = 2))
-# One thread is free: one worker starts and the other does not.
-hold_first = false
+# One thread is free: one worker starts and the other does not. The first is
+# slow, so that its thread is not free again before the second should start.
+open_gate(1)
 os.sleep(0.2)
-show attempt(lambda(): parallel.fill(work, "number", busy, [], workers = 2))
-hold = false
+show attempt(lambda(): parallel.fill(work, "slow", busy, [], workers = 2))
+open_gate(1000)
 threads.join_all()
 parallel.fill(work, "number", busy, [], workers = 2)
 show busy[0], busy[31]

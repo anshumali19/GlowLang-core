@@ -59,6 +59,14 @@ func read(b):
 end
 
 func slow(part, start):
-    os.sleep(0.3)
+    os.sleep(0.5)
+end
+
+# Tells the test that it runs, and waits until the test has seen it.
+func waits(part, start, seen):
+    fs.write(seen, "")
+    while fs.exists(seen):
+        os.sleep(0.01)
+    end
     number(part, start)
 end
