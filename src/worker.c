@@ -3,9 +3,12 @@
    same time as the program and as the other workers. It loads one module,
    once, then runs batches of calls of that module's functions.
 
-   The heaps share nothing: a batch's items and its results move between
-   them as transfers (below), the values JSON would carry but without
-   turning numbers into text and back.
+   The heaps share nothing but the numbers of shared buffers: a batch's items
+   and its results move between them as transfers (below), the values JSON
+   would carry but without turning numbers into text and back.
+
+   parallel.fill gives each call a part of one shared buffer to write. While it
+   runs, nothing else may use that memory in a worker: see buffers_claim().
 
    A worker outlives the map or Pool that took it: given back, it waits with
    its module loaded for the next map or Pool on that module. Once it has
@@ -50,6 +53,7 @@
    Dict keys are string objects, so a moved dict's keys are copied with it,
    once per distinct key string (Transfer.key_cache). */
 #define MAX_DEPTH 1000
+#define MAX_FILL_ARGS 253   /* and the part and its start: 255, the most a call takes */
 #define WORKER_IDLE_MS 10000
 #define MOVE_MIN ((size_t)64 * 1024)
 #define KEY_CACHE 256
@@ -340,11 +344,12 @@ typedef struct Worker {
     pthread_cond_t changed;
     int state;
     char error[512];              /* why the module did not load */
-    /* A batch: the caller sets name and items, then job; the worker sets
+    /* A batch: the caller sets name, items and part, then job; the worker sets
        results (or fatal, an error for the whole batch), then done. */
     int busy, job, done;
     char name[128];
     Transfer items, results;
+    struct { BufferMemory *memory; void *data; int64_t start, count; BufferDtype dtype; } part;   /* of a fill, else no memory */
     char fatal[256];
 } Worker;
 
@@ -363,23 +368,38 @@ static Value worker_fail(const char *fmt, ...) {
     return value_none();
 }
 
+/* name(part, start, ...args) for parallel.fill: 0, or 1 with an error. */
+static int worker_fill(Worker *w, Value fn, const List *args) {
+    GlowValue argv[2 + MAX_FILL_ARGS];
+    Value part = glow_buffer_view(w->part.memory, w->part.data, w->part.count, w->part.dtype, 0);
+    argv[0] = part;
+    argv[1] = value_int(w->part.start);
+    for (int i = 0; i < args->size; i++) argv[2 + i] = args->items[i];
+    glow_vm->fill_part = AS_BUFFER(part);
+    int failed = glow_embed_call(fn, 2 + args->size, argv, NULL);
+    glow_vm->fill_part = NULL;
+    AS_BUFFER(part)->readonly = 1;   /* the function may have kept it */
+    return failed;
+}
+
 /* Runs w's batch: name(item) for each item, as [true, result] or, at the
-   first error, [false, its text] and no more. The results are kept here
-   until the batch is done, then sent as one transfer. */
+   first error, [false, its text] and no more; or the one call of a fill. The
+   results are kept here until the batch is done, then sent as one transfer. */
 static void worker_run(Worker *w) {
     Value items = transfer_take(&w->items);
     Value fn = (Value)glow_embed_get_global(w->name);
     if (GET_TYPE(fn) == VAL_NONE) {
-        snprintf(w->fatal, sizeof w->fatal, "parallel.map: the module defines no function %s", w->name);
+        snprintf(w->fatal, sizeof w->fatal, "parallel: the module defines no function %s", w->name);
         return;
     }
     List *l = AS_LIST(items);
     List *out = list_new(l->size ? l->size : 1);
     Value results = value_list(out);
     size_t bytes = 64;
-    for (int i = 0; i < l->size; i++) {
-        GlowValue result;
-        int failed = glow_embed_call(fn, 1, (const GlowValue *)&l->items[i], &result);
+    int calls = w->part.memory ? 1 : l->size;
+    for (int i = 0; i < calls; i++) {
+        GlowValue result = value_none();
+        int failed = w->part.memory ? worker_fill(w, fn, l) : glow_embed_call(fn, 1, (const GlowValue *)&l->items[i], &result);
         const char *error = failed ? glow_embed_last_error() : NULL;
         List *pair = list_new(2);
         list_push(out, value_list(pair));
@@ -535,15 +555,15 @@ static Worker *worker_new(const char *module) {
    start, and load the module, at the same time. */
 static Value worker_take(int argc, Value *args) {
     if (glow_vm->worker)
-        return worker_fail("parallel.map: a worker's module calls parallel.map itself; keep the function in a module of its own");
+        return worker_fail("parallel: a worker's module uses parallel itself; keep the function in a module of its own");
     if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_INT)
         return worker_fail("__glow_worker_take(module, count)");
     const char *path = AS_STRING(args[0]);
     int64_t n = AS_INT(args[1]);
-    if (n < 1 || n > 4096) return worker_fail("parallel.map: workers must be between 1 and 4096");
-    if (strpbrk(path, "\"\r\n")) return worker_fail("parallel.map: the module's path must not contain a double quote or a line break");
+    if (n < 1 || n > 4096) return worker_fail("parallel: workers must be between 1 and 4096");
+    if (strpbrk(path, "\"\r\n")) return worker_fail("parallel: the module's path must not contain a double quote or a line break");
     Worker **got = malloc(sizeof(Worker *) * (size_t)n);
-    if (!got) return worker_fail("parallel.map: out of memory");
+    if (!got) return worker_fail("parallel: out of memory");
     int have = 0;
     pthread_mutex_lock(&workers_mutex);
     for (int i = 0; i < worker_count && have < n; i++) {
@@ -570,7 +590,7 @@ static Value worker_take(int argc, Value *args) {
         for (int i = 0; i < n; i++) got[i]->owner = NULL;   /* a failed one is never taken again */
         pthread_mutex_unlock(&workers_mutex);
         free(got);
-        return worker_fail("parallel.map: loading %s failed: %s", path, error);
+        return worker_fail("parallel: loading %s failed: %s", path, error);
     }
     List *l = list_new((int)n);
     Value out = value_list(l);
@@ -591,27 +611,51 @@ static Worker *worker_get(Value h) {
 
 /* __glow_worker_call(handle, name, items): runs name(item) for each item
    in the worker and gives [[true, result], ...], ending with [false, error
-   text] at the first error. Other threads run while it waits. */
+   text] at the first error. With (..., out, start, count) it runs
+   name(part, start, ...items) once instead, where part is those numbers of
+   out, and gives [[true, none]] or [[false, error text]]. Other threads run
+   while it waits. */
 static Value worker_call(int argc, Value *args) {
     Worker *w = argc >= 3 ? worker_get(args[0]) : NULL;
-    if (!w) return worker_fail("parallel.map: that worker was given back, or belongs to another program");
+    if (!w) return worker_fail("parallel: that worker was given back, or belongs to another program");
     if (GET_TYPE(args[1]) != VAL_STRING || rope_length(args[1]) >= sizeof w->name)
-        return worker_fail("parallel.map: the function name must be a plain name");
-    if (GET_TYPE(args[2]) != VAL_LIST) return worker_fail("parallel.map: items must be a list");
+        return worker_fail("parallel: the function name must be a plain name");
+    if (GET_TYPE(args[2]) != VAL_LIST) return worker_fail("parallel: items must be a list");
+    GlowBuffer *out = NULL;
+    int64_t start = 0, count = 0;
+    if (argc > 3) {
+        if (argc < 6 || !is_buffer(args[3]) || GET_TYPE(args[4]) != VAL_INT || GET_TYPE(args[5]) != VAL_INT)
+            return worker_fail("__glow_worker_call(handle, name, items, out, start, count)");
+        out = AS_BUFFER(args[3]);
+        start = AS_INT(args[4]);
+        count = AS_INT(args[5]);
+        if (!glow_buffer_memory(out) || out->readonly || start < 0 || count < 0 || start > out->count || count > out->count - start)
+            return worker_fail("parallel.fill: no such part to write");
+        if (AS_LIST(args[2])->size > MAX_FILL_ARGS) return worker_fail("parallel.fill: at most %d arguments can be passed on", MAX_FILL_ARGS);
+    }
     size_t bytes = 0;
     if (!measure(args[2], 0, &bytes))
-        return worker_fail("parallel.map: an item nests more than 1000 levels deep (or contains itself)");
+        return worker_fail("parallel: an item nests more than 1000 levels deep (or contains itself)");
     Transfer items = {0};
     transfer_make(&items, args[2], bytes, 0);   /* packed: see "sending values" */
     pthread_mutex_lock(&w->mutex);
     if (w->busy) {
         pthread_mutex_unlock(&w->mutex);
         transfer_take(&items);
-        return worker_fail("parallel.map: that worker is already running a batch");
+        return worker_fail("parallel: that worker is already running a batch");
     }
     w->busy = 1;
     snprintf(w->name, sizeof w->name, "%s", AS_STRING(args[1]));
     w->items = items;
+    w->part.memory = NULL;
+    if (out) {
+        w->part.memory = glow_buffer_memory(out);
+        glow_buffer_memory_keep(w->part.memory);   /* the worker's view takes this user over */
+        w->part.data = (char*)out->data + (size_t)start * glow_buffer_dtype_size(out->dtype);
+        w->part.start = start;
+        w->part.count = count;
+        w->part.dtype = out->dtype;
+    }
     w->fatal[0] = '\0';
     w->done = 0;
     w->job = 1;
@@ -630,9 +674,71 @@ static Value worker_call(int argc, Value *args) {
     glow_gil_acquire();
 
     gc_collect_external();   /* earlier results the program is done with */
-    Value out = transfer_take(&results);
+    Value replies = transfer_take(&results);
     if (fatal[0]) return worker_fail("%s", fatal);
-    return out;
+    return replies;
+}
+
+/* Adds to list every buffer in v whose numbers workers read in place; 0 when v
+   nests too deep. */
+static int shared_buffers(Value v, int depth, List *list) {
+    if (depth > MAX_DEPTH) return 0;
+    if (GET_TYPE(v) == VAL_LIST) {
+        List *l = AS_LIST(v);
+        for (int i = 0; i < l->size; i++)
+            if (value_is_heap_ref(l->items[i]) && !shared_buffers(l->items[i], depth + 1, list)) return 0;
+    } else if (GET_TYPE(v) == VAL_DICT) {
+        Dict *d = AS_DICT(v);
+        for (int e = 0; e < d->used; e++)
+            if (value_is_heap_ref(d->values[e]) && !shared_buffers(d->values[e], depth + 1, list)) return 0;
+    } else if (is_buffer(v) && glow_buffer_memory(AS_BUFFER(v))) {
+        list_push(list, v);
+    }
+    return 1;
+}
+
+static void buffers_unclaim(const List *l, int n) {
+    for (int i = 0; i < n; i++) {
+        BufferMemory *m = glow_buffer_memory(AS_BUFFER(l->items[i]));
+        m->jobs = m->jobs < 0 ? 0 : m->jobs - 1;
+    }
+}
+
+/* __glow_buffers_claim(values, out): before a map or fill starts, notes that
+   its workers read the shared buffers in values and write out (none for a
+   map). Any number of calls may read one memory, or one fill may write it; the
+   rest is refused here. Gives the list to release when every worker is done.
+   Only the program's own interpreter comes here, so its GIL guards jobs. */
+static Value buffers_claim(int argc, Value *args) {
+    if (argc < 2) return worker_fail("__glow_buffers_claim(values, out)");
+    List *l = list_new(4);
+    Value claimed = value_list(l);
+    int first = 0;
+    if (is_buffer(args[1])) {
+        BufferMemory *m = glow_buffer_memory(AS_BUFFER(args[1]));
+        if (!m) return worker_fail("parallel.fill: out must be a buffer made by buffer.shared or fs.mmap_buffer");
+        if (AS_BUFFER(args[1])->readonly) return worker_fail("parallel.fill: out is read-only");
+        if (m->jobs) return worker_fail("parallel.fill: workers are already using the memory of out");
+        list_push(l, args[1]);
+        first = 1;
+    }
+    if (!shared_buffers(args[0], 0, l)) return worker_fail("parallel: an item nests more than 1000 levels deep (or contains itself)");
+    if (first) glow_buffer_memory(AS_BUFFER(args[1]))->jobs = -1;
+    for (int i = first; i < l->size; i++) {
+        BufferMemory *m = glow_buffer_memory(AS_BUFFER(l->items[i]));
+        if (m->jobs < 0) {
+            buffers_unclaim(l, i);
+            return worker_fail("parallel: workers cannot read a buffer in the memory that parallel.fill writes");
+        }
+        m->jobs++;
+    }
+    return claimed;
+}
+
+/* __glow_buffers_release(claimed) */
+static Value buffers_release(int argc, Value *args) {
+    if (argc > 0 && GET_TYPE(args[0]) == VAL_LIST) buffers_unclaim(AS_LIST(args[0]), AS_LIST(args[0])->size);
+    return value_none();
 }
 
 /* __glow_worker_give(handles): the workers wait for the next taker. */
@@ -654,4 +760,6 @@ void glow_worker_init(void) {
     var_set("__glow_worker_take", native_func_new("__glow_worker_take", worker_take));
     var_set("__glow_worker_call", native_func_new("__glow_worker_call", worker_call));
     var_set("__glow_worker_give", native_func_new("__glow_worker_give", worker_give));
+    var_set("__glow_buffers_claim", native_func_new("__glow_buffers_claim", buffers_claim));
+    var_set("__glow_buffers_release", native_func_new("__glow_buffers_release", buffers_release));
 }

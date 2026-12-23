@@ -1,0 +1,95 @@
+# parallel.fill: workers write their own parts of one shared buffer in place.
+import "parallel"
+let work = "tests/modules/fill_work.glow"
+
+func attempt(f):
+    try:
+        f()
+    catch e:
+        return str(e)
+    end
+    return "no error"
+end
+
+# --- every place is written once, whatever the length and number of workers ---
+let wrong = 0
+func check(n, kind, workers):
+    let b = buffer.shared(n, kind)
+    parallel.fill(work, "number", b, [], workers)
+    every i from 0 to n - 1:
+        when b[i] != i:
+            wrong = wrong + 1
+        end
+    end
+end
+for each n in [0, 1, 15, 16, 17, 63, 64, 65, 100, 127]:
+    for each kind in ["float32", "float16", "int32", "int8", "uint8"]:
+        for each workers in [1, 3, 8]:
+            check(n, kind, workers)
+        end
+    end
+end
+check(100003, "int32", 7)
+show "wrong:", wrong
+
+# --- arguments: a shared buffer in place, others as copies ---
+let src = buffer.shared(1000, "float32")
+parallel.fill(work, "number", src)
+let out = buffer.shared(1000, "float32")
+show parallel.fill(work, "scale", out, [src, 2, {"add": [0.5]}], workers = 4)
+show out[0], out[1], out[999]
+parallel.fill(work, "scale", out.slice(10, 20), [src.to_list(), 0, {"add": buffer.from_list([7], "int8")}], workers = 4)
+show out[9], out[10], out[29], out[30]
+
+# --- a part is writable only during its call, and its slices never are ---
+let marks = buffer.shared(16, "int32")
+parallel.fill(work, "keep", marks, [], workers = 1)
+show marks.slice(0, 3), marks[15]
+let marks2 = buffer.shared(16, "int32")
+parallel.fill(work, "keep", marks2, [], workers = 1)
+show marks2.slice(0, 3), marks2[15], marks[15]
+
+# --- an error names the places; the memory and the workers can be used again ---
+let half = buffer.shared(64, "int32")
+show attempt(lambda(): parallel.fill(work, "fail_from", half, [40], workers = 2))
+show half[0], half[39], half[40]
+parallel.fill(work, "number", half, [], workers = 2)
+show half[40]
+show attempt(lambda(): parallel.fill(work, "missing", half))
+show attempt(lambda(): parallel.fill("tests/modules/none.glow", "number", half))
+parallel.fill(work, "number", half)
+
+# --- what cannot be out, and memory that is already in use ---
+show attempt(lambda(): parallel.fill(work, "number", buffer.zeros(4, "int32")))
+show attempt(lambda(): parallel.fill(work, "number", [1, 2]))
+show attempt(lambda(): parallel.fill(work, "number", half, 5))
+show attempt(lambda(): parallel.fill(work, "number", half, [0] * 300))
+show attempt(lambda(): parallel.fill(work, "scale", half.slice(0, 32), [half.slice(32, 32), 1, {}]))
+show attempt(lambda(): parallel.fill(work, "scale", half, [0, 1, {"deep": [half]}]))
+let loop = []
+loop.push(loop)
+show attempt(lambda(): parallel.fill(work, "number", half, loop))
+
+let busy = buffer.shared(32, "int32")
+func fill_slowly():
+    parallel.fill(work, "slow", busy, [], workers = 1)
+end
+spawn fill_slowly()
+os.sleep(0.1)
+show attempt(lambda(): parallel.fill(work, "number", busy))
+show attempt(lambda(): parallel.map(work, "read", [busy]))
+threads.join_all()
+show busy[31], parallel.map(work, "read", [busy, busy])
+parallel.fill(work, "number", busy)
+
+# --- a mapped file ---
+let path = fs.join(os.temp_dir(), "glow_pfill_" + str(os.pid()))
+try:
+    fs.write(path, "\n" * 200)
+    let m = fs.mmap_buffer(path, "uint8")
+    parallel.fill(work, "number", m, [], workers = 3)
+    show m[0], m[64], m[199], len(fs.read(path))
+finally:
+    fs.remove(path)
+end
+show os.verify_gc()

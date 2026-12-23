@@ -299,7 +299,8 @@ Value glow_buffer_slice(int argc, Value *args) {
     s->count = count;
     s->dtype = b->dtype;
     s->owner = b->owner ? b->owner : b;
-    s->readonly = b->readonly;
+    /* Nothing but the part itself may write once parallel.fill is over. */
+    s->readonly = b->readonly || b == glow_vm->fill_part;
     return buffer_value(s);
 }
 
