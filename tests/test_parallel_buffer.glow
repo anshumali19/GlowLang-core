@@ -1,0 +1,48 @@
+# Buffers are copied to the workers of parallel.map and back.
+import "parallel"
+let work = "tests/modules/parallel_buffers.glow"
+
+# --- every type, the empty buffer and a slice ---
+let items = []
+for each kind in ["float32", "float16", "int32", "int8", "uint8"]:
+    items.push(buffer.from_list([0, 1, 100], kind))
+end
+items.push(buffer.zeros(0, "int32"))
+items.push(buffer.from_list([5, 6, 7, 8], "uint8").slice(1, 2))
+items.push(buffer.from_list([0.1, math.nan, math.inf, -math.inf, -0.0], "float32"))
+for each a in parallel.map(work, "about", items, workers = 3):
+    show a
+end
+
+# --- a copy: the program's buffer keeps its numbers ---
+let mine = buffer.from_list([1, 2, 3], "float32")
+let theirs = parallel.map(work, "negate", [mine, mine.slice(2, 1)], workers = 2)
+show mine, theirs[0], theirs[1]
+theirs[0][0] = 9
+show mine[0], theirs[0]
+
+# --- inside lists and dicts; a function in there still arrives as none ---
+let d = {"parts": [buffer.from_list([1, 2], "int8"), buffer.from_list([3, 4], "int32")]}
+show parallel.map(work, "nested", [d], workers = 1)
+
+# --- small results are packed, results of 64 KB or more move whole ---
+for each r in parallel.map(work, "counting", [3, 100000], workers = 2):
+    show len(r[0]), r[0][-1], r[1]
+end
+let big = buffer.zeros(300000, "float32")
+big[299999] = 2.5
+let back = parallel.map(work, "negate", [big], workers = 1)[0]
+every i from 1 to 30:
+    buffer.zeros(2000000, "uint8")
+end
+show len(back), back[299999], big[299999], sum(back), os.verify_gc()
+
+# --- a mapped file ---
+let path = fs.join(os.temp_dir(), "glow_parallel_buffer_" + str(os.pid()))
+try:
+    fs.write(path, "abc")
+    let m = fs.mmap_buffer(path, "uint8")
+    show parallel.map(work, "about", [m], workers = 1), m
+finally:
+    fs.remove(path)
+end
