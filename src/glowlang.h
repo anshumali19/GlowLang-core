@@ -1265,7 +1265,18 @@ typedef struct GlowThreadCtx {
        error instead of overflowing the machine stack (limit plus a margin). */
     void *stack_limit;
 } GlowThreadCtx;
-typedef struct ThreadStack { struct ThreadStack *next; Value **vm_stack_ptr; int *top_ptr; Value *pending_exc_ptr; GlowThreadCtx *ctx; } ThreadStack;
+/* One frame of a call that run_bytecode makes without recursing in C. */
+typedef struct {
+    Bytecode *bc;
+    Instruction *pc;
+    Closure *closure;
+    int base_reg;
+    int ret_reg;
+    size_t old_arena_used;
+    int my_frame_idx;
+    int old_top;
+} VMFrame;
+typedef struct ThreadStack { struct ThreadStack *next; Value **vm_stack_ptr; int *top_ptr; Value *pending_exc_ptr; GlowThreadCtx *ctx; VMFrame **frames_ptr; int *frames_used_ptr; } ThreadStack;
 extern THREAD_LOCAL GlowThreadCtx glow_thread_ctx;
 
 /* True when the current thread is close to the end of its machine stack.
