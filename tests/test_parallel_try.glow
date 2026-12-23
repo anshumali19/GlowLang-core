@@ -1,0 +1,18 @@
+# A function that parallel.map runs catches its own errors on every call, also
+# once it is compiled. An error it does not catch still reaches the program.
+import "parallel"
+let work = "tests/modules/parallel_try.glow"
+
+let pool = parallel.Pool(work, "tries", 1)
+every n from 1 to 4:
+    show pool.map([n])
+end
+pool.close()
+
+every n from 1 to 3:
+    try:
+        parallel.map(work, "uncaught", [n], workers = 1)
+    catch e:
+        show e
+    end
+end

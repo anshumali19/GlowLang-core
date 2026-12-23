@@ -1491,6 +1491,17 @@ void print_error_line(const char *file, int line) {
     fclose(f);
 }
 
+/* Runs the program itself. Only here is an error that comes out certain to have
+   no try around it: run_bytecode cannot tell, as compiled code or C may have
+   called it. */
+void glow_run_main(Bytecode *bc) {
+    run_bytecode(bc, NULL, NULL, 0);
+    if (!has_exception) return;
+    if (!glow_quiet_errors) print_error_trace(pending_exception);
+    runtime_error_thrown = 1;
+    has_exception = 0;
+}
+
 void print_error_trace(Value exception) {
     fprintf(stderr, "\033[31mRuntimeError:\033[0m ");
     if (exception == 0) { fprintf(stderr, "none"); }
@@ -2146,9 +2157,6 @@ void glow_gen_run_pending(void) {
     static THREAD_LOCAL int busy = 0;
     if (busy) return;
     busy = 1;
-    /* One level deeper than whatever runs now, so an error from a finally
-       is never taken for the main program's own (see l_FINISH). */
-    call_depth++;
     while (glow_heap->gen_pending_count > 0) {
         Generator *g = gc_gen_pending_peek();
         glow_gen_close(g);
@@ -2164,7 +2172,6 @@ void glow_gen_run_pending(void) {
             exception_stack_trace = NULL;
         }
     }
-    call_depth--;
     busy = 0;
 }
 static void gen_close_registered(Generator *g) {
@@ -4743,11 +4750,6 @@ Value glow_slice(Value obj, Value startV, Value endV) {
 
 l_FINISH:
     frame_pool_used = frame_base;
-    if (has_exception && call_depth == 1) {
-        if (!glow_quiet_errors) print_error_trace(pending_exception);
-        runtime_error_thrown = 1;
-        has_exception = 0; // Prevent double report
-    }
     call_stack_pop();
     vm_stack_top = old_top;
     gc_free_stack_arena_range(old_arena_used, stack_arena_used);

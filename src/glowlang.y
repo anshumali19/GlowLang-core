@@ -1298,8 +1298,7 @@ static int glow_run_package(int argc, char **argv, int *rc) {
         bc_emit(main_bc, OP_RETURN, 0, 0);
         optimize_bytecode(main_bc);
         glow_compile_end();
-        run_bytecode(main_bc, NULL, NULL, 0);
-        if (has_exception) print_error_trace(pending_exception);
+        glow_run_main(main_bc);
         if (runtime_error_thrown) { fflush(stdout); *rc = 1; return 1; }
     }
     glow_threads_join_all();
@@ -1555,7 +1554,7 @@ int glow_main(int argc, char **argv) {
                     if (!check_only) {
                         if (energy_mode && !glow_energy_begin()) return 1;
                         if (profile_mode) glow_profile_begin();
-                        run_bytecode(main_bc, NULL, NULL, 0);
+                        glow_run_main(main_bc);
                         if (profile_mode) { fflush(stdout); glow_profile_report(); }
                         if (runtime_error_thrown) {
                             /* Spawned threads may still be parked on the GIL, so
@@ -1609,7 +1608,7 @@ int glow_main(int argc, char **argv) {
                 bc_emit(main_bc, OP_RETURN, 0, 0);
                 optimize_bytecode(main_bc);
                 glow_compile_end();
-                run_bytecode(main_bc, NULL, NULL, 0);
+                glow_run_main(main_bc);
                 if (runtime_error_thrown) {
                     fflush(stdout);
                     return 1;
