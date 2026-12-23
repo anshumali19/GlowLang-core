@@ -1304,7 +1304,8 @@ static const MethodEntry tcp_methods[] = {
     {"send", glow_tcp_send}, {"recv", glow_tcp_recv}, {"close", glow_tcp_close}, {NULL, NULL}
 };
 static const MethodEntry buffer_methods[] = {
-    {"slice", glow_buffer_slice}, {"to_list", glow_buffer_to_list}, {NULL, NULL}
+    {"slice", glow_buffer_slice}, {"to_list", glow_buffer_to_list},
+    {"fill", glow_buffer_fill}, {"copy_from", glow_buffer_copy_from}, {NULL, NULL}
 };
 static const MethodEntry dict_methods[] = {
     {"has", native_dict_has}, {"keys", native_dict_keys}, {"values", native_dict_values},
