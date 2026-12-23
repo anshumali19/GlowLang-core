@@ -40,7 +40,7 @@
 --- publish prepares a folder and uploads nothing
 0 true false
 true
-1.2.0 mypkg.glow
+1.2.0 mypkg.glow Apache-2.0
 0 true Mine
 1 true
 1 true

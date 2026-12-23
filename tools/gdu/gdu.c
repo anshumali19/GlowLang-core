@@ -1496,7 +1496,7 @@ int cmd_publish(int argc, char **argv) {
         fprintf(f, "{\n  \"name\": \"%s\",\n  \"version\": \"%s\",\n  \"author\": \"\",\n"
                    "  \"repo\": \"https://github.com/anshumali19/GlowLang-packages\",\n"
                    "  \"entry\": \"%s.glow\",\n  \"description\": \"\",\n"
-                   "  \"license\": \"Apache-2.0 WITH Commons-Clause (see GlowLang-core LICENSE)\"\n}\n",
+                   "  \"license\": \"Apache-2.0\"\n}\n",
                 pkg, ver_str, pkg);
         fclose(f);
     }

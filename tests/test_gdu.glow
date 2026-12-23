@@ -177,7 +177,7 @@ try:
     let meta = fs.join(out_dir, "package.json")
     show r[0], says(r[1], "Nothing was uploaded"), says(r[1], "published successfully")
     show fs.read(fs.join(out_dir, "mypkg.glow")) == fs.read(fs.join(dir, "mypkg.glow"))
-    show json.parse(fs.read(meta))["version"], json.parse(fs.read(meta))["entry"]
+    show json.parse(fs.read(meta))["version"], json.parse(fs.read(meta))["entry"], json.parse(fs.read(meta))["license"]
     fs.write(meta, fs.read(meta).replace("\"description\": \"\"", "\"description\": \"Mine\""))
     r = gdu_run(["publish", "mypkg", "1.2.0"])
     show r[0], says(r[1], "kept"), json.parse(fs.read(meta))["description"]
