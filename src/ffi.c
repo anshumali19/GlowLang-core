@@ -590,6 +590,10 @@ static Value ffi_call_native(int argc, Value *args) {
                           is_buffer(v) ? "one of " : "another value", is_buffer(v) ? glow_buffer_dtype_name(AS_BUFFER(v)->dtype) : "");
                 goto fail;
             }
+            else if (is_buffer(v) && AS_BUFFER(v)->readonly) {
+                ffi_error("%s: argument %d is a read-only buffer, which the C function could change", f->name, i + 1);
+                goto fail;
+            }
             /* The numbers themselves, not a copy: a buffer never moves, and the
                caller's argument keeps it alive while the call runs. */
             else if (is_buffer(v)) slots[i] = (I)(uintptr_t)AS_BUFFER(v)->data;

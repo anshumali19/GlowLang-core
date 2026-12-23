@@ -154,6 +154,9 @@ your declaration matches the C function. C that writes past the end damages
 other memory. The buffer stays alive until the call returns; C must not keep
 the pointer after that.
 
+A worker of `parallel.map` cannot pass C a buffer it may only read (one made by
+`buffer.shared` or `fs.mmap_buffer`): C could write to it.
+
 ## Errors from C
 
 `ffi.errno()` is the C `errno` saved right after the last FFI call on the

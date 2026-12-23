@@ -779,7 +779,7 @@ and functions that pass a buffer to a writer stay in GlowLang.
 The generated function runs twice. The first pass checks the call without
 writing so that a fallback cannot repeat an earlier write. The second
 starts with the original arguments and performs the stores. A negative
-start, a mapped buffer or two views of the destination's storage with
+start, a mapped or shared buffer or two views of the destination's storage with
 different starting offsets send the call to GlowLang instead.
 
 A range loop reads its upper bound once, before the first iteration.
@@ -1695,6 +1695,7 @@ A buffer holds a fixed number of numbers of one type, side by side in memory. A 
 |----------|-------------|
 | `buffer.zeros(count, dtype)` | New buffer of `count` zeros |
 | `buffer.from_list(items, dtype)` | New buffer with the numbers of a list |
+| `buffer.shared(count, dtype)` | New buffer of zeros that the workers of `parallel.map` read without a copy (see below) |
 | `fs.mmap_buffer(path, dtype)` | The numbers stored in a file, read from the disk as they are used (see below) |
 | `fs.write(path, b)`, `fs.append(path, b)` | Store the buffer's bytes in a file, or add them to its end |
 | `b[i]`, `b[i] = x` | Element access. A negative `i` counts from the end; one outside the buffer raises an error |
@@ -1728,7 +1729,13 @@ reads back from `float32` as `0.10000000149011612`, and a number too large for t
 `for each`, `in`, `show`, `sum`, `min`, `max` and `json.stringify` treat a buffer like a list.
 Other functions that take a list need `b.to_list()`. `==` is true only for the same buffer
 object; compare contents with `a.to_list() == b.to_list()`. `parallel.map` copies buffers to its workers and
-back, as it does lists.
+back, as it does lists, except those described next.
+
+The numbers of a `buffer.shared` or `fs.mmap_buffer` buffer are not copied. The worker's buffer, or a
+slice sent to it, reads the same memory, which stays for as long as the program or a worker uses it.
+Workers may only read it: a write there raises an error, and so does passing it to a C function. The
+same holds for such a buffer in a worker's result. The program itself may write to a shared buffer,
+but must not do so while workers read it; what they would read then is undefined.
 
 `fs.mmap_buffer` maps the file into memory instead of reading it, so opening a large file is quick
 and only the parts a program uses take up memory:
@@ -1752,7 +1759,7 @@ let last = weights.slice(1, 2)      # no copy
 - Windows sets aside memory for the whole file, because every element may be written. A file
   larger than the free memory and page file together cannot be mapped there.
 
-The first element of a buffer made by `zeros`, `from_list` or `mmap_buffer` lies on a 64-byte
+The first element of a buffer made by `zeros`, `from_list`, `shared` or `mmap_buffer` lies on a 64-byte
 boundary. A slice starts wherever its first element is, and keeps the whole buffer in memory for as
 long as the slice is used.
 

@@ -1,0 +1,75 @@
+# buffer.shared: workers read its numbers in place, and cannot change them.
+import "parallel"
+let work = "tests/modules/shared_buffers.glow"
+
+func attempt(f):
+    try:
+        f()
+    catch e:
+        return str(e)
+    end
+    return "no error"
+end
+
+# --- in the program it is a buffer like any other ---
+let b = buffer.shared(4, "float32")
+b[1] = 1.5
+b.slice(2, 2)[1] = 7
+show b, len(b), b.dtype, type(b), sum(b), buffer.shared(0, "int8")
+show attempt(lambda(): put(b))
+func put(x):
+    x[4] = 1
+end
+show attempt(lambda(): buffer.shared(-1, "int8"))
+show attempt(lambda(): buffer.shared(3))
+show attempt(lambda(): buffer.shared(1000000000000000, "int32"))
+
+# --- a worker cannot write, compiled or not, whatever the type ---
+for each kind in ["float32", "float16", "int32", "int8", "uint8"]:
+    let s = buffer.shared(3, kind)
+    s[0] = 3
+    s[2] = 4
+    show parallel.map(work, "writes", [s], workers = 1)[0], s
+end
+show parallel.map(work, "odd", [b], workers = 1)[0]
+
+# --- the same memory: a number written between two calls is seen ---
+let pool = parallel.Pool(work, "add", 2)
+show pool.map([b, b.slice(1, 1), [b[0], b[1]]])
+b[0] = 100
+show pool.map([b, b.slice(0, 2)])
+pool.close()
+
+# --- a result that reads the same memory is read-only here too ---
+let back = parallel.map(work, "writes", [b], workers = 1)[0][6]
+b[2] = 5
+show back, attempt(lambda(): put(back.slice(0, 1)))
+let made = parallel.map(work, "makes", [5, 40000], workers = 1)
+show made[0], len(made[1]["all"]), made[1]["part"], sum(made[1]["all"])
+
+# --- the memory stays while a worker keeps a slice of it ---
+let keeper = parallel.Pool(work, "keep", 1)
+func lend():
+    let s = buffer.shared(300000, "int32")
+    s[1] = 11
+    s[3] = 33
+    return keeper.map([s])
+end
+show lend()
+every i from 1 to 40:
+    buffer.shared(300000, "int32")[1] = i
+end
+keeper.close()
+show parallel.map(work, "read_kept", [0], workers = 1)
+
+# --- a mapped file is not copied either ---
+let path = fs.join(os.temp_dir(), "glow_shared_" + str(os.pid()))
+try:
+    fs.write(path, "abcd")
+    let m = fs.mmap_buffer(path, "uint8")
+    show parallel.map(work, "add", [m, m.slice(1, 2)], workers = 2)
+    show parallel.map(work, "writes", [m.slice(0, 3)], workers = 1)[0][3], m
+finally:
+    fs.remove(path)
+end
+show os.verify_gc()

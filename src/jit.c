@@ -225,7 +225,7 @@ static unsigned char *jit_jump_targets(const Bytecode *bc) {
    count needs no other check; every other access goes the ordinary way.
    Only for loops without a loop inside, where nearly all the time is spent. */
 #define JIT_LOOP_SLOTS 4
-typedef struct { int head, reg, slot; BufferDtype type; } JitLoopBuffer;
+typedef struct { int head, reg, slot, put; BufferDtype type; } JitLoopBuffer;   /* put: the loop writes to it */
 typedef struct {
     int nslots, nfills;       /* slots the frame needs; fills used */
     JitLoopBuffer *fills;     /* what to put in the slots before the loop at head */
@@ -294,8 +294,9 @@ static JitLoops jit_find_loops(const Bytecode *bc) {
                 for (int k = 0; k < 4 && f - first < JIT_LOOP_SLOTS; k++) known |= p->type == 1 + jit_dtypes[k];
                 for (int k = head; known && k <= end; k++) known = !jit_may_write(&bc->code[k], reg);
                 if (!known) continue;
-                l.fills[l.nfills++] = (JitLoopBuffer){ head, reg, f - first, p->type - 1 };
+                l.fills[l.nfills++] = (JitLoopBuffer){ head, reg, f - first, 0, p->type - 1 };
             }
+            l.fills[f].put |= p->op == OP_STORE_INDEX;
             l.slot[i] = (unsigned char)(1 + f - first);
             if (l.nslots < 1 + f - first) l.nslots = 1 + f - first;
         }
@@ -1341,6 +1342,9 @@ static void emit_load_number_xmm(JITBuffer *buf, int r, int x, int check_frac, J
     *(uint32_t*)(buf->code + jmp_next + 1) = (uint32_t)(next - (jmp_next + 5));
 }
 
+_Static_assert(sizeof(BufferDtype) == 4 && offsetof(GlowBuffer, dtype) % 8 == 0 && offsetof(GlowBuffer, readonly) == offsetof(GlowBuffer, dtype) + 4,
+               "compiled stores load dtype and readonly as one number");
+
 static void emit_cmp_rax_reg(JITBuffer *buf, int reg) {
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x3b); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, reg * 8);
 }
@@ -1379,9 +1383,11 @@ static void emit_buffer_at(JITBuffer *buf, int r_idx, JumpList *fail) {
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x50); jit_emit_byte(buf, offsetof(GlowBuffer, data)); // mov r10, [rax + data]
 }
 
-/* Jumps to other unless the numbers at r10 are of type t. */
-static void emit_buffer_dtype_is(JITBuffer *buf, BufferDtype t, JumpList *other) {
-    jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0x78); jit_emit_byte(buf, offsetof(GlowBuffer, dtype)); jit_emit_byte(buf, (uint8_t)t); // cmp dword [rax + dtype], t
+/* Jumps to other unless the numbers at r10 are of type t and, for a put, may be
+   changed: that compares dtype and readonly at once. */
+static void emit_buffer_dtype_is(JITBuffer *buf, BufferDtype t, int put, JumpList *other) {
+    if (put) jit_emit_byte(buf, 0x48);
+    jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0x78); jit_emit_byte(buf, offsetof(GlowBuffer, dtype)); jit_emit_byte(buf, (uint8_t)t); // cmp [rax + dtype], t
     emit_jcc_to(buf, 0x85, other); // jne
 }
 
@@ -1471,7 +1477,7 @@ static void emit_buffer_index(JITBuffer *buf, Instruction *pc, JumpList *fail, J
     for (int k = 1; k < 4; k++) if (pc->type == 1 + order[k]) { order[k] = order[0]; order[0] = pc->type - 1; }
     for (int k = 0; k < 4; k++) {
         JumpList other = {0};
-        emit_buffer_dtype_is(buf, order[k], &other);
+        emit_buffer_dtype_is(buf, order[k], put, &other);
         (put ? emit_buffer_put : emit_buffer_get)(buf, pc, order[k], fail, done);
         jump_list_patch(buf, &other, buf->size);
     }
@@ -1501,7 +1507,7 @@ static void emit_loop_fills(JITBuffer *buf, JitLoops *l, int head) {
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2); // mov rdx, rax
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
         emit_buffer_ptr(buf, &none);
-        emit_buffer_dtype_is(buf, f->type, &none);
+        emit_buffer_dtype_is(buf, f->type, f->put, &none);
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, offsetof(GlowBuffer, count)); // mov rcx, [rax + count]
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, offsetof(GlowBuffer, data)); // mov rax, [rax + data]
         jump_list_patch(buf, &none, buf->size);
@@ -3457,13 +3463,20 @@ static int a64_len_fast(A64 *a, Instruction *pc, int i, const unsigned char *tar
     return 1;
 }
 
+/* x12 = the type of the buffer at x9 and, for a put, readonly in the upper half:
+   then x12 is a type only when the buffer may be changed. */
+static void a64_buffer_dtype(A64 *a, int put) {
+    a64_emit(a, put ? a64_ldr(12, 9, offsetof(GlowBuffer, dtype)) : a64_ldr_w(12, 9, offsetof(GlowBuffer, dtype)));
+}
+
 /* The ARM64 twin of emit_buffer_at: x1 = the index, x2 = the numbers and
-   x12 = their type when x0 is a buffer, or a jump to fail. Uses x9 and x10. */
-static void a64_buffer_at(A64 *a, int r_idx, A64Jumps *fail) {
+   x12 = a64_buffer_dtype when x0 is a buffer, or a jump to fail. Uses x9 and
+   x10. */
+static void a64_buffer_at(A64 *a, int r_idx, int put, A64Jumps *fail) {
     a64_buffer_ptr(a, fail);
     a64_emit(a, a64_ldr(10, 9, offsetof(GlowBuffer, count)));
     a64_index_below(a, r_idx, fail);
-    a64_emit(a, a64_ldr_w(12, 9, offsetof(GlowBuffer, dtype)));
+    a64_buffer_dtype(a, put);
     a64_emit(a, a64_ldr(2, 9, offsetof(GlowBuffer, data)));
 }
 /* The jump taken when the numbers are not of type t. */
@@ -3524,7 +3537,7 @@ static void a64_buffer_store(A64 *a, BufferDtype t, A64Jumps *fail) {
 static void a64_buffer_seen(A64 *a, BufferDtype t, int put, int r_idx, int r_val, A64Jumps *other) {
     a64_buffer_ptr(a, other);
     a64_emit(a, a64_ldr(10, 9, offsetof(GlowBuffer, count)));
-    a64_emit(a, a64_ldr_w(12, 9, offsetof(GlowBuffer, dtype)));
+    a64_buffer_dtype(a, put);
     a64_emit(a, a64_ldr(2, 9, offsetof(GlowBuffer, data)));
     a64_load_reg(a, 1, r_idx);
     a64_emit(a, a64_eor_ones(1, 1, 51, 12));
@@ -3565,7 +3578,7 @@ static void a64_loop_fills(A64 *a, JitLoops *l, int head) {
         a64_load_reg(a, 0, f->reg);
         a64_emit(a, a64_movz(11, 0, 0));
         a64_buffer_ptr(a, &none);
-        a64_emit(a, a64_ldr_w(12, 9, offsetof(GlowBuffer, dtype)));
+        a64_buffer_dtype(a, f->put);
         a64_jumps_add(&none, a64_buffer_dtype_not(a, f->type));
         a64_emit(a, a64_ldr(11, 9, offsetof(GlowBuffer, count)));
         a64_emit(a, a64_ldr(2, 9, offsetof(GlowBuffer, data)));
@@ -3596,7 +3609,7 @@ static void a64_index(A64 *a, Instruction *pc, int loop_slot, A64Jumps *helper, 
     else a64_list_get(a, r_idx, &not_list, helper);
     a64_jumps_add(done, a64_b_fwd(a));
     a64_jumps_link_here(a, &not_list);
-    a64_buffer_at(a, r_idx, helper);
+    a64_buffer_at(a, r_idx, put, helper);
     if (put) a64_load_reg(a, 3, pc->r2);
     for (int k = 0; k < 4; k++) {
         BufferDtype t = jit_dtypes[k];

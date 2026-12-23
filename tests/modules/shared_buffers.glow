@@ -1,0 +1,81 @@
+# Used by test_buffer_shared.glow: functions that parallel.map runs in workers.
+func put(b, i, v):
+    b[i] = v
+end
+
+func set_all(b):
+    every i from 0 to len(b) - 1:
+        b[i] = 1
+    end
+end
+
+func bump(b):
+    every i from 0 to len(b) - 1:
+        b[i] = b[i] + 1
+    end
+end
+
+func add(b):
+    let s = 0
+    every i from 0 to len(b) - 1:
+        s = s + b[i]
+    end
+    return s
+end
+
+func attempt(f, args):
+    try:
+        when len(args) == 3:
+            f(args[0], args[1], args[2])
+        otherwise:
+            f(args[0])
+        end
+    catch e:
+        return str(e)
+    end
+    return "written"
+end
+
+# The same writes before and after the functions are compiled.
+func writes(b):
+    let cold = [attempt(put, [b, 0, 1]), attempt(set_all, [b]), attempt(bump, [b])]
+    let own = buffer.from_list(b.to_list(), b.dtype)
+    every n from 1 to 3000:
+        put(own, 0, 1)
+        set_all(own)
+        bump(own)
+    end
+    let warm = [attempt(put, [b, 0, 1]), attempt(set_all, [b]), attempt(bump, [b]), attempt(bump, [b.slice(1, 2)])]
+    return [b.dtype, own, add(b), cold[0], cold[0] == cold[1] and cold[1] == cold[2],
+        warm == [cold[0], cold[0], cold[0], cold[0]], b]
+end
+
+# With a value of the wrong type or a place outside the buffer.
+func odd(b):
+    return [attempt(put, [b, 0, "x"]), attempt(put, [b, 99, 1])]
+end
+
+func to_c(b):
+    let strlen = ffi.open(none).function("strlen", ["pointer"], "size_t")
+    return attempt(strlen, [b])
+end
+
+# Keeps a view after the call that brought it.
+let kept = none
+func keep(b):
+    kept = {"part": b.slice(1, 3)}
+    return len(b)
+end
+func read_kept(x):
+    every i from 1 to 20000:
+        [i, str(i)]
+    end
+    return kept["part"].to_list()
+end
+
+func makes(n):
+    let b = buffer.shared(n, "int32")
+    set_all(b)
+    kept = b
+    return {"all": b, "part": [b.slice(n - 2, 2)]}
+end
