@@ -168,6 +168,52 @@ pool.close()
 The workers are taken once and given back by `pool.close()`; while the pool
 is open they do not end, however long it waits between calls.
 
+### Several workers on one buffer
+
+`parallel.fill` lets workers write one large buffer together. Each writes its
+own part in place, so nothing is copied back:
+
+```glow
+# work.glow
+func scale(part, start, src, k):
+    every i from 0 to len(part) - 1:
+        part[i] = src[start + i] * k
+    end
+end
+```
+
+```glow
+import "parallel"
+let src = buffer.shared(4000000, "float32")
+let out = buffer.shared(4000000, "float32")
+parallel.fill("work.glow", "scale", out, [src, 2.5])
+```
+
+It cuts `out` into one part per worker and calls `scale(part, start, src, 2.5)`
+for each. `start` is the place of the part's first number in `out`. The list
+holds the other arguments, and a fifth argument, `workers`, sets the most
+workers to use. `fill` returns `none` once every part is done, and what the
+function returns is dropped.
+
+- `out` must be made by [`buffer.shared`](language_reference.md#buffers-buffer)
+  or `fs.mmap_buffer`, or be a slice of such a buffer.
+- Pass large inputs as shared buffers too: those are read in place, while any
+  other argument is copied for every worker.
+- The function may write only to `part`, and only until it returns. A slice of
+  `part` can only be read.
+- An error in the function is raised by `fill` after all workers have stopped,
+  and names the places in `out` that failed. Other parts may have been written
+  by then.
+- While `fill` runs, nothing else may use the memory of `out`. An argument in
+  that memory, or a second `map` or `fill` that uses it, raises an error.
+- GlowLang cannot check these cases, and the numbers are undefined if they
+  happen: a thread made with `spawn` that uses `out` during `fill`, one that the
+  function starts and leaves running, and a function that keeps a shared buffer
+  in a global and reads it during a later `fill` that writes it.
+
+Starting the workers and waiting for them has a cost, so work that takes one core
+only a few milliseconds gains little or nothing.
+
 Starting 8 workers took 1.5 ms on Linux; after that, each `map` call on 8
 tiny items took under 1 ms. Timings against one core are in
 [benchmarks/libs/README.md](../benchmarks/libs/README.md#parallel).

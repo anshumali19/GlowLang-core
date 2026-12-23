@@ -722,7 +722,8 @@ static Value buffers_claim(int argc, Value *args) {
         list_push(l, args[1]);
         first = 1;
     }
-    if (!shared_buffers(args[0], 0, l)) return worker_fail("parallel: an item nests more than 1000 levels deep (or contains itself)");
+    /* A list can be long, and few programs share a buffer at all. */
+    if (glow_buffer_memory_exists() && !shared_buffers(args[0], 0, l)) return worker_fail("parallel: an item nests more than 1000 levels deep (or contains itself)");
     if (first) glow_buffer_memory(AS_BUFFER(args[1]))->jobs = -1;
     for (int i = first; i < l->size; i++) {
         BufferMemory *m = glow_buffer_memory(AS_BUFFER(l->items[i]));

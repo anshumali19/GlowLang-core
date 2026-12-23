@@ -1422,6 +1422,7 @@ int glow_buffer_dtype_size(BufferDtype t);
 int glow_buffer_dtype_arg(int argc, Value *args, const char *fn);
 Value glow_buffer_copy(BufferDtype dtype, int64_t count, const void *data);
 BufferMemory *glow_buffer_memory(const GlowBuffer *b);
+int glow_buffer_memory_exists(void);
 void glow_buffer_memory_keep(BufferMemory *m);
 void glow_buffer_memory_drop(BufferMemory *m);
 void glow_buffer_free(GlowBuffer *b);        /* called by the GC */

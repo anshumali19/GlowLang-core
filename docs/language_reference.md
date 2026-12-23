@@ -1551,7 +1551,7 @@ show results.drain()
 GlowLang code at a time. A thread gives the lock up while it waits (sleeping, network calls, child
 processes, reading input), so threads overlap waiting, not computation. `threads.join_all()` waits for
 all spawned threads; the program also waits for them before exiting. To compute on several cores, use
-`parallel.map` or `parallel.Pool` (`import "parallel"`), described in the
+`parallel.map`, `parallel.fill` or `parallel.Pool` (`import "parallel"`), described in the
 [process guide](process_guide.md).
 
 ---
@@ -1695,7 +1695,7 @@ A buffer holds a fixed number of numbers of one type, side by side in memory. A 
 |----------|-------------|
 | `buffer.zeros(count, dtype)` | New buffer of `count` zeros |
 | `buffer.from_list(items, dtype)` | New buffer with the numbers of a list |
-| `buffer.shared(count, dtype)` | New buffer of zeros that the workers of `parallel.map` read without a copy (see below) |
+| `buffer.shared(count, dtype)` | New buffer of zeros that workers read, and `parallel.fill` writes, without a copy (see below) |
 | `fs.mmap_buffer(path, dtype)` | The numbers stored in a file, read from the disk as they are used (see below) |
 | `fs.write(path, b)`, `fs.append(path, b)` | Store the buffer's bytes in a file, or add them to its end |
 | `b[i]`, `b[i] = x` | Element access. A negative `i` counts from the end; one outside the buffer raises an error |
@@ -1737,7 +1737,8 @@ The numbers of a `buffer.shared` or `fs.mmap_buffer` buffer are not copied. The 
 slice sent to it, reads the same memory, which stays for as long as the program or a worker uses it.
 Workers may only read it: a write there raises an error, and so does passing it to a C function. The
 same holds for such a buffer in a worker's result. The program itself may write to a shared buffer,
-but must not do so while workers read it; what they would read then is undefined.
+but must not do so while workers read it; what they would read then is undefined. To have workers write
+one, each its own part, use [`parallel.fill`](process_guide.md#several-workers-on-one-buffer).
 
 `fs.mmap_buffer` maps the file into memory instead of reading it, so opening a large file is quick
 and only the parts a program uses take up memory:
