@@ -654,8 +654,10 @@ static const char *nested_func_name(FuncEntry *outer, const char *name) {
 
 /* The function `name` means where it is not a local: the nested function of
    the innermost enclosing function that has a local of that name, or the
-   top-level one. */
+   top-level one. A name the program assigns to stays a variable (see
+   collect_assigned). */
 static const char *scoped_func_name(const char *name) {
+    if (glow_name_reassigned(name)) return name;
     int top = outer_func_count < 64 ? outer_func_count : 64;
     for (int k = top - 1; k >= 0; k--) {
         FuncEntry *o = outer_funcs[k];
@@ -694,6 +696,7 @@ static void hoist_locals(FuncEntry *fe, Node *n) {
                Its entry exists before any code that names it is compiled. */
             if (n->name && get_local_reg(n->name) == -1) func_add_local(fe, n->name);
             if (n->name) func_table_add(nested_func_name(fe, n->name));
+            func_add_local(fe, "");   /* the number of this run (see OP_LAMBDA) */
             return;
         case NODE_LAMBDA: case NODE_CLASS: case NODE_TRAIT: case NODE_WHENEVER:
             return;
@@ -1676,6 +1679,7 @@ static void compile_stmt(Node *n) {
                 func_name = nested_func_name(compiling_func, n->name);
             }
             FuncEntry *fe = func_table_add(func_name);
+            fe->nested = compiling_func && !is_method ? n->name : NULL;
             if (!is_method) named_def_compiled(func_name, n);
             else if (n->name) {
                 named_def_compiled(keyed(".", n->name), n);
@@ -1748,6 +1752,10 @@ static void compile_stmt(Node *n) {
                 if (lreg != -1) {
                     int li = bc_emit(compiling_bc, OP_LAMBDA, 0, (intptr_t)func_name);
                     compiling_bc->code[li].r0 = lreg;
+                    int run = get_local_reg("");
+                    if (run == -1) fe->nested = NULL;   /* in a block hoist_locals does not enter */
+                    else compiling_bc->code[li].r1 = run;
+                    fe->nested_at = li;
                     compiling_bc->code[li].cache[0].key = pf;
                 }
             }

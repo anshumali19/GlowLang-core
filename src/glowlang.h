@@ -944,6 +944,8 @@ typedef struct {
 #define REST_KW   2
 struct FuncEntry {
     const char *name;
+    const char *nested;   /* defined inside another function: its plain name there */
+    int nested_at;        /* and the instruction that defines it */
     int param_count;
     int rest_param;   /* REST_LIST: a ...rest parameter (extra positional arguments
                          arrive as a list there); REST_KW: the last parameter is
@@ -1071,6 +1073,7 @@ struct Closure {
     int captured_count;
     const char **captured_names;
     Value *captured_values;
+    int64_t scope;           /* a nested function: which run of the outer one defined it */
 };
 
 extern int line_num;
@@ -1650,6 +1653,7 @@ typedef struct GlowVM {
     GlowBuffer *fill_part;       /* the part of a buffer it writes for parallel.fill, or NULL */
     uint64_t rng[4];             /* random(): xoshiro256** state (corelib.c) */
     int rng_seeded;
+    int64_t nested_scopes;       /* runs of functions that defined nested ones (OP_LAMBDA) */
     GlowRegexSlot regex_cache[GLOW_REGEX_CACHE];
     /* The GIL (vm.c explains the hand-over). waiters is read at every poll
        without the mutex, so C code uses GLOW_LOAD_RELAXED / GLOW_STORE_RELAXED
