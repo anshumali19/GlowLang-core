@@ -4,6 +4,7 @@
 #   let pool = parallel.Pool(module, name, workers = 0)
 #   pool.map(items)          as often as needed
 #   pool.close()             give the workers back
+#   parallel.fill(module, name, out, args = [], workers = 0)
 #
 # Calls name(item) for every item and returns the results in the order of
 # items. module is the path of a .glow file that defines the function name.
@@ -38,7 +39,17 @@
 # own. The workers are part of this program: the function must not read
 # standard input, and os.exit in it ends the whole program.
 #
-# After import "parallel", call it as parallel.map(...) or parallel_map(...).
+# fill splits out, a buffer.shared or fs.mmap_buffer buffer, between the workers.
+# Each calls name(part, start, ...args) for a part of out, where start is the
+# part's place in out, and writes it in place: nothing is copied back. The
+# function may write only to part, until it returns; slices of part are
+# read-only. What it returns is dropped. An empty out calls nothing. An error
+# is raised here once every worker has stopped, with the places that failed;
+# other parts may have been written by then. While fill runs, the memory of out
+# must not be used for anything else: passing it to another map or fill is
+# refused, and a thread made with spawn must leave it alone.
+#
+# After import "parallel", call them as parallel.map(...) or parallel_map(...).
 
 func __parallel_identifier(name):
     let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
@@ -56,10 +67,10 @@ end
 # The checks map and Pool make; gives the module's full path.
 func __parallel_check(module, name):
     when not __parallel_identifier(name):
-        throw "parallel.map: the function name must be a plain name, not " + str(name)
+        throw "parallel: the function name must be a plain name, not " + str(name)
     end
     when type(module) != "string" or not fs.is_file(module):
-        throw "parallel.map: no module file " + str(module)
+        throw "parallel: no module file " + str(module)
     end
     return fs.abspath(module).replace("\\", "/")
 end
@@ -88,7 +99,7 @@ func __parallel_feed_loop(job, k):
     while not job["stop"]:
         # pop is one step that no other thread can split.
         let size = len(job["queue"]) // (n * 4)
-        when size < 1:
+        when size < 1 or job["out"] is not none:
             size = 1
         end
         let batch = []
@@ -102,11 +113,17 @@ func __parallel_feed_loop(job, k):
         when len(batch) == 0:
             stop
         end
-        let items = []
-        for each i in batch:
-            items.push(job["items"][i])
+        let replies = none
+        when job["out"] is none:
+            let items = []
+            for each i in batch:
+                items.push(job["items"][i])
+            end
+            replies = __glow_worker_call(worker, job["name"], items)
+        otherwise:
+            let part = job["parts"][batch[0]]
+            replies = __glow_worker_call(worker, job["name"], job["items"], job["out"], part[0], part[1])
         end
-        let replies = __glow_worker_call(worker, job["name"], items)
         # A worker stops a batch at the first error, so replies may be short.
         let j = 0
         while j < len(replies):
@@ -120,6 +137,64 @@ func __parallel_feed_loop(job, k):
             j = j + 1
         end
     end
+end
+
+# Runs calls 0 to count - 1 of job on n of its workers, and waits until every
+# worker has stopped. Gives the results, or raises the error of the first call
+# that failed; label(job, i) says which call that is.
+func __parallel_run(job, n, count, claimed, label):
+    let queue = []
+    let i = count - 1
+    while i >= 0:
+        queue.push(i)
+        i = i - 1
+    end
+    job["queue"] = queue
+    job["results"] = [none] * count
+    job["errors"] = []
+    job["failed"] = []
+    job["finished"] = []
+    job["stop"] = false
+    job["lock"] = threads.lock()
+    # When a thread cannot be started, those that run stop after their batch.
+    let started = 0
+    try:
+        while started < n:
+            spawn __parallel_feed(job, started)
+            started = started + 1
+        end
+    catch e:
+        job["failed"].push(str(e))
+        job["stop"] = true
+    end
+    with job["lock"]:
+        while len(job["finished"]) < started:
+            job["lock"].wait()
+        end
+    end
+    __glow_buffers_release(claimed)
+    when len(job["errors"]) > 0:
+        let first = job["errors"][0]
+        for each e in job["errors"]:
+            when e[0] < first[0]:
+                first = e
+            end
+        end
+        throw label(job, first[0]) + " failed: " + first[1]
+    end
+    when len(job["failed"]) > 0:
+        throw job["failed"][0]
+    end
+    return job["results"]
+end
+
+func __parallel_item(job, i):
+    return "parallel.map: " + job["name"] + "(" + json.stringify(job["items"][i]) + ")"
+end
+
+func __parallel_part(job, i):
+    let part = job["parts"][i]
+    return "parallel.fill: " + job["name"] + " on places " + str(part[0]) + " to " + str(part[0] + part[1] - 1)
 end
 
 blueprint Pool:
@@ -150,36 +225,39 @@ blueprint Pool:
             n = count
         end
         self._take(n)
-        let queue = []
-        let i = count - 1
-        while i >= 0:
-            queue.push(i)
-            i = i - 1
+        let claimed = __glow_buffers_claim(items, none)
+        let job = {"workers": self.taken[:n], "name": self.name, "items": items, "out": none}
+        return __parallel_run(job, n, count, claimed, __parallel_item)
+    end
+
+    func _fill(out, args):
+        when type(out) != "buffer":
+            throw "parallel.fill: out must be a buffer made by buffer.shared or fs.mmap_buffer"
         end
-        let job = {"workers": self.taken[:n], "name": self.name, "items": items, "queue": queue,
-            "results": [none] * count, "errors": [], "failed": [], "finished": [], "stop": false,
-            "lock": threads.lock()}
+        when type(args) != "list":
+            throw "parallel.fill: args must be a list"
+        end
+        # Parts start 64 bytes apart or a multiple of that, so that two workers
+        # never write to the same line of the processor's cache.
+        let line = 64 // {"float32": 4, "int32": 4, "float16": 2, "int8": 1, "uint8": 1}[out.dtype]
+        let lines = (len(out) + line - 1) // line
+        let n = self.workers
+        when n > lines:
+            n = lines
+        end
+        let parts = []
         every k from 0 to n - 1:
-            spawn __parallel_feed(job, k)
-        end
-        with job["lock"]:
-            while len(job["finished"]) < n:
-                job["lock"].wait()
+            let start = lines * k // n * line
+            let next = lines * (k + 1) // n * line
+            when next > len(out):
+                next = len(out)
             end
+            parts.push([start, next - start])
         end
-        when len(job["errors"]) > 0:
-            let first = job["errors"][0]
-            for each e in job["errors"]:
-                when e[0] < first[0]:
-                    first = e
-                end
-            end
-            throw "parallel.map: " + self.name + "(" + json.stringify(items[first[0]]) + ") failed: " + first[1]
-        end
-        when len(job["failed"]) > 0:
-            throw job["failed"][0]
-        end
-        return job["results"]
+        self._take(n)
+        let claimed = __glow_buffers_claim(args, out)
+        let job = {"workers": self.taken[:n], "name": self.name, "items": args, "out": out, "parts": parts}
+        __parallel_run(job, n, n, claimed, __parallel_part)
     end
 
     func close():
@@ -197,4 +275,13 @@ func parallel_map(module, name, items, workers = 0):
     end
 end
 
-let parallel = {"map": parallel_map, "Pool": Pool}
+func parallel_fill(module, name, out, args = [], workers = 0):
+    let pool = Pool(module, name, workers)
+    try:
+        pool._fill(out, args)
+    finally:
+        pool.close()
+    end
+end
+
+let parallel = {"map": parallel_map, "fill": parallel_fill, "Pool": Pool}

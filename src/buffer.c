@@ -222,10 +222,14 @@ static int64_t shared_add(int64_t *p, int64_t n) {
 #endif
 }
 
+static int64_t memories;   /* how many there are, in the whole program */
+int glow_buffer_memory_exists(void) { return shared_add(&memories, 0) != 0; }
+
 void glow_buffer_memory_keep(BufferMemory *m) { shared_add(&m->users, 1); }
 
 void glow_buffer_memory_drop(BufferMemory *m) {
     if (shared_add(&m->users, -1)) return;
+    shared_add(&memories, -1);
     if (m->mapped) glow_unmap_file(m->data, m->mapped);
     free(m);
 }
@@ -264,6 +268,7 @@ static Value buffer_shared(int argc, Value *args) {
         if (m) m->bytes = bytes;
     }
     if (!m) return no_memory(count, (BufferDtype)dtype);
+    shared_add(&memories, 1);
     m->users = 1;
     m->data = first_element(m + 1);
     glow_heap->allocated += m->bytes;   /* so that a loop that makes many starts a collection */
@@ -278,6 +283,7 @@ Value glow_buffer_of_mapping(void *data, size_t bytes, struct MappedFile *mapped
     int64_t count = (int64_t)(bytes / (size_t)dtypes[dtype].size);
     BufferMemory *m = malloc(sizeof *m);
     if (!m) { glow_unmap_file(data, mapped); return no_memory(count, dtype); }
+    shared_add(&memories, 1);
     *m = (BufferMemory){ .users = 1, .data = data, .mapped = mapped };
     return glow_buffer_view(m, data, count, dtype, 0);
 }
@@ -299,7 +305,8 @@ Value glow_buffer_slice(int argc, Value *args) {
     s->count = count;
     s->dtype = b->dtype;
     s->owner = b->owner ? b->owner : b;
-    s->readonly = b->readonly;
+    /* Nothing but the part itself may write once parallel.fill is over. */
+    s->readonly = b->readonly || b == glow_vm->fill_part;
     return buffer_value(s);
 }
 

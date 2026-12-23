@@ -604,7 +604,7 @@ static const PermTag perm_tags[] = {
     {"redis", "connect", &r_host0}, {"tcp", "connect", &r_host0}, {"pg", "connect", &r_pg},
     {"process", "run", &r_run}, {"process", "start", &r_run},
     {NULL, "__glow_worker_take", &r_run}, {NULL, "__glow_worker_call", &r_run},
-    {NULL, "__glow_worker_give", &r_run},
+    {NULL, "__glow_worker_give", &r_run}, {NULL, "__glow_buffers_claim", &r_run}, {NULL, "__glow_buffers_release", &r_run},
     {"ffi", NULL, &r_ffi},
 };
 
