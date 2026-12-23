@@ -103,11 +103,14 @@ func _csv_quick(line, sep):
             end
             let parts = piece.split(sep)
             cell.push(parts[0])
-            let p = 1
-            while p < len(parts):
+            let n = len(parts)
+            when n > 1:
                 cells.push(cell.join(""))
-                cell = [parts[p]]
-                p = p + 1
+                # Only the boundary fields can continue across a quote.
+                every p from 1 to n - 2:
+                    cells.push(parts[p])
+                end
+                cell = [parts[n - 1]]
             end
         end
         k = k + 1
