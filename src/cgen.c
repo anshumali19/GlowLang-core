@@ -593,7 +593,7 @@ int glow_cgen_write(Node *root, const char *c_path) {
                     bput(&c, "    if (v_%s->owner == v_%s->owner && v_%s->data != v_%s->data) return 1;\n",
                          arg, f->destination, arg, f->destination);
             }
-            /* No mapped inputs or shifted aliases. Reads use the nonnegative
+            /* No mapped or shared inputs, or shifted aliases. Reads use the nonnegative
                loop counter, so earlier writes cannot affect later iterations. */
             bput(&c, "    for (int commit = 0; commit <= 1; commit++) {\n        if (g_%s_body(", f->name);
             for (int k = 0; k < f->def->func_param_count; k++) bput(&c, "v_%s, ", f->def->func_params[k]);

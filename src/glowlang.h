@@ -177,17 +177,27 @@ typedef struct GlowTcp {
     char where[272];           /* "host:port", for printing */
 } GlowTcp;
 
+/* Numbers outside every heap, which buffers of several heaps can use: those of
+   buffer.shared() or of a mapped file. The last user frees them (buffer.c). */
+typedef struct BufferMemory {
+    int64_t users;             /* the buffer objects that point here (not their slices), and transfers */
+    void *data;
+    size_t bytes;              /* taken from the system's memory; 0 for a mapped file */
+    struct MappedFile *mapped; /* the file mapped at data (process.c), or NULL */
+} BufferMemory;
+
 /* A typed buffer (buffer.zeros(); buffer.c): count numbers of one type side
-   by side at data. owner is NULL when they lie inside this object or in a
-   mapped file, and for a slice it is the buffer they lie in. */
+   by side at data. For a slice, owner is the buffer they lie in; otherwise it
+   is NULL, and they lie in memory, or inside this object when that is NULL. */
 typedef enum { BUF_FLOAT32, BUF_FLOAT16, BUF_INT32, BUF_INT8, BUF_UINT8, BUF_DTYPE_COUNT } BufferDtype;
 typedef struct GlowBuffer {
     GCObject obj;
     void *data;
     int64_t count;
     struct GlowBuffer *owner;
-    struct MappedFile *mapped; /* the file mapped at data (process.c), or NULL */
+    BufferMemory *memory;
     BufferDtype dtype;
+    int readonly;              /* compiled stores compare it together with dtype */
 } GlowBuffer;
 
 typedef struct {
@@ -1132,6 +1142,7 @@ static inline void gc_write_barrier_list(List *l, int index) {
 }
 void gc_full_collect(void);
 void gc_minor_collect(void);
+void gc_collect_external(void);
 void gc_register_constant_root(Value v);
 /* Call when object o (or the Instance owning an embedded Dict) gets storage
    of its own outside the GC heap, so the sweep frees it when o dies. */
@@ -1164,6 +1175,7 @@ typedef struct GlowHeap {
        collections keep short-lived survivors in otherwise empty blocks, so
        this, not the bytes that survived, decides when to run a major one. */
     size_t footprint;
+    size_t external;                    /* bytes of the shared memory its buffers use */
     size_t major_threshold;
     size_t old_bytes;                   /* bytes that survived (estimate between majors) */
     size_t live_bytes;                  /* bytes marked by the current collection */
@@ -1420,6 +1432,11 @@ int glow_buffer_has(const GlowBuffer *b, double d);
 int glow_buffer_dtype_size(BufferDtype t);
 int glow_buffer_dtype_arg(int argc, Value *args, const char *fn);
 Value glow_buffer_copy(BufferDtype dtype, int64_t count, const void *data);
+BufferMemory *glow_buffer_memory(const GlowBuffer *b);
+void glow_buffer_memory_keep(BufferMemory *m);
+void glow_buffer_memory_drop(BufferMemory *m);
+void glow_buffer_free(GlowBuffer *b);        /* called by the GC */
+Value glow_buffer_view(BufferMemory *m, void *data, int64_t count, BufferDtype dtype, int readonly);
 Value glow_buffer_of_mapping(void *data, size_t bytes, struct MappedFile *mapped, BufferDtype dtype);
 void glow_unmap_file(void *data, struct MappedFile *m);
 void glow_buffer_init(void);

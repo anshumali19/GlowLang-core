@@ -25,7 +25,9 @@
 #
 # Items and results are copied between the interpreters: none, true/false,
 # numbers, strings, buffers, and lists and dicts of those; other values
-# arrive as none. Results of 64 KB or more are copied by the worker, on its own
+# arrive as none. The numbers of a buffer.shared or fs.mmap_buffer buffer
+# are not copied: the workers read them in place, and cannot change them.
+# Results of 64 KB or more are copied by the worker, on its own
 # thread, and this program takes the copy over whole rather than object by
 # object. The first error raised by the function, in the order of items, is
 # raised here with the item it was called on. What the function shows is

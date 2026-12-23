@@ -25,8 +25,10 @@
    none, true/false, numbers, strings, buffers, and lists and dicts of those
    are sent; any other value arrives as none, as it would through JSON. A
    buffer arrives as a buffer of its own, a slice without the rest of the
-   buffer it views. measure() refuses a list nested deeper
-   than MAX_DEPTH, or one that contains itself, before anything is sent.
+   buffer it views. Numbers in a BufferMemory (buffer.shared, a mapped file)
+   are not copied: the buffer that arrives reads the same ones, and may only
+   read them. measure() refuses a list nested deeper than MAX_DEPTH, or one
+   that contains itself, before anything is sent.
 
    A value goes as a transfer, in one of two ways, chosen by its size:
    - packed: the sender writes it as bytes, the receiver builds it from
@@ -57,7 +59,8 @@ static void *must(void *p) {
     return p;
 }
 
-static size_t buffer_bytes(const GlowBuffer *b) { return (size_t)b->count * (size_t)glow_buffer_dtype_size(b->dtype); }
+/* The bytes of b's numbers that a transfer copies. */
+static size_t buffer_bytes(const GlowBuffer *b) { return glow_buffer_memory(b) ? 0 : (size_t)b->count * (size_t)glow_buffer_dtype_size(b->dtype); }
 
 static Value new_buffer(BufferDtype dtype, int64_t count, const void *numbers) {
     Value v = glow_buffer_copy(dtype, count, numbers);
@@ -156,7 +159,14 @@ static void pack(Packed *b, Value v) {
     }
     case VAL_OBJECT:
         if (!is_buffer(v)) break;
-        { GlowBuffer *n = AS_BUFFER(v); pk_tag(b, 'u'); pk_tag(b, (unsigned char)n->dtype); pk_u64(b, (uint64_t)n->count); pk_add(b, n->data, buffer_bytes(n)); }
+        {
+            GlowBuffer *n = AS_BUFFER(v);
+            BufferMemory *m = glow_buffer_memory(n);
+            pk_tag(b, 'u'); pk_tag(b, (unsigned char)n->dtype); pk_u64(b, (uint64_t)n->count);
+            pk_add(b, &m, sizeof m);
+            if (m) { glow_buffer_memory_keep(m); pk_add(b, &n->data, sizeof n->data); }
+            else pk_add(b, n->data, buffer_bytes(n));
+        }
         return;
     default: break;
     }
@@ -206,6 +216,13 @@ static Value unpack(const unsigned char **p) {
     case 'u': {
         BufferDtype dtype = (BufferDtype)*(*p)++;
         int64_t count = (int64_t)up_u64(p);
+        BufferMemory *m;
+        memcpy(&m, *p, sizeof m); *p += sizeof m;
+        if (m) {
+            void *data;
+            memcpy(&data, *p, sizeof data); *p += sizeof data;
+            return glow_buffer_view(m, data, count, dtype, 1);
+        }
         Value v = new_buffer(dtype, count, *p);
         *p += buffer_bytes(AS_BUFFER(v));
         return v;
@@ -270,8 +287,14 @@ static Value copy(Transfer *t, Value v) {
         }
         return value_dict(d);
     }
-    case VAL_OBJECT:
-        return is_buffer(v) ? new_buffer(AS_BUFFER(v)->dtype, AS_BUFFER(v)->count, AS_BUFFER(v)->data) : value_none();
+    case VAL_OBJECT: {
+        if (!is_buffer(v)) return value_none();
+        GlowBuffer *b = AS_BUFFER(v);
+        BufferMemory *m = glow_buffer_memory(b);
+        if (!m) return new_buffer(b->dtype, b->count, b->data);
+        glow_buffer_memory_keep(m);
+        return glow_buffer_view(m, b->data, b->count, b->dtype, 1);
+    }
     default: return value_none();
     }
 }
@@ -457,6 +480,7 @@ static void *worker_main(void *arg) {
         w->done = 1;
         pthread_cond_broadcast(&w->changed);
         pthread_mutex_unlock(&w->mutex);
+        gc_collect_external();   /* a waiting worker keeps no memory the program is done with */
     }
     worker_end(w);
     return NULL;
@@ -605,6 +629,7 @@ static Value worker_call(int argc, Value *args) {
     pthread_mutex_unlock(&w->mutex);
     glow_gil_acquire();
 
+    gc_collect_external();   /* earlier results the program is done with */
     Value out = transfer_take(&results);
     if (fatal[0]) return worker_fail("%s", fatal);
     return out;

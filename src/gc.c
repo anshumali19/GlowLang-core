@@ -805,7 +805,7 @@ static void gc_free_object_payload(GCObject *unmarked) {
     else if (unmarked->type == OBJ_GENERATOR) { free(((Generator*)unmarked)->regs); }
     else if (unmarked->type == OBJ_LOCK) glow_lock_destroy((GlowLock*)unmarked);
     else if (unmarked->type == OBJ_TCP) glow_tcp_destroy((GlowTcp*)unmarked);
-    else if (unmarked->type == OBJ_BUFFER) { GlowBuffer *b = (GlowBuffer*)unmarked; if (b->mapped) glow_unmap_file(b->data, b->mapped); }
+    else if (unmarked->type == OBJ_BUFFER) glow_buffer_free((GlowBuffer*)unmarked);
     else if (unmarked->type == OBJ_SQLITE_ITER) { if (((SQLiteIter*)unmarked)->stmt) sqlite3_finalize(((SQLiteIter*)unmarked)->stmt); }
     /* close_v2: the handle and its query iterators may be swept in any order. */
     else if (unmarked->type == OBJ_SQLITE_HANDLE) { if (((SQLiteHandle*)unmarked)->db) sqlite3_close_v2(((SQLiteHandle*)unmarked)->db); }
@@ -824,7 +824,7 @@ static void gc_free_object_payload(GCObject *unmarked) {
 
 /* Types whose objects always own memory outside the heap. Lists, dicts and
    instances only do once their storage outgrows the inline slots, and
-   buffers only when they map a file, which gc_note_external_storage records. */
+   buffers only when they use a BufferMemory, which gc_note_external_storage records. */
 static inline int gc_type_always_final(ObjType t) {
     switch (t) {
         case OBJ_CLASS: case OBJ_TRAIT: case OBJ_PACKED_ARRAY: case OBJ_STRING_BUILDER:
@@ -853,7 +853,7 @@ static void gc_check_skipped(GCObject *o) {
         case OBJ_LIST: { List *l = (List*)o; owns = l->items && (void*)l->items != (void*)(l + 1); break; }
         case OBJ_DICT: { Dict *d = (Dict*)o; owns = d->keys && (void*)d->keys != (void*)(d + 1); break; }
         case OBJ_INSTANCE: { Dict *d = &((Instance*)o)->fields; owns = d->keys && (void*)d->keys != (void*)(d + 1); break; }
-        case OBJ_BUFFER: owns = ((GlowBuffer*)o)->mapped != 0; break;
+        case OBJ_BUFFER: owns = ((GlowBuffer*)o)->memory != 0; break;
         default: owns = gc_type_always_final((ObjType)o->type); break;
     }
     if (owns) {
@@ -1196,8 +1196,8 @@ GC_NOINLINE static void gc_collect_impl(int major) {
         /* The next major once the footprint doubles the live data (and grows
            by half from now, so a fragmented heap does not collect fully
            every time). */
-        size_t fp = glow_heap->footprint;
-        size_t next = glow_heap->old_bytes * 2;
+        size_t fp = glow_heap->footprint + glow_heap->external;
+        size_t next = (glow_heap->old_bytes + glow_heap->external) * 2;
         if (next < fp + fp / 2) next = fp + fp / 2;
         glow_heap->major_threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
     } else {
@@ -1236,12 +1236,18 @@ void gc_full_collect(void) { gc_collect(1); }
    Under GLOWLANG_GC_STRESS every fourth one is major, so both kinds run
    often. */
 static void gc_collect_auto(void) {
-    int major = !gc_generational || glow_heap->footprint > glow_heap->major_threshold ||
+    int major = !gc_generational || glow_heap->footprint + glow_heap->external > glow_heap->major_threshold ||
                 (gc_stress && glow_heap->collections % 4 == 3);
     gc_collect(major);
 }
 
 void gc_minor_collect(void) { gc_collect_auto(); }
+
+/* A full collection when one is due: a small object can keep much memory
+   outside the heap, long before the heap itself needs a collection. */
+void gc_collect_external(void) {
+    if (glow_heap->external && glow_heap->footprint + glow_heap->external > glow_heap->major_threshold) gc_collect(1);
+}
 
 /* gc_alloc and gc_alloc_or_null. Inlined into both: every object made comes
    through here. NULL when a large object cannot be had. */
@@ -1482,6 +1488,7 @@ void gc_heap_adopt(GlowHeap *from) {
     gc_update_heap_bounds();
     h->allocated += from->allocated;
     h->footprint += used;
+    h->external += from->external;
     free(from->block_index.addr);
     free(from->large_index.addr);
     free(from);

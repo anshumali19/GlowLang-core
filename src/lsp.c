@@ -355,6 +355,7 @@ static const ModuleMember modules[] = {
     {"tensor", "dot",       "tensor.dot",     "Compute the dot product of two tensors"},
     {"buffer", "zeros",     "buffer.zeros",   "Create a typed buffer filled with zeros"},
     {"buffer", "from_list", "buffer.from_list", "Create a typed buffer from a list of numbers"},
+    {"buffer", "shared", "buffer.shared", "Create a typed buffer that parallel workers read without a copy"},
     {NULL, NULL, NULL, NULL}
 };
 
@@ -635,7 +636,7 @@ static void handle_completion(int id, const char *json) {
             "JSON parsing and serialization (parse, stringify)",
             "HTTP client functions (get, post)",
             "Tensor operations (create, zeros, ones, dot)",
-            "Typed number buffers (zeros, from_list)"
+            "Typed number buffers (zeros, from_list, shared)"
         };
         for (int i = 0; mod_names[i]; i++) {
             if (!first) off += snprintf(result + off, sizeof(result) - off, ",");
