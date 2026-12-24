@@ -1,0 +1,65 @@
+# A text may hold a zero byte (a binary file read with fs.read). Joining,
+# searching, splitting and repeating stopped there and dropped the rest.
+let zero = fs.read("tests/gdu_release/archive")[3]   # the fourth byte of a gzip file
+let t = "ab" + zero + "cd"
+let miss = "ab" + zero + "ce"
+
+func check(name, got, want):
+    if got == want:
+        show name + ": ok"
+    otherwise:
+        show name + ": WRONG, got " + json.stringify(got) + " (" + str(len(got)) + ")"
+    end
+end
+
+func run():
+    check("zero", [ord(zero), zero.byte_len(), zero == ""], [0, 1, false])
+    check("length", len(t), 5)
+    check("list.join", [t, "end"].join("-"), t + "-end")
+    check("text.join", "-".join([t, "end"]), t + "-end")
+    check("zero separator", ["x", "y", "z"].join(zero), ("x" + zero + "y" + zero + "z"))
+    check("join with numbers", [t, 1, 2.5, true, none].join(t), t + t + "1" + t + "2.5" + t + "true" + t + "none")
+    check("find after", t.find("d"), 4)
+    check("find across", t.find(("b" + zero + "c")), 1)
+    check("find zero", t.find(zero), 2)
+    check("find missing", t.find("x"), -1)
+    check("find nearly", t.find(miss), -1)
+    check("find last zero", ("a" + zero).find(zero), 1)
+    check("find dense", ("aaab" * 9 + zero + "aaab" * 9 + "aac").find("aac"), 73)
+    check("find dense missing", ("aaab" * 9 + zero).find("aac"), -1)
+    check("replace after", t.replace("d", "xy"), "ab" + zero + "cxy")
+    check("contains", t.contains("cd"), true)
+    check("contains missing", t.contains(("b" + zero + "d")), false)
+    check("in", "cd" in t, true)
+    check("not in", miss in t, false)
+    check("empty in", "" in t, true)
+    check("split after", t.split("c"), [("ab" + zero), "d"])
+    check("split at zero", t.split(zero), ["ab", "cd"])
+    check("split characters", len(t.split("")), 5)
+    check("split many", (zero + "a" + zero + zero + "b" + zero).split(zero), ["", "a", "", "b", ""])
+    check("split and join", (zero + "a" + zero + zero + "b" + zero).split(zero).join(zero), (zero + "a" + zero + zero + "b" + zero))
+    check("lines", ("a" + zero + "b\nc" + zero).lines(), [("a" + zero + "b"), ("c" + zero)])
+    check("repeat", t * 3, t + t + t)
+    check("repeat none", t * 0, "")
+    check("reversed", reversed(t), ("dc" + zero + "ba"))
+    check("trim", (zero + "ab" + zero).trim(zero), "ab")
+end
+
+every i from 1 to 200:
+    # Enough calls for compiled code to run it too.
+    [t, "end"].join("-").find("end")
+    "end" in t * 2
+end
+run()
+
+# reversed() goes by characters; it used to reverse the bytes.
+check("reversed accents", reversed("né€"), "€én")
+
+# Ordinary joins.
+check("empty list", [].join(","), "")
+check("one item", ["a"].join(","), "a")
+check("no separator", ["a", "b"].join(), "ab")
+check("empty items", ["", "", ""].join(","), ",,")
+check("built by adding", [("é" * 40) + "x", "y"].join("ü"), ("é" * 40) + "xüy")
+check("nested", [[1, "a"], {"k": 2}].join(" "), str([1, "a"]) + " " + str({"k": 2}))
+check("long", len(["abcd" for i in range(5000)].join(", ")), 29998)

@@ -913,6 +913,21 @@ static GCString *str_flat_object(Value v) {
     return (GCString*)(uintptr_t)(((RopeNode*)o)->leaf.flat_string & MASK_PAYLOAD);
 }
 
+/* The byte offset of the first sub in s, or -1. strstr is the fastest
+   search, but it stops at a zero byte: when it may have missed something,
+   search again by length. */
+int64_t glow_text_find(Value s, Value sub) {
+    GCString *a = str_flat_object(s), *b = str_flat_object(sub);
+    size_t n = (size_t)a->size, m = (size_t)b->size;
+    const char *p = a->chars, *end = p + n;
+    /* In a longer text, skip to the first byte of sub: often it has none. */
+    if (n > 64 && m && !(p = memchr(p, b->chars[0], n))) return -1;
+    const char *hit = strstr(p, b->chars);
+    if (hit ? memchr(b->chars, 0, m) != NULL : p + strlen(p) != end)
+        hit = glow_find_bytes(p, end, b->chars, m);
+    return hit ? hit - a->chars : -1;
+}
+
 /* The number of characters in v, counted once and cached. */
 int64_t glow_str_len(Value v) {
     if (GET_TYPE(v) != VAL_STRING || !(v & MASK_PAYLOAD)) return 0;
@@ -3821,22 +3836,15 @@ Value native_str_contains(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) {
         return value_bool(0);
     }
-    const char *s = AS_STRING(args[0]);
-    const char *sub = AS_STRING(args[1]);
-    return value_bool(strstr(s, sub) != NULL);
+    return value_bool(glow_text_find(args[0], args[1]) >= 0);
 }
 
 Value native_str_find(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) {
         return value_int(-1);
     }
-    const char *s = AS_STRING(args[0]);
-    const char *sub = AS_STRING(args[1]);
-    const char *found = strstr(s, sub);
-    if (found) {
-        return value_int(glow_str_char_index(args[0], (size_t)(found - s)));
-    }
-    return value_int(-1);
+    int64_t at = glow_text_find(args[0], args[1]);
+    return value_int(at < 0 ? -1 : glow_str_char_index(args[0], (size_t)at));
 }
 
 /* text.slice(start, end): characters start..end-1; negative indexes count
@@ -3886,7 +3894,7 @@ Value native_str_split(int argc, Value *args) {
         return value_none();
     }
     const char *s = AS_STRING(args[0]);
-    const char *delim = " ";
+    const char *delim;
     if (argc >= 2 && GET_TYPE(args[1]) == VAL_STRING) {
         delim = AS_STRING(args[1]);
     } else if (argc >= 2 && GET_TYPE(args[1]) != VAL_NONE) {
@@ -3909,9 +3917,8 @@ Value native_str_split(int argc, Value *args) {
     }
 
     List *l = list_new(0);
-    size_t delim_len = strlen(delim);
+    size_t delim_len = rope_length(args[1]), len = rope_length(args[0]);
     if (delim_len == 0) {
-        size_t len = strlen(s);
         for (size_t i = 0; i < len; ) {
             size_t next = glow_utf8_step(s, i, len);
             list_push(l, value_string_copy_len(s + i, next - i));
@@ -3921,18 +3928,22 @@ Value native_str_split(int argc, Value *args) {
     }
 
     /* Pieces of an ASCII string are ASCII: count them now, for free. */
-    int ascii = glow_str_len(args[0]) == (int64_t)rope_length(args[0]);   /* counted once, then cached */
-    const char *current = s;
-    const char *next = strstr(current, delim);
-    while (next != NULL) {
+    int ascii = glow_str_len(args[0]) == (int64_t)len;   /* counted once, then cached */
+    const char *current = s, *end = s + len;
+    int plain = strlen(delim) == delim_len;
+    for (;;) {
+        /* strstr is faster, but stops at a zero byte: with no more found, look
+           whether it saw the rest. */
+        const char *next = plain ? strstr(current, delim) : NULL;
+        if (!next && !(plain && current + strlen(current) == end)) next = glow_find_bytes(current, end, delim, delim_len);
+        if (!next) break;
         size_t part_len = next - current;
         Value piece = value_string_copy_len(current, part_len);
         if (ascii) glow_str_mark_ascii(piece);
         list_push(l, piece);
         current = next + delim_len;
-        next = strstr(current, delim);
     }
-    Value last = value_string_copy(current);
+    Value last = value_string_copy_len(current, (size_t)(end - current));
     if (ascii) glow_str_mark_ascii(last);
     list_push(l, last);
     return value_list(l);

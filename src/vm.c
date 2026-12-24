@@ -911,12 +911,10 @@ static int seq_repeat(Value a, Value b, Value *out) {
     if (GET_TYPE(seq) == VAL_STRING) {
         size_t len = rope_length(seq);
         if (len && (uint64_t)n > (size_t)0x7fffffff / len) { pending_exception = value_string_copy("Repeated string is too long"); has_exception = 1; *out = value_none(); return 1; }
-        char *buf = malloc(len * (size_t)n + 1);
         const char *src = AS_STRING(seq);
+        char *buf;
+        *out = value_string_alloc(len * (size_t)n, &buf);
         for (int64_t i = 0; i < n; i++) memcpy(buf + (size_t)i * len, src, len);
-        buf[len * (size_t)n] = '\0';
-        *out = value_string_copy(buf);
-        free(buf);
     } else {
         List *src = AS_LIST(seq);
         if (src->size && (uint64_t)n > (uint64_t)0x7fffffff / (uint64_t)src->size) { pending_exception = value_string_copy("Repeated list is too long"); has_exception = 1; *out = value_none(); return 1; }
@@ -2394,7 +2392,7 @@ Value glow_in(Value elem, Value coll) {
             free(owned);
         }
     } else if (GET_TYPE(coll) == VAL_STRING) {
-        if (GET_TYPE(elem) == VAL_STRING && strstr(AS_STRING(coll), AS_STRING(elem)) != NULL) found = 1;
+        if (GET_TYPE(elem) == VAL_STRING && glow_text_find(coll, elem) >= 0) found = 1;
     } else if (is_set(coll)) {
         found = glow_set_has(coll, elem);
     } else if (is_buffer(coll)) {

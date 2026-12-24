@@ -1,0 +1,38 @@
+zero: ok
+length: ok
+list.join: ok
+text.join: ok
+zero separator: ok
+join with numbers: ok
+find after: ok
+find across: ok
+find zero: ok
+find missing: ok
+find nearly: ok
+find last zero: ok
+find dense: ok
+find dense missing: ok
+replace after: ok
+contains: ok
+contains missing: ok
+in: ok
+not in: ok
+empty in: ok
+split after: ok
+split at zero: ok
+split characters: ok
+split many: ok
+split and join: ok
+lines: ok
+repeat: ok
+repeat none: ok
+reversed: ok
+trim: ok
+reversed accents: ok
+empty list: ok
+one item: ok
+no separator: ok
+empty items: ok
+built by adding: ok
+nested: ok
+long: ok

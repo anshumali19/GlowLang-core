@@ -8,6 +8,7 @@
  */
 #include "glowlang.h"
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -150,16 +151,33 @@ static void buf_append(char **buf, size_t *len, size_t *cap, const char *s, size
     (*buf)[*len] = '\0';
 }
 
-static Value join_values(List *l, const char *sep) {
+static Value join_values(List *l, const char *sep, size_t seplen) {
+    /* All texts, the usual case: add up the lengths, then copy each once. */
+    int n = l->size, k = 0;
+    size_t total = 0;
+    for (; k < n && GET_TYPE(l->items[k]) == VAL_STRING; k++) {
+        AS_STRING(l->items[k]);   /* flattens a rope now: nothing below may allocate */
+        total += rope_length(l->items[k]) + (k ? seplen : 0);
+    }
+    if (total > INT_MAX) return raise("join(): the text would be too long");
+    if (k == n) {
+        char *out;
+        Value r = value_string_alloc(total, &out);
+        for (int i = 0; i < n; i++) {
+            if (i) { memcpy(out, sep, seplen); out += seplen; }
+            size_t m = rope_length(l->items[i]);
+            memcpy(out, AS_STRING(l->items[i]), m);
+            out += m;
+        }
+        return r;
+    }
     char *buf = NULL; size_t len = 0, cap = 0;
-    size_t seplen = strlen(sep);
-    buf_append(&buf, &len, &cap, "", 0);
     for (int i = 0; i < l->size; i++) {
         if (i) buf_append(&buf, &len, &cap, sep, seplen);
         Value s = value_to_string_value(l->items[i]);
         buf_append(&buf, &len, &cap, AS_STRING(s), rope_length(s));
     }
-    Value r = value_string_copy(buf);
+    Value r = len > INT_MAX ? raise("join(): the text would be too long") : value_string_copy_len(buf, len);
     free(buf);
     return r;
 }
@@ -260,12 +278,13 @@ static Value core_reversed(int argc, Value *args) {
     if (argc < 1) return raise("reversed() needs a list or string");
     if (GET_TYPE(args[0]) == VAL_STRING) {
         size_t n = rope_length(args[0]);
-        char *buf = malloc(n + 1);
         const char *s = AS_STRING(args[0]);
-        for (size_t i = 0; i < n; i++) buf[i] = s[n - 1 - i];
-        buf[n] = '\0';
-        Value r = value_string_copy(buf);
-        free(buf);
+        char *out;
+        Value r = value_string_alloc(n, &out);
+        for (size_t i = 0, next; i < n; i = next) {   /* whole characters, not bytes */
+            next = glow_utf8_step(s, i, n);
+            memcpy(out + n - next, s + i, next - i);
+        }
         return r;
     }
     if (GET_TYPE(args[0]) != VAL_LIST) return raise("reversed() needs a list or string");
@@ -354,7 +373,7 @@ static Value core_chr(int argc, Value *args) {
 static Value core_ord(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return raise("ord() needs a string");
     const unsigned char *s = (const unsigned char*)AS_STRING(args[0]);
-    if (!s[0]) return raise("ord() of an empty string");
+    if (rope_length(args[0]) == 0) return raise("ord() of an empty string");
     int n = s[0] < 0x80 ? 1 : (s[0] >> 5) == 6 ? 2 : (s[0] >> 4) == 14 ? 3 : (s[0] >> 3) == 30 ? 4 : 0;
     if (!n) return value_int(s[0]);
     int64_t c = n == 1 ? s[0] : n == 2 ? (s[0] & 0x1F) : n == 3 ? (s[0] & 0x0F) : (s[0] & 0x07);
@@ -499,7 +518,7 @@ static int char_in_set(const char *p, size_t clen, const char *set, size_t setle
 static Value trim_chars(Value s, Value chars, int left, int right) {
     if (GET_TYPE(chars) != VAL_STRING) return raise("trim(chars): chars must be text");
     const char *p = AS_STRING(s), *set = (chars & MASK_PAYLOAD) ? AS_STRING(chars) : "";
-    size_t n = rope_length(s), setlen = strlen(set), a = 0, b = n;
+    size_t n = rope_length(s), setlen = rope_length(chars), a = 0, b = n;
     while (left && a < b) {
         size_t c = 1;
         while (a + c < b && ((unsigned char)p[a + c] & 0xC0) == 0x80) c++;
@@ -533,7 +552,7 @@ static Value s_ends_with(int argc, Value *args) {
 }
 
 /* The first occurrence of needle (m > 0 bytes) in [p, end), or NULL. */
-static const char *find_bytes(const char *p, const char *end, const char *needle, size_t m) {
+const char *glow_find_bytes(const char *p, const char *end, const char *needle, size_t m) {
     while ((size_t)(end - p) >= m) {
         p = memchr(p, needle[0], (size_t)(end - p) - m + 1);
         if (!p) return NULL;
@@ -553,14 +572,14 @@ static Value s_replace(int argc, Value *args) {
     if (fl == 0 || fl > n) return args[0];
     /* Count first, so the result is allocated once at its final size. */
     size_t hits = 0;
-    for (const char *p = s, *end = s + n; (p = find_bytes(p, end, from, fl)) != NULL; p += fl) hits++;
+    for (const char *p = s, *end = s + n; (p = glow_find_bytes(p, end, from, fl)) != NULL; p += fl) hits++;
     if (hits == 0) return args[0];
     char *out;
     Value r = value_string_alloc(n - hits * fl + hits * tl, &out);
     s = AS_STRING(args[0]); from = AS_STRING(args[1]);
     const char *to = AS_STRING(args[2]);
     const char *p = s, *end = s + n, *hit;
-    while ((hit = find_bytes(p, end, from, fl)) != NULL) {
+    while ((hit = glow_find_bytes(p, end, from, fl)) != NULL) {
         memcpy(out, p, (size_t)(hit - p)); out += hit - p;
         memcpy(out, to, tl); out += tl;
         p = hit + fl;
@@ -590,7 +609,7 @@ static Value s_count(int argc, Value *args) {
 /* separator.join(list) */
 static Value s_join(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[1]) != VAL_LIST) return raise("join() needs a list");
-    return join_values(AS_LIST(args[1]), AS_STRING(args[0]));
+    return join_values(AS_LIST(args[1]), AS_STRING(args[0]), rope_length(args[0]));
 }
 
 static Value s_lines(int argc, Value *args) {
@@ -663,8 +682,8 @@ static Value l_contains(int argc, Value *args) {
     return value_bool(list_find(AS_LIST(args[0]), args[1]) >= 0);
 }
 static Value l_join(int argc, Value *args) {
-    const char *sep = arg_is(argc, args, 1, VAL_STRING) ? AS_STRING(args[1]) : "";
-    return join_values(AS_LIST(args[0]), sep);
+    int has_sep = arg_is(argc, args, 1, VAL_STRING);
+    return join_values(AS_LIST(args[0]), has_sep ? AS_STRING(args[1]) : "", has_sep ? rope_length(args[1]) : 0);
 }
 /* list.sort(key, descending): sorts in place, returns the list. */
 static Value l_sort(int argc, Value *args) {
