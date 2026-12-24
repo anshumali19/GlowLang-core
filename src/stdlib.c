@@ -592,6 +592,16 @@ static int method_stack_full(FuncEntry *fe, Value *args) {
     return 1;
 }
 
+/* Not inlined: the copy of the arguments would make the machine stack frame of
+   every compiled method call 2 KB larger. */
+static GLOW_NOINLINE GLOW_PLAIN_LOOPS Value call_native_method(NativeFuncPtr fn, Value obj, int argc, const Value *args) {
+    Value copy[257];
+    copy[0] = obj;
+    if (argc > 254) argc = 254;
+    for (int i = 0; i < argc; i++) copy[i + 1] = args[i];
+    return fn(argc + 1, copy);
+}
+
 GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc, Value *args, Instruction *pc) {
     extern THREAD_LOCAL Bytecode *g_dbg_bc;
     extern THREAD_LOCAL Instruction *g_dbg_pc;
@@ -660,25 +670,24 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
            that remembers code of its own can run another class's method. */
         if (!fe->body->jit_code) func_maybe_tier_up(fe);
         void *jit = fe->body->jit_code ? fe->body->jit_code : fe->body->baseline_jit_code;
-        if (jit) {
+        /* Before the machine stack is low the interpreter takes over: it needs
+           none for the calls below. It is given a start because without one
+           run_bytecode goes back to the compiled code. */
+        if (jit && !glow_closure_stack_low()) {
             typedef Value (*JITFunc)(Value *R, int *pc_idx);
             int deopt_pc = 0;
             call_stack_push(fe, NULL);
+            call_depth++;
             final_res = ((JITFunc)jit)(args, &deopt_pc);
+            call_depth--;
             call_stack_pop();
             /* Compiled code can bail out mid-method; finish in the interpreter. */
             if (IS_DEOPT(final_res)) final_res = run_bytecode(fe->body, &fe->body->code[deopt_pc], NULL, (int)(args - vm_stack));
         } else {
-            final_res = run_bytecode(fe->body, NULL, NULL, (int)(args - vm_stack));
+            final_res = run_bytecode(fe->body, fe->body->code, NULL, (int)(args - vm_stack));
         }
     } else if (native_fe && is_native_dict_str_method) {
-        Value temp_args[257];
-        temp_args[0] = obj;
-        int count = argc;
-        if (count > 254) count = 254;
-        int start_offset = (pc && pc->is_method) ? 1 : 0;
-        for (int i=0; i<count; i++) temp_args[i+1] = args[start_offset + i];
-        final_res = native_fe(count + 1, temp_args);
+        final_res = call_native_method(native_fe, obj, argc, args + (pc && pc->is_method));
     } else {
         NativeFunc *nf = AS_NATIVE_FUNC(fallback_callee);
         Value *fargs = args;

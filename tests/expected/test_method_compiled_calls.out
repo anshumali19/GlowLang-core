@@ -1,0 +1,10 @@
+fib: 6765
+deep: 40000 true false
+from compiled code: 3 40000
+too deep: Maximum recursion depth exceeded
+after it: 1000 30000
+[[200, 5, none], [200, 2, none], [200, 2, 3], [200, []], [200, [1, 2]]] 600
+Math2.pad() takes 3 arguments but 4 were given
+{"base!": 200, "child!": 100}
+bottom 100 200 300
+a value that is not a number: int 1.5
