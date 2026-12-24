@@ -1,0 +1,6 @@
+{"account 1": 200}
+{"locked -6": 200}
+{"other 100": 200}
+{"account 1": 200}
+wrong: 0
+Other.limit() takes 1 argument but 2 were given

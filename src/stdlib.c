@@ -613,39 +613,6 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
         ObjType ot = GET_OBJ_TYPE(obj);
         if(ot==OBJ_INSTANCE) {
             Instance *inst = AS_INSTANCE(obj);
-            if (pc && pc->cache[0].key == CLASS_CACHE_KEY(inst->klass) && pc->cache[1].key == (void*)1) {
-                FuncEntry *arity_fe = (FuncEntry*)pc->cache[0].val;
-                if (arity_fe->rest_param) return VAL_DEOPT_SENTINEL;
-                if (argc > arity_fe->param_count) { glow_arity_error(arity_fe->name, argc, arity_fe->param_count); return value_none(); }
-                if (call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
-                if (method_stack_full(arity_fe, args)) return value_none();
-                g_dbg_pc = pc;
-                int old_top = vm_stack_top;
-                int curr_offset = (int)(args - vm_stack);
-                if (curr_offset + 256 > vm_stack_top) vm_stack_top = curr_offset + 256;
-                FuncEntry *cached_fe = (FuncEntry*)pc->cache[0].val;
-                /* Parameters the caller left out are none, as in the
-                   interpreter (they used to keep whatever the registers
-                   held, so a default parameter saw garbage). */
-                for (int k = 1 + argc; k < cached_fe->body->preserved_locals; k++) args[k] = value_none();
-                typedef Value (*JITFunc)(Value *R, int *pc_idx);
-                /* A method cached at its baseline tier keeps counting
-                   towards the optimizing tier, and switches to it once it
-                   exists. */
-                if (pc->cache[1].val == (intptr_t)cached_fe->body->baseline_jit_code) {
-                    if (!cached_fe->body->jit_code) func_maybe_tier_up(cached_fe);
-                    if (cached_fe->body->jit_code) pc->cache[1].val = (intptr_t)cached_fe->body->jit_code;
-                }
-                JITFunc cached_jit = (JITFunc)pc->cache[1].val;
-                int deopt_pc = 0;
-                call_stack_push(cached_fe, NULL);
-                Value res = cached_jit(args, &deopt_pc);
-                call_stack_pop();
-                /* Compiled code can bail out mid-method; finish in the interpreter. */
-                if (IS_DEOPT(res)) res = run_bytecode(cached_fe->body, &cached_fe->body->code[deopt_pc], NULL, (int)(args - vm_stack));
-                vm_stack_top = old_top;
-                return res;
-            }
             if (pc && pc->cache[0].key == CLASS_CACHE_KEY(inst->klass)) {
                 fe = (FuncEntry*)pc->cache[0].val;
             } else {
@@ -674,48 +641,32 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
     }
 
     if (pc && call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
-    if (fe && fe->body && method_stack_full(fe, args)) return value_none();
+    if (fe && fe->body) {
+        if (fe->rest_param) return VAL_DEOPT_SENTINEL;
+        if (argc > fe->param_count) { glow_arity_error(fe->name, argc, fe->param_count); return value_none(); }
+        if (method_stack_full(fe, args)) return value_none();
+    }
     g_dbg_pc = pc;
     int old_top = vm_stack_top;
     int curr_offset = (int)(args - vm_stack);
     if (curr_offset + 256 > vm_stack_top) vm_stack_top = curr_offset + 256;
 
     Value final_res = value_none();
-    if (fe && fe->rest_param) { vm_stack_top = old_top; return VAL_DEOPT_SENTINEL; }
-    if (fe && fe->body && argc > fe->param_count) { glow_arity_error(fe->name, argc, fe->param_count); return value_none(); }
     if (fe && fe->body) {
         g_dbg_bc = fe->body;
+        /* Parameters the caller left out are none, as in the interpreter. */
         for (int k = 1 + argc; k < fe->body->preserved_locals; k++) args[k] = value_none();
-        TypeSignature sig = compute_signature(args, fe->param_count);
-        void *jit = func_get_specialization(fe, sig);
-        if (!(jit && jit != (void*)1)) {
-            /* No specialization: run the method's own compiled body, the
-               optimizing tier once it exists (this used to fall back to the
-               interpreter whenever the method had one). */
-            func_maybe_tier_up(fe);
-            jit = fe->body->jit_code ? fe->body->jit_code : NULL;
-        }
-        if (jit && jit != (void*)1) {
+        /* The method's own compiled code, asked for on every call: a call site
+           that remembers code of its own can run another class's method. */
+        if (!fe->body->jit_code) func_maybe_tier_up(fe);
+        void *jit = fe->body->jit_code ? fe->body->jit_code : fe->body->baseline_jit_code;
+        if (jit) {
             typedef Value (*JITFunc)(Value *R, int *pc_idx);
             int deopt_pc = 0;
-            if (pc) {
-                pc->cache[1].key = (void*)1;
-                pc->cache[1].val = (intptr_t)jit;
-            }
             call_stack_push(fe, NULL);
             final_res = ((JITFunc)jit)(args, &deopt_pc);
             call_stack_pop();
-            if (IS_DEOPT(final_res)) final_res = run_bytecode(fe->body, &fe->body->code[deopt_pc], NULL, (int)(args - vm_stack));
-        } else if (fe->body->baseline_jit_code && !fe->body->jit_code) {
-            typedef Value (*JITFunc)(Value *R, int *pc_idx);
-            int deopt_pc = 0;
-            if (pc) {
-                pc->cache[1].key = (void*)1;
-                pc->cache[1].val = (intptr_t)fe->body->baseline_jit_code;
-            }
-            call_stack_push(fe, NULL);
-            final_res = ((JITFunc)fe->body->baseline_jit_code)(args, &deopt_pc);
-            call_stack_pop();
+            /* Compiled code can bail out mid-method; finish in the interpreter. */
             if (IS_DEOPT(final_res)) final_res = run_bytecode(fe->body, &fe->body->code[deopt_pc], NULL, (int)(args - vm_stack));
         } else {
             final_res = run_bytecode(fe->body, NULL, NULL, (int)(args - vm_stack));
