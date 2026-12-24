@@ -252,6 +252,9 @@ static uint64_t lc_live_inside(const LoopCode *c, int i) {
     return live;
 }
 
+/* The top 16 bits of a value of this kind. */
+static uint32_t lc_tag(int kind) { return kind == LV_INT ? 0x7ff8 : kind == LV_BOOL ? 0x7ffa : kind == LV_LIST ? 0x7ffc : 0x7ffe; }
+
 static int lc_condition(int op) {
     switch (op) {
         case OP_LT: case OP_LT_INT: return CC_L;
@@ -369,9 +372,28 @@ static int lc_instruction(LoopCode *c, int i) {
             X(b, "\x48\x8b\x50\x30\x48\x8b\x04\xca");   /* mov rdx, [rax + 48] (items); mov rax, [rdx + rcx*8] */
             if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL) {
                 x_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
-                X(b, "\x81\xfa"); jit_emit_u32(b, l->kind[w] == LV_INT ? 0x7ff8 : 0x7ffa);   /* cmp edx, tag */
+                X(b, "\x81\xfa"); jit_emit_u32(b, lc_tag(l->kind[w]));   /* cmp edx, tag */
                 lc_fail(c, CC_NE);
             }
+            if (l->kind[w] == LV_INT) { x_shift(b, X_SHL, RAX, 16); lc_set_int(c, live, w); }
+            else lc_set(c, live, w);
+            return 1;
+        case OP_ITER_NEXT:
+            x_slot(b, 0x8b, RAX, l->reg[lc_source(c, v[0])]);
+            x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
+            X(b, "\x48\x8b"); x_at(b, RCX, RAX, offsetof(Iterator, index));      /* mov rcx, [rax + index] */
+            X(b, "\x48\x8b"); x_at(b, RDX, RAX, offsetof(Iterator, iterable));   /* mov rdx, [rax + iterable] */
+            x_shift(b, X_SHL, RDX, 16); x_shift(b, X_SHR, RDX, 16);
+            X(b, "\x3b\x4a\x24");                       /* cmp ecx, [rdx + 36] (size) */
+            lc_go(c, CC_AE, p->arg);
+            X(b, "\x48\x8b\x52\x30\x48\x8b\x14\xca");   /* mov rdx, [rdx + 48] (items); mov rdx, [rdx + rcx*8] */
+            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL) {
+                x_mov(b, RCX, RDX); x_shift(b, X_SHR, RCX, 48);
+                X(b, "\x81\xf9"); jit_emit_u32(b, lc_tag(l->kind[w]));   /* cmp ecx, tag */
+                lc_fail(c, CC_NE);
+            }
+            X(b, "\x48\xff"); x_at(b, 0, RAX, offsetof(Iterator, index));       /* inc qword [rax + index] */
+            x_mov(b, RAX, RDX);
             if (l->kind[w] == LV_INT) { x_shift(b, X_SHL, RAX, 16); lc_set_int(c, live, w); }
             else lc_set(c, live, w);
             return 1;
@@ -443,7 +465,7 @@ static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, Ji
     LoopCode c = { .buf = b, .l = &l };
     if (!owner->loop_misses) owner->loop_misses = calloc((size_t)owner->count, sizeof(unsigned int));
     c.exits = malloc(sizeof(LoopExit) * (n * 3 + 1));
-    c.patches = malloc(sizeof(LoopPatch) * (n * 8 + LOOP_VARS + 1));
+    c.patches = malloc(sizeof(LoopPatch) * (n * 8 + LOOP_VARS * 4 + 1));
     c.labels = calloc(n, sizeof(uint32_t));
     if (!owner->loop_misses || !c.exits || !c.patches || !c.labels) goto done;
     loop_assign(&l, LOOP_HOMES, c.home);
@@ -461,8 +483,19 @@ static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, Ji
         if (!(l.live[head] & loop_bit(v)) || l.kind[v] == LV_ANY) continue;
         x_slot(b, 0x8b, RAX, l.reg[v]);
         x_shift(b, X_SHR, RAX, 48);
-        jit_emit_byte(b, 0x3d); jit_emit_u32(b, l.kind[v] == LV_INT ? 0x7ff8 : l.kind[v] == LV_BOOL ? 0x7ffa : 0x7ffc);   /* cmp eax, tag */
+        jit_emit_byte(b, 0x3d); jit_emit_u32(b, lc_tag(l.kind[v]));   /* cmp eax, tag */
         lc_jump(&c, CC_NE, NO_COPY, 0);
+        if (l.kind[v] == LV_ITER) {
+            x_slot(b, 0x8b, RAX, l.reg[v]);
+            x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
+            lc_jump(&c, CC_E, NO_COPY, 0);      /* an object that is none */
+            X(b, "\x80\xb8"); jit_emit_u32(b, offsetof(GCObject, type)); jit_emit_byte(b, OBJ_ITERATOR);   /* cmp byte [rax + type], OBJ_ITERATOR */
+            lc_jump(&c, CC_NE, NO_COPY, 0);
+            X(b, "\x48\x8b"); x_at(b, RAX, RAX, offsetof(Iterator, iterable));                            /* mov rax, [rax + iterable] */
+            x_shift(b, X_SHR, RAX, 48);
+            jit_emit_byte(b, 0x3d); jit_emit_u32(b, lc_tag(LV_LIST));
+            lc_jump(&c, CC_NE, NO_COPY, 0);
+        }
         if (l.kind[v] == LV_LIST && !(l.written & loop_bit(v))) c.checked |= loop_bit(v);
     }
     for (int v = 0; v < l.n; v++) {

@@ -24,7 +24,7 @@
 
 /* What the copy knows about a variable. A whole number may be in a CPU
    register; all others stay in R. */
-enum { LV_UNKNOWN, LV_INT, LV_BOOL, LV_LIST, LV_ANY };
+enum { LV_UNKNOWN, LV_INT, LV_BOOL, LV_LIST, LV_ITER, LV_ANY };   /* LV_ITER: a `for each` over a list */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
 typedef struct {
@@ -105,6 +105,10 @@ static int loop_op(const LoopPlan *l, int i, LoopOp *o) {
             if (p->type) return 0;
             o->n = 3; o->r[0] = p->r0; o->r[1] = p->r1; o->r[2] = p->r2; o->rkind[0] = LV_LIST; o->rkind[1] = LV_INT;
             return 1;
+        case OP_ITER_NEXT:
+            if (p->arg >= l->head && p->arg <= l->end) return 0;   /* its end is the loop's */
+            o->w = p->r0; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_ITER;
+            return 1;
         default: return 0;
     }
 }
@@ -131,7 +135,7 @@ static int loop_next(const LoopPlan *l, int i, int next[2]) {
     const Instruction *p = &l->bc->code[i];
     int n = 0;
     if (!loop_jumps(p)) next[n++] = i + 1;
-    if (loop_jumps(p) || p->op == OP_JUMP_IF_FALSE || p->op == OP_JUMP_IF_TRUE) next[n++] = p->arg;
+    if (loop_jumps(p) || p->op == OP_JUMP_IF_FALSE || p->op == OP_JUMP_IF_TRUE || p->op == OP_ITER_NEXT) next[n++] = p->arg;
     return n;
 }
 static int loop_inside(const LoopPlan *l, int i) { return i >= l->head && i <= l->end; }
@@ -187,6 +191,7 @@ again:
                 loop_op(l, i, &o);
                 int ok = o.w < 0 || loop_kind(l, o.w, o.wkind, &changed);
                 for (int k = 0; ok && k < o.n; k++) ok = loop_kind(l, o.r[k], o.rkind[k], &changed);
+                if (ok && o.w >= 0 && !o.wkind && !o.moves) ok = l->kind[loop_var(l, o.w, 0)] != LV_ITER;   /* read from a list: the check for it is only at the start */
                 if (ok && o.moves) {
                     int a = loop_var(l, o.w, 0), b = loop_var(l, o.r[0], 0);
                     ok = loop_kind(l, o.w, l->kind[b], &changed) && loop_kind(l, o.r[0], l->kind[a], &changed);
@@ -194,7 +199,7 @@ again:
                 if (ok && o.truth) {
                     int v = loop_var(l, o.r[0], 0);
                     if (pass == 1 && !l->kind[v]) { l->kind[v] = LV_BOOL; changed = 1; }
-                    ok = l->kind[v] != LV_LIST;
+                    ok = l->kind[v] != LV_LIST && l->kind[v] != LV_ITER;
                 }
                 if (ok && pass == 2)
                     for (int v = 0; v < l->n; v++) if (!l->kind[v]) l->kind[v] = LV_ANY;
@@ -210,7 +215,7 @@ again:
 }
 
 /* The variables instruction i of any kind may read and those it always
-   writes. What this does not know may read them all. */
+   writes before the next one. What this does not know may read them all. */
 static void loop_reads(const LoopPlan *l, int i, uint64_t *reads, uint64_t *writes) {
     const Instruction *p = &l->bc->code[i];
     LoopPlan *m = (LoopPlan *)l;
@@ -236,8 +241,9 @@ static void loop_reads(const LoopPlan *l, int i, uint64_t *reads, uint64_t *writ
         case OP_BITNOT: case OP_ITER_START: case OP_CHECK_TYPE: case OP_GET_PROPERTY:
             *reads = loop_bit(loop_var(m, p->r1, 0));
             return;
-        case OP_ITER_NEXT:
+        case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
             *reads = loop_bit(loop_var(m, p->r1, 0));
+            *writes = loop_bit(loop_var(m, p->r0, 0));
             return;
         case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
             *reads = loop_bit(loop_var(m, p->r0, 0)) | loop_bit(loop_var(m, p->r1, 0)) | loop_bit(loop_var(m, p->r2, 0));
@@ -273,8 +279,8 @@ static int loop_live(LoopPlan *l) {
             const Instruction *p = &bc->code[i];
             int to = glow_jump_target(p);
             uint64_t live = loop_jumps(p) || p->op == OP_RETURN ? 0 : l->live[i + 1];
-            if (to >= 0 && to <= bc->count) live |= l->live[to];
             live = (live & keeps[i]) | reads[i];
+            if (to >= 0 && to <= bc->count) live |= l->live[to];   /* no instruction that jumps has written anything */
             for (int k = 0; k < bc->exception_count; k++)   /* an error continues in the handler */
                 if (i >= bc->exception_table[k].start_pc && i < bc->exception_table[k].end_pc) live |= l->live[bc->exception_table[k].handler_pc];
             /* The one before it is next in this round; only a way here from further on needs another. */
