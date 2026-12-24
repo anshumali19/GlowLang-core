@@ -16,15 +16,15 @@
 **GlowLang** is a general-purpose programming language with a syntax close to Python and English
 (`show`, `when` / `otherwise`, `every`, `blueprint`), written in C. Programs run on a register
 bytecode virtual machine with JIT compilers for x86-64 and ARM64 and a generational garbage
-collector, and on the benchmarks below they finish 1.7× to 8.8× faster than CPython and, where
+collector, and on the benchmarks below they finish 1.5× to 8.7× faster than CPython and, where
 both were measured, use less CPU energy than CPython.
 It ships with what scripts, tools and web services need: an HTTP server and client, PostgreSQL and
 SQLite, WebSockets, JSON, TOML, YAML, JWT / OAuth logins, single-file packaging (`glowlang package`)
 and its own package manager, `gdu`.
 
-The current version is **1.16.10** ([what's new](docs/release_notes_1.16.10.md): faster loops over
-buffers, sorting and busy web servers on Linux, and several ways around module permissions are
-closed). 1.16.0 ([what's new](docs/release_notes_1.16.0.md)) brought
+The current version is **1.17.0** ([what's new](docs/release_notes_1.17.0.md): workers on several
+cores read and write one shared buffer without copying it, lambdas and nested functions that use
+outer variables are compiled, and seven bugs are fixed). 1.16.0 ([what's new](docs/release_notes_1.16.0.md)) brought
 declared types for parameters, return values and variables, `glowlang build --c` to compile typed
 functions to C, module permissions, `threads.lock()`, `parallel` workers as threads, `fs.watch`,
 and the playground running in the browser.
@@ -252,29 +252,29 @@ PostgreSQL is built in too: see [postgres.md](docs/postgres.md).
 GlowLang against ten other languages on the same seven programs, measured with
 [`benchmarks/run-benchmarks.sh`](benchmarks/run-benchmarks.sh): whole-process wall time
 (startup included), median of 15 runs, and every language must print the same answer as GlowLang.
-C, Go and Rust are compiled first, and the build is not timed. GlowLang 1.16.10 on Linux (WSL 2),
+C, Go and Rust are compiled first, and the build is not timed. GlowLang 1.17.0 on Linux (WSL 2),
 Intel Core i7-14650HX.
 
-| Benchmark | GlowLang 1.16.10 | CPython 3.14 | Node.js 22 | PyPy 3.11 | Lua 5.4 | LuaJIT 2.1 | Ruby 3.3 | PHP 8.5 | Go 1.26 | Rust 1.93 | C (gcc -O2) |
+| Benchmark | GlowLang 1.17.0 | CPython 3.14 | Node.js 22 | PyPy 3.11 | Lua 5.4 | LuaJIT 2.1 | Ruby 3.3 | PHP 8.5 | Go 1.26 | Rust 1.93 | C (gcc -O2) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Fibonacci (sum fib 0..29) | 29 ms | 83 ms | 69 ms | 48 ms | 53 ms | 11 ms | 99 ms | 43 ms | 8 ms | 5 ms | 4 ms |
-| Loop (1M additions) | 7 ms | 58 ms | 62 ms | 19 ms | 8 ms | 3 ms | 49 ms | 11 ms | 4 ms | 3 ms | 3 ms |
-| Ackermann(3, 8) | 34 ms | 135 ms | 79 ms | 74 ms | 33 ms | 8 ms | 84 ms | 40 ms | 13 ms | 11 ms | 4 ms |
-| N-Queens (N=10, objects) | 22 ms | 59 ms | 66 ms | 51 ms | 41 ms | 11 ms | 122 ms | 32 ms | 6 ms | 5 ms | 5 ms |
-| Dijkstra (1000 nodes) | 35 ms | 114 ms | 77 ms | 36 ms | 40 ms | 13 ms | 143 ms | 50 ms | 8 ms | 6 ms | 5 ms |
-| Lists + dict (1M push, 200k keys) | 46 ms | 171 ms | 138 ms | 97 ms | 138 ms | 47 ms | 192 ms | 42 ms | 46 ms | 43 ms | 33 ms |
-| Strings (200k concat + split) | 27 ms | 46 ms | 90 ms | 37 ms | 95 ms | 56 ms | 99 ms | 20 ms | 24 ms | 16 ms | 14 ms |
+| Fibonacci (sum fib 0..29) | 29 ms | 84 ms | 70 ms | 50 ms | 54 ms | 12 ms | 100 ms | 43 ms | 8 ms | 5 ms | 4 ms |
+| Loop (1M additions) | 7 ms | 59 ms | 61 ms | 19 ms | 8 ms | 3 ms | 49 ms | 12 ms | 3 ms | 3 ms | 2 ms |
+| Ackermann(3, 8) | 35 ms | 135 ms | 79 ms | 75 ms | 33 ms | 8 ms | 85 ms | 42 ms | 14 ms | 11 ms | 4 ms |
+| N-Queens (N=10, objects) | 23 ms | 59 ms | 67 ms | 50 ms | 41 ms | 11 ms | 122 ms | 32 ms | 6 ms | 5 ms | 5 ms |
+| Dijkstra (1000 nodes) | 29 ms | 114 ms | 77 ms | 36 ms | 41 ms | 13 ms | 143 ms | 51 ms | 8 ms | 6 ms | 5 ms |
+| Lists + dict (1M push, 200k keys) | 49 ms | 188 ms | 150 ms | 111 ms | 158 ms | 50 ms | 212 ms | 44 ms | 51 ms | 49 ms | 37 ms |
+| Strings (200k concat + split) | 32 ms | 48 ms | 96 ms | 40 ms | 98 ms | 58 ms | 102 ms | 21 ms | 24 ms | 17 ms | 15 ms |
 
 In short:
 
-- GlowLang finished first against CPython (1.7× to 8.8×), Node.js (2.2× to 9.3×) and Ruby
-  (2.4× to 7.3×) on all seven programs. Most of Node.js's time here is its 61 ms start-up.
-- PyPy was slower on six and even on Dijkstra. Lua 5.4 was slower on six (1.1× to 3.5×) and
-  even on Ackermann.
-- PHP was faster on Strings (1.35×) and within 10% on Lists + dict; GlowLang was faster on the
+- GlowLang finished first against CPython (1.5× to 8.7×), Node.js (2.3× to 9.0×), Ruby
+  (2.5× to 7.3×) and PyPy (1.2× to 2.8×) on all seven programs. Most of Node.js's time here is
+  its 62 ms start-up.
+- Lua 5.4 was slower on six (1.1× to 3.2×) and even on Ackermann.
+- PHP was faster on Strings (1.5×) and within 10% on Lists + dict; GlowLang was faster on the
   other five.
-- LuaJIT, Go, Rust and C were faster on nearly everything, by 1.1× to 9×. GlowLang beat LuaJIT on
-  Strings (2×); LuaJIT, Go and Rust were within 10% of it on Lists + dict.
+- LuaJIT, Go, Rust and C were faster on nearly everything, by 1.3× to about 8×. GlowLang beat
+  LuaJIT on Strings (1.8×); LuaJIT, Go and Rust were within 10% of it on Lists + dict.
 
 The report with each language's ratios and the machine details is
 [benchmarks/RESULTS-linux.md](benchmarks/RESULTS-linux.md); [benchmarks/RESULTS.md](benchmarks/RESULTS.md)
@@ -375,7 +375,7 @@ How the standard modules compare with their Python counterparts is in
 - [Apps, websites and softwares made in GlowLang](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/README.md): the GlowLang Playground Studio, GlowCRM, inventory web app, churn API, GlowBot and mini-compiler
 - [Tools you can ship as one file](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/tools/README.md): a log summarizer, CSV cleaner, folder backup, API checker and bulk renamer, each a single executable with `glowlang package`
 - [Language Reference](docs/language_reference.md): every statement, operator and built-in
-- [Release notes 1.16.10](docs/release_notes_1.16.10.md) (and [1.16.9](docs/release_notes_1.16.9.md), [1.16.8](docs/release_notes_1.16.8.md), [1.16.7](docs/release_notes_1.16.7.md), [1.16.6](docs/release_notes_1.16.6.md), [1.16.5](docs/release_notes_1.16.5.md), [1.16.4](docs/release_notes_1.16.4.md), [1.16.3](docs/release_notes_1.16.3.md), [1.16.2](docs/release_notes_1.16.2.md), [1.16.1](docs/release_notes_1.16.1.md), [1.16.0](docs/release_notes_1.16.0.md), [1.15.0](docs/release_notes_1.15.0.md), [1.14.0](docs/release_notes_1.14.0.md), [1.13.0](docs/release_notes_1.13.0.md), [1.12.0](docs/release_notes_1.12.0.md), [1.11.0](docs/release_notes_1.11.0.md), [1.10.0](docs/release_notes_1.10.0.md), [1.9.0](docs/release_notes_1.9.0.md), [1.8.0](docs/release_notes_1.8.0.md))
+- [Release notes 1.17.0](docs/release_notes_1.17.0.md) (and [1.16.10](docs/release_notes_1.16.10.md), [1.16.9](docs/release_notes_1.16.9.md), [1.16.8](docs/release_notes_1.16.8.md), [1.16.7](docs/release_notes_1.16.7.md), [1.16.6](docs/release_notes_1.16.6.md), [1.16.5](docs/release_notes_1.16.5.md), [1.16.4](docs/release_notes_1.16.4.md), [1.16.3](docs/release_notes_1.16.3.md), [1.16.2](docs/release_notes_1.16.2.md), [1.16.1](docs/release_notes_1.16.1.md), [1.16.0](docs/release_notes_1.16.0.md), [1.15.0](docs/release_notes_1.15.0.md), [1.14.0](docs/release_notes_1.14.0.md), [1.13.0](docs/release_notes_1.13.0.md), [1.12.0](docs/release_notes_1.12.0.md), [1.11.0](docs/release_notes_1.11.0.md), [1.10.0](docs/release_notes_1.10.0.md), [1.9.0](docs/release_notes_1.9.0.md), [1.8.0](docs/release_notes_1.8.0.md))
 
 **Building things**
 - Web: [web guide](docs/web_guide.md), [GlowWeb tutorial](docs/glowweb_tutorial.md), [WebSockets](docs/websocket.md)
@@ -406,7 +406,7 @@ under [Install](#-install).
 `glowlang run file.glow`. With no file, `glowlang` opens an interactive REPL.
 
 **Is GlowLang faster than Python?**
-On the benchmarks above it finishes 1.7× to 8.8× sooner than CPython 3.14, startup included. It
+On the benchmarks above it finishes 1.5× to 8.7× sooner than CPython 3.14, startup included. It
 is not as fast as compiled languages like C, Go or Rust.
 
 **Is GlowLang like Python?**
