@@ -45,7 +45,7 @@ typedef struct {
 
 /* What one instruction reads and writes, as kinds (LV_UNKNOWN: a value of any
    kind, the same for a move's two sides). */
-typedef struct { int w, wkind, n, r[3], rkind[3], truth, moves; } LoopOp;
+typedef struct { int w, wkind, n, r[3], rkind[3], truth, moves, equal; } LoopOp;
 
 static int loop_const_before(const LoopPlan *l, int i, int *c) {
     const Instruction *p = &l->bc->code[i];
@@ -83,7 +83,11 @@ static int loop_op(const LoopPlan *l, int i, LoopOp *o) {
             o->w = p->r0; o->wkind = LV_INT;
             o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->rkind[0] = o->rkind[1] = LV_INT;
             return 1;
-        case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
+        case OP_EQ: case OP_NEQ:   /* two whole numbers or two bools */
+            o->w = p->r0; o->wkind = LV_BOOL;
+            o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->equal = 1;
+            return 1;
+        case OP_LT: case OP_GT: case OP_LTE: case OP_GTE:
         case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
             o->w = p->r0; o->wkind = LV_BOOL;
             o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->rkind[0] = o->rkind[1] = LV_INT;
@@ -182,7 +186,7 @@ again:
     memset(l->kind, 0, sizeof(l->kind));
     for (int pass = 0; pass < 3; pass++) {
         /* 0: what the instructions need. 1: what only decides a jump is a
-           bool. 2: what is only carried around may be anything. */
+           bool, and what is only compared a whole number. 2: what is only carried around may be anything. */
         for (int changed = 1; changed;) {
             changed = 0;
             for (int i = l->head; i <= l->end; i++) {
@@ -195,6 +199,11 @@ again:
                 if (ok && o.moves) {
                     int a = loop_var(l, o.w, 0), b = loop_var(l, o.r[0], 0);
                     ok = loop_kind(l, o.w, l->kind[b], &changed) && loop_kind(l, o.r[0], l->kind[a], &changed);
+                }
+                if (ok && o.equal) {
+                    int a = loop_var(l, o.r[0], 0), b = loop_var(l, o.r[1], 0);
+                    if (pass == 1 && !l->kind[a] && !l->kind[b]) { l->kind[a] = LV_INT; changed = 1; }
+                    ok = loop_kind(l, o.r[0], l->kind[b], &changed) && loop_kind(l, o.r[1], l->kind[a], &changed) && l->kind[a] <= LV_BOOL;
                 }
                 if (ok && o.truth) {
                     int v = loop_var(l, o.r[0], 0);
