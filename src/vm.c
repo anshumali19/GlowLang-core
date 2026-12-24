@@ -518,6 +518,19 @@ static Value vm_get_const_string(const char *s) {
     return v;
 }
 
+/* The character of len bytes at s, as text. An ASCII character is the same
+   object as its literal, so reading a text by character allocates nothing. */
+Value value_char(const char *s, size_t len) {
+    unsigned char c = (unsigned char)s[0];
+    if (c == 0 || c >= 0x80) return value_string_copy_len(s, len);
+    Value *shared = &glow_vm->ascii_chars[c];
+    if (!*shared) {
+        char text[2] = { (char)c, 0 };
+        *shared = vm_get_const_string(intern_string(text));
+    }
+    return *shared;
+}
+
 /* Forward declarations for the numeric-tower helpers defined below (used by
    val_eq / comparisons which appear earlier in this file). */
 static inline int value_exact_int64(Value v, int64_t *out);
@@ -583,7 +596,7 @@ static GLOW_NOINLINE int first_difference(Value *a, Value *b, int ordered) {
             if (p) { x = p->items[i]; y = q->items[i]; }
             else {
                 if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
-                int j = dict_get_idx(e, DICT_KEY_TEXT(d->keys[i]));
+                int j = dict_get_idx_v(e, d->keys[i]);
                 if (j < 0) { found = 1; break; }
                 x = d->values[i]; y = e->values[j];
             }
@@ -661,8 +674,7 @@ int val_eq(Value a, Value b) {
         int same = 1;
         for (int i = 0; i < da->capacity && same; i++) {
             if (GET_TYPE(da->keys[i]) == VAL_NONE) continue;
-            const char *k = DICT_KEY_TEXT(da->keys[i]);
-            int j = dict_get_idx(db, k);
+            int j = dict_get_idx_v(db, da->keys[i]);
             same = (j >= 0) && val_eq(da->values[i], db->values[j]);
         }
         if (!--eq_depth && eq_deep) return !first_difference(&a, &b, 0);
@@ -2040,7 +2052,7 @@ Value jit_iter_next(Value vit) {
             if ((size_t)it->index < len) {
                 size_t start = (size_t)it->index, next = glow_utf8_step(s, start, len);
                 it->index = (int64_t)next;
-                return value_string_copy_len(s + start, next - start);
+                return value_char(s + start, next - start);
             }
         }
     } else if (obj->type == OBJ_SQLITE_ITER) {
@@ -2336,27 +2348,32 @@ int glow_arity_error(const char *name, int given, int params) {
 }
 /* Dicts are keyed by text. A number or bool key is stored under its text
    form, so d[1] and d["1"] are the same entry (as str(1) is "1"). Any other
-   key (none, a list, a dict, an object) raises. Returns the key text, or
-   NULL with the error raised. num is room for the text of an int; *owned is
-   a malloc'd copy for the caller to free (NULL for a string or an int). */
-const char *glow_dict_key(Value k, char num[GLOW_INT_TEXT], char **owned, uint32_t *hash) {
-    *owned = NULL;
+   key (none, a list, a dict, an object) raises and returns 0. The caller
+   frees out->owned. */
+int glow_dict_key(Value k, DictKey *out) {
+    out->owned = NULL;
     if (GET_TYPE(k) == VAL_STRING) {
-        *hash = glow_string_key_hash(k);
-        return (k & MASK_PAYLOAD) ? AS_STRING(k) : "";
+        out->hash = glow_string_key_hash(k);
+        out->text = (k & MASK_PAYLOAD) ? AS_STRING(k) : "";
+        out->len = rope_length(k);
+        return 1;
     }
     if (glow_is_dict_key(k)) {
-        const char *s = num;
-        if (GET_TYPE(k) == VAL_INT) glow_int_to_text(AS_INT(k), num);
-        else if (!(s = *owned = value_to_new_cstring(k))) s = "";
-        *hash = glow_key_hash(s);
-        return s;
+        if (GET_TYPE(k) == VAL_INT) {
+            out->len = (size_t)glow_int_to_text(AS_INT(k), out->num);
+            out->text = out->num;
+        } else {
+            out->text = out->owned = value_to_new_cstring(k);
+            out->len = strlen(out->text);
+        }
+        out->hash = glow_key_hash(out->text, out->len);
+        return 1;
     }
     char msg[160];
     snprintf(msg, sizeof msg, "a dictionary key must be text, a number or true/false (got %s)", glow_type_name(k));
     pending_exception = value_string_copy(msg);
     has_exception = 1;
-    return NULL;
+    return 0;
 }
 
 /* d[key] when the dict has no such key, or has none there: the dict method
@@ -2372,19 +2389,17 @@ Value glow_dict_missing(Value d, Value key) {
         case 'r': if (strcmp(name, "remove") == 0) fn = native_dict_remove; break;
         case 'm': if (strcmp(name, "merge") == 0) fn = native_dict_merge; break;
     }
-    return fn ? bound_native_method_new(d, fn) : value_none();
+    return fn && strlen(name) == rope_length(key) ? bound_native_method_new(d, fn) : value_none();
 }
 
 /* d[k] = v: a string key that is new becomes the key itself; a number or
    bool goes in as its text. Returns 0 with the error raised for a bad key. */
 int glow_dict_store(Dict *d, Value k, Value v) {
     if (GET_TYPE(k) == VAL_STRING) { dict_set_v(d, k, v); return 1; }
-    char num[GLOW_INT_TEXT], *owned;
-    uint32_t h;
-    const char *key = glow_dict_key(k, num, &owned, &h);
-    if (!key) return 0;
-    dict_set_h(d, key, h, v);
-    free(owned);
+    DictKey key;
+    if (!glow_dict_key(k, &key)) return 0;
+    dict_set_h(d, key.text, key.len, key.hash, v);
+    free(key.owned);
     return 1;
 }
 
@@ -2399,11 +2414,7 @@ Value glow_in(Value elem, Value coll) {
         /* A key whose value is none (JSON null) is still in the dict. A key
            that cannot be one (none, a list ...) is simply not in it. */
         if (glow_is_dict_key(elem)) {
-            char num[GLOW_INT_TEXT], *owned;
-            uint32_t h;
-            const char *key = glow_dict_key(elem, num, &owned, &h);
-            if (dict_get_idx_h(AS_DICT(coll), key, h) >= 0) found = 1;
-            free(owned);
+            found = dict_get_idx_v(AS_DICT(coll), elem) >= 0;
         }
     } else if (GET_TYPE(coll) == VAL_STRING) {
         if (GET_TYPE(elem) == VAL_STRING && glow_text_find(coll, elem) >= 0) found = 1;
@@ -4095,13 +4106,9 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
                 pc->type = (unsigned char)(1 + AS_BUFFER(coll)->dtype);   /* the JIT tries this type first */
             } else R(pc->r0) = value_none();
         } else if (GET_TYPE(coll) == VAL_DICT) {
-            char num[GLOW_INT_TEXT], *owned_key;
-            uint32_t h;
-            const char *key = glow_dict_key(idx_arg, num, &owned_key, &h);
-            if (!key) goto l_OP_THROW;
-            int e = dict_get_idx_h(AS_DICT(coll), key, h);
+            int e = dict_get_idx_v(AS_DICT(coll), idx_arg);
+            if (e < 0 && has_exception) goto l_OP_THROW;
             Value v = e >= 0 ? AS_DICT(coll)->values[e] : value_none();
-            free(owned_key);
             if (GET_TYPE(v) == VAL_NONE) v = glow_dict_missing(coll, idx_arg);
             R(pc->r0) = v;
         } else if (GET_TYPE(coll) == VAL_STRING) {

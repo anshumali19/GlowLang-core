@@ -366,7 +366,7 @@ static Value core_chr(int argc, Value *args) {
     else if (c < 0x10000) { b[0] = (char)(0xE0 | (c >> 12)); b[1] = (char)(0x80 | ((c >> 6) & 0x3F)); b[2] = (char)(0x80 | (c & 0x3F)); }
     else { b[0] = (char)(0xF0 | (c >> 18)); b[1] = (char)(0x80 | ((c >> 12) & 0x3F)); b[2] = (char)(0x80 | ((c >> 6) & 0x3F)); b[3] = (char)(0x80 | (c & 0x3F)); }
     if (c == 0) return value_string_copy("");   /* text cannot hold a NUL */
-    return value_string_copy(b);
+    return value_char(b, strlen(b));
 }
 
 /* ord(text): the code point of the first character of text (UTF-8). */
@@ -855,12 +855,7 @@ static Value l_reduce(int argc, Value *args) {
 static Value d_get(int argc, Value *args) {
     if (argc < 2) return raise("get() needs a key");
     Dict *d = AS_DICT(args[0]);
-    char num[GLOW_INT_TEXT], *owned;
-    uint32_t h;
-    const char *key = glow_dict_key(args[1], num, &owned, &h);
-    if (!key) return value_none();
-    int i = dict_get_idx_h(d, key, h);
-    free(owned);
+    int i = dict_get_idx_v(d, args[1]);
     if (i >= 0) return d->values[i];
     return argc >= 3 ? args[2] : value_none();
 }
@@ -887,7 +882,7 @@ static Value d_is_empty(int argc, Value *args) { (void)argc; return value_bool(A
    cannot hold (a list, dict or set, which can change). Equal values get the
    same key: 1, 1.0 and a big int of the same value all give "i1". *owned is
    set when the key was allocated. */
-static const char *set_key(Value x, char *buf, size_t n, char **owned) {
+static const char *set_key_text(Value x, char *buf, size_t n, char **owned) {
     *owned = NULL;
     int t = GET_TYPE(x);
     if (t == VAL_NONE) return "n";
@@ -904,10 +899,9 @@ static const char *set_key(Value x, char *buf, size_t n, char **owned) {
         return buf;
     }
     if (t == VAL_STRING) {
-        const char *s = (x & MASK_PAYLOAD) ? AS_STRING(x) : "";
-        size_t len = strlen(s);
-        char *k = malloc(len + 2);
-        k[0] = 's'; memcpy(k + 1, s, len + 1);
+        size_t len = rope_length(x);
+        char *k = malloc(len + 1);
+        k[0] = 's'; memcpy(k + 1, len ? AS_STRING(x) : "", len);
         *owned = k;
         return k;
     }
@@ -934,6 +928,15 @@ static const char *set_key(Value x, char *buf, size_t n, char **owned) {
     return NULL;
 }
 
+static int set_key(Value x, char *buf, size_t n, DictKey *out) {
+    out->text = set_key_text(x, buf, n, &out->owned);
+    if (!out->text) return 0;
+    /* A text can hold a zero byte; the other keys are plain C strings. */
+    out->len = GET_TYPE(x) == VAL_STRING ? rope_length(x) + 1 : strlen(out->text);
+    out->hash = glow_key_hash(out->text, out->len);
+    return 1;
+}
+
 Value glow_set_new(void) {
     Value map = value_dict(dict_new(8));
     GlowSet *s = (GlowSet*)gc_alloc(sizeof(GlowSet), OBJ_SET);
@@ -941,30 +944,30 @@ Value glow_set_new(void) {
     return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)s);
 }
 int glow_set_add(Value s, Value x) {
-    char buf[64], *owned;
-    const char *k = set_key(x, buf, sizeof buf, &owned);
-    if (!k) return 0;
+    char buf[64];
+    DictKey k;
+    if (!set_key(x, buf, sizeof buf, &k)) return 0;
     Dict *d = AS_DICT(AS_SET(s)->map);
-    if (dict_get_idx(d, k) < 0) dict_set(d, k, x);
-    free(owned);
+    if (dict_get_idx_h(d, k.text, k.len, k.hash) < 0) dict_set_h(d, k.text, k.len, k.hash, x);
+    free(k.owned);
     return 1;
 }
 int glow_set_has(Value s, Value x) {
     int t = GET_TYPE(x);
     if (t == VAL_LIST || t == VAL_DICT || is_set(x)) return 0;
-    char buf[64], *owned;
-    const char *k = set_key(x, buf, sizeof buf, &owned);
-    if (!k) { has_exception = 0; pending_exception = value_none(); return 0; }
-    int found = dict_get_idx(AS_DICT(AS_SET(s)->map), k) >= 0;
-    free(owned);
+    char buf[64];
+    DictKey k;
+    if (!set_key(x, buf, sizeof buf, &k)) { has_exception = 0; pending_exception = value_none(); return 0; }
+    int found = dict_get_idx_h(AS_DICT(AS_SET(s)->map), k.text, k.len, k.hash) >= 0;
+    free(k.owned);
     return found;
 }
 static int set_remove(Value s, Value x) {
-    char buf[64], *owned;
-    const char *k = set_key(x, buf, sizeof buf, &owned);
-    if (!k) { has_exception = 0; pending_exception = value_none(); return 0; }
-    int removed = dict_remove(AS_DICT(AS_SET(s)->map), k, NULL);
-    free(owned);
+    char buf[64];
+    DictKey k;
+    if (!set_key(x, buf, sizeof buf, &k)) { has_exception = 0; pending_exception = value_none(); return 0; }
+    int removed = dict_remove_h(AS_DICT(AS_SET(s)->map), k.text, k.len, k.hash, NULL);
+    free(k.owned);
     return removed;
 }
 int glow_set_size(Value s) { return AS_DICT(AS_SET(s)->map)->size; }
@@ -983,7 +986,7 @@ int glow_set_eq(Value a, Value b) {
     Dict *d = AS_DICT(AS_SET(a)->map), *e = AS_DICT(AS_SET(b)->map);
     for (int i = 0; i < d->capacity; i++) {
         if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
-        if (dict_get_idx(e, DICT_KEY_TEXT(d->keys[i])) < 0) return 0;
+        if (dict_get_idx_v(e, d->keys[i]) < 0) return 0;
     }
     return 1;
 }
@@ -993,15 +996,13 @@ Value glow_set_op(Value a, Value b, char op) {
     Dict *da = AS_DICT(AS_SET(a)->map), *db = AS_DICT(AS_SET(b)->map), *dout = AS_DICT(AS_SET(out)->map);
     for (int i = 0; i < da->capacity; i++) {
         if (GET_TYPE(da->keys[i]) == VAL_NONE) continue;
-        const char *k = DICT_KEY_TEXT(da->keys[i]);
-        int in_b = dict_get_idx(db, k) >= 0;
-        if (op == '|' || (op == '&' && in_b) || ((op == '-' || op == '^') && !in_b)) dict_set(dout, k, da->values[i]);
+        int in_b = dict_get_idx_v(db, da->keys[i]) >= 0;
+        if (op == '|' || (op == '&' && in_b) || ((op == '-' || op == '^') && !in_b)) dict_set_v(dout, da->keys[i], da->values[i]);
     }
     if (op == '|' || op == '^') {
         for (int i = 0; i < db->capacity; i++) {
             if (GET_TYPE(db->keys[i]) == VAL_NONE) continue;
-            const char *k = DICT_KEY_TEXT(db->keys[i]);
-            if (dict_get_idx(da, k) < 0) dict_set(dout, k, db->values[i]);
+            if (dict_get_idx_v(da, db->keys[i]) < 0) dict_set_v(dout, db->keys[i], db->values[i]);
         }
     }
     return out;
@@ -1019,7 +1020,7 @@ static int set_add_all(Value s, Value src) {
         size_t len = (src & MASK_PAYLOAD) ? rope_length(src) : 0;
         for (size_t k = 0; k < len; ) {
             size_t next = glow_utf8_step(p, k, len);
-            if (!glow_set_add(s, value_string_copy_len(p + k, next - k))) return 0;
+            if (!glow_set_add(s, value_char(p + k, next - k))) return 0;
             k = next;
         }
         return 1;
@@ -1548,7 +1549,7 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, Instruction *pc, Val
             intptr_t e = pc ? pc->cache[3].val - 1 : -1;
             if (!(pc && pc->cache[3].key == (void*)d && e >= 0 && e < d->capacity &&
                   GET_TYPE(d->keys[e]) == VAL_STRING &&
-                  strcmp(DICT_KEY_TEXT(d->keys[e]), name) == 0)) {
+                  strcmp(DICT_KEY_TEXT(d->keys[e]), name) == 0 && strlen(name) == rope_length(d->keys[e]))) {
                 e = dict_get_idx(d, name);
                 if (e >= 0 && pc) { pc->cache[3].key = (void*)d; pc->cache[3].val = e + 1; }
             }

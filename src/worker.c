@@ -91,7 +91,7 @@ static int measure(Value v, int depth, size_t *bytes) {
         *bytes += 64 + 32 * (size_t)d->size;
         for (int e = 0; e < d->used; e++) {
             if (GET_TYPE(d->keys[e]) != VAL_STRING) continue;
-            *bytes += strlen(DICT_KEY_TEXT(d->keys[e]));
+            *bytes += rope_length(d->keys[e]);
             if (!measure(d->values[e], depth + 1, bytes)) return 0;
         }
         return 1;
@@ -155,8 +155,7 @@ static void pack(Packed *b, Value v) {
         pk_tag(b, 'm'); pk_u64(b, (uint64_t)d->size);
         for (int e = 0; e < d->used; e++) {
             if (GET_TYPE(d->keys[e]) != VAL_STRING) continue;
-            const char *key = DICT_KEY_TEXT(d->keys[e]);
-            pk_text(b, key, strlen(key) + 1);
+            pk_text(b, DICT_KEY_TEXT(d->keys[e]), rope_length(d->keys[e]));
             pack(b, d->values[e]);
         }
         return;
@@ -213,7 +212,7 @@ static Value unpack(const unsigned char **p) {
             size_t len = up_u64(p);
             const char *key = (const char *)*p;
             *p += len;
-            dict_set(d, key, unpack(p));
+            dict_set_h(d, key, len, glow_key_hash(key, len), unpack(p));
         }
         return out;
     }

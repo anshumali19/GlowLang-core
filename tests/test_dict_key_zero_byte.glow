@@ -1,0 +1,56 @@
+# A key can hold a zero byte (read from a binary file, or "\u0000" in JSON).
+# The bytes after it count: such a key is not the same as its first part.
+
+# The fourth byte of the gzip header is zero.
+let zero = fs.read("tests/gdu_release/archive")[3]
+let k = "ab" + zero + "cd"
+let k2 = "ab" + zero + "ce"
+
+let d = {"ab": 1}
+show "not there:", k in d, d.has(k), d.get(k), d[k], d.remove(k), len(d)
+d[k] = 2
+d[k2] = 3
+show "stored:", len(d), d["ab"], d[k], d[k2], d.get(k), k in d, d.has("ab" + zero + "cd")
+show "keys:", d.keys()[1] == k, len(d.keys()[1]), len(d.keys()[2])
+every key, value in d:
+    show len(key), value
+end
+show "removed:", d.remove(k), len(d), d["ab"], d[k], d[k2]
+
+func total(d, k, k2, n):
+    let sum = 0
+    every i from 1 to n:
+        d[k] = i
+        sum = sum + d[k] + d["ab"] + (d[k2] ?? 0)
+    end
+    return sum
+end
+show "compiled:", total({"ab": 1}, k, k2, 1000), total({"ab": 1, k2: 5}, k, k2, 1000)
+
+show "equal:", {k: 1} == {k: 1}, {k: 1} == {k2: 1}, {k: 1} == {"ab": 1}, {"a": {k: [1]}} == {"a": {k: [1]}}
+let m = {"ab": 1}
+m.merge({k: 2})
+show "merge, copy:", len(m), len(m.copy()), m.copy()[k]
+show "dict():", len(dict("ab", 1, k, 2))
+
+let s = set([k, "ab", k2, k])
+show "set:", len(s), k in s, "ab" in s, ("ab" + zero) in s
+show "set ops:", len(s | set([k])), len(s & set([k, "x"])), len(s - set(["ab"])), len(s ^ set([k])), s == set([k2, k, "ab"]), s == set([k2, k, "ac"])
+s.remove(k)
+show "set remove:", len(s), k in s, "ab" in s, k2 in s
+
+let text = json.stringify({"ab": 1, k: 2})
+show text
+let back = json.parse(text)
+show "json:", len(back), back["ab"], back[k], back == {"ab": 1, k: 2}
+
+# A method name is not found through a key that only starts with it.
+let named = {}
+named["size" + zero] = 1
+named["get" + zero] = 2
+show "names:", named.get("get" + zero), named.get("get"), named["keys" + zero], len(named.keys())
+
+# The key keeps its bytes on the way to a worker and back.
+import "parallel"
+let sent = parallel.map("tests/modules/parallel_work.glow", "describe", [{"ab": 1, k: 2}])[0]["value"]
+show "worker:", len(sent), sent["ab"], sent[k], sent == {"ab": 1, k: 2}

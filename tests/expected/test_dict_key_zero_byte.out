@@ -1,0 +1,18 @@
+not there: false false none none none 1
+stored: 3 1 2 3 2 true true
+keys: true 5 5
+2 1
+5 2
+5 3
+removed: 2 2 1 none 3
+compiled: 501500 506500
+equal: true false false true
+merge, copy: 2 2 2
+dict(): 2
+set: 3 true true false
+set ops: 3 1 2 2 true false
+set remove: 2 false true true
+{"ab": 1, "ab\u0000cd": 2}
+json: 2 1 2 true
+names: 2 none none 2
+worker: 2 1 2 true
