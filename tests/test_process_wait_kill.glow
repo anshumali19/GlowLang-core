@@ -20,3 +20,15 @@ show "waiter saw the kill:", got["code"] != none and got["code"] != 0
 show "wait after the kill:", process.wait(h, 5) == got["code"]
 show "alive:", process.alive(h)
 process.close(h)
+
+# A program that ends while it is waited for is seen at once. On macOS a wait
+# now and then missed the end and lasted until its timeout.
+let missed = 0
+every i from 1 to 50:
+    let quick = process.start([process.executable, "--version"], {"stdout": "null"})
+    when process.wait(quick, 10) != 0:
+        missed = missed + 1
+    end
+    process.close(quick)
+end
+show "missed:", missed
