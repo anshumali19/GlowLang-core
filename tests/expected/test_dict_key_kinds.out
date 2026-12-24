@@ -1,0 +1,16 @@
+int: one minus none
+same key: true one
+bool, float: yes half none none
+text: 1 none none none
+default: 0 0 0 1
+method: true true 5
+method of an empty dict: false {"b": 2} none
+literal: [1, none, none, "none", "one", none, "method", 5]
+count: 301 301 301 301 301
+{"5": 301, "x": 301, "-1": 301, "1180591620717411303424": 301, "140737488355327": 301}
+both forms: 301 301 301 true true false 301 301 none
+group: 100 199990000 1990000 2009800 none
+a dictionary key must be text, a number or true/false (got none)
+a dictionary key must be text, a number or true/false (got list)
+a dictionary key must be text, a number or true/false (got dict)
+8 one

@@ -2336,19 +2336,18 @@ int glow_arity_error(const char *name, int given, int params) {
 /* Dicts are keyed by text. A number or bool key is stored under its text
    form, so d[1] and d["1"] are the same entry (as str(1) is "1"). Any other
    key (none, a list, a dict, an object) raises. Returns the key text, or
-   NULL with the error raised; *owned is a malloc'd copy for the caller to
-   free (NULL for a string key). */
-const char *glow_dict_key(Value k, char **owned, uint32_t *hash) {
+   NULL with the error raised. num is room for the text of an int; *owned is
+   a malloc'd copy for the caller to free (NULL for a string or an int). */
+const char *glow_dict_key(Value k, char num[GLOW_INT_TEXT], char **owned, uint32_t *hash) {
     *owned = NULL;
-    int t = GET_TYPE(k);
-    if (t == VAL_STRING) {
+    if (GET_TYPE(k) == VAL_STRING) {
         *hash = glow_string_key_hash(k);
         return (k & MASK_PAYLOAD) ? AS_STRING(k) : "";
     }
-    if (t == VAL_INT || t == VAL_FLOAT || t == VAL_BOOL ||
-        (t == VAL_OBJECT && (k & MASK_PAYLOAD) && GET_OBJ_TYPE(k) == OBJ_BIGINT)) {
-        *owned = value_to_new_cstring(k);
-        const char *s = *owned ? *owned : "";
+    if (glow_is_dict_key(k)) {
+        const char *s = num;
+        if (GET_TYPE(k) == VAL_INT) glow_int_to_text(AS_INT(k), num);
+        else if (!(s = *owned = value_to_new_cstring(k))) s = "";
         *hash = glow_key_hash(s);
         return s;
     }
@@ -2359,13 +2358,29 @@ const char *glow_dict_key(Value k, char **owned, uint32_t *hash) {
     return NULL;
 }
 
+/* d[key] when the dict has no such key, or has none there: the dict method
+   of that name, or none. */
+Value glow_dict_missing(Value d, Value key) {
+    if (GET_TYPE(key) != VAL_STRING) return value_none();
+    const char *name = AS_STRING(key);
+    NativeFuncPtr fn = NULL;
+    switch (name[0]) {   /* most missing keys end here, after one byte */
+        case 'h': if (strcmp(name, "has") == 0) fn = native_dict_has; break;
+        case 'k': if (strcmp(name, "keys") == 0) fn = native_dict_keys; break;
+        case 'v': if (strcmp(name, "values") == 0) fn = native_dict_values; break;
+        case 'r': if (strcmp(name, "remove") == 0) fn = native_dict_remove; break;
+        case 'm': if (strcmp(name, "merge") == 0) fn = native_dict_merge; break;
+    }
+    return fn ? bound_native_method_new(d, fn) : value_none();
+}
+
 /* d[k] = v: a string key that is new becomes the key itself; a number or
    bool goes in as its text. Returns 0 with the error raised for a bad key. */
 int glow_dict_store(Dict *d, Value k, Value v) {
     if (GET_TYPE(k) == VAL_STRING) { dict_set_v(d, k, v); return 1; }
-    char *owned;
+    char num[GLOW_INT_TEXT], *owned;
     uint32_t h;
-    const char *key = glow_dict_key(k, &owned, &h);
+    const char *key = glow_dict_key(k, num, &owned, &h);
     if (!key) return 0;
     dict_set_h(d, key, h, v);
     free(owned);
@@ -2382,13 +2397,11 @@ Value glow_in(Value elem, Value coll) {
     } else if (GET_TYPE(coll) == VAL_DICT) {
         /* A key whose value is none (JSON null) is still in the dict. A key
            that cannot be one (none, a list ...) is simply not in it. */
-        int t = GET_TYPE(elem);
-        if (t == VAL_STRING || t == VAL_INT || t == VAL_FLOAT || t == VAL_BOOL ||
-            (t == VAL_OBJECT && (elem & MASK_PAYLOAD) && GET_OBJ_TYPE(elem) == OBJ_BIGINT)) {
-            char *owned;
+        if (glow_is_dict_key(elem)) {
+            char num[GLOW_INT_TEXT], *owned;
             uint32_t h;
-            const char *key = glow_dict_key(elem, &owned, &h);
-            if (key && dict_get_idx_h(AS_DICT(coll), key, h) >= 0) found = 1;
+            const char *key = glow_dict_key(elem, num, &owned, &h);
+            if (dict_get_idx_h(AS_DICT(coll), key, h) >= 0) found = 1;
             free(owned);
         }
     } else if (GET_TYPE(coll) == VAL_STRING) {
@@ -4073,33 +4086,14 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
                 pc->type = (unsigned char)(1 + AS_BUFFER(coll)->dtype);   /* the JIT tries this type first */
             } else R(pc->r0) = value_none();
         } else if (GET_TYPE(coll) == VAL_DICT) {
-            char *owned_key;
+            char num[GLOW_INT_TEXT], *owned_key;
             uint32_t h;
-            const char *key = glow_dict_key(idx_arg, &owned_key, &h);
+            const char *key = glow_dict_key(idx_arg, num, &owned_key, &h);
             if (!key) goto l_OP_THROW;
             int e = dict_get_idx_h(AS_DICT(coll), key, h);
             Value v = e >= 0 ? AS_DICT(coll)->values[e] : value_none();
             free(owned_key);
-            if (GET_TYPE(v) == VAL_NONE && GET_TYPE(idx_arg) == VAL_STRING) {
-                const char *mname = AS_STRING(idx_arg);
-                if (strcmp(mname, "has") == 0) {
-                    v = bound_native_method_new(coll, native_dict_has);
-                } else if (strcmp(mname, "keys") == 0) {
-                    v = bound_native_method_new(coll, native_dict_keys);
-                } else if (strcmp(mname, "values") == 0) {
-                    v = bound_native_method_new(coll, native_dict_values);
-                } else if (strcmp(mname, "remove") == 0) {
-                    v = bound_native_method_new(coll, native_dict_remove);
-                } else if (strcmp(mname, "merge") == 0) {
-                    v = bound_native_method_new(coll, native_dict_merge);
-                }
-            } else if (GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD)) {
-                ObjType ot = GET_OBJ_TYPE(v);
-                if (ot == OBJ_NATIVE_FUNC || ot == OBJ_BOUND_METHOD) {
-                    // For dicts, we don't bind 'self' unless it's explicitly done.
-                    // But we must return the callable.
-                }
-            }
+            if (GET_TYPE(v) == VAL_NONE) v = glow_dict_missing(coll, idx_arg);
             R(pc->r0) = v;
         } else if (GET_TYPE(coll) == VAL_STRING) {
             Value v = value_none();
