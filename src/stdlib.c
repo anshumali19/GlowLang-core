@@ -777,15 +777,15 @@ Value glow_index_jit(Value coll, Value v_idx) {
         }
         return value_none();
     } else if (GET_TYPE(coll) == VAL_DICT) {
-        /* Number keys and errors go through the interpreter. */
-        if (GET_TYPE(v_idx) != VAL_STRING) return VAL_DEOPT_SENTINEL;
+        if (!glow_is_dict_key(v_idx)) return VAL_DEOPT_SENTINEL;
         Dict *d = AS_DICT(coll);
-        int e = dict_get_idx_h(d, AS_STRING(v_idx), glow_string_key_hash(v_idx));
+        char num[GLOW_INT_TEXT], *owned;
+        uint32_t h;
+        const char *key = glow_dict_key(v_idx, num, &owned, &h);
+        int e = dict_get_idx_h(d, key, h);
+        free(owned);
         Value v = e >= 0 ? d->values[e] : value_none();
-        /* Missing keys that name dict methods produce bound methods in the
-           interpreter; let it handle those. */
-        if (GET_TYPE(v) == VAL_NONE && GET_TYPE(v_idx) == VAL_STRING) return VAL_DEOPT_SENTINEL;
-        return v;
+        return GET_TYPE(v) == VAL_NONE ? glow_dict_missing(coll, v_idx) : v;
     } else if (GET_TYPE(coll) == VAL_STRING) {
         if (GET_TYPE(v_idx) != VAL_INT) return VAL_DEOPT_SENTINEL;
         int64_t len = glow_str_len(coll);
@@ -813,8 +813,8 @@ Value glow_store_index_jit(Value coll, Value v_idx, Value v_val) {
     } else if (is_buffer(coll)) {
         int64_t i;
         if (!glow_buffer_pos(AS_BUFFER(coll), v_idx, &i) || !glow_buffer_put(AS_BUFFER(coll), i, v_val)) return VAL_DEOPT_SENTINEL;
-    } else if (GET_TYPE(coll) == VAL_DICT && GET_TYPE(v_idx) == VAL_STRING) {
-        dict_set_v(AS_DICT(coll), v_idx, v_val);
+    } else if (GET_TYPE(coll) == VAL_DICT && glow_is_dict_key(v_idx)) {
+        glow_dict_store(AS_DICT(coll), v_idx, v_val);
     } else {
         return VAL_DEOPT_SENTINEL;
     }
@@ -1664,7 +1664,7 @@ static GLOW_NOINLINE void instance_set_cached_miss(Instance *inst, const char *n
 
 /* coll["name"] and coll["name"] = v from compiled code, where the key is a
    string literal, so v_idx is its shared string and its hash is kept in it.
-   Anything that is not a dict, and a missing key, goes the general way. */
+   Anything that is not a dict goes the general way. */
 Value glow_index_key_jit(Value coll, Value v_idx) {
     if (GET_TYPE(coll) != VAL_DICT) return glow_index_jit(coll, v_idx);
     Dict *d = AS_DICT(coll);
@@ -1675,7 +1675,7 @@ Value glow_index_key_jit(Value coll, Value v_idx) {
             if (GET_TYPE(v) != VAL_NONE) return v;
         }
     }
-    return VAL_DEOPT_SENTINEL;
+    return glow_dict_missing(coll, v_idx);
 }
 
 Value glow_store_index_key_jit(Value coll, Value v_idx, Value v_val) {
@@ -3808,9 +3808,9 @@ Value native_dict_values(int argc, Value *args) {
 
 Value native_dict_remove(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[0]) != VAL_DICT) return value_none();
-    char *owned;
+    char num[GLOW_INT_TEXT], *owned;
     uint32_t h;
-    const char *key = glow_dict_key(args[1], &owned, &h);
+    const char *key = glow_dict_key(args[1], num, &owned, &h);
     if (!key) return value_none();
     Value val = value_none();
     dict_remove_h(AS_DICT(args[0]), key, h, &val);

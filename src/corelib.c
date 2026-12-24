@@ -775,9 +775,9 @@ static Value l_reduce(int argc, Value *args) {
 static Value d_get(int argc, Value *args) {
     if (argc < 2) return raise("get() needs a key");
     Dict *d = AS_DICT(args[0]);
-    char *owned;
+    char num[GLOW_INT_TEXT], *owned;
     uint32_t h;
-    const char *key = glow_dict_key(args[1], &owned, &h);
+    const char *key = glow_dict_key(args[1], num, &owned, &h);
     if (!key) return value_none();
     int i = dict_get_idx_h(d, key, h);
     free(owned);

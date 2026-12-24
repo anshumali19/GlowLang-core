@@ -1515,7 +1515,14 @@ void gc_gen_pending_add(Generator *g);
 Generator *gc_gen_pending_peek(void);
 void gc_gen_pending_pop(void);
 void gc_gen_for_each_registered(void (*fn)(Generator *));
-const char *glow_dict_key(Value k, char **owned, uint32_t *hash);
+/* Can k be a dict key: text, a number or true/false? */
+static inline int glow_is_dict_key(Value k) {
+    int t = GET_TYPE(k);
+    return t == VAL_STRING || t == VAL_INT || t == VAL_FLOAT || t == VAL_BOOL ||
+           (t == VAL_OBJECT && (k & MASK_PAYLOAD) && GET_OBJ_TYPE(k) == OBJ_BIGINT);
+}
+const char *glow_dict_key(Value k, char num[GLOW_INT_TEXT], char **owned, uint32_t *hash);
+Value glow_dict_missing(Value d, Value key);
 int glow_dict_store(Dict *d, Value k, Value v);
 int glow_arity_error(const char *name, int given, int params);
 Value native_tensor_shape(int argc, Value *args);

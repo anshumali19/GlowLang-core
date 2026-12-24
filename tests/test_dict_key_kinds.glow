@@ -1,0 +1,85 @@
+# Compiled code looks up number keys, missing keys and keys whose value is
+# none itself, with the results the interpreter gives. Each function runs
+# often enough to be compiled before the call that is shown.
+
+func warm(f, d, k):
+    every i from 1 to 300:
+        f(d, k)
+    end
+    return f(d, k)
+end
+
+func read(d, k):
+    return d[k]
+end
+func or_zero(d, k):
+    return d[k] ?? 0
+end
+func bump(d, k):
+    d[k] = (d[k] ?? 0) + 1
+    return d[k]
+end
+
+let d = {"a": 1, "nothing": none, "1": "one", "-7": "minus", "true": "yes", "1.5": "half", "keys": none, "has": 5}
+show "int:", warm(read, d, 1), warm(read, d, -7), warm(read, d, 2)
+show "same key:", d[1] == d["1"], warm(read, d, "1")
+show "bool, float:", warm(read, d, true), warm(read, d, 1.5), warm(read, d, false), warm(read, d, 2.5)
+show "text:", warm(read, d, "a"), warm(read, d, "zz"), warm(read, d, "nothing"), warm(read, d, "")
+show "default:", warm(or_zero, d, "zz"), warm(or_zero, d, 99), warm(or_zero, d, "nothing"), warm(or_zero, d, "a")
+
+# A missing key, or none stored, that names a dict method gives the method;
+# any other stored value wins.
+show "method:", warm(read, d, "keys")() == d.keys(), warm(read, d, "values")() == d.values(), warm(read, d, "has")
+show "method of an empty dict:", warm(read, {}, "has")("a"), warm(read, {}, "merge")({"b": 2}), warm(read, {}, "remove")("b")
+
+func literal_keys(d):
+    return [d["a"], d["zz"], d["nothing"], d["zz"] ?? "none", d[1], d[3], type(d["keys"]), d["has"]]
+end
+every i from 1 to 300:
+    literal_keys(d)
+end
+show "literal:", literal_keys(d)
+
+let big = 2 ** 70
+let counts = {}
+show "count:", warm(bump, counts, 5), warm(bump, counts, "x"), warm(bump, counts, -1), warm(bump, counts, big), warm(bump, counts, 140737488355327)
+show counts
+show "both forms:", counts["5"], counts[5], counts["-1"], 5 in counts, "5" in counts, 6 in counts, counts.get(5), counts.remove(5), counts.get(5)
+
+func group(n):
+    let seen = {}
+    every i from 0 to n - 1:
+        let k = i % 100
+        seen[k] = (seen[k] ?? 0) + i
+    end
+    return seen
+end
+let g = group(20000)
+let sum = 0
+every k, v in g:
+    sum = sum + v
+end
+show "group:", len(g), sum, g[0], g[99], g[100]
+
+# Errors come from compiled code too.
+func bad_read(d, k):
+    try:
+        return d[k]
+    catch e:
+        return e
+    end
+end
+func bad_write(d, k):
+    try:
+        d[k] = 1
+        return "stored"
+    catch e:
+        return e
+    end
+end
+warm(bad_read, d, 1)
+warm(bad_write, {}, 1)
+show bad_read(d, none)
+show bad_read(d, [1])
+show bad_write(d, {"a": 1})
+show len(d), bad_read(d, 1)
