@@ -66,45 +66,76 @@ static void merge_sort(Value *items, Value *keys, Value *tmp_i, Value *tmp_k, in
     memcpy(keys, tmp_k, sizeof(Value) * n);
 }
 
-/* Sort a list in place; key_fn (optional) maps each item to its sort key. */
-static int sort_list(List *l, Value key_fn, int descending) {
-    int n = l->size;
-    if (n < 2) return 1;
-    Value *keys = malloc(sizeof(Value) * n), *ti = malloc(sizeof(Value) * n), *tk = malloc(sizeof(Value) * n);
-    /* Keys computed by GlowLang code are kept in a list so the collector sees them. */
-    List *key_list = list_new(n);
-    volatile Value key_list_v = value_list(key_list);
-    for (int i = 0; i < n; i++) {
-        Value k = l->items[i];
-        if (GET_TYPE(key_fn) != VAL_NONE) {
-            k = call_value(key_fn, 1, &l->items[i]);
-            /* Items the key function removed are gone: sorting would bring them back. */
-            if (!has_exception && l->size < n) raise("sort(): the key function removed items from the list");
-            if (has_exception) { free(keys); free(ti); free(tk); return 0; }
-        }
-        list_push(key_list, k);
+/* With no key function the list already holds every value to compare. */
+static void merge_items(Value *items, Value *tmp, int n) {
+    if (n < 2) return;
+    int mid = n / 2;
+    merge_items(items, tmp, mid);
+    merge_items(items + mid, tmp, n - mid);
+    int i = 0, j = mid, k = 0;
+    while (i < mid && j < n)
+        tmp[k++] = glow_value_cmp(items[j], items[i]) < 0 ? items[j++] : items[i++];
+    /* A remaining right tail is already in place. */
+    if (i < mid) {
+        memcpy(tmp + k, items + i, sizeof(Value) * (mid - i));
+        k = n;
     }
-    memcpy(keys, key_list->items, sizeof(Value) * n);
+    memcpy(items, tmp, sizeof(Value) * k);
+}
+
+static int sort_comparable(Value *keys, int n) {
     /* Keys < cannot order (a number and a string) are an error, as with <;
        they used to be sorted into some order anyway. */
     for (int i = 1; i < n; i++) {
         if (!glow_values_comparable(keys[0], keys[i])) {
             char m[160];
             snprintf(m, sizeof m, "Cannot sort %s and %s together: they cannot be compared", glow_type_name(keys[0]), glow_type_name(keys[i]));
-            free(keys); free(ti); free(tk);
             raise(m);
             return 0;
         }
     }
-    /* Before the merge: comparing joined texts allocates, and a collection then
-       must find new items wherever the merge has moved them. */
+    return 1;
+}
+
+/* Sort a list in place; key_fn (optional) maps each item to its sort key. */
+static int sort_list(List *l, Value key_fn, int descending) {
+    int n = l->size;
+    if (n < 2) return 1;
+    if (GET_TYPE(key_fn) == VAL_NONE) {
+        if (!sort_comparable(l->items, n)) return 0;
+        Value *tmp = malloc(sizeof(Value) * n);
+        if (!tmp) { raise("out of memory"); return 0; }
+        /* Before the merge: comparing joined texts allocates, and a collection
+           then must find new items wherever the merge has moved them. */
+        gc_list_moved(l, 0);
+        merge_items(l->items, tmp, n);
+        free(tmp);
+        goto sorted;
+    }
+    Value *keys = malloc(sizeof(Value) * n), *ti = malloc(sizeof(Value) * n), *tk = malloc(sizeof(Value) * n);
+    /* Keys computed by GlowLang code are kept in a list so the collector sees them. */
+    List *key_list = list_new(n);
+    volatile Value key_list_v = value_list(key_list);
+    for (int i = 0; i < n; i++) {
+        Value k = call_value(key_fn, 1, &l->items[i]);
+        /* Items the key function removed are gone: sorting would bring them back. */
+        if (!has_exception && l->size < n) raise("sort(): the key function removed items from the list");
+        if (has_exception) { free(keys); free(ti); free(tk); return 0; }
+        list_push(key_list, k);
+    }
+    memcpy(keys, key_list->items, sizeof(Value) * n);
+    if (!sort_comparable(keys, n)) {
+        free(keys); free(ti); free(tk);
+        return 0;
+    }
     gc_list_moved(l, 0);
     merge_sort(l->items, keys, ti, tk, n);
+    (void)key_list_v;   /* volatile: read here, so the keys stay alive until now */
+    free(keys); free(ti); free(tk);
+sorted:
     if (descending) {
         for (int i = 0, j = n - 1; i < j; i++, j--) { Value t = l->items[i]; l->items[i] = l->items[j]; l->items[j] = t; }
     }
-    (void)key_list_v;   /* volatile: read here, so the keys stay alive until now */
-    free(keys); free(ti); free(tk);
     return 1;
 }
 
