@@ -1,0 +1,109 @@
+# == and != are compiled in place for numbers, bools and none. Compiled code
+# must give what the interpreter gives, for every pair of values, as a
+# condition, as a stored value and against a constant.
+let nan = 1e300 * 1e300 - 1e300 * 1e300
+let shared = [1]
+let long = "x" * 200
+let values = [0, 1, -1, 2.0, 2, 0.5, -0.0, nan, 1e300, 140737488355327, -140737488355328,
+    2 ** 60, 2.0 ** 60, true, false, none, "", "1", long + long, "x" * 400, [], [1], shared, {}, {"a": 1}]
+
+func pair(a, b):
+    let r = 0
+    if a == b:
+        r = r + 1
+    end
+    if a != b:
+        r = r + 2
+    end
+    if not (a == b):
+        r = r + 4
+    end
+    if not (a != b):
+        r = r + 8
+    end
+    let eq = a == b
+    let ne = a != b
+    if eq == ne:
+        r = r + 100
+    end
+    if a != b and b != a:
+        r = r + 16
+    end
+    if a == b or b == a:
+        r = r + 32
+    end
+    return [r, eq, ne]
+end
+
+func constants(x):
+    let r = 0
+    if x == true:
+        r = r + 1
+    end
+    if x != true:
+        r = r + 2
+    end
+    if x == false:
+        r = r + 4
+    end
+    if x != false:
+        r = r + 8
+    end
+    if x == none:
+        r = r + 16
+    end
+    if x != none:
+        r = r + 32
+    end
+    if none == x:
+        r = r + 64
+    end
+    if false != x:
+        r = r + 128
+    end
+    if x == 0:
+        r = r + 256
+    end
+    if x != 0:
+        r = r + 512
+    end
+    if x != 2:
+        r = r + 1024
+    end
+    return [r, x == none, x != none, x == false, x != true]
+end
+
+func first_of(xs):
+    let i = 0
+    while xs[i] != none:
+        i = i + 1
+    end
+    return i
+end
+
+func run(show_it):
+    every i from 0 to len(values) - 1:
+        let equal = []
+        every j from 0 to len(values) - 1:
+            let p = pair(values[i], values[j])
+            when p[0] == 41 and p[1] and not p[2]:
+                equal.push(j)
+            eif p[0] != 22 or p[1] or not p[2]:
+                show "wrong", i, j, p
+            end
+        end
+        let c = constants(values[i])
+        when show_it:
+            show i, equal, c
+        end
+    end
+end
+every r from 1 to 60:
+    run(false)
+end
+run(true)
+let xs = [0, false, "", [], 0.0, none]
+every r from 1 to 300:
+    first_of(xs)
+end
+show first_of(xs)
