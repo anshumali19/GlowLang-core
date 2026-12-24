@@ -98,7 +98,8 @@ combined flag for the slow paths (pending exception, profiler, tracing, debugger
 
 ### Tiering
 A function is compiled by the baseline JIT after about 5 to 10 calls (it depends on how it is called)
-and by the optimizing JIT after more than 50. Iterations of its loops count as well. After more than 10 calls, each new combination of argument types also gets its own
+and by the optimizing JIT after more than 50. Iterations of its loops count as well. If the second compile
+would give the same code as the first, which is the usual case, that code is kept. After more than 10 calls, each new combination of argument types also gets its own
 compiled version, up to 8 per function (see Type Specialization). A loop is compiled
 mid-execution (on-stack replacement) after 1,000 back-edge iterations.
 
