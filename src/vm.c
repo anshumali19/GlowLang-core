@@ -2577,6 +2577,73 @@ static void show_nested_function(Closure *c, FuncEntry *parent, Value *regs) {
     }
 }
 
+/* OP_LAMBDA: puts in its register the closure it makes, with the values that
+   the enclosing function's variables (at regs) and those of the closure that
+   function runs with (current, or NULL) have now. on_stack: it never leaves
+   this activation, so it can live in its arena. */
+static void make_closure(Instruction *pc, Value *regs, Closure *current, int on_stack) {
+    FuncEntry *fe = func_get((const char*)pc->ptr);
+    if (!fe) { pending_exception = value_string_copy("LAMBDA function not found"); has_exception = 1; return; }
+    Closure *c = on_stack ? gc_alloc_stack(sizeof(Closure), OBJ_CLOSURE) : gc_alloc(sizeof(Closure), OBJ_CLOSURE);
+    c->param_count = fe->param_count; c->params = fe->params; c->body = fe->body;
+    FuncEntry *parent_fe = (FuncEntry*)pc->cache[0].key;
+    int capture_size = 0;
+    if (parent_fe) capture_size += parent_fe->local_count;
+    if (current) capture_size += current->captured_count;
+    c->captured_count = capture_size;
+    c->own_names = 0;
+    if (capture_size > 0) {
+        /* Closures of one body nearly always capture the same names in
+           the same order: the enclosing function's, then those of the
+           closure it runs with, when that shares its names too. They
+           share one array, which stays as long as the body. */
+        const char **outer = current ? current->captured_names : NULL;
+        int outer_shared = !current || !current->own_names;
+        const char **names = NULL;
+        if (outer_shared && fe->body->captured_names && fe->body->captured_count == capture_size && fe->body->captured_outer == outer)
+            c->captured_names = fe->body->captured_names;
+        else c->captured_names = names = malloc(sizeof(const char*) * capture_size);
+        c->captured_values = malloc(sizeof(Value) * capture_size);
+        /* Lookups take the first match, so the enclosing function's own
+           variables come before the ones it inherited. */
+        int idx = 0;
+        if (parent_fe) {
+            for (int i=0; i<parent_fe->local_count; i++) {
+                if (names) names[idx] = parent_fe->local_names[i];
+                c->captured_values[idx] = regs[parent_fe->local_regs ? parent_fe->local_regs[i] : i];
+                idx++;
+            }
+        }
+        if (current) {
+            for (int i=0; i<current->captured_count; i++) {
+                if (names) names[idx] = current->captured_names[i];
+                c->captured_values[idx] = current->captured_values[i];
+                idx++;
+            }
+        }
+        if (names && outer_shared && !fe->body->captured_names) {
+            fe->body->captured_names = names;
+            fe->body->captured_count = capture_size;
+            fe->body->captured_outer = outer;
+        } else if (names) c->own_names = 1;
+    } else {
+        c->captured_names = NULL;
+        c->captured_values = NULL;
+    }
+    regs[pc->r0] = value_closure(c);
+    c->scope = 0;
+    if (fe->nested && parent_fe) {
+        if (GET_TYPE(regs[pc->r1]) != VAL_INT) regs[pc->r1] = value_int(++glow_vm->nested_scopes);
+        c->scope = AS_INT(regs[pc->r1]);
+        show_nested_function(c, parent_fe, regs);
+    }
+}
+/* OP_LAMBDA in compiled code. glow_thread_ctx.closure is only this code's own
+   when the code captures (see jit_enter). */
+void jit_make_closure(Instruction *pc, Value *regs, int captures) {
+    make_closure(pc, regs, captures ? glow_thread_ctx.closure : NULL, 0);
+}
+
 Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure, int base_reg) {
      #ifdef _WIN32
      glow_ensure_veh();
@@ -4443,64 +4510,10 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     l_OP_FILE_APPEND: pc++; goto l_DISPATCH;
     l_OP_FSTRING: pc++; goto l_DISPATCH;
     l_OP_LIST_COMP: pc++; goto l_DISPATCH;
-    l_OP_LAMBDA: {
-        FuncEntry *fe = func_get((const char*)pc->ptr);
-        if (!fe) { pending_exception = value_string_copy("LAMBDA function not found"); has_exception = 1; goto l_OP_THROW; }
-        Closure *c = pc->is_stack_alloc ? gc_alloc_stack(sizeof(Closure), OBJ_CLOSURE) : gc_alloc(sizeof(Closure), OBJ_CLOSURE);
-        c->param_count = fe->param_count; c->params = fe->params; c->body = fe->body;
-        FuncEntry *parent_fe = (FuncEntry*)pc->cache[0].key;
-        int capture_size = 0;
-        if (parent_fe) capture_size += parent_fe->local_count;
-        if (current_closure) capture_size += current_closure->captured_count;
-        c->captured_count = capture_size;
-        c->own_names = 0;
-        if (capture_size > 0) {
-            /* Closures of one body nearly always capture the same names in
-               the same order: the enclosing function's, then those of the
-               closure it runs with, when that shares its names too. They
-               share one array, which stays as long as the body. */
-            const char **outer = current_closure ? current_closure->captured_names : NULL;
-            int outer_shared = !current_closure || !current_closure->own_names;
-            const char **names = NULL;
-            if (outer_shared && fe->body->captured_names && fe->body->captured_count == capture_size && fe->body->captured_outer == outer)
-                c->captured_names = fe->body->captured_names;
-            else c->captured_names = names = malloc(sizeof(const char*) * capture_size);
-            c->captured_values = malloc(sizeof(Value) * capture_size);
-            /* Lookups take the first match, so the enclosing function's own
-               variables come before the ones it inherited. */
-            int idx = 0;
-            if (parent_fe) {
-                for (int i=0; i<parent_fe->local_count; i++) {
-                    if (names) names[idx] = parent_fe->local_names[i];
-                    c->captured_values[idx] = vm_stack[base_reg + (parent_fe->local_regs ? parent_fe->local_regs[i] : i)];
-                    idx++;
-                }
-            }
-            if (current_closure) {
-                for (int i=0; i<current_closure->captured_count; i++) {
-                    if (names) names[idx] = current_closure->captured_names[i];
-                    c->captured_values[idx] = current_closure->captured_values[i];
-                    idx++;
-                }
-            }
-            if (names && outer_shared && !fe->body->captured_names) {
-                fe->body->captured_names = names;
-                fe->body->captured_count = capture_size;
-                fe->body->captured_outer = outer;
-            } else if (names) c->own_names = 1;
-        } else {
-            c->captured_names = NULL;
-            c->captured_values = NULL;
-        }
-        R(pc->r0) = value_closure(c);
-        c->scope = 0;
-        if (fe->nested && parent_fe) {
-            if (GET_TYPE(R(pc->r1)) != VAL_INT) R(pc->r1) = value_int(++vm->nested_scopes);
-            c->scope = AS_INT(R(pc->r1));
-            show_nested_function(c, parent_fe, &vm_stack[base_reg]);
-        }
+    l_OP_LAMBDA:
+        make_closure(pc, &vm_stack[base_reg], current_closure, pc->is_stack_alloc);
+        if (has_exception) goto l_OP_THROW;
         pc++; goto l_DISPATCH;
-    }
 
     l_OP_TRACE_ENTER: {
         Trace *t = (Trace*)pc->trace;
