@@ -1,0 +1,6 @@
+RuntimeError
+no paper
+in tests/test_trace_text.glow:5
+at broken (tests/test_trace_text.glow:5)
+at Tray::open (tests/test_trace_text.glow:11)
+at through_with (tests/test_trace_text.glow:18)
