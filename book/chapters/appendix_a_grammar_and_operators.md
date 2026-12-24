@@ -40,28 +40,33 @@ For the grammar, see `src/glowlang.y` and `src/glowlang.l`.
 |---|---|---|---|
 | `let` | — | `for` | `every` |
 | `func` | `action`, `can` | `each` | — |
-| `lambda` | — | `in`, `from`, `to` | — |
-| `return` | — | `while`, `until` | — |
-| `blueprint` | `class`, `Blueprint` | `repeat`, `times` | — |
+| `func(...)` *(no name)* | `lambda` | `in`, `from`, `to` | — |
+| `give back` | `return` | `loop when` | `while` |
+| `blueprint` | `class`, `Blueprint` | `until`, `repeat`, `times` | — |
 | `trait` | — | `stop` | `break` |
 | `extends` | — | `skip` | `continue` |
-| `use` | `import` *(file paths)* | `try`, `catch`, `finally`, `throw` | — |
+| `use` | `import` *(file paths)* | `attempt`, `always` | `try`, `finally` |
 | `when` | `if` | `and`, `or`, `not` | — |
 | `eif` | — | `is`, `is not` | *(same as `==`, `!=`)* |
 | `otherwise` | `else` | `true`, `false` | — |
 | `show` | `print` | `spawn`, `whenever` | — |
 | `write` | — | `end` | — |
+| `catch`, `throw` | — | | |
 
 ### Contextual Keywords & Predefined Identifiers
 
 | Word | Where Recognized as Keyword / Special | Usable as Variable Elsewhere? |
 |---|---|---|
-| `match` | Line-initial (depth `0`) when line ends with `:` | Yes |
-| `case` | Line-initial (depth `0`) when line ends with `:` | Yes |
+| `choose`, `match` | Line-initial (depth `0`) when line ends with `:` | Yes |
+| `option`, `case` | Line-initial (depth `0`) when line ends with `:` | Yes |
 | `enum` | Line-initial (depth `0`) before `<ID> :` | Yes |
 | `yield` | Statement-initial only (`yield`, `yield expr`, `yield from expr`) | Yes |
+| `give back`, `hand out` | The two words side by side | Yes |
+| `loop` | Line-initial before `when`, when line ends with `:` | Yes |
+| `attempt`, `always` | Alone on a line before `:` | Yes |
+| `using` | Line-initial (`using expr [as id]:`) when line ends with `:` | Yes |
 | `with` | Statement-initial only (`with expr [as id]:`) | Yes |
-| `as` | Inside `with ... :` header at depth `0` only | Yes |
+| `as` | Inside `using ... :` or `with ... :` header at depth `0` only | Yes |
 | `none`, `pass` | Predefined globals initialized to `VAL_NONE` | Avoid shadowing |
 | `self` | Implicit register `R0` inside `blueprint` and `trait` methods | Outside methods |
 | `super` | `super.method(...)` inside `extends` methods | When shadowed |

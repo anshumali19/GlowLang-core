@@ -42,6 +42,12 @@ try:
     show sc["code"]
     let sb = process.run([process.executable, "fmt", "-"], {"input": "when true:\nlet = 2\nend\n"})
     show sb["code"], sb["stdout"] == ""
+
+    show "--- choose, attempt, loop when, using and func values"
+    let own = "func f(v):\nchoose v:\noption 1:\ngive back 1\noption 2:\nattempt:\nuse_it()\nalways:\nshow 2\nend\notherwise:\nloop when v:\nstop\nend\nend\nusing v as w:\nshow [1].map(func(x):\ngive back x\nend)\nend\nend\n"
+    let so = process.run([process.executable, "fmt", "-"], {"input": own})
+    show so["code"]
+    show so["stdout"].replace("\r\n", "\n")
 finally:
     fs.remove_all(dir)
 end

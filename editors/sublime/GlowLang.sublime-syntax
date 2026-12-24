@@ -165,7 +165,7 @@ contexts:
       scope: keyword.control.exception.glowlang
 
     # match / case / enum: keywords only at the start of a statement line
-    - match: '^\s*(match|case)\b(?=\s.*:\s*(#.*)?$)'
+    - match: '^\s*(match|case|choose|option)\b(?=\s.*:\s*(#.*)?$)'
       captures:
         1: keyword.control.match.glowlang
     - match: '^\s*(enum)\b(?=\s+\w+\s*:)'
@@ -174,8 +174,8 @@ contexts:
     # @decorator lines above a func
     - match: '^\s*@[A-Za-z_][\w.]*'
       scope: entity.name.function.decorator.glowlang
-    # yield: a keyword only at the start of a statement
-    - match: '^\s*(yield)\b'
+    # keywords only at the start of a statement
+    - match: '^\s*(yield|hand\s+out|give\s+back|loop(?=\s+when\b)|(?:attempt|always)(?=\s*:\s*(?:#.*)?$)|using(?=\s.*:\s*(?:#.*)?$))\b'
       captures:
         1: keyword.control.flow.glowlang
     # with ... as name: keywords only in a with statement's header

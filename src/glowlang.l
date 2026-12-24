@@ -1,6 +1,7 @@
 %{
 #include "glowlang.h"
 #include "glowlang.tab.h"
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -151,6 +152,32 @@ static int lex_gives(void) {
            ((func_header_depth >= 0 && lexer_bracket_depth == func_header_depth) || lambda_header_tok == lexer_tok - 1);
 }
 #define YY_USER_ACTION { lexer_prev_start = lexer_at_stmt_start; lexer_at_stmt_start = 0; lexer_tok++; }
+/* Whether the rest of the line, after a word that starts a statement, is a
+   block header (`case 1, 2:`) and not a value that goes on below it
+   (`case = {"a":`, `case = lambda(x):`): brackets closed, no lambda or func
+   outside them, and a `:` at the end. The rule that asks has matched the
+   whole line, so it is in the buffer; yytext[yyleng] is the blank after the
+   word, which flex holds as a zero byte. */
+static int lex_block_header(void) {
+    if (!lexer_prev_start) return 0;
+    int depth = 0;
+    char last = 0;
+    for (const char *p = yytext + yyleng + 1; *p && *p != '\n' && *p != '#'; p++) {
+        char c = *p;
+        if (c == '"' || c == '\'') {
+            while (*++p && *p != '\n' && *p != c) if (*p == '\\' && p[1]) p++;
+            if (*p != c) return 0;
+        } else if (isalpha((unsigned char)c) || c == '_') {
+            const char *w = p;
+            while (isalnum((unsigned char)p[1]) || p[1] == '_') p++;
+            size_t n = (size_t)(p - w) + 1;
+            if (depth == 0 && ((n == 4 && memcmp(w, "func", 4) == 0) || (n == 6 && memcmp(w, "lambda", 6) == 0))) return 0;
+        } else if (strchr("([{", c)) depth++;
+        else if (strchr(")]}", c)) depth--;
+        if (!isspace((unsigned char)c)) last = c;
+    }
+    return depth == 0 && last == ':';
+}
 static int lex_identifier(void) {
     yylval.str_val = (const char *)intern_string(yytext);
     id_tok = lexer_tok;
@@ -164,8 +191,10 @@ static int lex_identifier(void) {
 
 %%
 
-"match"/[ \t]+[^\n]*":"[ \t\r]*("#"[^\n]*)?\n  { return lexer_prev_start ? MATCH : lex_identifier(); }
-"case"/[ \t]+[^\n]*":"[ \t\r]*("#"[^\n]*)?\n   { return lexer_prev_start ? CASE : lex_identifier(); }
+"match"/[ \t]+[^\n]*":"[ \t\r]*("#"[^\n]*)?\n  { return lex_block_header() ? MATCH : lex_identifier(); }
+"choose"/[ \t]+[^\n]*":"[ \t\r]*("#"[^\n]*)?\n { return lex_block_header() ? MATCH : lex_identifier(); }
+"case"/[ \t]+[^\n]*":"[ \t\r]*("#"[^\n]*)?\n   { return lex_block_header() ? CASE : lex_identifier(); }
+"option"/[ \t]+[^\n]*":"[ \t\r]*("#"[^\n]*)?\n { return lex_block_header() ? CASE : lex_identifier(); }
 "enum"/[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*":"  { return lexer_prev_start ? ENUM : lex_identifier(); }
 "show"                 { return SHOW; }
 "print"                { return SHOW; }
@@ -176,6 +205,19 @@ static int lex_identifier(void) {
 "otherwise"            { return OTHERWISE; }
 "else"                 { return OTHERWISE; }
 "while"                { return WHILE; }
+ /* GlowLang's own spellings of while, return, yield, lambda, with, try and
+    finally. Each is a form no program could use before: two names side by
+    side, `func` without a name, or a word before a `:` that ends the line.
+    So variables and functions named loop, give, hand, using, attempt or
+    always keep working. */
+"loop"/[ \t]+"when"[ \t]+[^\n]*":"[ \t\r]*("#"[^\n]*)?\n { return lex_block_header() ? LOOP : lex_identifier(); }
+"give"[ \t]+"back"/[^A-Za-z0-9_]          { return RETURN; }
+"hand"[ \t]+"out"/[^A-Za-z0-9_]           { return YIELD; }
+"func"/[ \t]*"("                         { lambda_wait = lexer_bracket_depth; return LAMBDA; }
+"using"/[ \t]+[^\n]*":"[ \t\r]*("#"[^\n]*)?\n { if (!lex_block_header()) return lex_identifier();
+                         lexer_with_header = 1; return WITH; }
+"attempt"/[ \t]*":"[ \t\r]*("#"[^\n]*)?\n { return lexer_prev_start ? TRY : lex_identifier(); }
+"always"/[ \t]*":"[ \t\r]*("#"[^\n]*)?\n  { return lexer_prev_start ? FINALLY : lex_identifier(); }
 "until"                { return UNTIL; }
 "repeat"               { return REPEAT; }
 "times"                { return TIMES_KW; }

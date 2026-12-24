@@ -47,13 +47,17 @@ vim.api.nvim_create_autocmd("FileType", {
             syntax keyword glowKeyword is is_not from to every blueprint action can
             syntax keyword glowKeyword and or not
             " match / case / enum only at the start of a statement line
-            syntax match glowKeyword /^\s*\zs\(match\|case\)\ze\s.*:\s*\(#.*\)\=$/
+            syntax match glowKeyword /^\s*\zs\(match\|case\|choose\|option\)\ze\s.*:\s*\(#.*\)\=$/
             syntax match glowKeyword /^\s*\zsenum\ze\s\+\w\+\s*:/
             " @decorator lines above a func
             syntax match glowDecorator /^\s*\zs@[A-Za-z_][A-Za-z0-9_.]*/
             highlight default link glowDecorator PreProc
             " yield only at the start of a statement
             syntax match glowKeyword /^\s*\zsyield\>/
+            " two-word and one-word forms of return, yield, while, with, try, finally
+            syntax match glowKeyword /^\s*\zs\(give\s\+back\|hand\s\+out\|loop\s\+when\)\>/
+            syntax match glowKeyword /^\s*\zsusing\ze\s.*:\s*\(#.*\)\=$/
+            syntax match glowKeyword /^\s*\zs\(attempt\|always\)\ze\s*:\s*\(#.*\)\=$/
             " with, and as in a with header
             syntax match glowKeyword /^\s*\zswith\>/
             syntax match glowKeyword /^\s*with\>.*\<\zsas\ze\s\+\w\+\s*[,:]/
