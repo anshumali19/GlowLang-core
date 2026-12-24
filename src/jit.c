@@ -331,6 +331,18 @@ static int jit_tests_bool(const Bytecode *bc, int i, const unsigned char *target
     }
 }
 
+/* Does == or != at i have a bool or none on its right, going by the
+   instruction before it? Only a hint, for which checks to compile: `none` is a
+   global like any other, and a jump may land on i. */
+static int jit_bits_right(const Bytecode *bc, int i) {
+    const Instruction *p = &bc->code[i];
+    if (i < 1 || p[-1].r0 != p->r2 || (p->op != OP_EQ && p->op != OP_EQ_INT && p->op != OP_NEQ)) return 0;
+    if (p[-1].op == OP_CONST_BOOL) return 1;
+    if (p[-1].op != OP_LOAD_VAR || bc->captures) return 0;
+    Value v = glow_vm->globals.values[p[-1].arg];
+    return v == value_none() || (v & ~(Value)1) == value_bool(0);
+}
+
 /* Instruction i compares into pc->r0; can it fuse with the jump after it?
    Returns the jump's sense (0: jump if false, 1: jump if true) or -1. */
 static int jit_fusable_branch(const Bytecode *bc, int i, const unsigned char *targets) {
@@ -1832,13 +1844,14 @@ static void emit_jump_if(JITBuffer *buf, int reg, int is_bool, int sense, int ta
     jump_list_patch(buf, &done, buf->size);
 }
 
-// Inline integer ordered comparisons; produces a bool value. Mixed types fall
-// back to slow_fn (a jit_int_* helper). With sense >= 0 it is fused with the
+// Inline comparisons of numbers; produces a bool value. Other types fall back
+// to slow_fn, but with `bits` (see jit_bits_right) == and != with a bool or
+// none on the right are done here too. With sense >= 0 it is fused with the
 // following conditional jump (see jit_fusable_branch): it jumps to `target`
 // when the comparison is true (sense 1) or false (sense 0), and produces no
 // boolean at all.
 static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, uintptr_t slow_fn, int i,
-                                int sense, int target, X86Jump *jumps, int *njumps) {
+                                int bits, int sense, int target, X86Jump *jumps, int *njumps) {
     uint32_t jne_a, jne_b;
     /* Shifted payloads keep their signed order, so they compare as they are. */
     emit_int_tags_check(buf, r1, r2, &jne_a, &jne_b);
@@ -1846,8 +1859,9 @@ static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, 
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xc8); // cmp rax, rcx
     /* setcc / jcc condition codes for "true": l, g, le, ge, e */
+    int neq = op == OP_NEQ, eq = op == OP_EQ_INT || neq;
     unsigned char cc_true = op == OP_LT_INT ? 0x0c : op == OP_GT_INT ? 0x0f : op == OP_LTE_INT ? 0x0e :
-                            op == OP_GTE_INT ? 0x0d : 0x04;
+                            op == OP_GTE_INT ? 0x0d : neq ? 0x05 : 0x04;
     if (sense >= 0) {
         emit_jcc_to_instr(buf, (unsigned char)(0x80 | (sense ? cc_true : (cc_true ^ 1))), target, jumps, njumps);
     } else {
@@ -1875,17 +1889,18 @@ static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, 
        an unordered result (NaN) is false either way. */
     unsigned char fcc_true = (op == OP_LT_INT || op == OP_GT_INT) ? 0x07 : 0x03;   /* a / ae */
     if (sense < 0) {
-        if (op == OP_EQ_INT) {
+        if (eq) {
             jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x94); jit_emit_byte(buf, 0xc0); // sete al
             jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x9b); jit_emit_byte(buf, 0xc1); // setnp cl
             jit_emit_byte(buf, 0x20); jit_emit_byte(buf, 0xc8);                         // and al, cl
+            if (neq) { jit_emit_byte(buf, 0x34); jit_emit_byte(buf, 0x01); }            // xor al, 1
         } else {
             jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, (unsigned char)(0x90 | fcc_true)); jit_emit_byte(buf, 0xc0); // seta / setae al
         }
         jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xb6); jit_emit_byte(buf, 0xc0); // movzx eax, al
         emit_or_rax_bool_tag(buf);
-    } else if (op == OP_EQ_INT) {
-        if (sense) {
+    } else if (eq) {
+        if (sense != neq) {   /* jump when equal */
             jit_emit_byte(buf, 0x7a); jit_emit_byte(buf, 0x06);                       // jp +6 (unordered: not equal)
             emit_jcc_to_instr(buf, 0x84, target, jumps, njumps);                    // je target
         } else {
@@ -1898,6 +1913,33 @@ static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, 
     }
     uint32_t jmp_done2 = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
     jump_list_patch(buf, &helper, buf->size);
+    uint32_t done3 = 0;
+    if (bits) {
+        /* A bool or none equals only the same bits (see val_eq). */
+        JumpList same_bits = {0}, call = {0};
+        emit_mov_rcx_reg(buf, r2);
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xca); // mov rdx, rcx
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
+        jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xea); jit_emit_u32(buf, 0x7ffb); // sub edx, 0x7FFB (string)
+        jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0x03); // cmp edx, 3 (string to object)
+        emit_jcc_to(buf, 0x86, &call);                                              // jbe
+        jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xff); // cmp edx, -1 (bool)
+        emit_jcc_to(buf, 0x84, &same_bits);
+        jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0x04); // cmp edx, 4 (none)
+        emit_jcc_to(buf, 0x85, &call);
+        jump_list_patch(buf, &same_bits, buf->size);
+        emit_mov_rax_reg(buf, r1);
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xc8); // cmp rax, rcx
+        if (sense >= 0) {
+            emit_jcc_to_instr(buf, (unsigned char)(0x80 | (sense ? cc_true : (cc_true ^ 1))), target, jumps, njumps);
+        } else {
+            jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, (unsigned char)(0x90 | cc_true)); jit_emit_byte(buf, 0xc0); // setcc al
+            jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0xb6); jit_emit_byte(buf, 0xc0); // movzx eax, al
+            emit_or_rax_bool_tag(buf);
+        }
+        done3 = emit_jmp_fwd(buf);
+        jump_list_patch(buf, &call, buf->size);
+    }
     emit_call_binop_helper(buf, r1, r2, slow_fn);
     emit_deopt_check(buf, i); /* incomparable operands: the interpreter raises */
     if (sense >= 0) {
@@ -1905,6 +1947,7 @@ static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, 
         emit_jcc_to_instr(buf, sense ? 0x85 : 0x84, target, jumps, njumps);         // jnz / jz target
     }
     *(uint32_t*)(buf->code + jmp_done2 + 1) = (uint32_t)(buf->size - (jmp_done2 + 5));
+    if (bits) *(uint32_t*)(buf->code + done3 + 1) = (uint32_t)(buf->size - (done3 + 5));
     uint32_t done_pos = buf->size;
     if (sense < 0) emit_mov_reg_rax(buf, r0);
     *(uint32_t*)(buf->code + jne_a + 2) = (uint32_t)(slow_pos - (jne_a + 6));
@@ -1917,18 +1960,18 @@ static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, 
    loop moves past it). Uses the loop's buf, pc, i, offsets, jumps,
    jump_count, targets and cmp_fn. */
 #define EMIT_CMP_MAYBE_FUSED(cmp_op) do { \
-        int sense_ = jit_fusable_branch(bc, i, targets); \
+        int sense_ = jit_fusable_branch(bc, i, targets), bits_ = jit_bits_right(bc, i); \
         if (sense_ >= 0) { \
-            emit_jit_int_cmp_ex(&buf, (cmp_op), pc->r0, pc->r1, pc->r2, cmp_fn, i, sense_, bc->code[i + 1].arg, jumps, &jump_count); \
+            emit_jit_int_cmp_ex(&buf, (cmp_op), pc->r0, pc->r1, pc->r2, cmp_fn, i, bits_, sense_, bc->code[i + 1].arg, jumps, &jump_count); \
             i++; \
             offsets[i] = buf.size; \
         } else { \
-            emit_jit_int_cmp(&buf, (cmp_op), pc->r0, pc->r1, pc->r2, cmp_fn, i); \
+            emit_jit_int_cmp(&buf, (cmp_op), pc->r0, pc->r1, pc->r2, cmp_fn, i, bits_); \
         } \
     } while (0)
 
-static void emit_jit_int_cmp(JITBuffer *buf, int op, int r0, int r1, int r2, uintptr_t slow_fn, int i) {
-    emit_jit_int_cmp_ex(buf, op, r0, r1, r2, slow_fn, i, -1, 0, NULL, NULL);
+static void emit_jit_int_cmp(JITBuffer *buf, int op, int r0, int r1, int r2, uintptr_t slow_fn, int i, int bits) {
+    emit_jit_int_cmp_ex(buf, op, r0, r1, r2, slow_fn, i, bits, -1, 0, NULL, NULL);
 }
 
 static void emit_disp32(JITBuffer *buf, size_t off) { jit_emit_u32(buf, (uint32_t)off); }
@@ -2060,7 +2103,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
     emit_zero_registers(&buf, vars, temps);
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
-    X86Jump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to four */
+    X86Jump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five */
     unsigned char *targets = jit_jump_targets(bc);
     int jump_count = 0;
 
@@ -2145,25 +2188,8 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                     pc->op == OP_LTE  ? (uintptr_t)jit_val_lte :
                     pc->op == OP_GTE  ? (uintptr_t)jit_val_gte :
                     pc->op == OP_EQ   ? (uintptr_t)jit_val_eq  : (uintptr_t)jit_val_neq;
-                int int_op = -1;
-                switch (pc->op) {
-                    case OP_LT:  int_op = OP_LT_INT; break;
-                    case OP_GT:  int_op = OP_GT_INT; break;
-                    case OP_LTE: int_op = OP_LTE_INT; break;
-                    case OP_GTE: int_op = OP_GTE_INT; break;
-                    case OP_EQ:  int_op = OP_EQ_INT; break;
-                    default:     int_op = -1; break;
-                }
-                if (int_op >= 0) {
-                    EMIT_CMP_MAYBE_FUSED(int_op);
-                } else {
-                    emit_mov_arg1_reg(&buf, pc->r1);
-                    emit_mov_arg2_reg(&buf, pc->r2);
-                    emit_mov_rax_imm64(&buf, cmp_fn);
-                    emit_call_rax(&buf);
-                    emit_deopt_check(&buf, i);
-                    emit_mov_reg_rax(&buf, pc->r0);
-                }
+                EMIT_CMP_MAYBE_FUSED(pc->op == OP_LT ? OP_LT_INT : pc->op == OP_GT ? OP_GT_INT : pc->op == OP_LTE ? OP_LTE_INT :
+                                     pc->op == OP_GTE ? OP_GTE_INT : pc->op == OP_EQ ? OP_EQ_INT : OP_NEQ);
                 break;
             }
             /* not, in and slices call the interpreter's own routines; skip
@@ -2576,7 +2602,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
     if (!osr_mode) emit_zero_registers(&buf, vars, temps);
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
-    X86Jump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to four */
+    X86Jump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five */
     unsigned char *targets = jit_jump_targets(bc);
     int jump_count = 0;
 
@@ -2661,25 +2687,8 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                     pc->op == OP_LTE  ? (uintptr_t)jit_val_lte :
                     pc->op == OP_GTE  ? (uintptr_t)jit_val_gte :
                     pc->op == OP_EQ   ? (uintptr_t)jit_val_eq  : (uintptr_t)jit_val_neq;
-                int int_op = -1;
-                switch (pc->op) {
-                    case OP_LT:  int_op = OP_LT_INT; break;
-                    case OP_GT:  int_op = OP_GT_INT; break;
-                    case OP_LTE: int_op = OP_LTE_INT; break;
-                    case OP_GTE: int_op = OP_GTE_INT; break;
-                    case OP_EQ:  int_op = OP_EQ_INT; break;
-                    default:     int_op = -1; break;
-                }
-                if (int_op >= 0) {
-                    EMIT_CMP_MAYBE_FUSED(int_op);
-                } else {
-                    emit_mov_arg1_reg(&buf, pc->r1);
-                    emit_mov_arg2_reg(&buf, pc->r2);
-                    emit_mov_rax_imm64(&buf, cmp_fn);
-                    emit_call_rax(&buf);
-                    emit_deopt_check(&buf, i);
-                    emit_mov_reg_rax(&buf, pc->r0);
-                }
+                EMIT_CMP_MAYBE_FUSED(pc->op == OP_LT ? OP_LT_INT : pc->op == OP_GT ? OP_GT_INT : pc->op == OP_LTE ? OP_LTE_INT :
+                                     pc->op == OP_GTE ? OP_GTE_INT : pc->op == OP_EQ ? OP_EQ_INT : OP_NEQ);
                 break;
             }
             /* not, in and slices call the interpreter's own routines; skip
@@ -3774,12 +3783,12 @@ static void a64_branch_to_instr_if(A64 *a, int cond, int target, A64InstrJump *j
    an A64 condition flips its low bit; for the float conditions below the
    inverse also holds when the result is unordered, so NaN is "false". */
 static void a64_int_cmp_ex(A64 *a, int op, int r0, int r1, int r2, const void *slow_fn, int i,
-                           int sense, int target, A64InstrJump *jumps, int *njumps) {
+                           int bits, int sense, int target, A64InstrJump *jumps, int *njumps) {
     A64Jumps slow = {0};
     a64_load_ints(a, r1, r2, &slow);
     a64_emit(a, a64_cmp(0, 1));
     int cond = op == OP_LT_INT ? A64_LT : op == OP_GT_INT ? A64_GT :
-               op == OP_LTE_INT ? A64_LE : op == OP_GTE_INT ? A64_GE : A64_EQ;
+               op == OP_LTE_INT ? A64_LE : op == OP_GTE_INT ? A64_GE : op == OP_NEQ ? A64_NE : A64_EQ;
     if (sense >= 0) {
         a64_branch_to_instr_if(a, sense ? cond : (cond ^ 1), target, jumps, njumps);
     } else {
@@ -3791,13 +3800,14 @@ static void a64_int_cmp_ex(A64 *a, int op, int r0, int r1, int r2, const void *s
     a64_jumps_link_here(a, &slow);
     /* Ints and doubles compare as doubles (exact for 48-bit ints). After
        fcmp an unordered (NaN) result sets NZCV to 0011, which makes MI, LS,
-       GT, GE and EQ all false, as the interpreter's comparisons are. */
+       GT, GE and EQ all false and NE true, as the interpreter's comparisons
+       are. */
     A64Jumps helper = {0};
     a64_load_number(a, r1, 0, 0, &helper);
     a64_load_number(a, r2, 1, 0, &helper);
     a64_emit(a, a64_fcmp(0, 1));
     int fcond = op == OP_LT_INT ? A64_MI : op == OP_GT_INT ? A64_GT :
-                op == OP_LTE_INT ? A64_LS : op == OP_GTE_INT ? A64_GE : A64_EQ;
+                op == OP_LTE_INT ? A64_LS : op == OP_GTE_INT ? A64_GE : op == OP_NEQ ? A64_NE : A64_EQ;
     if (sense >= 0) {
         a64_branch_to_instr_if(a, sense ? fcond : (fcond ^ 1), target, jumps, njumps);
     } else {
@@ -3805,8 +3815,31 @@ static void a64_int_cmp_ex(A64 *a, int op, int r0, int r1, int r2, const void *s
         a64_mov_imm(a, 0, value_bool(0));
         a64_emit(a, a64_orr(0, 0, 2));
     }
-    uint32_t done2 = a64_b_fwd(a);
+    uint32_t done2 = a64_b_fwd(a), done3 = 0;
     a64_jumps_link_here(a, &helper);
+    if (bits) {
+        /* A bool or none equals only the same bits (see val_eq). */
+        a64_load_reg(a, 0, r1);
+        a64_load_reg(a, 1, r2);
+        a64_emit(a, a64_lsr_imm(9, 1, 48));
+        a64_emit(a, a64_movz_w(10, 0x7FFA));   /* VAL_BOOL */
+        a64_emit(a, a64_cmp(9, 10));
+        uint32_t is_bool = a64_bcond_fwd(a, A64_EQ);
+        a64_emit(a, a64_movz_w(10, 0x7FFF));   /* VAL_NONE */
+        a64_emit(a, a64_cmp(9, 10));
+        uint32_t call = a64_bcond_fwd(a, A64_NE);
+        a64_link_here(a, is_bool);
+        a64_emit(a, a64_cmp(0, 1));
+        if (sense >= 0) {
+            a64_branch_to_instr_if(a, sense ? cond : (cond ^ 1), target, jumps, njumps);
+        } else {
+            a64_emit(a, a64_cset(2, cond));
+            a64_mov_imm(a, 0, value_bool(0));
+            a64_emit(a, a64_orr(0, 0, 2));
+        }
+        done3 = a64_b_fwd(a);
+        a64_link_here(a, call);
+    }
     a64_call_binop(a, r1, r2, slow_fn);
     a64_deopt_check(a, i);   /* incomparable operands: the interpreter raises */
     if (sense >= 0) {
@@ -3816,23 +3849,24 @@ static void a64_int_cmp_ex(A64 *a, int op, int r0, int r1, int r2, const void *s
     }
     a64_link_here(a, done);
     a64_link_here(a, done2);
+    if (bits) a64_link_here(a, done3);
     if (sense < 0) a64_store_reg(a, 0, r0);
 }
 
-static void a64_int_cmp(A64 *a, int op, int r0, int r1, int r2, const void *slow_fn, int i) {
-    a64_int_cmp_ex(a, op, r0, r1, r2, slow_fn, i, -1, 0, NULL, NULL);
+static void a64_int_cmp(A64 *a, int op, int r0, int r1, int r2, const void *slow_fn, int i, int bits) {
+    a64_int_cmp_ex(a, op, r0, r1, r2, slow_fn, i, bits, -1, 0, NULL, NULL);
 }
 
 /* The x86 EMIT_CMP_MAYBE_FUSED for a64_compile's loop (A, bc, pc, i, fn,
    offsets, jumps, njumps, targets). */
 #define A64_CMP_MAYBE_FUSED(cmp_op) do { \
-        int sense_ = jit_fusable_branch(bc, i, targets); \
+        int sense_ = jit_fusable_branch(bc, i, targets), bits_ = jit_bits_right(bc, i); \
         if (sense_ >= 0) { \
-            a64_int_cmp_ex(A, (cmp_op), pc->r0, pc->r1, pc->r2, fn, i, sense_, bc->code[i + 1].arg, jumps, &njumps); \
+            a64_int_cmp_ex(A, (cmp_op), pc->r0, pc->r1, pc->r2, fn, i, bits_, sense_, bc->code[i + 1].arg, jumps, &njumps); \
             i++; \
             offsets[i] = a64_here(A); \
         } else { \
-            a64_int_cmp(A, (cmp_op), pc->r0, pc->r1, pc->r2, fn, i); \
+            a64_int_cmp(A, (cmp_op), pc->r0, pc->r1, pc->r2, fn, i, bits_); \
         } \
     } while (0)
 
@@ -3902,7 +3936,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
     if (!osr) a64_zero_registers(A, vars, temps);
 
     uint32_t *offsets = calloc((size_t)bc->count + 1, sizeof(uint32_t));
-    A64InstrJump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to three */
+    A64InstrJump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to four */
     int njumps = 0;
     unsigned char *targets = jit_jump_targets(bc);
 
@@ -3959,20 +3993,16 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_int_mul(A, pc->r0, pc->r1, pc->r2, i); break;
             case OP_DIV:
                 a64_div(A, pc->r0, pc->r1, pc->r2, i); break;
-            case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: {
+            case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ: {
                 const void *fn = pc->op == OP_LT ? (const void*)jit_val_lt : pc->op == OP_GT ? (const void*)jit_val_gt :
                                  pc->op == OP_LTE ? (const void*)jit_val_lte : pc->op == OP_GTE ? (const void*)jit_val_gte :
-                                 (const void*)jit_val_eq;
+                                 pc->op == OP_EQ ? (const void*)jit_val_eq : (const void*)jit_val_neq;
                 int int_op = pc->op == OP_LT ? OP_LT_INT : pc->op == OP_GT ? OP_GT_INT :
-                             pc->op == OP_LTE ? OP_LTE_INT : pc->op == OP_GTE ? OP_GTE_INT : OP_EQ_INT;
+                             pc->op == OP_LTE ? OP_LTE_INT : pc->op == OP_GTE ? OP_GTE_INT :
+                             pc->op == OP_EQ ? OP_EQ_INT : OP_NEQ;
                 A64_CMP_MAYBE_FUSED(int_op);
                 break;
             }
-            case OP_NEQ:
-                a64_call_binop(A, pc->r1, pc->r2, (const void*)jit_val_neq);
-                a64_deopt_check(A, i);
-                a64_store_reg(A, 0, pc->r0);
-                break;
             case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT: {
                 const void *fn = pc->op == OP_LT_INT ? (const void*)jit_int_lt : pc->op == OP_GT_INT ? (const void*)jit_int_gt :
                                  pc->op == OP_LTE_INT ? (const void*)jit_int_lte : pc->op == OP_GTE_INT ? (const void*)jit_int_gte :
