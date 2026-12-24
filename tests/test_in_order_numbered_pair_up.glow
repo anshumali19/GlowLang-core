@@ -1,0 +1,37 @@
+# Methods that do what sorted, reversed, enumerate, zip and ord do.
+let xs = [3, 1, 2]
+show xs.in_order(), xs.in_order(none, true), xs.backwards(), xs
+show ["bb", "a", "ccc"].in_order(func(s): s.len(), true), {5, 4}.in_order(), [].in_order(), [].backwards()
+show xs.numbered(), xs.numbered(1), "é漢".numbered(), "".numbered(), "né".backwards()
+show [1, 2, 3].pair_up(["a", "b"]), [1].pair_up([2], [3]), [1].pair_up()
+show "A".code(), "漢字".code(), chr("é".code())
+show xs.in_order() == sorted(xs), xs.backwards() == reversed(xs), xs.numbered() == enumerate(xs), xs.pair_up(xs) == zip(xs, xs)
+for each [place, name] in ["Zoë", "Ada"].in_order().numbered(1):
+    show place, name
+end
+
+func refused(f):
+    try:
+        show f()
+    catch e:
+        show e
+    end
+end
+refused(func(): "".code())
+refused(func(): [1].pair_up(2))
+refused(func(): [1, "a"].in_order())
+refused(func(): {"a": 1}.in_order())
+
+# A key of that name in a dict still comes first, and so do names of a program.
+let d = {"in_order": func(): "from the dict"}
+show d.in_order()
+blueprint Shelf:
+    func numbered():
+        return "from the class"
+    end
+end
+show Shelf().numbered()
+func numbered(x):
+    return "from the program"
+end
+show numbered(1), [7].numbered()

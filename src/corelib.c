@@ -257,7 +257,7 @@ static Value core_sum(int argc, Value *args) {
     return value_from_double(fsum);
 }
 
-/* sorted(list, key, descending): a new sorted list. */
+/* items.in_order(key, descending), sorted(items, key, descending): a new sorted list. */
 static Value core_sorted(int argc, Value *args) {
     if (argc >= 1 && is_set(args[0])) {
         /* sorted(a_set): a list of its items. */
@@ -373,7 +373,7 @@ static Value core_chr(int argc, Value *args) {
 static Value core_ord(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return raise("ord() needs a string");
     const unsigned char *s = (const unsigned char*)AS_STRING(args[0]);
-    if (rope_length(args[0]) == 0) return raise("ord() of an empty string");
+    if (rope_length(args[0]) == 0) return raise("an empty string has no character code");
     int n = s[0] < 0x80 ? 1 : (s[0] >> 5) == 6 ? 2 : (s[0] >> 4) == 14 ? 3 : (s[0] >> 3) == 30 ? 4 : 0;
     if (!n) return value_int(s[0]);
     int64_t c = n == 1 ? s[0] : n == 2 ? (s[0] & 0x1F) : n == 3 ? (s[0] & 0x0F) : (s[0] & 0x07);
@@ -1442,7 +1442,11 @@ static Value lock_m_locked(int argc, Value *args) {
 }
 
 typedef struct { const char *name; NativeFuncPtr fn; } MethodEntry;
+Value native_enumerate(int argc, Value *args);
+Value native_zip(int argc, Value *args);
+
 static const MethodEntry string_methods[] = {
+    {"numbered", native_enumerate}, {"backwards", core_reversed}, {"code", core_ord},
     {"upper", s_upper}, {"lower", s_lower}, {"trim", s_trim}, {"strip", s_trim},
     {"trim_start", s_trim_start}, {"trim_end", s_trim_end},
     {"starts_with", s_starts_with}, {"ends_with", s_ends_with}, {"replace", s_replace},
@@ -1455,6 +1459,7 @@ static const MethodEntry string_methods[] = {
     {"is_alnum", s_is_alnum}, {"is_space", s_is_space}, {NULL, NULL}
 };
 static const MethodEntry list_methods[] = {
+    {"numbered", native_enumerate}, {"pair_up", native_zip}, {"in_order", core_sorted}, {"backwards", core_reversed},
     {"push", native_list_append}, {"append", native_list_append}, {"add", native_list_append},
     {"pop", native_list_pop}, {"len", native_list_len},
     {"insert", l_insert}, {"remove", l_remove}, {"index", l_index}, {"contains", l_contains},
@@ -1464,6 +1469,7 @@ static const MethodEntry list_methods[] = {
     {"reduce", l_reduce}, {NULL, NULL}
 };
 static const MethodEntry set_methods[] = {
+    {"in_order", core_sorted},
     {"add", set_m_add}, {"remove", set_m_remove}, {"discard", set_m_discard},
     {"has", set_m_has}, {"contains", set_m_has}, {"union", set_m_union},
     {"intersection", set_m_intersection}, {"difference", set_m_difference},

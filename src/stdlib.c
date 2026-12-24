@@ -2898,8 +2898,8 @@ static Value native_fstring_error(int argc, Value *args) {
     return value_none();
 }
 
-/* enumerate(items, start) -> [[start, first], [start + 1, second], ...] */
-static Value native_enumerate(int argc, Value *args) {
+/* items.numbered(start), enumerate(items, start) -> [[start, first], [start + 1, second], ...] */
+Value native_enumerate(int argc, Value *args) {
     if (argc < 1 || (GET_TYPE(args[0]) != VAL_LIST && GET_TYPE(args[0]) != VAL_STRING)) {
         pending_exception = value_string_copy("enumerate() needs a list or a string"); has_exception = 1; return value_none();
     }
@@ -2924,11 +2924,11 @@ static Value native_enumerate(int argc, Value *args) {
     return result;
 }
 
-/* zip(a, b, ...) -> [[a0, b0, ...], [a1, b1, ...], ...], as long as the shortest list. */
-static Value native_zip(int argc, Value *args) {
+/* a.pair_up(b, ...), zip(a, b, ...) -> [[a0, b0, ...], [a1, b1, ...], ...], as long as the shortest list. */
+Value native_zip(int argc, Value *args) {
     int n = -1;
     for (int k = 0; k < argc; k++) {
-        if (GET_TYPE(args[k]) != VAL_LIST) { pending_exception = value_string_copy("zip() needs lists"); has_exception = 1; return value_none(); }
+        if (GET_TYPE(args[k]) != VAL_LIST) { pending_exception = value_string_copy("pair_up() and zip() need lists"); has_exception = 1; return value_none(); }
         if (n < 0 || AS_LIST(args[k])->size < n) n = AS_LIST(args[k])->size;
     }
     if (n < 0) n = 0;
