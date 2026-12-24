@@ -518,6 +518,19 @@ static Value vm_get_const_string(const char *s) {
     return v;
 }
 
+/* The character of len bytes at s, as text. An ASCII character is the same
+   object as its literal, so reading a text by character allocates nothing. */
+Value value_char(const char *s, size_t len) {
+    unsigned char c = (unsigned char)s[0];
+    if (c == 0 || c >= 0x80) return value_string_copy_len(s, len);
+    Value *shared = &glow_vm->ascii_chars[c];
+    if (!*shared) {
+        char text[2] = { (char)c, 0 };
+        *shared = vm_get_const_string(intern_string(text));
+    }
+    return *shared;
+}
+
 /* Forward declarations for the numeric-tower helpers defined below (used by
    val_eq / comparisons which appear earlier in this file). */
 static inline int value_exact_int64(Value v, int64_t *out);
@@ -2039,7 +2052,7 @@ Value jit_iter_next(Value vit) {
             if ((size_t)it->index < len) {
                 size_t start = (size_t)it->index, next = glow_utf8_step(s, start, len);
                 it->index = (int64_t)next;
-                return value_string_copy_len(s + start, next - start);
+                return value_char(s + start, next - start);
             }
         }
     } else if (obj->type == OBJ_SQLITE_ITER) {

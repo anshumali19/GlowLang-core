@@ -366,7 +366,7 @@ static Value core_chr(int argc, Value *args) {
     else if (c < 0x10000) { b[0] = (char)(0xE0 | (c >> 12)); b[1] = (char)(0x80 | ((c >> 6) & 0x3F)); b[2] = (char)(0x80 | (c & 0x3F)); }
     else { b[0] = (char)(0xF0 | (c >> 18)); b[1] = (char)(0x80 | ((c >> 12) & 0x3F)); b[2] = (char)(0x80 | ((c >> 6) & 0x3F)); b[3] = (char)(0x80 | (c & 0x3F)); }
     if (c == 0) return value_string_copy("");   /* text cannot hold a NUL */
-    return value_string_copy(b);
+    return value_char(b, strlen(b));
 }
 
 /* ord(text): the code point of the first character of text (UTF-8). */
@@ -968,7 +968,7 @@ static int set_add_all(Value s, Value src) {
         size_t len = (src & MASK_PAYLOAD) ? rope_length(src) : 0;
         for (size_t k = 0; k < len; ) {
             size_t next = glow_utf8_step(p, k, len);
-            if (!glow_set_add(s, value_string_copy_len(p + k, next - k))) return 0;
+            if (!glow_set_add(s, value_char(p + k, next - k))) return 0;
             k = next;
         }
         return 1;
