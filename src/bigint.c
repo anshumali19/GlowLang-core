@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <math.h>
 
 static BigInt* bigint_alloc(int nlimbs, int neg) {
     if (nlimbs < 1) nlimbs = 1;
@@ -42,24 +43,20 @@ BigInt* bigint_from_string(const char *s) {
     while (*s == ' ' || *s == '+' || *s == '-') { if (*s == '-') break; s++; }
     int neg = 0;
     if (*s == '-') { neg = 1; s++; }
-    BigInt *b = bigint_alloc(1, neg);
-    b->limbs[0] = 0;
-    for (; *s; s++) {
-        if (*s < '0' || *s > '9') break;
-        int d = *s - '0';
-        uint64_t carry = (uint64_t)d;
-        for (int i = 0; i < b->nlimbs; i++) {
-            uint64_t cur = (uint64_t)b->limbs[i] * 10u + carry;
-            b->limbs[i] = (uint32_t)(cur & 0xFFFFFFFFu);
+    size_t digits = 0;
+    while (s[digits] >= '0' && s[digits] <= '9') digits++;
+    BigInt *b = bigint_alloc((int)(digits / 9) + 1, neg);   /* 10^9 < 2^32 */
+    int n = 1;   /* limbs in use */
+    for (size_t i = 0; i < digits; ) {
+        uint32_t ten = 1;
+        uint64_t carry = 0;
+        do { carry = carry * 10 + (uint64_t)(s[i++] - '0'); ten *= 10; } while (i < digits && ten < 1000000000u);
+        for (int k = 0; k < n; k++) {
+            uint64_t cur = (uint64_t)b->limbs[k] * ten + carry;
+            b->limbs[k] = (uint32_t)cur;
             carry = cur >> 32;
         }
-        if (carry) {
-            int n = b->nlimbs + 1;
-            BigInt *nb = bigint_alloc(n, neg);
-            for (int i = 0; i < b->nlimbs; i++) nb->limbs[i] = b->limbs[i];
-            nb->limbs[b->nlimbs] = (uint32_t)carry;
-            b = nb;
-        }
+        if (carry) b->limbs[n++] = (uint32_t)carry;
     }
     bigint_normalize(b);
     return b;
@@ -133,52 +130,79 @@ BigInt* bigint_sub(BigInt *a, BigInt *b) {
 
 
 /* Floor division of big integers: q = floor(a / b), r = a - q*b (r has the
-   sign of b, as in Python). b must not be 0. Long division on the
-   magnitudes, bit by bit, then the floor adjustment for mixed signs. */
+   sign of b, as in Python). b must not be 0; q or r may be NULL. Long division
+   on the magnitudes in 32-bit digits (Knuth, The Art of Computer Programming,
+   volume 2, algorithm 4.3.1 D). */
 void bigint_floor_divmod(BigInt *a, BigInt *b, BigInt **q, BigInt **r) {
     int na = a->nlimbs, nb = b->nlimbs;
-    uint32_t *qm = calloc((size_t)na, sizeof(uint32_t));
-    uint32_t *rm = calloc((size_t)nb + 1, sizeof(uint32_t));
-    int rn = nb + 1;
-    for (int bit = na * 32 - 1; bit >= 0; bit--) {
-        /* r = r << 1 | next bit of a */
-        uint32_t carry = (a->limbs[bit / 32] >> (bit % 32)) & 1u;
-        for (int i = 0; i < rn; i++) {
-            uint32_t nc = rm[i] >> 31;
-            rm[i] = (rm[i] << 1) | carry;
-            carry = nc;
+    int nu = (na > nb ? na : nb) + 1;
+    uint32_t small[64];
+    size_t need = (size_t)nu + (size_t)nb + (size_t)na;
+    uint32_t *u = need <= 64 ? small : malloc(need * sizeof(uint32_t));
+    if (!u) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    memset(u, 0, need * sizeof(uint32_t));
+    uint32_t *v = u + nu, *qm = v + nb;   /* u: what is left of a; qm: the quotient */
+    if (nb == 1) {
+        uint64_t left = 0;
+        for (int i = na - 1; i >= 0; i--) {
+            uint64_t cur = left << 32 | a->limbs[i];
+            qm[i] = (uint32_t)(cur / b->limbs[0]);
+            left = cur % b->limbs[0];
         }
-        /* if r >= |b|: r -= |b|, set the quotient bit */
-        int ge = 1;
-        for (int i = rn - 1; i >= 0; i--) {
-            uint32_t bi = i < nb ? b->limbs[i] : 0;
-            if (rm[i] != bi) { ge = rm[i] > bi; break; }
-        }
-        if (ge) {
-            int64_t borrow = 0;
-            for (int i = 0; i < rn; i++) {
-                int64_t d = (int64_t)rm[i] - (int64_t)(i < nb ? b->limbs[i] : 0) - borrow;
-                borrow = d < 0;
-                rm[i] = (uint32_t)(d + (borrow ? ((int64_t)1 << 32) : 0));
+        u[0] = (uint32_t)left;
+    } else {
+        /* Shifted so that the divisor's top bit is set: then the digit guessed
+           from the top digits is at most 2 too large. */
+        int sh = __builtin_clz(b->limbs[nb - 1]);
+        for (int i = nb - 1; i >= 0; i--) v[i] = (uint32_t)(((uint64_t)b->limbs[i] << 32 | (i ? b->limbs[i - 1] : 0)) >> (32 - sh));
+        for (int i = na; i >= 0; i--) u[i] = (uint32_t)(((uint64_t)(i < na ? a->limbs[i] : 0) << 32 | (i ? a->limbs[i - 1] : 0)) >> (32 - sh));
+        for (int k = na - nb; k >= 0; k--) {
+            uint64_t top = (uint64_t)u[k + nb] << 32 | u[k + nb - 1];
+            uint64_t guess = top / v[nb - 1], left = top % v[nb - 1];
+            while (guess >> 32 || guess * v[nb - 2] > (left << 32 | u[k + nb - 2])) {
+                guess--;
+                left += v[nb - 1];
+                if (left >> 32) break;
             }
-            qm[bit / 32] |= 1u << (bit % 32);
+            uint64_t carry = 0;
+            int64_t borrow = 0;
+            for (int i = 0; i <= nb; i++) {
+                uint64_t part = (i < nb ? guess * v[i] : 0) + carry;
+                carry = part >> 32;
+                int64_t d = (int64_t)u[k + i] - (int64_t)(part & 0xFFFFFFFFu) - borrow;
+                borrow = d < 0;
+                u[k + i] = (uint32_t)d;
+            }
+            if (borrow) {   /* the guess was still 1 too large: add the divisor back */
+                guess--;
+                carry = 0;
+                for (int i = 0; i <= nb; i++) {
+                    carry += (uint64_t)u[k + i] + (i < nb ? v[i] : 0);
+                    u[k + i] = (uint32_t)carry;
+                    carry >>= 32;
+                }
+            }
+            qm[k] = (uint32_t)guess;
         }
+        for (int i = 0; i < nb; i++) u[i] = (uint32_t)(((uint64_t)u[i + 1] << 32 | u[i]) >> sh);
     }
-    BigInt *qq = bigint_alloc(na, a->neg != b->neg);
-    memcpy(qq->limbs, qm, (size_t)na * sizeof(uint32_t));
-    bigint_normalize(qq);
-    BigInt *rr = bigint_alloc(rn, a->neg);
-    memcpy(rr->limbs, rm, (size_t)rn * sizeof(uint32_t));
-    bigint_normalize(rr);
-    free(qm); free(rm);
-    int r_zero = rr->nlimbs == 1 && rr->limbs[0] == 0;
-    if (!r_zero && a->neg != b->neg) {
-        /* Truncation rounded toward zero; floor goes one further down. */
-        qq = bigint_sub(qq, bigint_from_int64(1));
-        rr = bigint_add(rr, b);
+    int exact = 1;
+    for (int i = 0; i < nb; i++) if (u[i]) { exact = 0; break; }
+    /* The digits round toward zero; floor goes one further down. */
+    int down = !exact && a->neg != b->neg;
+    if (q) {
+        BigInt *qq = bigint_alloc(na, a->neg != b->neg);
+        memcpy(qq->limbs, qm, (size_t)na * sizeof(uint32_t));
+        bigint_normalize(qq);
+        *q = down ? bigint_sub(qq, bigint_from_int64(1)) : qq;
     }
-    *q = qq;
-    *r = rr;
+    if (r) {
+        BigInt *rr = bigint_alloc(nb, a->neg);
+        memcpy(rr->limbs, u, (size_t)nb * sizeof(uint32_t));
+        bigint_normalize(rr);
+        *r = down ? bigint_add(rr, b) : rr;
+    }
+    if (u != small) free(u);
 }
 
 BigInt* bigint_negate(BigInt *a) {
@@ -231,10 +255,16 @@ int bigint_fits_int64(BigInt *b, int64_t *out) {
 double bigint_to_double(BigInt *b) {
     int64_t i;
     if (bigint_fits_int64(b, &i)) return (double)i;
-    char *s = bigint_to_new_string(b);
-    double d = strtod(s, NULL);
-    free(s);
-    return d;
+    /* The top 64 bits, the lowest of them also set when any bit below them is,
+       round to the nearest double as the whole number would. */
+    int n = b->nlimbs, sh = __builtin_clz(b->limbs[n - 1]);
+    uint64_t top = (uint64_t)b->limbs[n - 1] << 32 | b->limbs[n - 2];
+    uint32_t below = n > 2 ? b->limbs[n - 3] : 0;
+    int rest = (uint32_t)((uint64_t)below << sh) != 0;
+    for (int k = 0; k < n - 3 && !rest; k++) rest = b->limbs[k] != 0;
+    top = top << sh | (uint64_t)below >> (32 - sh) | (uint64_t)rest;
+    double d = ldexp((double)top, (n - 2) * 32 - sh);
+    return b->neg ? -d : d;
 }
 
 char* bigint_to_new_string(BigInt *b) {
@@ -254,11 +284,12 @@ char* bigint_to_new_string(BigInt *b) {
         uint64_t rem = 0;
         for (int i = wl - 1; i >= 0; i--) {
             uint64_t cur = (rem << 32) | w[i];
-            w[i] = (uint32_t)(cur / 10u);
-            rem = cur % 10u;
+            w[i] = (uint32_t)(cur / 1000000000u);
+            rem = cur % 1000000000u;
         }
-        buf[tlen++] = (char)('0' + (int)rem);
         while (wl > 1 && w[wl - 1] == 0) wl--;
+        int last = wl == 1 && w[0] == 0;
+        for (int k = 0; last ? rem != 0 : k < 9; k++, rem /= 10) buf[tlen++] = (char)('0' + (int)(rem % 10));
     }
     free(w);
     for (int i = 0, j = tlen - 1; i < j; i++, j--) {
