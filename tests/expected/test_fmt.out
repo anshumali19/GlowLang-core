@@ -50,3 +50,27 @@ true
 0 true
 1
 1 true
+--- choose, attempt, loop when, using and func values
+0
+func f(v):
+    choose v:
+        option 1:
+            give back 1
+        option 2:
+            attempt:
+                use_it()
+            always:
+                show 2
+            end
+        otherwise:
+            loop when v:
+                stop
+            end
+    end
+    using v as w:
+        show [1].map(func(x):
+            give back x
+        end)
+    end
+end
+

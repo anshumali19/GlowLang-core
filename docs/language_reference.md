@@ -551,7 +551,16 @@ func absval(v):
 end
 ```
 
-### Match
+### Choose (or `match`)
+`choose` / `option` can also be written `match` / `case`:
+```glow
+choose size:
+    option "s", "m":
+        show "in stock"
+    otherwise:
+        show "sold out"
+end
+```
 `match` runs the first `case` whose pattern fits the value, or the
 `otherwise` block when none does:
 ```glow
@@ -575,7 +584,14 @@ are compared with `==`. To compare with a variable, use a guard:
 anywhere else. `match`, `case` and `enum` remain ordinary names outside
 these statements.
 
-### While Loop
+### Loop When (or `while`)
+```glow
+let left = 3
+loop when left > 0:
+    left -= 1
+end
+```
+`while` means the same:
 ```glow
 let count = 0
 while count < 10:
@@ -646,6 +662,8 @@ All three are semantically identical. Convention:
 - `can` — capability methods in blueprints
 
 ### Return Values
+`give back x` and `return x` are the same.
+
 ```glow
 func square(n):
     return n * n
@@ -890,7 +908,10 @@ end
 A name given twice (directly and in a `**dict`, or in two dicts) is an
 error, and so is `**` on anything but a dict.
 
-### Generators: `yield`
+### Generators: `hand out` (or `yield`)
+`hand out x` and `yield x` are the same, and so are `hand out from xs` and
+`yield from xs`.
+
 A function whose body contains `yield` is a generator function. Calling it runs
 none of its code yet: it returns a generator, and the body runs a piece at a
 time as the generator is stepped, pausing at each `yield` and handing over its
@@ -1069,6 +1090,12 @@ show fibonacci(10)   # 55
 ## 10. Lambdas and Closures
 
 ### Lambda Expressions
+`func` without a name makes a function value. `lambda` means the same:
+```glow
+let triple = func(x): x * 3
+show triple(5)    # 15
+```
+
 ```glow
 let double = lambda(x): x * 2
 show double(5)    # 10
@@ -1341,7 +1368,18 @@ w.resize(200, 100)   # From Resizable trait
 
 ## 13. Error Handling
 
-### Try / Catch
+### Attempt / Catch (or `try`)
+`attempt` is the same as `try`, and `always` the same as `finally`:
+```glow
+attempt:
+    throw "no paper"
+catch e:
+    show "could not print:", e
+always:
+    show "done"
+end
+```
+
 ```glow
 try:
     show "Risky operation"
@@ -1372,8 +1410,8 @@ it. An error raised inside `finally` is not caught by its own `catch`; it
 goes to the enclosing `try`. An error that passes through a `finally` is
 reported at the line where it was raised.
 
-### With
-`with` uses a resource for the length of a block and lets go of it however
+### Using (or `with`)
+`using a as b:` and `with a as b:` are the same. `with` uses a resource for the length of a block and lets go of it however
 the block is left: when it ends, when it raises, and on `return`, `stop` or
 `skip`:
 ```glow
@@ -2487,42 +2525,42 @@ line. Unlike Python's configparser, keys keep their case and there is no
 
 ## 19. Keywords Reference
 
-Words on one line mean the same.
+The first column is GlowLang's own word. The second is a spelling known from
+other languages that means exactly the same, for people who are used to it.
 
-| Keyword | Meaning |
-|---------|---------|
-| `let` | declare a variable |
-| `show`, `print` | print a line |
-| `write` | print without a line break |
-| `if`, `when` | condition |
-| `eif` | another condition when the first is false |
-| `else`, `otherwise` | when no condition is true |
-| `match`, `case` | compare a value with patterns |
-| `while` | loop while a condition is true |
-| `until` | loop until a condition is true |
-| `repeat`, `times` | `repeat 3 times:` |
-| `for each`, `every` | loop over a collection |
-| `every ... from ... to` | loop over a range of numbers |
-| `stop`, `break` | leave a loop |
-| `skip`, `continue` | go on with the next round of a loop |
-| `func`, `action`, `can` | define a function or method |
-| `lambda` | a function without a name |
-| `return` | give back a value |
-| `yield` | give one value of a generator |
-| `gives`, `as` | declare a return type or a variable's type; `with ... as name` |
-| `class`, `blueprint` | define a class |
-| `extends` | name the parent class |
-| `trait` | define methods that classes can share |
-| `enum` | define a set of named values |
-| `use` | mix a trait into a class; load a module |
-| `import` | load a module |
-| `with` | use a resource and let go of it at the end of the block |
-| `try`, `catch`, `finally` | handle errors |
-| `throw` | raise an error |
-| `spawn` | run a call on a new thread |
-| `whenever` | run a block when a condition becomes true |
-| `end` | end a block |
-| `true`, `false`, `none` | the two booleans and "no value" |
-| `and`, `or`, `not` | logic |
-| `is`, `is not` | the same as `==` and `!=` |
-| `in`, `is in`, `not in` | whether a collection or text holds a value |
+| Keyword | Also | Meaning |
+|---------|------|---------|
+| `let` | | declare a variable |
+| `show` | `print` | print a line |
+| `write` | | print without a line break |
+| `when` | `if` | condition |
+| `eif` | | another condition when the first is false |
+| `otherwise` | `else` | when no condition is true |
+| `choose`, `option` | `match`, `case` | compare a value with patterns |
+| `loop when` | `while` | loop while a condition is true |
+| `until` | | loop until a condition is true |
+| `repeat`, `times` | | `repeat 3 times:` |
+| `every` | `for each` | loop over a collection |
+| `every ... from ... to` | | loop over a range of numbers |
+| `stop` | `break` | leave a loop |
+| `skip` | `continue` | go on with the next round of a loop |
+| `func`, `action`, `can` | | define a function or method |
+| `func(x): ...` | `lambda(x): ...` | a function without a name |
+| `give back` | `return` | end a function with a value |
+| `hand out` | `yield` | give one value of a generator |
+| `gives`, `as` | | declare a return type or a variable's type; `using ... as name` |
+| `blueprint` | `class` | define a class |
+| `extends` | | name the parent class |
+| `trait` | | define methods that classes can share |
+| `enum` | | define a set of named values |
+| `use` | `import` | load a module; `use` also mixes a trait into a class |
+| `using` | `with` | use a resource and let go of it at the end of the block |
+| `attempt`, `catch`, `always` | `try`, `catch`, `finally` | handle errors |
+| `throw` | | raise an error |
+| `spawn` | | run a call on a new thread |
+| `whenever` | | run a block when a condition becomes true |
+| `end` | | end a block |
+| `true`, `false`, `none` | | the two booleans and "no value" |
+| `and`, `or`, `not` | | logic |
+| `is`, `is not` | `==`, `!=` | equal, not equal |
+| `in`, `is in`, `not in` | | whether a collection or text holds a value |

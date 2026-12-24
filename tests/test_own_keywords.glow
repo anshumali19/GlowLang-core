@@ -1,0 +1,164 @@
+# GlowLang's own spellings, beside the ones known from other languages.
+let n = 0
+loop when n < 3:
+    n += 1
+    when n == 2:
+        skip
+    end
+    show "n", n
+end
+
+func area(w, h):
+    when w < 0:
+        give back
+    end
+    give back (w * h) + 0
+end
+show area(3, 4), area(-1, 2)
+func listed():
+    give back [1, 2]
+end
+func negative():
+    give back -1
+end
+show listed(), negative()
+
+func up_to(limit):
+    let i = 0
+    loop when true:
+        when i == limit:
+            give back
+        end
+        hand out i
+        i += 1
+    end
+end
+func both(a, b):
+    hand out from a
+    hand out from b
+    hand out
+end
+show [v for each v in both(up_to(3), [7, 8])]
+
+# func without a name is a value.
+let double = func(x): x * 2
+let add = func (a, b = 10): a + b
+show double(4), add(1), add(1, 2), [3, 1].map(func(x): x + 1), (func(): "none needed")()
+show [1, 2].map(func(x):
+    let sq = x * x
+    give back sq + 1
+end)
+let typed = func(n as int) gives int: n + 1
+show typed(4)
+
+class Door:
+    func enter():
+        show "open"
+        give back "inside"
+    end
+    func exit(e):
+        show "closed", e
+    end
+end
+using Door() as d:
+    show d
+end
+using Door() as a, Door() as b:   # two of them
+    show a, b
+end
+
+func pick(v):
+    choose v:
+        option "go", "start":
+            give back "go"
+        option ["move", x, [y, z]]:
+            give back [x, y, z]
+        option -1:
+            give back "minus one"
+        option k when type(k) == "int" and k > 100:
+            give back "big"
+        otherwise:
+            give back "other"
+    end
+end
+show pick("start"), pick(["move", 1, [2, 3]]), pick(-1), pick(500), pick(none)
+
+func risky(fail):
+    attempt:
+        when fail:
+            throw "broken"
+        end
+        give back "fine"
+    catch e:
+        give back "caught " + e
+    always:   # runs either way
+        show "cleaned up"
+    end
+end
+show risky(true), risky(false)
+attempt :
+    show "body"
+always :
+    show "after"
+end
+
+# All these words are still ordinary names.
+let give = 1
+let hand = 2
+let using = {"a":
+    3}
+let attempt = [4]
+let always = {"attempt": 5, "always": 6}
+let loop = 7
+let back = 8
+let out = 9
+let choose = func(x):
+    give back x * 10
+end
+let option = none
+option = lambda(x):
+    return x + 1
+end
+option = {"k":
+    12}
+show give, hand, using["a"], attempt[0], always.attempt, always["always"], loop, back, out, choose(1), option
+give = 11
+hand -= 1
+attempt [0] = 5
+choose = func(x):
+    give back x * 100
+end
+show give, hand, attempt, choose (2)
+func as_names(give, option, choose):
+    choose (option)
+    give back give
+end
+show as_names(1, 2, func(x):
+    show "chosen", x
+end)
+let case = {"b":
+    1}
+case = lambda(x):
+    return x + 1
+end
+# One text longer than the lexer's buffer (16 KB).
+let source = os.temp_dir() + "/glow_own_keywords_" + os.pid() + ".glow"
+attempt:
+    let parts = []
+    every i from 1 to 5000:
+        parts.push("0123456789")
+    end
+    fs.write(source, "show len(\"" + "".join(parts) + "\")\n")
+    show process.run([process.executable, source], {})["stdout"].trim()
+always:
+    fs.remove(source)
+end
+let picked = 0
+picked = loop when n > 100 otherwise -loop
+loop when n > 100 otherwise func(x):
+    give back x
+end
+show picked, loop
+let match = 3
+match = case(match)
+show match

@@ -8,7 +8,8 @@
 
 import "re"
 
-let _FMT_CONT = {"eif": true, "otherwise": true, "else": true, "catch": true, "finally": true}
+let _FMT_CONT = {"eif": true, "otherwise": true, "else": true, "catch": true, "finally": true, "always": true}
+let _FMT_CASE = {"case": true, "option": true}
 let _fmt_seq = 0
 
 blueprint _FmtLineScan:
@@ -114,12 +115,12 @@ func formatter_format(text):
             end
         otherwise:
             when word == "end" and len(blocks) > 0:
-                when blocks[-1][0] == "case" and len(blocks) > 1:
+                when _FMT_CASE.has(blocks[-1][0]) and len(blocks) > 1:
                     blocks.pop()
                 end
                 blocks.pop()
                 level = len(blocks)
-            eif word == "case" and len(blocks) > 0 and blocks[-1][0] == "case":
+            eif _FMT_CASE.has(word) and len(blocks) > 0 and _FMT_CASE.has(blocks[-1][0]):
                 blocks.pop()
                 level = len(blocks)
             eif _FMT_CONT.has(word) and level > 0:
@@ -137,8 +138,8 @@ func formatter_format(text):
             let header = scan.code.ends_with("):") and (scan.code.contains("lambda") or scan.code.contains("func"))
             when opens_here or header:
                 let kind = "block"
-                when word == "case":
-                    kind = "case"
+                when _FMT_CASE.has(word):
+                    kind = word
                 end
                 blocks.push([kind, depth])
             end

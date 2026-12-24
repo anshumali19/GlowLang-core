@@ -104,7 +104,7 @@ SKIP = {'os.exit', 'os.sleep', 'os.chdir', 'os.read_stdin', 'input', 'ask', 'thr
 KEYWORDS = set('''match case enum show print write when if eif otherwise else elif while until repeat
     times for every each in is from to func action can lambda yield with as gives let return true
     false and or not stop break skip continue try catch finally throw import class blueprint trait
-    extends use spawn whenever end def pass none'''.split())
+    extends use spawn whenever choose option give back hand out using attempt always loop end def pass none'''.split())
 # 2**(2**100) and 1 << 2147483647 are only slow: the answer has that many digits.
 SLOW = re.compile(r'\*\* \((2147|4294|2814|4611|2\*\*|65536|65537|255)|<< \((2147|4294|2814|4611|2\*\*|65536|65537)')
 

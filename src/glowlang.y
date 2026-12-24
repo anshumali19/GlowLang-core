@@ -658,7 +658,7 @@ static void list_push_node(Node ***nodes, int *count, Node *n) {
 %token BAD_TOKEN
 %token <float_val> FLOAT_LIT
 %token <str_val> ID STRING FSTRING
-%token YIELD WITH AS AT GIVES ARROW
+%token YIELD WITH AS AT GIVES ARROW LOOP
 %token SHOW WRITE WHEN WHENEVER EIF OTHERWISE WHILE UNTIL REPEAT FOR EACH IN_KW FUNC LAMBDA RETURN STOP SKIP END LET TRY CATCH FINALLY THROW IMPORT CLASS TRAIT EXTENDS USE SPAWN TRUE_KW FALSE_KW TIMES_KW INPUT_KW IS IS_NOT FROM TO NEWLINE COMMA ASSIGN PLUS_ASSIGN MINUS_ASSIGN MUL_ASSIGN DIV_ASSIGN FLOORDIV_ASSIGN MOD_ASSIGN EQ NEQ LT GT LTE GTE PLUS MINUS MUL DIV FLOORDIV MOD POW COLON AND_OP OR_OP NOT_OP
 %token ELLIPSIS NULLISH NULLISH_ASSIGN QDOT QDOT_INDEX MATCH CASE ENUM
 %token BITAND BITOR BITXOR BITNOT SHL SHR BITAND_ASSIGN BITOR_ASSIGN BITXOR_ASSIGN SHL_ASSIGN SHR_ASSIGN
@@ -722,6 +722,7 @@ stmt: postfix ASSIGN expr { $$ = assign_node($1, $3); if (!$$) YYERROR; }
     | WHENEVER condition COLON NEWLINE lines END { $$ = node_new(NODE_WHENEVER); $$->left = $2; $$->right = $5; }
     | WHEN condition COLON NEWLINE lines eif_chain otherwise_part END { $$ = newIfNode($2, $5, attach_else($6, $7)); }
     | WHILE condition COLON NEWLINE lines END { $$ = newWhileNode($2, $5); }
+    | LOOP WHEN condition COLON NEWLINE lines END { $$ = newWhileNode($3, $6); }
     | UNTIL condition COLON NEWLINE lines END { $$ = newUntilNode($2, $5); }
     | REPEAT expr TIMES_KW COLON NEWLINE lines END { $$ = newRepeatNode($2, $6); }
     | postfix PLUS_ASSIGN expr { if ($1->type == NODE_VAR) $$ = newCompoundAssignNode(NODE_COMPOUND_ADD, $1->name, $3); else { $$ = compound_assign($1, NODE_ADD, $3); if (!$$) YYERROR; } }
