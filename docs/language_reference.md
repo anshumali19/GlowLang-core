@@ -321,7 +321,7 @@ Indexing pure-ASCII text is constant-time, and walking any string with
 ### String Methods
 | Method | Result |
 |--------|--------|
-| `s.upper()`, `s.lower()` | Changed case |
+| `s.upper()`, `s.lower()` | Convert Unicode case and preserve invalid bytes. Unchanged ASCII text reuses the original string. |
 | `s.trim()` (`strip`), `s.trim_start()`, `s.trim_end()` | Whitespace removed; `s.trim("-=")` removes those characters instead |
 | `s.replace(old, new)` | Every occurrence replaced |
 | `s.contains(x)`, `s.starts_with(x)`, `s.ends_with(x)` | `true` / `false` |

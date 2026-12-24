@@ -409,7 +409,7 @@ static Value core_bool(int argc, Value *args) {
 /* upper()/lower(): Unicode case mapping (src/unicode_case.h, generated
    from the Unicode database), including mappings to several characters
    such as German sharp s to "SS". Pure ASCII text, the common case, is
-   converted in place without decoding. */
+   needs no decoding. */
 static size_t utf8_put(char *out, int32_t c) {
     if (c < 0x80) { out[0] = (char)c; return 1; }
     if (c < 0x800) { out[0] = (char)(0xC0 | (c >> 6)); out[1] = (char)(0x80 | (c & 0x3F)); return 2; }
@@ -419,52 +419,40 @@ static size_t utf8_put(char *out, int32_t c) {
     return 4;
 }
 
-static Value str_case(Value s, int upper) {
-    size_t n = rope_length(s);
-    const unsigned char *src = (const unsigned char*)AS_STRING(s);
+/* For ASCII bytes the additions cannot carry between bytes. The top
+   bit differs exactly inside the letter range. Flip bit 5 there. */
+static inline uint64_t ascii_case_mask(uint64_t w, uint64_t start, uint64_t end) {
+    return ((w + start) & ~(w + end) & 0x8080808080808080ULL) >> 2;
+}
+
+static GLOW_NOINLINE Value unicode_case_text(const unsigned char *src, size_t n, int upper,
+                                             uint64_t start, uint64_t end) {
     unsigned char lo = upper ? 'a' : 'A', hi = upper ? 'z' : 'Z';
-    size_t i = 0;
-    /* Is it ASCII? Eight bytes at a time, then the tail. */
-    while (i + 8 <= n) {
-        uint64_t w;
-        memcpy(&w, src + i, 8);
-        if (w & 0x8080808080808080ULL) break;
-        i += 8;
-    }
-    while (i < n && src[i] < 0x80) i++;
-    if (i == n) {
-        char *out;
-        Value r = value_string_alloc(n, &out);
-        src = (const unsigned char*)AS_STRING(s);
-        /* Eight ASCII bytes at a time: a byte from lo to hi gets 0x20 flipped.
-           (b + 0x80 - lo) has its top bit set when b >= lo, and
-           (b + 0x80 - hi - 1) when b > hi; no byte carries into the next,
-           since every byte is below 0x80. */
-        const uint64_t ones = 0x0101010101010101ULL;
-        i = 0;
-        for (; i + 8 <= n; i += 8) {
-            uint64_t w;
-            memcpy(&w, src + i, 8);
-            uint64_t ge_lo = w + ones * (uint64_t)(0x80 - lo);
-            uint64_t gt_hi = w + ones * (uint64_t)(0x80 - hi - 1);
-            uint64_t in_range = ge_lo & ~gt_hi & (ones * 0x80);
-            w ^= in_range >> 2;
-            memcpy(out + i, &w, 8);
-        }
-        for (; i < n; i++) {
-            unsigned char c = src[i];
-            out[i] = (char)(c >= lo && c <= hi ? c ^ 0x20 : c);
-        }
-        glow_str_mark_ascii(r);
-        return r;
-    }
+    const uint64_t high = 0x8080808080808080ULL;
     /* A character's mapping is at most three characters of four bytes. */
-    char *buf = malloc(n * 3 + 16);
+    char local[256];
+    size_t capacity = n * 3 + 16;
+    char *buf = capacity <= sizeof(local) ? local : malloc(capacity);
     if (!buf) return raise("out of memory");
     size_t len = 0;
-    for (i = 0; i < n; ) {
+    for (size_t i = 0; i < n; ) {
         unsigned char c = src[i];
-        if (c < 0x80) { buf[len++] = (char)(c >= lo && c <= hi ? c ^ 0x20 : c); i++; continue; }
+        if (c < 0x80) {
+            if (n - i >= 8) {
+                uint64_t w;
+                memcpy(&w, src + i, 8);
+                if (!(w & high)) {
+                    w ^= ascii_case_mask(w, start, end);
+                    memcpy(buf + len, &w, 8);
+                    i += 8;
+                    len += 8;
+                    continue;
+                }
+            }
+            buf[len++] = (char)(c >= lo && c <= hi ? c ^ 0x20 : c);
+            i++;
+            continue;
+        }
         size_t next = glow_utf8_step((const char*)src, i, n);
         if (next == i + 1) { buf[len++] = (char)c; i++; continue; }   /* not UTF-8: kept as is */
         int32_t cp = c >= 0xF0 ? (c & 0x07) : c >= 0xE0 ? (c & 0x0F) : (c & 0x1F);
@@ -476,7 +464,71 @@ static Value str_case(Value s, int upper) {
         i = next;
     }
     Value r = value_string_copy_len(buf, len);
-    free(buf);
+    if (buf != local) free(buf);
+    return r;
+}
+
+static Value str_case(Value s, int upper) {
+    size_t n = rope_length(s);
+    const unsigned char *src = (const unsigned char*)AS_STRING(s);
+    unsigned char lo = upper ? 'a' : 'A', hi = upper ? 'z' : 'Z';
+    size_t i = 0;
+    const uint64_t ones = 0x0101010101010101ULL;
+    const uint64_t high = ones * 0x80;
+    const uint64_t start = ones * (0x80 - lo), end = ones * (0x80 - hi - 1);
+
+    /* Test two words at a time. Any high byte sends the whole string
+       through Unicode mapping, even if no ASCII letter changes. */
+    uint64_t change = 0;
+    for (; i + 16 <= n; i += 16) {
+        uint64_t words[2];
+        memcpy(words, src + i, 16);
+        if ((words[0] | words[1]) & high) return unicode_case_text(src, n, upper, start, end);
+        for (int k = 0; k < 2; k++) {
+            change |= ascii_case_mask(words[k], start, end);
+        }
+    }
+    uint64_t last = 0;
+    if (i + 8 <= n) {
+        memcpy(&last, src + i, 8);
+        if (last & high) return unicode_case_text(src, n, upper, start, end);
+        uint64_t mask = ascii_case_mask(last, start, end);
+        change |= mask;
+        last ^= mask;
+        i += 8;
+    }
+    int changed = change != 0;
+    for (; i < n; i++) {
+        unsigned char c = src[i];
+        if (c >= 0x80) return unicode_case_text(src, n, upper, start, end);
+        changed |= c >= lo && c <= hi;
+    }
+    if (!changed) {
+        if (n) glow_str_mark_ascii(s);
+        return s;
+    }
+    char *out;
+    Value r = value_string_alloc(n, &out);
+    src = (const unsigned char*)AS_STRING(s);
+    i = 0;
+    for (; i + 16 <= n; i += 16) {
+        uint64_t words[2];
+        memcpy(words, src + i, 16);
+        for (int k = 0; k < 2; k++) {
+            uint64_t w = words[k];
+            words[k] ^= ascii_case_mask(w, start, end);
+        }
+        memcpy(out + i, words, 16);
+    }
+    if (i + 8 <= n) {
+        memcpy(out + i, &last, 8);
+        i += 8;
+    }
+    for (; i < n; i++) {
+        unsigned char c = src[i];
+        out[i] = (char)(c >= lo && c <= hi ? c ^ 0x20 : c);
+    }
+    glow_str_mark_ascii(r);
     return r;
 }
 /* text.byte_len(): the size in bytes (UTF-8), for protocols and files;

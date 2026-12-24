@@ -20,3 +20,33 @@ end
 show (binary + "ab").count(zero), ("xx" + zero + "xx").count("x")
 show ("é,x," * 150).count(","), "ééé".count("é"), "abc".count("")
 show "aaaba".count("ab"), "abc".count("ac"), "ababa".count("aba")
+# Check no change and a single change after an unchanged prefix.
+for each n in [0, 1, 7, 8, 9, 15, 16, 17, 255, 256, 4095]:
+    let high = "A" * n
+    let low = "a" * n
+    show n, high.upper() == high, low.lower() == low, (high + "z").upper() == (high + "Z"), (low + "Z").lower() == (low + "z")
+end
+let upper_rope = "A"
+every j from 1 to 64:
+    upper_rope = upper_rope + "BCDEFGHI"
+end
+show upper_rope.upper() == upper_rope, (upper_rope + "é").upper() == (upper_rope + "É")
+show ("ABC" + zero + "z").upper().bytes(), ("abc" + zero + "Z").lower().bytes()
+show "ABCDEFGHstraße".upper(), "abcdefghÉCOLE".lower()
+# ASCII runs on either side of a character that expands.
+for each n in [7, 8, 15, 16, 39, 40, 41, 79, 80, 81, 256]:
+    let left = "a" * n
+    let right = "Z" * n
+    let word = left + "ß" + right
+    show n, word.upper() == ("A" * n + "SS" + right), word.lower() == (left + "ß" + "z" * n)
+end
+show "aébc".upper(), "AÉBC".lower(), ("É" + zero + "abcdefghi").upper().bytes()
+# The Unicode scratch space holds up to 80 input bytes at worst-case size.
+# Both mappings expand from two bytes to three.
+for each n in [77, 78, 79]:
+    let prefix = "1" * n
+    show n, (prefix + "ŉ").upper() == (prefix + "ʼN"), (prefix + "İ").lower() == (prefix + "i̇")
+end
+# The second gzip header byte is an isolated continuation byte.
+let invalid = fs.read("tests/gdu_release/archive")[1]
+show ("abcdefgh" + invalid + "z").upper().bytes(), (invalid + "A").lower().bytes()
