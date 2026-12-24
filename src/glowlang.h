@@ -1402,16 +1402,18 @@ extern Trait *last_compiling_trait;
  * ================================================================ */
 Dict* dict_new(int sz);
 void dict_set(Dict *d, const char *key, Value val);
-/* The same, for a key whose hash h (glow_key_hash) the caller has. */
-void dict_set_h(Dict *d, const char *key, uint32_t h, Value val);
+/* The same, for a key of len bytes whose hash h (glow_key_hash) the caller
+   has. The functions that take only a C string are for names from C: they
+   would cut a key at a zero byte. */
+void dict_set_h(Dict *d, const char *key, size_t len, uint32_t h, Value val);
 /* d[key] = val for a string value key, which becomes the key if new. */
 void dict_set_v(Dict *d, Value key, Value val);
-int dict_get_idx_h(Dict *d, const char *key, uint32_t h);
-int dict_remove_h(Dict *d, const char *key, uint32_t h, Value *out);
+int dict_get_idx_h(Dict *d, const char *key, size_t len, uint32_t h);
+int dict_get_idx_v(Dict *d, Value key);
+int dict_remove_h(Dict *d, const char *key, size_t len, uint32_t h, Value *out);
 uint32_t glow_string_key_hash(Value s);
 Value dict_get(Dict *d, const char *key);
 int dict_get_idx(Dict *d, const char *key);
-int dict_remove(Dict *d, const char *key, Value *out);
 List* list_new(int sz);
 List* list_alloc(int sz, int stack);
 void list_free_storage(List *l);
@@ -1521,7 +1523,10 @@ static inline int glow_is_dict_key(Value k) {
     return t == VAL_STRING || t == VAL_INT || t == VAL_FLOAT || t == VAL_BOOL ||
            (t == VAL_OBJECT && (k & MASK_PAYLOAD) && GET_OBJ_TYPE(k) == OBJ_BIGINT);
 }
-const char *glow_dict_key(Value k, char num[GLOW_INT_TEXT], char **owned, uint32_t *hash);
+/* The key text of a value: text is the string itself, num (an int) or owned,
+   which the caller frees. */
+typedef struct { const char *text; size_t len; uint32_t hash; char num[GLOW_INT_TEXT]; char *owned; } DictKey;
+int glow_dict_key(Value k, DictKey *out);
 Value glow_dict_missing(Value d, Value key);
 int glow_dict_store(Dict *d, Value k, Value v);
 int glow_arity_error(const char *name, int given, int params);
@@ -1606,9 +1611,9 @@ const char *intern_string(const char *s);
 /* Full path of the running glowlang executable, written to out
    (NUL-terminated). Returns its length, or -1 when it is not known. */
 int glow_self_exe_path(char *out, size_t outsz);
-const char *intern_find(const char *s, uint32_t h);
+const char *intern_find(const char *s, size_t len, uint32_t h);
 void glow_key_hash_init(void);
-uint32_t glow_key_hash(const char *s);
+uint32_t glow_key_hash(const char *s, size_t len);
 void intern_table_init(void);
 void intern_cleanup(void);
 void lexer_cleanup(void);

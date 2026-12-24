@@ -29,7 +29,7 @@ static char *intern_new_string(const char *s) {
 /* The dict-key hash (glow_key_hash in stdlib.c), so a name's hash is the
    one a dict key with its text has. */
 static uint32_t intern_hash(const char *s) {
-    return glow_key_hash(s);
+    return glow_key_hash(s, strlen(s));
 }
 
 static void intern_rehash(GlowInterns *t, uint32_t new_cap) {
@@ -50,11 +50,12 @@ static void intern_rehash(GlowInterns *t, uint32_t new_cap) {
 
 static void intern_grow(GlowInterns *t) { intern_rehash(t, t->cap ? t->cap * 2 : 4096); }
 
-/* The slot holding s (hash h), or the empty one where it would go. */
-static uint32_t intern_slot(GlowInterns *t, const char *s, uint32_t h) {
+/* The slot holding the len bytes at s (hash h), or the empty one where it
+   would go. */
+static uint32_t intern_slot(GlowInterns *t, const char *s, size_t len, uint32_t h) {
     uint32_t mask = t->cap - 1;
     uint32_t i = h & mask;
-    while (t->slots[i].str && !(t->slots[i].hash == h && strcmp(t->slots[i].str, s) == 0)) i = (i + 1) & mask;
+    while (t->slots[i].str && !(t->slots[i].hash == h && strlen(t->slots[i].str) == len && memcmp(t->slots[i].str, s, len) == 0)) i = (i + 1) & mask;
     return i;
 }
 
@@ -63,7 +64,7 @@ const char *intern_string(const char *s) {
     GlowInterns *t = &glow_vm->interns;
     if (!t->slots || (t->count + 1) * 2 > t->cap) intern_grow(t);
     uint32_t h = intern_hash(s);
-    uint32_t i = intern_slot(t, s, h);
+    uint32_t i = intern_slot(t, s, strlen(s), h);
     if (!t->slots[i].str) {
         t->slots[i].str = intern_new_string(s);
         t->slots[i].hash = h;
@@ -72,12 +73,12 @@ const char *intern_string(const char *s) {
     return t->slots[i].str;
 }
 
-/* The interned string with the text of s (hash h), or NULL: run-time text
+/* The interned string with the len bytes at s (hash h), or NULL: run-time text
    is never added, so the table only holds the program's own names. */
-const char *intern_find(const char *s, uint32_t h) {
+const char *intern_find(const char *s, size_t len, uint32_t h) {
     GlowInterns *t = &glow_vm->interns;
     if (!t->slots) return NULL;
-    return t->slots[intern_slot(t, s, h)].str;
+    return t->slots[intern_slot(t, s, len, h)].str;
 }
 
 void intern_cleanup(void) {
