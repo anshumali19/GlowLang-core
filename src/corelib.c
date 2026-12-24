@@ -590,14 +590,10 @@ static Value s_replace(int argc, Value *args) {
 
 /* After a hit, count short blocks until a gap makes memchr cheaper.
    The fixed bound lets the compiler compare several bytes at once. */
-static size_t count_byte(const char *s, size_t n, char byte) {
-    const char *first = memchr(s, (unsigned char)byte, n);
-    if (!first) return 0;
-    n -= (size_t)(first - s) + 1;
-    s = first + 1;
+static size_t count_after_hit(const char *s, size_t n, char byte) {
     size_t count = 1;
     while (n >= 32) {
-        unsigned matches = 0;
+        unsigned char matches = 0;
         for (int i = 0; i < 32; i++) matches += s[i] == byte;
         count += matches;
         s += 32;
@@ -619,19 +615,22 @@ static Value s_count(int argc, Value *args) {
     const char *s = AS_STRING(args[0]); size_t n = rope_length(args[0]);
     const char *sub = AS_STRING(args[1]); size_t m = rope_length(args[1]);
     if (m == 0 || m > n) return value_from_double(0);
-    if (m == 1) return value_from_double((double)count_byte(s, n, sub[0]));
+    /* Jump to the first candidate. Stop here on a miss for any length. */
     unsigned char first = (unsigned char)sub[0];
-    /* Jump between places where the first byte matches (memchr is fast);
-       compare the rest only there. Matches do not overlap. */
+    const char *hit = memchr(s, first, n - m + 1);
+    if (!hit) return value_from_double(0);
+    if (m == 1) {
+        size_t left = n - (size_t)(hit - s) - 1;
+        return value_from_double((double)count_after_hit(hit + 1, left, sub[0]));
+    }
     int64_t c = 0;
-    size_t i = 0;
-    while (i + m <= n) {
-        const char *hit = memchr(s + i, first, n - m + 1 - i);
-        if (!hit) break;
-        i = (size_t)(hit - s);
+    do {
+        size_t i = (size_t)(hit - s);
         int match = m == 2 ? hit[1] == sub[1] : memcmp(hit, sub, m) == 0;
         if (match) { c++; i += m; } else i++;
-    }
+        if (i > n - m) break;
+        hit = memchr(s + i, first, n - m + 1 - i);
+    } while (hit);
     return value_from_double((double)c);
 }
 
