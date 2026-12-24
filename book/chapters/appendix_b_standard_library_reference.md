@@ -70,16 +70,16 @@ This is a selection of commands and APIs. See the [language reference](../../doc
 ## B.3 Built-in Type Methods
 
 ### `string` Methods
-`s.len()` · `s.byte_len()` · `s.bytes()` · `s.upper()` · `s.lower()` · `s.capitalize()` · `s.title()` · `s.trim(chars = none)` (`s.strip`) · `s.trim_start(chars = none)` · `s.trim_end(chars = none)` · `s.starts_with(pre)` · `s.ends_with(suf)` · `s.remove_prefix(pre)` · `s.remove_suffix(suf)` · `s.contains(sub)` · `s.find(sub)` · `s.find_last(sub)` · `s.cut_at(sep)` · `s.count(sub)` · `s.replace(old, new)` · `s.split(sep = none)` · `s.lines()` · `sep.join(list)` · `s.slice(start, end = none)` · `s.pad_start(w, fill = " ")` · `s.pad_end(w, fill = " ")` · `s.is_number()` · `s.is_digit()` · `s.is_alpha()` · `s.is_alnum()` · `s.is_space()`.
+`s.len()` · `s.backwards()` · `s.numbered(start = 0)` · `s.code()` · `s.byte_len()` · `s.bytes()` · `s.upper()` · `s.lower()` · `s.capitalize()` · `s.title()` · `s.trim(chars = none)` (`s.strip`) · `s.trim_start(chars = none)` · `s.trim_end(chars = none)` · `s.starts_with(pre)` · `s.ends_with(suf)` · `s.remove_prefix(pre)` · `s.remove_suffix(suf)` · `s.contains(sub)` · `s.find(sub)` · `s.find_last(sub)` · `s.cut_at(sep)` · `s.count(sub)` · `s.replace(old, new)` · `s.split(sep = none)` · `s.lines()` · `sep.join(list)` · `s.slice(start, end = none)` · `s.pad_start(w, fill = " ")` · `s.pad_end(w, fill = " ")` · `s.is_number()` · `s.is_digit()` · `s.is_alpha()` · `s.is_alnum()` · `s.is_space()`.
 
 ### `list` Methods
-`xs.push(v)` (`append`, `add`) · `xs.pop()` *(returns `none` if empty)* · `xs.insert(i, v)` · `xs.remove(v)` -> `bool` · `xs.extend(other)` · `xs.clear()` · `xs.copy()` · `xs.len()` · `xs.is_empty()` · `xs.first()` · `xs.last()` · `xs.index(v)` · `xs.contains(v)` · `xs.join(sep = "")` · `xs.sort(key = none, descending = false)` · `xs.reverse()` · `xs.map(fn)` · `xs.filter(fn)` · `xs.each(fn)` · `xs.reduce(fn, start = <omitted>)`.
+`xs.push(v)` (`append`, `add`) · `xs.pop()` *(returns `none` if empty)* · `xs.insert(i, v)` · `xs.remove(v)` -> `bool` · `xs.extend(other)` · `xs.clear()` · `xs.copy()` · `xs.len()` · `xs.is_empty()` · `xs.first()` · `xs.last()` · `xs.index(v)` · `xs.contains(v)` · `xs.join(sep = "")` · `xs.sort(key = none, descending = false)` · `xs.reverse()` · `xs.in_order(key = none, descending = false)` · `xs.backwards()` · `xs.numbered(start = 0)` · `xs.pair_up(other, ...)` · `xs.map(fn)` · `xs.filter(fn)` · `xs.each(fn)` · `xs.reduce(fn, start = <omitted>)`.
 
 ### `dict` Methods
 `d.get(k, default = none)` · `d.get_or_add(k, default = none)` · `d.has(k)` · `d.keys()` · `d.values()` · `d.items()` · `d.remove(k)` · `d.merge(other)` · `d.copy()` · `d.len()` · `d.is_empty()`.
 
 ### `set` Methods
-`s.add(x, ...)` · `s.remove(x)` *(throws if missing)* · `s.discard(x)` *(no-op if missing)* · `s.has(x)` (`contains`) · `s.union(other)` · `s.intersection(other)` · `s.difference(other)` · `s.symmetric_difference(other)` · `s.is_subset(other_set)` · `s.is_superset(other_set)` · `s.is_disjoint(other_set)` · `s.copy()` · `s.clear()` · `s.to_list()` · `s.len()` · `s.is_empty()`.
+`s.add(x, ...)` · `s.remove(x)` *(throws if missing)* · `s.discard(x)` *(no-op if missing)* · `s.has(x)` (`contains`) · `s.union(other)` · `s.intersection(other)` · `s.difference(other)` · `s.symmetric_difference(other)` · `s.is_subset(other_set)` · `s.is_superset(other_set)` · `s.is_disjoint(other_set)` · `s.copy()` · `s.clear()` · `s.to_list()` · `s.in_order(key = none, descending = false)` · `s.len()` · `s.is_empty()`.
 
 ---
 

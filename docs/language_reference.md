@@ -335,6 +335,8 @@ Indexing pure-ASCII text is constant-time, and walking any string with
 | `s.pad_start(width, fill)`, `s.pad_end(width, fill)` | Padded to `width` characters with `fill` (one character, a space by default) in front or behind: `"7".pad_start(3, "0")` is `"007"`; longer text is unchanged |
 | `s.remove_prefix(p)`, `s.remove_suffix(p)` | Without `p` at the start or end, when it is there: `"report.csv".remove_suffix(".csv")` |
 | `s.capitalize()`, `s.title()` | First letter of the text, or of every word, in upper case and the rest in lower case: `"the quick fox".title()` is `"The Quick Fox"` |
+| `s.backwards()`, `s.numbered(start)` | The characters in the opposite order; `[[0, first], [1, second], ...]` |
+| `s.code()` | The Unicode number of the first character (`ord(s)` is the same): `"A".code()` is `65` |
 | `s.byte_len()`, `s.bytes()` | Size in UTF-8 bytes; the bytes as a list of numbers |
 
 ---
@@ -402,14 +404,21 @@ let r = range(10)            # [0, 1, 2, ..., 9]
 | `index(x)`, `contains(x)` | Position (or `-1`), membership |
 | `sort(key, descending)`, `reverse()` | Reorder in place. The key function must not remove items from the list |
 | `map(f)`, `filter(f)`, `reduce(f, start)`, `each(f)` | Functional helpers |
+| `in_order(key, descending)`, `backwards()` | A new list, sorted or in the opposite order; the list itself stays as it is |
+| `numbered(start)` | `[[0, first], [1, second], ...]`, counting from `start` (default 0) |
+| `pair_up(other, ...)` | `[[a0, b0], [a1, b1], ...]`, as long as the shortest list |
 | `join(sep)`, `copy()`, `clear()`, `first()`, `last()`, `is_empty()` | |
 
-Global helpers: `sorted(list, key, descending)`, `reversed(x)`, `min(...)`, `max(...)`,
+`sorted(list, key, descending)`, `reversed(x)`, `enumerate(list, start)` and `zip(a, b)` do the
+same as `in_order`, `backwards`, `numbered` and `pair_up`. Global helpers: `min(...)`, `max(...)`,
 `sum(list)`, `abs(x)`.
 
 ```glow
 let scores = [72, 95, 88]
-show sorted(scores, none, true)                 # [95, 88, 72]
+show scores.in_order(none, true)                # [95, 88, 72]
+for each [place, score] in scores.in_order().numbered(1):
+    show place, score                           # 1 72, then 2 88, then 3 95
+end
 show scores.map(lambda(x): x + 5)               # [77, 100, 93]
 show scores.filter(lambda(x): x > 80).join(", ")
 ```
