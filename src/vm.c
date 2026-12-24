@@ -1103,15 +1103,30 @@ Value jit_shr_helper(Value a, Value b)    { return jit_bit_result(glow_shr_value
 Value jit_floordiv_helper(Value a, Value b) { return jit_bit_result(glow_floordiv(a, b)); }
 Value jit_bitnot_helper(Value v)          { return IS_INT(v) ? value_int(~AS_INT(v)) : jit_bit_result(glow_bitnot(v)); }
 
-/* let a, b = value: value must be a list of exactly n items. */
+/* let a, b = value: value must be a list of exactly n items (OP_CHECK_UNPACK). */
+static void unpack_error(Value v, int64_t n) {
+    char msg[160];
+    if (GET_TYPE(v) == VAL_LIST) {
+        int64_t size = AS_LIST(v)->size;
+        snprintf(msg, sizeof msg, "Cannot unpack %lld item%s into %lld names", (long long)size, size == 1 ? "" : "s", (long long)n);
+    } else {
+        snprintf(msg, sizeof msg, "Cannot unpack %s into %lld names: it needs a list", glow_type_name(v), (long long)n);
+    }
+    pending_exception = value_string_copy(msg); has_exception = 1;
+}
+/* In compiled code: a wrong value goes back to the interpreter, which raises. */
+Value jit_check_unpack(Value v, int64_t n) {
+    return GET_TYPE(v) == VAL_LIST && AS_LIST(v)->size == n ? v : VAL_DEOPT_SENTINEL;
+}
+
+/* let a, ...rest, z = value: a list with the items rearranged so that item r
+   is the list of what a and z leave. */
 Value native_glow_unpack(int argc, Value *args) {
-    if (argc < 2) return value_none();
+    if (argc < 3) return value_none();
     Value v = args[0];
     int64_t n = AS_INT(args[1]);
     char msg[160];
-    if (argc >= 3 && GET_TYPE(v) == VAL_LIST) {
-        /* let a, ...rest, z = items: the list rearranged so that item r is
-           the list of what a and z leave. */
+    if (GET_TYPE(v) == VAL_LIST) {
         int64_t r = AS_INT(args[2]), size = AS_LIST(v)->size, others = n - 1;
         if (GET_TYPE(args[1]) != VAL_INT || GET_TYPE(args[2]) != VAL_INT || r < 0 || r > others) return value_none();
         if (size < others) {
@@ -1131,14 +1146,7 @@ Value native_glow_unpack(int argc, Value *args) {
         for (int64_t i = size - after; i < size; i++) list_push(out, src->items[i]);
         return outv;
     }
-    if (GET_TYPE(v) == VAL_LIST) {
-        int64_t size = AS_LIST(v)->size;
-        if (size == n) return v;
-        snprintf(msg, sizeof msg, "Cannot unpack %lld item%s into %lld names", (long long)size, size == 1 ? "" : "s", (long long)n);
-    } else {
-        snprintf(msg, sizeof msg, "Cannot unpack %s into %lld names: it needs a list", glow_type_name(v), (long long)n);
-    }
-    pending_exception = value_string_copy(msg); has_exception = 1;
+    unpack_error(v, n);
     return value_none();
 }
 
@@ -1555,7 +1563,7 @@ const char *op_names[] = {
     "TRACE_ENTER", "PACKED_ADD", "PACKED_SUB", "PACKED_MUL", "PACKED_LOAD", "PACKED_STORE",
     "PACKED_FUSED_MUL_ADD", "MATRIX_MUL", "USE_FILE", "ITER_START", "ITER_NEXT",
     "IN", "ADD_INT", "SUB_INT", "MUL_INT", "LT_INT", "GT_INT", "LTE_INT", "GTE_INT", "EQ_INT",
-    "CALL_METHOD", "ITER_NEXT2", "BITAND", "BITOR", "BITXOR", "SHL", "SHR", "FLOORDIV", "BITNOT",
+    "CALL_METHOD", "ITER_NEXT2", "BITAND", "BITOR", "BITXOR", "SHL", "SHR", "FLOORDIV", "BITNOT", "CHECK_UNPACK",
     "YIELD", "CHECK_TYPE", "C_BODY"
 };
 
@@ -2926,7 +2934,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         &&l_OP_LT_INT, &&l_OP_GT_INT, &&l_OP_LTE_INT, &&l_OP_GTE_INT, &&l_OP_EQ_INT,
         &&l_OP_CALL_METHOD,
         &&l_OP_ITER_NEXT2,
-        &&l_OP_BITAND, &&l_OP_BITOR, &&l_OP_BITXOR, &&l_OP_SHL, &&l_OP_SHR, &&l_OP_FLOORDIV, &&l_OP_BITNOT,
+        &&l_OP_BITAND, &&l_OP_BITOR, &&l_OP_BITXOR, &&l_OP_SHL, &&l_OP_SHR, &&l_OP_FLOORDIV, &&l_OP_BITNOT, &&l_OP_CHECK_UNPACK,
         &&l_OP_YIELD,
         &&l_OP_CHECK_TYPE,
         &&l_OP_C_BODY
@@ -3092,6 +3100,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         case OP_SHR: goto l_OP_SHR; \
         case OP_FLOORDIV: goto l_OP_FLOORDIV; \
         case OP_BITNOT: goto l_OP_BITNOT; \
+        case OP_CHECK_UNPACK: goto l_OP_CHECK_UNPACK; \
         case OP_YIELD: goto l_OP_YIELD; \
         case OP_CHECK_TYPE: goto l_OP_CHECK_TYPE; \
         case OP_C_BODY: goto l_OP_C_BODY; \
@@ -4401,6 +4410,11 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         Value v = R(pc->r1);
         if (__builtin_expect(IS_INT(v), 1)) R(pc->r0) = value_int(~AS_INT(v));
         else { Value r = glow_bitnot(v); if (has_exception) goto l_OP_THROW; R(pc->r0) = r; }
+        pc++; goto l_DISPATCH;
+    }
+    l_OP_CHECK_UNPACK: {
+        Value v = R(pc->r0);
+        if (GET_TYPE(v) != VAL_LIST || AS_LIST(v)->size != pc->arg) { unpack_error(v, pc->arg); goto l_OP_THROW; }
         pc++; goto l_DISPATCH;
     }
     l_OP_POW: {

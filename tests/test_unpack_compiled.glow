@@ -1,0 +1,78 @@
+# let a, b = value in functions that run often enough to be compiled.
+func pair(i):
+    return [i, [i, "t" + string(i)]]
+end
+func total(n):
+    let s = 0
+    every i from 1 to n:
+        let a, b = pair(i)
+        let c, d = b
+        s = s + a + c + d.len()
+    end
+    return s
+end
+show total(5000)
+
+func rows_total(rows):
+    let s = 0
+    for each [a, b, c] in rows:
+        s = s + a * b - c
+    end
+    return s
+end
+let rows = []
+every i from 1 to 3000:
+    rows.push([i, 2, 1])
+end
+show rows_total(rows), rows_total(rows)
+
+# The wrong value is reported from compiled code, and the loop is left there.
+func first_bad(values):
+    let seen = 0
+    try:
+        for each v in values:
+            let a, b = v
+            seen = seen + a
+        end
+    catch e:
+        return [seen, e]
+    end
+    return seen
+end
+let good = []
+every i from 1 to 3000:
+    good.push([1, 2])
+end
+show first_bad(good)
+for each bad in [[1], [1, 2, 3], [], "ab", none, 7, {"a": 1}]:
+    let mixed = good.copy()
+    mixed.push(bad)
+    show first_bad(mixed)
+end
+
+# Items of a list made only to be unpacked outlive the function.
+func parts(i):
+    let a, b = [[i, i + 1], {"i": i}]
+    return [b, a]
+end
+func keep_first(i):
+    let whole = [[i], [i + 1]]
+    let a, b = whole
+    return a
+end
+let kept = []
+every i from 1 to 3000:
+    kept.push(parts(i))
+    kept.push(keep_first(i))
+end
+show kept[0], kept[1], kept[5998], kept[5999]
+
+let x, ...middle, z = [1, 2, 3, 4]
+show x, middle, z
+x, z = z, x
+show x, z
+try:
+    let q, ...r = 5
+catch e:
+    show e
+end
