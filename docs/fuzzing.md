@@ -120,9 +120,11 @@ with the same meaning, and runs it three ways:
 | VM and JIT | `glowlang` |
 
 All three outputs must match. The programs use integers (kept small by a
-helper `m()`), lists, `if`/`eif`/`else`, `while` with `skip` and `stop`,
-`every`, `for each`, functions (some recursive, some ending in a tail call),
-a class with methods, and `try`/`throw`. The main loop runs up to 1,200
+helper `m()`), floats cut to integers, bit operations, texts, lists, dicts,
+typed buffers, list comprehensions, generators, lambdas, `if`/`eif`/`else`,
+`while` with `skip` and `stop`, `every`, `for each`, functions (some
+recursive, some ending in a tail call), a class with methods, and
+`try`/`throw`. The main loop runs up to 1,200
 times, which is enough to make the JIT compile both the functions and the
 loop.
 
