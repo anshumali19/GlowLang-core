@@ -502,6 +502,7 @@ Value jit_floordiv_helper(Value a, Value b);
 Value jit_shl_helper(Value a, Value b);
 Value jit_shr_helper(Value a, Value b);
 Value jit_bitnot_helper(Value v);
+Value jit_check_unpack(Value v, int64_t n);
 Value jit_const_string(const char *s);
 Value jit_list_literal(Value *regs, int n);
 void jit_show(Value *regs, int n);
@@ -650,6 +651,7 @@ typedef enum {
     OP_SHR,         /* r0 = r1 >> r2 */
     OP_FLOORDIV,    /* r0 = r1 // r2 */
     OP_BITNOT,      /* r0 = ~r1 */
+    OP_CHECK_UNPACK, /* r0 must be a list of arg items */
     OP_YIELD,       /* hand r0 to whoever resumed this generator and pause */
     OP_CHECK_TYPE,  /* r0 = r1 when it has type arg (a GlowType), else raise;
                        ptr is the interned name of what was checked ("fib: n"

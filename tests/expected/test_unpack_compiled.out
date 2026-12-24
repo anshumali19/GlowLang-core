@@ -1,0 +1,14 @@
+25028893
+9000000 9000000
+3000
+[3000, "Cannot unpack 1 item into 2 names"]
+[3000, "Cannot unpack 3 items into 2 names"]
+[3000, "Cannot unpack 0 items into 2 names"]
+[3000, "Cannot unpack string into 2 names: it needs a list"]
+[3000, "Cannot unpack none into 2 names: it needs a list"]
+[3000, "Cannot unpack int into 2 names: it needs a list"]
+[3000, "Cannot unpack dict into 2 names: it needs a list"]
+[{"i": 1}, [1, 2]] [1] [{"i": 3000}, [3000, 3001]] [3000]
+1 [2, 3] 4
+4 1
+Cannot unpack int into 2 names: it needs a list
