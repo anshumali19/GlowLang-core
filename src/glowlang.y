@@ -1350,7 +1350,7 @@ int glow_main(int argc, char **argv) {
         printf("                    net:HOST, env:NAME, listen, run, ffi); Linux enforces them\n");
         printf("                    for the whole process\n");
         printf("  repl              Launch the interactive development shell\n");
-        printf("  check <file.glow> Perform syntax and static analysis only\n");
+        printf("  check <file.glow> Find syntax errors and undefined names without running\n");
         printf("  trace <file.glow> Execute with frame-by-frame VM tracing\n");
         printf("  profile <file.glow> Execute, then list the busiest lines and the time per function\n");
         printf("  profile --energy <file.glow>\n");
@@ -1563,6 +1563,7 @@ int glow_main(int argc, char **argv) {
                         if (energy_mode) { fflush(stdout); if (!glow_energy_report()) return 1; }
                         glow_gen_close_all();
                     } else {
+                        glow_check_names(main_bc);
                         printf("Syntax Check: OK\n");
                     }
                 }

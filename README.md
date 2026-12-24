@@ -95,7 +95,7 @@ glowlang run hello.glow
 ```
 
 `glowlang` with no arguments opens the REPL. `glowlang check app.glow` finds syntax errors
-without running anything, and `gdu install <package>` adds a package to the project.
+and names that nothing defines without running anything, and `gdu install <package>` adds a package to the project.
 
 | Command | What it does |
 |---|---|

@@ -1254,6 +1254,8 @@ Value native_verify_gc(int argc, Value *args);
 Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure, int base_reg);
 void glow_run_main(Bytecode *bc);
 void print_bytecode(Bytecode *bc);
+void glow_check_names(const Bytecode *main_bc);
+extern int quiet_parse;   /* set: syntax errors are not printed */
 void print_error_trace(Value exception);
 void print_error_line(const char *file, int line);
 void print_stack_trace(void);
