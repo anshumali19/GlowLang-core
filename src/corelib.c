@@ -1598,7 +1598,12 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, Instruction *pc, Val
             if (!(pc && pc->cache[3].key == (void*)d && e >= 0 && e < d->capacity &&
                   GET_TYPE(d->keys[e]) == VAL_STRING &&
                   strcmp(DICT_KEY_TEXT(d->keys[e]), name) == 0 && strlen(name) == rope_length(d->keys[e]))) {
-                e = dict_get_idx(d, name);
+                /* The dict's own entries come before its methods, so every
+                   d.get(...) looks for a "get" in d: the call keeps its hash. */
+                size_t len = strlen(name);
+                uint32_t h = pc && pc->cache[1].key == name ? (uint32_t)pc->cache[1].val : glow_key_hash(name, len);
+                if (pc) { pc->cache[1].key = (void*)name; pc->cache[1].val = (intptr_t)h; }
+                e = dict_get_idx_h(d, name, len, h);
                 if (e >= 0 && pc) { pc->cache[3].key = (void*)d; pc->cache[3].val = e + 1; }
             }
             if (e >= 0 && is_callable_obj(d->values[e])) { *member = d->values[e]; return NULL; }

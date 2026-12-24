@@ -687,7 +687,9 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
             final_res = run_bytecode(fe->body, fe->body->code, NULL, (int)(args - vm_stack));
         }
     } else if (native_fe && is_native_dict_str_method) {
-        final_res = call_native_method(native_fe, obj, argc, args + (pc && pc->is_method));
+        /* With a register for self before the arguments, they are in place. */
+        if (pc && pc->is_method && argc <= 254) { args[0] = obj; final_res = native_fe(argc + 1, args); }
+        else final_res = call_native_method(native_fe, obj, argc, args + (pc && pc->is_method));
     } else {
         NativeFunc *nf = AS_NATIVE_FUNC(fallback_callee);
         Value *fargs = args;
