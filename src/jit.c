@@ -71,6 +71,12 @@ static int jit_tail_calls_rest(const Bytecode *bc) {
     return 0;
 }
 
+/* Does pc, in the code of a nested function, call by name one that may need
+   captured variables too? */
+static int jit_calls_nested(const Bytecode *bc, const Instruction *pc, const FuncEntry *target) {
+    return bc->captures && pc->op != OP_CALL_VALUE && pc->ptr && (!target || target->nested);
+}
+
 /* The runtime helper for a binary bitwise instruction or a // b. */
 static uintptr_t jit_bitop_fn(int op) {
     switch (op) {
@@ -918,7 +924,7 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
 }
 
 static void emit_self_call_direct(JITBuffer *buf, FuncEntry *fe, Instruction *pc, int i) {
-    if (!x86_direct || !x86_has_entry || !fe->body || x86_self_call_count >= X86_MAX_SELF_CALLS) { emit_self_call_slow(buf, fe, pc, i); return; }
+    if (!x86_direct || !x86_has_entry || !fe->body || fe->body->captures || x86_self_call_count >= X86_MAX_SELF_CALLS) { emit_self_call_slow(buf, fe, pc, i); return; }
     uint32_t jmp_done = emit_direct_call(buf, fe, pc, NULL, i, 1);
     emit_self_call_slow(buf, fe, pc, i);
     *(uint32_t*)&buf->code[jmp_done + 1] = buf->size - (jmp_done + 5);
@@ -926,9 +932,10 @@ static void emit_self_call_direct(JITBuffer *buf, FuncEntry *fe, Instruction *pc
 
 /* Can instruction pc (an OP_CALL of the function target) be a direct call?
    The argument count must be exactly the parameter count: the helper copes
-   with any other, and stays the path for those. */
+   with any other, and stays the path for those, and for nested functions,
+   which need their closure (jit_enter). */
 static int jit_direct_target(const Instruction *pc, const FuncEntry *target) {
-    return pc->op == OP_CALL && !pc->is_method && target && target->body && !target->rest_param &&
+    return pc->op == OP_CALL && !pc->is_method && target && target->body && !target->rest_param && !target->body->captures &&
            pc->arg == target->param_count && target->param_count <= 16;
 }
 
@@ -2067,6 +2074,14 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
             case OP_CONST_FLOAT: emit_mov_rax_imm64(&buf, *(uint64_t*)pc->ptr); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_CONST_BOOL: emit_mov_rax_imm64(&buf, value_bool(pc->arg)); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_LOAD_VAR: {
+                if (bc->captures) {
+                    emit_mov_arg1_imm64(&buf, (uintptr_t)orig_pc);
+                    emit_mov_rax_imm64(&buf, (uintptr_t)jit_load_captured);
+                    emit_call_rax(&buf);
+                    emit_deopt_check(&buf, i);
+                    emit_mov_reg_rax(&buf, pc->r0);
+                    break;
+                }
                 emit_mov_rcx_imm64(&buf, (uintptr_t)&glow_vm->globals.values);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x09);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x81);
@@ -2080,6 +2095,13 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
             }
             case OP_STORE_VAR:
             case OP_STORE_LET: {
+                if (bc->captures && pc->op == OP_STORE_VAR) {
+                    emit_mov_arg2_reg(&buf, pc->r0);
+                    emit_mov_arg1_imm64(&buf, (uintptr_t)orig_pc);
+                    emit_mov_rax_imm64(&buf, (uintptr_t)jit_store_captured);
+                    emit_call_rax(&buf);
+                    break;
+                }
                 emit_mov_rax_reg(&buf, pc->r0);
                 emit_mov_rcx_imm64(&buf, (uintptr_t)&glow_vm->globals.values);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x09);
@@ -2197,7 +2219,10 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 emit_mov_arg4_imm64(&buf, (uintptr_t)orig_pc);
                 emit_mov_arg3_r10(&buf);
                 emit_mov_arg2_imm64(&buf, (uint64_t)pc->arg);
-                if (target_fe) {
+                if (jit_calls_nested(bc, pc, target_fe)) {
+                    emit_mov_arg1_imm64(&buf, (uintptr_t)pc->ptr);
+                    emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_nested_helper);
+                } else if (target_fe) {
                     emit_mov_arg1_imm64(&buf, (uintptr_t)target_fe);
                     emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_helper);
                 } else if (pc->op == OP_CALL) {
@@ -2253,7 +2278,10 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                     emit_mov_arg4_imm64(&buf, (uintptr_t)orig_pc);
                     emit_mov_arg3_r10(&buf);
                     emit_mov_arg2_imm64(&buf, (uint64_t)pc->arg);
-                    if (target_fe) {
+                    if (jit_calls_nested(bc, pc, target_fe)) {
+                        emit_mov_arg1_imm64(&buf, (uintptr_t)pc->ptr);
+                        emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_nested_helper);
+                    } else if (target_fe) {
                         emit_mov_arg1_imm64(&buf, (uintptr_t)target_fe);
                         emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_helper);
                     } else {
@@ -2562,6 +2590,14 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_CONST_FLOAT: emit_mov_rax_imm64(&buf, *(uint64_t*)pc->ptr); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_CONST_BOOL: emit_mov_rax_imm64(&buf, value_bool(pc->arg)); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_LOAD_VAR: {
+                if (bc->captures) {
+                    emit_mov_arg1_imm64(&buf, (uintptr_t)orig_pc);
+                    emit_mov_rax_imm64(&buf, (uintptr_t)jit_load_captured);
+                    emit_call_rax(&buf);
+                    emit_deopt_check(&buf, i);
+                    emit_mov_reg_rax(&buf, pc->r0);
+                    break;
+                }
                 emit_mov_rcx_imm64(&buf, (uintptr_t)&glow_vm->globals.values);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x09);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x81);
@@ -2575,6 +2611,13 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             }
             case OP_STORE_VAR:
             case OP_STORE_LET: {
+                if (bc->captures && pc->op == OP_STORE_VAR) {
+                    emit_mov_arg2_reg(&buf, pc->r0);
+                    emit_mov_arg1_imm64(&buf, (uintptr_t)orig_pc);
+                    emit_mov_rax_imm64(&buf, (uintptr_t)jit_store_captured);
+                    emit_call_rax(&buf);
+                    break;
+                }
                 emit_mov_rax_reg(&buf, pc->r0);
                 emit_mov_rcx_imm64(&buf, (uintptr_t)&glow_vm->globals.values);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x8b); jit_emit_byte(&buf, 0x09);
@@ -2692,7 +2735,10 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_arg4_imm64(&buf, (uintptr_t)orig_pc);
                 emit_mov_arg3_r10(&buf);
                 emit_mov_arg2_imm64(&buf, (uint64_t)pc->arg);
-                if (target_fe) {
+                if (jit_calls_nested(bc, pc, target_fe)) {
+                    emit_mov_arg1_imm64(&buf, (uintptr_t)pc->ptr);
+                    emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_nested_helper);
+                } else if (target_fe) {
                     emit_mov_arg1_imm64(&buf, (uintptr_t)target_fe);
                     emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_helper);
                 } else if (pc->op == OP_CALL) {
@@ -2749,7 +2795,10 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                     emit_mov_arg4_imm64(&buf, (uintptr_t)orig_pc);
                     emit_mov_arg3_r10(&buf);
                     emit_mov_arg2_imm64(&buf, (uint64_t)pc->arg);
-                    if (target_fe) {
+                    if (jit_calls_nested(bc, pc, target_fe)) {
+                        emit_mov_arg1_imm64(&buf, (uintptr_t)pc->ptr);
+                        emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_nested_helper);
+                    } else if (target_fe) {
                         emit_mov_arg1_imm64(&buf, (uintptr_t)target_fe);
                         emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_helper);
                     } else {
@@ -3028,6 +3077,7 @@ void jit_compile_specialized(FuncEntry *fe, TypeSignature sig) {
     memcpy(sbc->code, fe->body->code, sizeof(Instruction) * sbc->count);
     for (int i=0; i<sbc->count; i++) sbc->code[i].trace = NULL;
     sbc->local_count = fe->body->local_count;
+    sbc->captures = fe->body->captures;
     propagate_types(sbc->code, sbc->count, fe->param_count, sig, fe);
     jit_compile_ext(sbc, fe, sig);
     if (sbc->jit_code) func_add_specialization(fe, sig, sbc->jit_code, sbc->jit_size);
@@ -3866,6 +3916,13 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             case OP_CONST_FLOAT: a64_mov_imm(A, 0, *(uint64_t*)pc->ptr); a64_store_reg(A, 0, pc->r0); break;
             case OP_CONST_BOOL: a64_mov_imm(A, 0, value_bool(pc->arg)); a64_store_reg(A, 0, pc->r0); break;
             case OP_LOAD_VAR: {
+                if (bc->captures) {
+                    a64_mov_imm(A, 0, (uintptr_t)orig_pc);
+                    a64_call(A, (const void*)jit_load_captured);
+                    a64_deopt_check(A, i);
+                    a64_store_reg(A, 0, pc->r0);
+                    break;
+                }
                 a64_mov_imm(A, 9, (uintptr_t)&glow_vm->globals.values);
                 a64_emit(A, a64_ldr(9, 9, 0));
                 a64_mov_imm(A, 10, (uint64_t)pc->arg * 8);
@@ -3877,6 +3934,12 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 break;
             }
             case OP_STORE_VAR: case OP_STORE_LET: {
+                if (bc->captures && pc->op == OP_STORE_VAR) {
+                    a64_load_reg(A, 1, pc->r0);
+                    a64_mov_imm(A, 0, (uintptr_t)orig_pc);
+                    a64_call(A, (const void*)jit_store_captured);
+                    break;
+                }
                 a64_load_reg(A, 0, pc->r0);
                 a64_mov_imm(A, 9, (uintptr_t)&glow_vm->globals.values);
                 a64_emit(A, a64_ldr(9, 9, 0));
@@ -3986,7 +4049,8 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_addr_reg(A, 2, pc->r2);
                 a64_mov_imm(A, 3, (uintptr_t)orig_pc);
                 a64_mov_imm(A, 1, (uint64_t)pc->arg);
-                if (target_fe) { a64_mov_imm(A, 0, (uintptr_t)target_fe); a64_call(A, (const void*)jit_call_helper); }
+                if (jit_calls_nested(bc, pc, target_fe)) { a64_mov_imm(A, 0, (uintptr_t)pc->ptr); a64_call(A, (const void*)jit_call_nested_helper); }
+                else if (target_fe) { a64_mov_imm(A, 0, (uintptr_t)target_fe); a64_call(A, (const void*)jit_call_helper); }
                 else if (pc->op == OP_CALL) { a64_mov_imm(A, 0, (uintptr_t)pc->ptr); a64_call(A, (const void*)jit_call_helper_name); }
                 else { a64_load_reg(A, 0, pc->r1); a64_call(A, (const void*)jit_call_helper_val); }
                 a64_deopt_check(A, i);
@@ -4020,7 +4084,8 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                     a64_addr_reg(A, 2, pc->r2);
                     a64_mov_imm(A, 3, (uintptr_t)orig_pc);
                     a64_mov_imm(A, 1, (uint64_t)pc->arg);
-                    if (target_fe) { a64_mov_imm(A, 0, (uintptr_t)target_fe); a64_mov_imm(A, 16, (uintptr_t)jit_call_helper); }
+                    if (jit_calls_nested(bc, pc, target_fe)) { a64_mov_imm(A, 0, (uintptr_t)pc->ptr); a64_mov_imm(A, 16, (uintptr_t)jit_call_nested_helper); }
+                    else if (target_fe) { a64_mov_imm(A, 0, (uintptr_t)target_fe); a64_mov_imm(A, 16, (uintptr_t)jit_call_helper); }
                     else { a64_load_reg(A, 0, pc->r1); a64_mov_imm(A, 16, (uintptr_t)jit_call_helper_val); }
                     a64_pop_frame(A);
                     a64_emit(A, a64_br(16));
@@ -4204,6 +4269,7 @@ void jit_compile_specialized(FuncEntry *fe, TypeSignature sig) {
     memcpy(sbc->code, fe->body->code, sizeof(Instruction) * sbc->count);
     for (int i = 0; i < sbc->count; i++) sbc->code[i].trace = NULL;
     sbc->local_count = fe->body->local_count;
+    sbc->captures = fe->body->captures;
     jit_compile_ext(sbc, fe, sig);
     if (sbc->jit_code) func_add_specialization(fe, sig, sbc->jit_code, sbc->jit_size);
     else func_add_specialization(fe, sig, (void*)1, 0);

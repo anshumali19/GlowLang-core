@@ -261,8 +261,10 @@ static __attribute__((noinline)) Value jit_call_rest(FuncEntry *fe, int argc, Va
     (void)pc;
     return jit_call_helper(fe, n, packed, NULL);
 }
-GLOW_PLAIN_LOOPS Value jit_call_helper(FuncEntry *fe, int argc, Value *args, Instruction *pc) {
-      (void)argc;
+static Value call_nested_function(FuncEntry *fe, Closure *c, int argc, Value *args, Instruction *pc);
+/* Call fe with closure c, or NULL when it captured nothing. captures: that of
+   its body when c is given; a constant, so that ordinary calls test it once. */
+GLOW_PLAIN_LOOPS static inline __attribute__((always_inline)) Value call_function(FuncEntry *fe, int captures, Closure *c, int argc, Value *args, Instruction *pc) {
       if (pc && call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
       if (glow_stack_low()) {
           pending_exception = value_string_copy("Maximum recursion depth exceeded");
@@ -275,6 +277,7 @@ GLOW_PLAIN_LOOPS Value jit_call_helper(FuncEntry *fe, int argc, Value *args, Ins
       if (fe && fe->rest_param && pc) return jit_call_rest(fe, argc, args, pc);
       if (fe && fe->body && argc > fe->param_count) { glow_arity_error(fe->name, argc, fe->param_count); return value_none(); }
       if (fe && fe->body) {
+          if (!captures && __builtin_expect(fe->body->captures, 0)) return call_nested_function(fe, c, argc, args, pc);
           /* Allocate a fresh register frame for the callee instead of reusing the
            * caller's window via an offset (R + r2*8). The offset model lets nested
            * JIT calls accumulate past the allocated frame and clobber neighbouring
@@ -282,7 +285,7 @@ GLOW_PLAIN_LOOPS Value jit_call_helper(FuncEntry *fe, int argc, Value *args, Ins
            * surfacing as a later calloc crash). This mirrors the interpreter's
            * DO_CALL frame chaining, so each level's register window resets. */
  int new_base = vm_stack_top;
-           int needed = new_base + fe->body->local_count + 16;
+           int needed = new_base + fe->body->local_count + (captures ? 4 : 16);
            if (needed + 512 >= vm_stack_size) {
                pending_exception = value_string_copy("Maximum recursion depth exceeded");
                has_exception = 1;
@@ -304,42 +307,53 @@ GLOW_PLAIN_LOOPS Value jit_call_helper(FuncEntry *fe, int argc, Value *args, Ins
          int saved_top = vm_stack_top;
          vm_stack_top = needed;
 
+         if (captures && glow_closure_stack_low()) {
+             Value res = run_bytecode(fe->body, fe->body->code, c, new_base);
+             vm_stack_top = saved_top;
+             return res;
+         }
+
          /* Only functions with type specializations need the argument types;
          the rest run their one compiled body, so skip the signature (and the
          interpreter's call cache, which only ever holds specializations). */
          int has_sig = fe->spec_count > 0;
          TypeSignature sig = has_sig ? compute_signature(&vm_stack[new_base], fe->param_count) : 0;
          void *jit = has_sig ? func_get_specialization(fe, sig) : NULL;
-         typedef Value (*JITFunc)(Value *R, int *pc_idx);
          Value res;
          if (jit && jit != (void*)1) {
              if (pc) { pc->cache[0].key = (void*)sig; pc->cache[0].val = (intptr_t)jit; }
              int deopt_pc = 0;
               call_stack_push(fe, NULL);
-              res = ((JITFunc)jit)(&vm_stack[new_base], &deopt_pc);
+              res = jit_enter(captures, c, jit, &vm_stack[new_base], &deopt_pc);
               call_stack_pop();
-              if (IS_DEOPT(res)) res = run_bytecode(fe->body, &fe->body->code[deopt_pc], NULL, new_base);
+              if (IS_DEOPT(res)) res = run_bytecode(fe->body, &fe->body->code[deopt_pc], c, new_base);
          } else if (fe->body->jit_code) {
              if (pc && has_sig) { pc->cache[0].key = (void*)sig; pc->cache[0].val = (intptr_t)fe->body->jit_code; }
              int deopt_pc = 0;
              call_stack_push(fe, NULL);
-             res = ((JITFunc)fe->body->jit_code)(&vm_stack[new_base], &deopt_pc);
+             res = jit_enter(captures, c, fe->body->jit_code, &vm_stack[new_base], &deopt_pc);
              call_stack_pop();
-             if (IS_DEOPT(res)) res = run_bytecode(fe->body, &fe->body->code[deopt_pc], NULL, new_base);
+             if (IS_DEOPT(res)) res = run_bytecode(fe->body, &fe->body->code[deopt_pc], c, new_base);
          } else if (fe->body->baseline_jit_code) {
              if (pc && has_sig) { pc->cache[0].key = (void*)sig; pc->cache[0].val = (intptr_t)fe->body->baseline_jit_code; }
              int deopt_pc = 0;
              call_stack_push(fe, NULL);
-             res = ((JITFunc)fe->body->baseline_jit_code)(&vm_stack[new_base], &deopt_pc);
+             res = jit_enter(captures, c, fe->body->baseline_jit_code, &vm_stack[new_base], &deopt_pc);
              call_stack_pop();
-             if (IS_DEOPT(res)) res = run_bytecode(fe->body, &fe->body->code[deopt_pc], NULL, new_base);
+             if (IS_DEOPT(res)) res = run_bytecode(fe->body, &fe->body->code[deopt_pc], c, new_base);
           } else {
-              res = run_bytecode(fe->body, NULL, NULL, new_base);
+              res = run_bytecode(fe->body, NULL, c, new_base);
           }
            vm_stack_top = saved_top;
            return res;
       }
 return value_none();
+}
+GLOW_PLAIN_LOOPS static __attribute__((noinline)) Value call_nested_function(FuncEntry *fe, Closure *c, int argc, Value *args, Instruction *pc) {
+    return call_function(fe, 1, c, argc, args, pc);
+}
+GLOW_PLAIN_LOOPS Value jit_call_helper(FuncEntry *fe, int argc, Value *args, Instruction *pc) {
+    return call_function(fe, 0, NULL, argc, args, pc);
 }
 
 /* Self-recursion from compiled code (OP_CALL_SELF_FAST). The compiled caller
@@ -354,8 +368,8 @@ static GLOW_NOINLINE void *self_call_specialization(FuncEntry *fe, Value *args) 
 }
 
 Value jit_self_call_direct(FuncEntry *fe, Value *args) {
-    typedef Value (*JITFunc)(Value *R, int *pc_idx);
     Bytecode *body = fe->body;
+    Closure *c = body->captures ? glow_thread_ctx.closure : NULL;
     int new_base = vm_stack_top;
     int needed = new_base + body->local_count + 4;
     if (call_depth >= 65500 || glow_stack_low() || needed + 512 >= vm_stack_size) {
@@ -369,16 +383,18 @@ Value jit_self_call_direct(FuncEntry *fe, Value *args) {
     void *code = body->jit_code ? body->jit_code : body->baseline_jit_code;
     if (!code && fe->spec_count > 0) code = self_call_specialization(fe, &vm_stack[new_base]);
     Value res;
-    if (code && !glow_nojitexec) {
+    if (body->captures && glow_closure_stack_low()) {
+        res = run_bytecode(body, body->code, c, new_base);
+    } else if (code && !glow_nojitexec) {
         int deopt_pc = 0;
         call_stack_push(fe, body->code);
         call_depth++;
-        res = ((JITFunc)code)(&vm_stack[new_base], &deopt_pc);
+        res = jit_enter(body->captures, c, code, &vm_stack[new_base], &deopt_pc);
         call_depth--;
         call_stack_pop();
-        if (IS_DEOPT(res)) res = run_bytecode(body, &body->code[deopt_pc], NULL, new_base);
+        if (IS_DEOPT(res)) res = run_bytecode(body, &body->code[deopt_pc], c, new_base);
     } else {
-        res = run_bytecode(body, NULL, NULL, new_base);
+        res = run_bytecode(body, NULL, c, new_base);
     }
     vm_stack_top = new_base;
     return has_exception ? VAL_DEOPT_SENTINEL : res;
@@ -475,6 +491,32 @@ static Value jit_construct(Class *k, int argc, Value *args, Instruction *pc) {
     return inst;
 }
 
+/* Kept out of jit_call_helper_val, whose argument buffer would be on the
+   machine stack for each level of a recursion. Like that function, leaves a
+   call with extra arguments for a ...rest parameter to the interpreter. The
+   caller has put pc in its frame. */
+GLOW_PLAIN_LOOPS __attribute__((noinline)) Value jit_call_closure(Closure *c, int argc, Value *args, Instruction *pc) {
+    if (!c->body) return value_none();
+    if (c->body->owner && c->body->owner->rest_param && pc) return VAL_DEOPT_SENTINEL;
+    if (argc > c->param_count) { glow_arity_error(c->body->owner ? c->body->owner->name : "function", argc, c->param_count); return value_none(); }
+    if (c->body->owner && c->body->owner->body == c->body) return c->body->captures ? call_nested_function(c->body->owner, c, argc, args, pc) : jit_call_helper(c->body->owner, argc, args, pc);
+    /* An earlier definition's body, still in use. */
+    int new_base = vm_stack_top;
+    int needed = new_base + c->body->local_count + 16;
+    if (needed + 512 >= vm_stack_size) {
+        pending_exception = value_string_copy("Maximum recursion depth exceeded");
+        has_exception = 1;
+        return value_none();
+    }
+    int nparams = c->param_count;
+    for (int i = 0; i < nparams; i++) vm_stack[new_base + i] = (i < argc) ? args[i] : value_none();
+    int saved_top = vm_stack_top;
+    vm_stack_top = needed;
+    Value res = run_bytecode(c->body, NULL, c, new_base);
+    vm_stack_top = saved_top;
+    return res;
+}
+
 GLOW_PLAIN_LOOPS Value jit_call_helper_val(Value callee, int argc, Value *args, Instruction *pc) {
     if (pc && call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
     /* Anything this helper cannot complete exactly like the interpreter
@@ -511,26 +553,7 @@ GLOW_PLAIN_LOOPS Value jit_call_helper_val(Value callee, int argc, Value *args, 
             return jit_call_helper(bm->method, argc, args, pc);
         }
         if (ot == OBJ_CLOSURE) {
-            Closure *c = AS_CLOSURE(callee);
-            if (!c->body) return value_none();
-            if (c->body->owner && c->body->owner->rest_param && pc) return VAL_DEOPT_SENTINEL;
-            if (argc > c->param_count) { glow_arity_error(c->body->owner ? c->body->owner->name : "function", argc, c->param_count); return value_none(); }
-            if (c->captured_count == 0) return jit_call_helper(c->body->owner, argc, args, pc);
-            /* Run with the closure attached so captured variables resolve. */
-            int new_base = vm_stack_top;
-            int needed = new_base + c->body->local_count + 16;
-            if (needed + 512 >= vm_stack_size) {
-                pending_exception = value_string_copy("Maximum recursion depth exceeded");
-                has_exception = 1;
-                return value_none();
-            }
-            int nparams = c->param_count;
-            for (int i = 0; i < nparams; i++) vm_stack[new_base + i] = (i < argc) ? args[i] : value_none();
-            int saved_top = vm_stack_top;
-            vm_stack_top = needed;
-            Value res = run_bytecode(c->body, NULL, c, new_base);
-            vm_stack_top = saved_top;
-            return res;
+            return jit_call_closure(AS_CLOSURE(callee), argc, args, pc);
         }
         if (ot == OBJ_NATIVE_FUNC) {
             NativeFunc *nf = AS_NATIVE_FUNC(callee);

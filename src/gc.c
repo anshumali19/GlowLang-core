@@ -817,7 +817,7 @@ static void gc_free_object_payload(GCObject *unmarked) {
     else if (unmarked->type == OBJ_NATIVE_FUNC) { NativeFunc *nf = (NativeFunc*)unmarked; if (nf->finalize) nf->finalize(nf->data); }
     else if (unmarked->type == OBJ_CLOSURE) {
         Closure *c = (Closure*)unmarked;
-        if (c->captured_names) free(c->captured_names);
+        if (c->own_names) free(c->captured_names);
         if (c->captured_values) free(c->captured_values);
     }
 }
@@ -973,6 +973,7 @@ static void gc_mark_precise_roots(void (*mark_root)(Value)) {
             for (int j=0; j<lim; j++) mark_root(stk[j]);
         }
         mark_root(*s->pending_exc_ptr);
+        if (s->ctx && s->ctx->closure) mark_root(make_value(VAL_OBJECT, (uintptr_t)s->ctx->closure));
         /* A lambda called where it is written has no other reference while a
            function it calls runs. */
         VMFrame *frames = *s->frames_ptr;

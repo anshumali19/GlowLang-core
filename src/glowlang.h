@@ -453,6 +453,11 @@ extern Value glow_slice(Value obj, Value startV, Value endV);
 extern Value jit_call_helper(struct FuncEntry *fe, int argc, Value *args, struct Instruction *pc);
 extern Value jit_call_helper_val(Value callee, int argc, Value *args, struct Instruction *pc);
 extern Value jit_self_call_direct(struct FuncEntry *fe, Value *args);
+extern Value jit_call_closure(struct Closure *c, int argc, Value *args, struct Instruction *pc);
+extern Value jit_call_helper_name(const char *name, int argc, Value *args, struct Instruction *pc);
+extern Value jit_call_nested_helper(const char *name, int argc, Value *args, struct Instruction *pc);
+extern Value jit_load_captured(struct Instruction *pc);
+extern void jit_store_captured(struct Instruction *pc, Value v);
 /* What a direct call between compiled functions needs from the running
    thread, behind one pointer (compiled code cannot name thread-local
    variables). The field offsets are written into machine code: keep
@@ -469,7 +474,7 @@ typedef struct JitThreadState {
 } JitThreadState;
 extern JitThreadState *jit_thread_state(void);
 extern Value jit_direct_finish(struct FuncEntry *fe, int new_base, int *pc_idx);
-extern Value vm_call_jit_direct(Value (*f)(Value *, int *), struct FuncEntry *fe, int callee_base, int *deopt_pc, int *frame_base);
+extern Value vm_call_jit_direct(void *code, struct FuncEntry *fe, struct Closure *c, int callee_base, int *deopt_pc, int *frame_base);
 extern Value jit_call_method_helper(Value obj, const char *n, int argc, Value *args, struct Instruction *pc);
 extern Value jit_get_property_helper(Value o, const char *n, struct Instruction *pc);
 extern Value jit_set_property_helper(Value o, const char *n, Value v, struct Instruction *pc);
@@ -760,6 +765,13 @@ struct Bytecode {
     size_t osr_code_size;
     int osr_failed;
     int is_generator;   /* a generator's body: runs only through glow_gen_resume */
+    int captures;       /* written inside another function, whose variables it can use:
+                           compiled code finds them in the running closure (jit_enter) */
+    /* The names its closures captured, shared by all that captured the same
+       (see OP_LAMBDA): the names of the closure around them were captured_outer. */
+    const char **captured_names;
+    int captured_count;
+    const char **captured_outer;
     uint32_t loop_iterations;
     /* Where compiled code enters this function's best compiled code for a
        direct call (see emit_self_call_direct); NULL until there is one. */
@@ -1072,6 +1084,7 @@ struct Closure {
     Bytecode *body;
     int captured_count;
     const char **captured_names;
+    int own_names;           /* captured_names is this closure's, not its body's */
     Value *captured_values;
     int64_t scope;           /* a nested function: which run of the outer one defined it */
 };
@@ -1281,6 +1294,7 @@ typedef struct GlowThreadCtx {
     /* Lowest address recursion may reach before it must raise a recursion
        error instead of overflowing the machine stack (limit plus a margin). */
     void *stack_limit;
+    Closure *closure;   /* what compiled code of a nested function runs with, or NULL */
 } GlowThreadCtx;
 /* One frame of a call that run_bytecode makes without recursing in C. */
 typedef struct {
@@ -1296,6 +1310,18 @@ typedef struct {
 typedef struct ThreadStack { struct ThreadStack *next; Value **vm_stack_ptr; int *top_ptr; Value *pending_exc_ptr; GlowThreadCtx *ctx; VMFrame **frames_ptr; int *frames_used_ptr; } ThreadStack;
 extern THREAD_LOCAL GlowThreadCtx glow_thread_ctx;
 
+/* Run compiled code with its registers at R. captures is that of its
+   Bytecode: it then runs with closure c (NULL: it captured nothing). */
+static inline Value jit_enter(int captures, Closure *c, void *code, Value *R, int *pc_idx) {
+    Value (*fn)(Value *, int *) = (Value (*)(Value *, int *))code;
+    if (__builtin_expect(!captures, 1)) return fn(R, pc_idx);
+    Closure *outer = glow_thread_ctx.closure;
+    glow_thread_ctx.closure = c;
+    Value res = fn(R, pc_idx);
+    glow_thread_ctx.closure = outer;
+    return res;
+}
+
 /* True when the current thread is close to the end of its machine stack.
    Every path that nests native frames per GlowLang call checks this. */
 /* The current machine-stack position. The address of a local is not good
@@ -1309,7 +1335,7 @@ extern THREAD_LOCAL GlowThreadCtx glow_thread_ctx;
 
 /* The frame address would keep a register busy in all of run_bytecode, which
    has none to spare, so the stack pointer is compared where C can read it. */
-static inline int glow_stack_low(void) {
+static inline char *glow_stack_pointer(void) {
     char *sp;
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__x86_64__)
     __asm__("movq %%rsp, %0" : "=r"(sp));
@@ -1318,7 +1344,16 @@ static inline int glow_stack_low(void) {
 #else
     sp = GLOW_STACK_POS();
 #endif
-    return sp < (char*)glow_thread_ctx.stack_limit;
+    return sp;
+}
+static inline int glow_stack_low(void) { return glow_stack_pointer() < (char*)glow_thread_ctx.stack_limit; }
+
+/* Compiled calls of closures use the machine stack, the interpreter's do not,
+   and take more of the VM stack: before either is low they go on in the
+   interpreter, so that a recursion can go as deep as it could without them. */
+#define GLOW_CLOSURE_STACK (64 * 1024)
+static inline int glow_closure_stack_low(void) {
+    return glow_stack_pointer() < (char*)glow_thread_ctx.stack_limit + GLOW_CLOSURE_STACK || vm_stack_top > vm_stack_size / 2;
 }
 
 /* Global interpreter lock, one per interpreter (GlowVM.gil). Exactly one of

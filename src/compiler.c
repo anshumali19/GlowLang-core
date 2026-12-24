@@ -211,6 +211,7 @@ void bc_free(Bytecode *bc) {
     if (!bc) return;
     if (bc->code) free(bc->code);
     if (bc->exception_table) free(bc->exception_table);
+    free(bc->captured_names);
     bc_drop_jit(bc);
     free(bc);
 }
@@ -1698,6 +1699,7 @@ static void compile_stmt(Node *n) {
             fe->rest_param = n->has_rest;
             Bytecode *p = compiling_bc; compiling_bc = fe->body;
             FuncEntry *pf = compiling_func; compiling_func = fe;
+            fe->body->captures = pf && !is_method;
             push_outer(is_method ? NULL : pf);
             int old_free = next_free_reg;
             next_free_reg = 0; /* self and parameters occupy registers 0..n-1 */
@@ -2718,6 +2720,7 @@ static int compile_expr(Node *n, int target_reg) {
                 fe->body->osr_failed = 1;
             }
             Bytecode *p = compiling_bc; compiling_bc = fe->body; FuncEntry *pf = compiling_func; compiling_func = fe;
+            fe->body->captures = pf != NULL;
             push_outer(pf);
             int old_free = next_free_reg;
             next_free_reg = 0; /* parameters occupy registers 0..n-1 */
