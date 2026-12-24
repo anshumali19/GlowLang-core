@@ -950,10 +950,10 @@ int64_t glow_str_char_index(Value v, size_t byte_offset) {
 Value glow_str_char_at(Value v, int64_t char_index) {
     GCString *g = str_flat_object(v);
     size_t n = (size_t)g->size;
-    size_t a = glow_str_byte_offset(v, char_index);
+    /* In ASCII text the character number is the byte offset. */
+    size_t a = g->nchars1 == g->size + 1 && char_index >= 0 ? (size_t)char_index : glow_str_byte_offset(v, char_index);
     if (a >= n) return value_string_copy("");
-    g = str_flat_object(v);   /* value_string_copy_len may collect; v keeps g alive */
-    return value_string_copy_len(g->chars + a, glow_utf8_step(g->chars, a, n) - a);
+    return value_char(g->chars + a, glow_utf8_step(g->chars, a, n) - a);
 }
 
 /* v's character count, if it is known or cheap to get (a short string). */
@@ -2404,7 +2404,7 @@ static Value native_pairs(int argc, Value *args) {
         for (size_t i = 0; i < n; ci++) {
             size_t next = glow_utf8_step(s, i, n);
             List *p = list_new(2); Value pv = value_list(p);
-            list_push(p, value_int(ci)); list_push(p, value_string_copy_len(s + i, next - i));
+            list_push(p, value_int(ci)); list_push(p, value_char(s + i, next - i));
             list_push(out, pv);
             i = next;
             s = AS_STRING(coll);
@@ -2458,7 +2458,7 @@ static Value native_pairs_flat(int argc, Value *args) {
         int64_t ci = 0;
         for (size_t i = 0; i < n; ci++) {
             size_t next = glow_utf8_step(s, i, n);
-            Value ch = value_string_copy_len(s + i, next - i);
+            Value ch = value_char(s + i, next - i);
             list_push(out, value_int(ci));
             list_push(out, ch);
             i = next;
@@ -3887,7 +3887,7 @@ Value native_str_split(int argc, Value *args) {
     if (delim_len == 0) {
         for (size_t i = 0; i < len; ) {
             size_t next = glow_utf8_step(s, i, len);
-            list_push(l, value_string_copy_len(s + i, next - i));
+            list_push(l, value_char(s + i, next - i));
             i = next;
         }
         return value_list(l);
@@ -9056,6 +9056,7 @@ void glow_vm_free_tables(void) {
     vm->const_keys = NULL;
     vm->const_vals = NULL;
     vm->const_cap = vm->const_len = 0;
+    memset(vm->ascii_chars, 0, sizeof(vm->ascii_chars));
     free(vm->compiled.assigned);
     free(vm->compiled.defs);
     free(vm->compiled.methods);

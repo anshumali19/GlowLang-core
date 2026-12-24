@@ -1574,6 +1574,7 @@ int64_t glow_str_char_index(Value v, size_t byte_offset);
 int glow_str_is_ascii(Value v);
 void glow_str_mark_ascii(Value v);
 Value glow_str_char_at(Value v, int64_t char_index);
+Value value_char(const char *s, size_t len);
 Value rope_new(Value left, Value right);
 Value glow_string_concat(Value a, Value b);
 const char* rope_flatten(Value v);
@@ -1696,6 +1697,7 @@ typedef struct GlowVM {
     const char **const_keys;
     Value *const_vals;
     uint32_t const_cap, const_len;
+    Value ascii_chars[128];      /* value_char's shared texts, 0 until first used */
     Value gen_exit;              /* what a closed generator raises inside */
     GlowInterns interns;
     struct Worker *worker;       /* the worker this interpreter is, or NULL (worker.c) */

@@ -1,0 +1,70 @@
+# One-character texts are shared objects for ASCII. Every way to get one
+# gives the right text, and using it does not change the others.
+let zero = fs.read("tests/gdu_release/archive")[3]
+let text = "aé,漢😀 a" + zero + "Z"
+
+func walk(s):
+    let out = []
+    for each ch in s:
+        out.push(ch)
+    end
+    return out
+end
+func index(s):
+    let out = []
+    every i from 0 to len(s) - 1:
+        out.push(s[i])
+    end
+    return out
+end
+func second(list):
+    let out = []
+    for each p in list:
+        out.push(p[1])
+    end
+    return out
+end
+
+let parts = walk(text)
+show len(parts), parts[0], parts[1], parts[2], parts[3], parts[4], parts[8]
+show index(text) == parts, second(pairs(text)) == parts, text.split("") == parts
+show len(parts[7]), ord(parts[7]), parts[7] == zero, parts[7] == ""
+show text[0] == "a", text[-1], text[0] + text[2] + text[0], text[0].upper(), text[0]
+
+# Every ASCII character, from hot code.
+let all = ""
+every c from 1 to 127:
+    all = all + chr(c)
+end
+let wrong = 0
+every r from 1 to 200:
+    every i from 0 to 126:
+        when ord(all[i]) != i + 1 or all[i] != chr(i + 1) or len(all[i]) != 1:
+            wrong = wrong + 1
+        end
+    end
+end
+show "wrong:", wrong
+
+# As dict keys, set items and pieces of a growing text.
+let seen = {}
+let s = ""
+for each ch in "banana":
+    seen[ch] = (seen[ch] ?? 0) + 1
+    s += ch
+    s += "-"
+end
+show seen, s, set("banana"), "banana"[1]
+let grow = "a"[0]
+grow += "b"
+show grow, "a"[0], len("a"[0])
+
+# Out of range, from the end, and text that is not valid UTF-8.
+try:
+    show "abc"[3]
+catch e:
+    show e
+end
+show "abc"[-3], "héy"[-2]
+let raw = fs.read("tests/gdu_release/archive")
+show walk(raw) == index(raw), walk(raw).join("") == raw, len(walk(raw)) == len(raw)
