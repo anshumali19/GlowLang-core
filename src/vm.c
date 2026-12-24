@@ -822,6 +822,15 @@ static inline int either_nan(Value a, Value b) { return a == CANON_NAN || b == C
 /* Ordering used by sorted(), min() and max(). */
 int glow_value_cmp(Value a, Value b) { return value_cmp(a, b); }
 
+/* A BigInt result as the smallest value that holds it. */
+static Value bigint_result(BigInt *b) {
+    if (b->nlimbs <= 2) {
+        uint64_t m = b->limbs[0] | (b->nlimbs == 2 ? (uint64_t)b->limbs[1] << 32 : 0);
+        if (m <= (uint64_t)INT48_MAX) return value_int(b->neg ? -(int64_t)m : (int64_t)m);
+    }
+    return value_bigint(b);
+}
+
 // Numeric tower: inline int (48-bit) -> double (exact to 2^53) -> heap big-int
 // (exact beyond 2^53).
 static inline Value num_add(Value a, Value b) {
@@ -836,7 +845,7 @@ static inline Value num_add(Value a, Value b) {
     }
     if (is_inexact_double(a) || is_inexact_double(b))
         return num_from_double(val_to_double(a) + val_to_double(b));
-    return value_bigint(bigint_add(value_to_bigint(a), value_to_bigint(b)));
+    return bigint_result(bigint_add(value_to_bigint(a), value_to_bigint(b)));
 }
 static inline Value num_sub(Value a, Value b) {
     int64_t ia, ib;
@@ -850,7 +859,7 @@ static inline Value num_sub(Value a, Value b) {
     }
     if (is_inexact_double(a) || is_inexact_double(b))
         return num_from_double(val_to_double(a) - val_to_double(b));
-    return value_bigint(bigint_sub(value_to_bigint(a), value_to_bigint(b)));
+    return bigint_result(bigint_sub(value_to_bigint(a), value_to_bigint(b)));
 }
 static inline Value num_mul(Value a, Value b) {
     int64_t ia, ib;
@@ -864,7 +873,7 @@ static inline Value num_mul(Value a, Value b) {
     }
     if (is_inexact_double(a) || is_inexact_double(b))
         return num_from_double(val_to_double(a) * val_to_double(b));
-    return value_bigint(bigint_mul(value_to_bigint(a), value_to_bigint(b)));
+    return bigint_result(bigint_mul(value_to_bigint(a), value_to_bigint(b)));
 }
 static inline Value num_div(Value a, Value b) { return num_from_double(val_to_double(a) / val_to_double(b)); }
 /* `a ** b`: exact for integer bases and non-negative integer exponents
@@ -941,21 +950,17 @@ static int seq_repeat(Value a, Value b, Value *out) {
 
 /* Floor modulo, like Python: the result has the sign of the divisor
    (-7 % 3 == 2). Exact for integers. */
-/* An int or a big int, as a BigInt (for exact big arithmetic). */
-static int as_bigint_operand(Value v, BigInt **out) {
-    if (GET_TYPE(v) == VAL_INT) { *out = bigint_from_int64(AS_INT(v)); return 1; }
-    if (is_bigint(v)) { *out = AS_BIGINT(v); return 1; }
-    return 0;
+/* Is v a whole number for // and %: an int, a big int, or one of the size
+   between them that num_add and the others keep in a double? */
+static int is_whole_operand(Value v) {
+    int64_t i;
+    if (GET_TYPE(v) == VAL_FLOAT) return value_exact_int64(v, &i) && !fits_int48(i) && i >= -INT53_MAX && i <= INT53_MAX;
+    return GET_TYPE(v) == VAL_INT || is_bigint(v);
 }
-/* A BigInt result as the smallest value that holds it. */
-static Value bigint_result(BigInt *b) {
-    if (b->nlimbs <= 2) {
-        uint64_t m = b->limbs[0] | (b->nlimbs == 2 ? (uint64_t)b->limbs[1] << 32 : 0);
-        if (m <= (uint64_t)INT48_MAX) return value_int(b->neg ? -(int64_t)m : (int64_t)m);
-    }
-    return value_bigint(b);
+/* Must a // b or a % b be worked out in big integers? */
+static int needs_bigint(Value a, Value b) {
+    return (is_bigint(a) || is_bigint(b)) && is_whole_operand(a) && is_whole_operand(b);
 }
-
 /* a // b: the largest whole number not above a / b (-7 // 2 is -4).
    Exact for integers of any size; for floats, floor(a / b). */
 int glow_compiling_module = 0;
@@ -970,10 +975,10 @@ static Value glow_floordiv(Value a, Value b) {
         snprintf(msg, sizeof msg, "Cannot apply '//' to %s and %s", glow_type_name(a), glow_type_name(b));
         pending_exception = value_string_copy(msg); has_exception = 1; return value_none();
     }
-    if (val_to_double(b) == 0.0 && !is_bigint(b)) {
+    int64_t ia, ib;
+    if (is_bigint(b) ? value_exact_int64(b, &ib) && ib == 0 : val_to_double(b) == 0.0) {
         pending_exception = value_string_copy("Division by zero"); has_exception = 1; return value_none();
     }
-    int64_t ia, ib;
     if (value_exact_int64(a, &ia) && value_exact_int64(b, &ib) && GET_TYPE(a) != VAL_FLOAT && GET_TYPE(b) != VAL_FLOAT) {
         if (!(ia == INT64_MIN && ib == -1)) {
             int64_t q = ia / ib;
@@ -982,10 +987,9 @@ static Value glow_floordiv(Value a, Value b) {
             return value_bigint(bigint_from_int64(q));
         }
     }
-    BigInt *ba, *bb;
-    if (as_bigint_operand(a, &ba) && as_bigint_operand(b, &bb)) {
-        BigInt *q, *r;
-        bigint_floor_divmod(ba, bb, &q, &r);
+    if (needs_bigint(a, b)) {
+        BigInt *q;
+        bigint_floor_divmod(value_to_bigint(a), value_to_bigint(b), &q, NULL);
         return bigint_result(q);
     }
     /* Floats, the way Python does it: through the remainder, so that
@@ -1051,8 +1055,8 @@ static Value glow_shift(Value a, Value b, int left) {
         } else if (small_x) {
             return int64_result(x < 0 ? ~(~x >> n) : (x >> n));
         }
-        BigInt *q, *r;
-        bigint_floor_divmod(value_to_bigint(a), bigint_pow2(n), &q, &r);
+        BigInt *q;
+        bigint_floor_divmod(value_to_bigint(a), bigint_pow2(n), &q, NULL);
         return bigint_result(q);
     }
     if (!small_n || n > GLOW_MAX_SHIFT) {
@@ -1159,10 +1163,9 @@ static Value num_mod(Value a, Value b) {
         return value_bigint(bigint_from_int64(r));
     }
     /* Integers beyond 64 bits: exact (this used to go through doubles). */
-    BigInt *ba, *bb;
-    if (as_bigint_operand(a, &ba) && as_bigint_operand(b, &bb) && !(bb->nlimbs == 1 && bb->limbs[0] == 0)) {
-        BigInt *q, *r;
-        bigint_floor_divmod(ba, bb, &q, &r);
+    if (value_truthy(b) && needs_bigint(a, b)) {
+        BigInt *r;
+        bigint_floor_divmod(value_to_bigint(a), value_to_bigint(b), NULL, &r);
         return bigint_result(r);
     }
     double x = val_to_double(a), y = val_to_double(b);
