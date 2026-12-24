@@ -1572,7 +1572,8 @@ Value vm_call_jit_direct(void *code, FuncEntry *fe, Closure *c, int callee_base,
     int need = new_base + fe->body->local_count + 4;
     if (call_depth >= 65500 || need + VM_STACK_HEADROOM_ENTRY >= vm_stack_size) return VAL_DEOPT_SENTINEL;
     int saved_top = vm_stack_top;
-    if (fe->param_count > 0) memmove(&vm_stack[new_base], &vm_stack[callee_base], (size_t)fe->param_count * sizeof(Value));
+    /* The parameters, after self for a method. */
+    memmove(&vm_stack[new_base], &vm_stack[callee_base], (size_t)fe->body->preserved_locals * sizeof(Value));
     vm_stack_top = need;
     *frame_base = new_base;
     call_stack_push(fe, fe->body->code);
@@ -3946,7 +3947,15 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
             CHECK_ARITY(fe->name, ac, fe->param_count);
             vm_stack[callee_base] = obj; // SET SELF
             CLEAR_MISSING_ARGS(callee_base, 1 + ac, fe->body->preserved_locals);
-
+            if (!glow_closure_stack_low()) {
+                if (!fe->body->jit_code) func_maybe_tier_up(fe);
+                void *code = fe->body->jit_code ? fe->body->jit_code : fe->body->baseline_jit_code;
+                if (code) {
+                    call_stack[my_frame_idx].pc = pc;
+                    CALL_VIA_JIT(code, fe, NULL);
+                    pc++; goto l_DISPATCH;
+                }
+            }
             DO_CALL(fe->body, NULL, callee_base, pc->r0);
         } else if (native_fe && is_native_dict_str_method) {
             Value args[257];

@@ -1,0 +1,119 @@
+# A method called by the interpreter runs its compiled code once it is hot, as
+# a function does, and a recursion goes as deep as it does in the interpreter.
+
+blueprint Math2:
+    action init(step):
+        self.step = step
+        self.seen = 0
+    end
+    action fib(n):
+        when n < 2:
+            return n
+        end
+        return self.fib(n - 1) + self.fib(n - 2)
+    end
+    action down(n):
+        when n is 0:
+            return 0
+        end
+        when kept != none:
+            return "a local kept an old value"
+        end
+        kept = n
+        return self.step + self.down(n - 1)
+    end
+    action even(n):
+        when n is 0:
+            return true
+        end
+        return self.odd(n - 1)
+    end
+    action odd(n):
+        when n is 0:
+            return false
+        end
+        return self.even(n - 1)
+    end
+    action pad(a, b = 5, c = none):
+        self.seen = self.seen + 1
+        return [a, b, c]
+    end
+    action rest(a, ...more):
+        return [a, more]
+    end
+    action check(n):
+        when n is 0:
+            throw "bottom"
+        end
+        try:
+            return self.check(n - 1)
+        catch e:
+            when n % 100 is 0:
+                throw e + " " + n
+            end
+            throw e
+        end
+    end
+    action kind():
+        return "base"
+    end
+    action name():
+        return self.kind() + "!"
+    end
+end
+blueprint Child extends Math2:
+    action kind():
+        return "child"
+    end
+end
+
+let m = Math2(1)
+show "fib:", m.fib(20)
+show "deep:", m.down(40000), m.even(40000), m.even(40001)
+
+# From a compiled loop.
+func loop(m, n, reps):
+    let r = 0
+    every i from 1 to reps:
+        r = m.down(n)
+    end
+    return r
+end
+show "from compiled code:", loop(m, 3, 2000), loop(m, 40000, 2)
+try:
+    m.down(100000)
+catch e:
+    show "too deep:", e
+end
+show "after it:", m.down(1000), loop(m, 30000, 1)
+
+# Missing and extra arguments, hot and cold.
+let out = []
+every i from 1 to 200:
+    out = [m.pad(i), m.pad(i, 2), m.pad(i, 2, 3), m.rest(i), m.rest(i, 1, 2)]
+end
+show out, m.seen
+try:
+    m.pad(1, 2, 3, 4)
+catch e:
+    show e
+end
+
+# Which method runs depends on the object, also at one call site.
+let names = {}
+let c = Child(1)
+every i from 1 to 300:
+    let o = m
+    when i % 3 is 0:
+        o = c
+    end
+    names[o.name()] = (names[o.name()] ?? 0) + 1
+end
+show names
+
+try:
+    m.check(300)
+catch e:
+    show e
+end
+show "a value that is not a number:", type(m.fib(1)), m.fib(1.5)
