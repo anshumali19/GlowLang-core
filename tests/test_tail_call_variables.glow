@@ -1,0 +1,62 @@
+# `return f(...)` reuses the caller's frame. The variables of the function it
+# calls must still start as none, as in any other call.
+
+func countdown(n):
+    when n == 0:
+        return mark
+    end
+    let mark = n
+    return countdown(n - 1)
+end
+show countdown(1), countdown(3), countdown(5000)
+
+# A different function gets the frame, with more variables or fewer.
+func second(x):
+    when x < 0:
+        let p = 1
+        let q = 2
+        let r = 3
+    end
+    return [x, p, q, r]
+end
+func first(n):
+    let a = 10
+    let b = 20
+    let c = 30
+    return second(n + a + b + c)
+end
+show first(5)
+every i from 1 to 2000:
+    first(i)
+end
+show first(5)
+
+# Arguments that are not given.
+func fewer(n, extra):
+    when n == 0:
+        return extra
+    end
+    return fewer(n - 1)
+end
+show fewer(3, "given"), fewer(5000, "given")
+func filled(n, extra = "default"):
+    when n == 0:
+        return extra
+    end
+    return filled(n - 1)
+end
+show filled(3, "given"), filled(5000, "given")
+
+# After a loop that was compiled while it ran.
+func looped(n):
+    let sum = 0
+    every i from 1 to 3000:
+        sum = sum + i
+    end
+    when n == 0:
+        return [sum, late]
+    end
+    let late = sum
+    return looped(n - 1)
+end
+show looped(3)

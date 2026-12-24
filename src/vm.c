@@ -3529,6 +3529,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                 for (int i=0; i<ac && i<fe->param_count; i++) vm_stack[base_reg + i] = vm_stack[arg_base + i];
                 for (int i=ac; i<fe->param_count; i++) vm_stack[base_reg + i] = value_none();
             }
+            /* The frame's registers hold the last function's values: the new
+               one's variables start as none, as in any call. */
+            for (int i = fe->body->preserved_locals; i < fe->reg_floor; i++) vm_stack[base_reg + i] = value_none();
             /* A closure keeps its captured variables only when it calls itself;
                any other callee runs without them. */
             if (current_closure && current_closure->body != fe->body) current_closure = NULL;
