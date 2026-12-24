@@ -73,7 +73,7 @@ static int sort_list(List *l, Value key_fn, int descending) {
     Value *keys = malloc(sizeof(Value) * n), *ti = malloc(sizeof(Value) * n), *tk = malloc(sizeof(Value) * n);
     /* Keys computed by GlowLang code are kept in a list so the collector sees them. */
     List *key_list = list_new(n);
-    Value key_list_v = value_list(key_list);
+    volatile Value key_list_v = value_list(key_list);
     for (int i = 0; i < n; i++) {
         Value k = l->items[i];
         if (GET_TYPE(key_fn) != VAL_NONE) {
@@ -96,12 +96,14 @@ static int sort_list(List *l, Value key_fn, int descending) {
             return 0;
         }
     }
-    merge_sort(l->items, keys, ti, tk, n);
+    /* Before the merge: comparing joined texts allocates, and a collection then
+       must find new items wherever the merge has moved them. */
     gc_list_moved(l, 0);
+    merge_sort(l->items, keys, ti, tk, n);
     if (descending) {
         for (int i = 0, j = n - 1; i < j; i++, j--) { Value t = l->items[i]; l->items[i] = l->items[j]; l->items[j] = t; }
     }
-    (void)key_list_v;
+    (void)key_list_v;   /* volatile: read here, so the keys stay alive until now */
     free(keys); free(ti); free(tk);
     return 1;
 }

@@ -1,0 +1,52 @@
+# Sorting moves new items to the front of an old list while comparing joined
+# texts can start a collection. The new items must survive it. This fails with
+# GLOWLANG_GC_STRESS=1 when they do not.
+let pad = "x" * 1000
+func old_list():
+    let xs = []
+    every i from 1 to 8:
+        xs.push([9000 + i, "9" + str(i)])
+    end
+    every i from 1 to 3000:
+        let garbage = [i, str(i)]
+    end
+    every i from 1 to 120:
+        xs.push([1000 + i, str(1000 + i) + pad])
+    end
+    return xs
+end
+func by_text(x):
+    return str(x[0]) + pad
+end
+let bad = 0
+every r from 1 to 40:
+    let xs = old_list()
+    xs.sort(by_text)
+    every i from 0 to 119:
+        when xs[i][0] != 1001 + i or xs[i][1] != str(1001 + i) + pad:
+            bad = bad + 1
+        end
+    end
+end
+show bad
+
+# Texts on their own, without a key.
+every r from 1 to 40:
+    let xs = []
+    every i from 1 to 8:
+        xs.push("9" + str(i))
+    end
+    every i from 1 to 3000 + r * 37:
+        let garbage = [i, str(i)]
+    end
+    every i from 1 to 120:
+        xs.push(str(1000 + i) + pad)
+    end
+    xs.sort()
+    every i from 0 to 119:
+        when xs[i] != str(1001 + i) + pad:
+            bad = bad + 1
+        end
+    end
+end
+show bad
