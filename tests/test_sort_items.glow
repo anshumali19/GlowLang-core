@@ -1,0 +1,65 @@
+# Equal numeric values keep their original types and order.
+let a = [2, true, 1, false, 0, 1.0]
+show sorted(a)
+show a
+show a.sort(none, true)
+show sorted(["z", "", "a", "a", "é"])
+show sorted([[2], [1, 3], [1]])
+show sorted([]), sorted([4])
+show sorted([3, 2, 1, 0, -1])
+let mixed = [2, 1, "a"]
+try:
+    mixed.sort()
+catch e:
+    show e
+end
+show mixed
+func by_length(s):
+    return len(s)
+end
+show sorted(["bb", "a", "dd", "c"], by_length)
+
+# A key can throw, allocate, sort another list or let a thread run.
+func failing_key(x):
+    when x == 2:
+        throw "key failed"
+    end
+    return x
+end
+let nums = [3, 2, 1]
+try:
+    nums.sort(failing_key)
+catch e:
+    show e
+end
+show nums
+func nested_key(x):
+    let work = sorted([x, x + 1])
+    every i from 1 to 3000:
+        let garbage = [i, x, str(i)]
+    end
+    return [str(work[0])]
+end
+show sorted(nums, nested_key)
+let gate = threads.lock()
+let done = false
+func other_sort():
+    nums.sort()
+    with gate:
+        done = true
+        gate.notify_all()
+    end
+end
+func wait_for_sort(x):
+    when not done:
+        with gate:
+            spawn other_sort()
+            while not done:
+                gate.wait()
+            end
+        end
+    end
+    return 0
+end
+nums.sort(wait_for_sort)
+show nums
