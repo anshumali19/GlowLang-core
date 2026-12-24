@@ -270,6 +270,30 @@ many("bools, a text", bools, marks, 0)
 marks[0] = none
 many("bools, none", bools, marks, 2)
 
+# The compiler uses the same register for a list here and a number there.
+func shared_registers(rows, n):
+    let sum = 0
+    let i = 0
+    while i < n:
+        let kept = i * 3
+        when rows[i % 4][1] > i:
+            rows[i % 4][2] = rows[(i + 1) % 4][0] + 1
+        end
+        when rows[i % 4][2] == kept or rows[i % 4][3] == true:
+            sum = sum + rows[i % 4][2] * 2
+            rows[(i + 2) % 4][0] = kept + sum % 5
+        end
+        rows[i % 4][4] = rows[i % 4][3] != (kept > 9)
+        i = i + 1
+    end
+    return [sum, rows]
+end
+func mixed_rows(n, odd):
+    return shared_registers([[1, 5, 3, true, false], [4, 2, 6, false, true], [7, 9, 1, true, true], [odd, 6, 8, false, false]], n)
+end
+many("shared registers", mixed_rows, 12, 0)
+many("shared registers, float", mixed_rows, 12, 2.5)
+
 # for each: over whole numbers, lists, mixed lists and lists that change.
 func each_total(items, limit):
     let sum = 0
