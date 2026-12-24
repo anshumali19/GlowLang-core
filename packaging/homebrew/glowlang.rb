@@ -6,22 +6,22 @@
 class Glowlang < Formula
   desc "JIT-compiled scripting language with built-in HTTP, SQLite, PostgreSQL and gdu"
   homepage "https://github.com/anshumali19/GlowLang-core"
-  version "1.16.10"
+  version "1.17.0"
   license "Apache-2.0"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.10/glowlang-macos-arm64.tar.gz"
-      sha256 "141429399936456d7cfc716bb9285adf8d310243d473c6393e409a2d1492f1b5"
+      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.17.0/glowlang-macos-arm64.tar.gz"
+      sha256 "1b5209817bad8562aeaf8580e43b40aa8bec6c08bebeb90392ca767d0b8c910a"
     else
-      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.10/glowlang-macos-x64.tar.gz"
-      sha256 "185256f8751f1953f6f4d87b7db8c97c27e9030b4f48837d2508cca8a1c23a9f"
+      url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.17.0/glowlang-macos-x64.tar.gz"
+      sha256 "1c7c2946688f9efba54ea602ac996e5e9e5fee76b68dc52275efeefa23a2067b"
     end
   end
 
   on_linux do
-    url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.16.10/glowlang-linux-x64.tar.gz"
-    sha256 "969662f2695b97634a6c7c98b630c2e50d3af3ffdc09c7427a653582f54e637b"
+    url "https://github.com/anshumali19/GlowLang-packages/releases/download/v1.17.0/glowlang-linux-x64.tar.gz"
+    sha256 "a122c26a81375f5600235216bae10ba31cf8e7272136463612995de66759804f"
   end
 
   def install
