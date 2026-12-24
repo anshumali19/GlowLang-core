@@ -1,0 +1,63 @@
+# The last position of a text in another, in characters.
+show "a/b/c".find_last("/"), "a/b/c".find_last("a"), "a/b/c".find_last("x"), "".find_last("a"), "ab".find_last("abc")
+show "é/漢/x".find_last("/"), "😀a😀".find_last("😀"), "aaaa".find_last("aa"), "abc".find_last("abc")
+show "abc".find_last(""), "héy".find_last(""), "abc".find("")
+
+# Split at the first separator.
+show "host:80:x".cut_at(":"), "none here".cut_at(":"), "".cut_at(":")
+show ":a".cut_at(":"), "a:".cut_at(":"), ":".cut_at(":"), "é→漢→".cut_at("→")
+
+# Text with a zero byte in it.
+let zero = fs.read("tests/gdu_release/archive")[3]
+let t = "a" + zero + "b" + zero + "c"
+show t.find_last(zero), t.find_last(zero + "c"), len(t.cut_at(zero)[2]), t.cut_at(zero + "c")[1] == zero + "c"
+
+# A long text built from pieces.
+let long = ""
+every i from 1 to 500:
+    long += "k" + i + "="
+end
+show long.find_last("k1="), long.find_last("k500="), long.cut_at("k250=")[2].starts_with("k251=")
+
+# The value under a key, stored first when the key is missing.
+let groups = {}
+for each w in ["apple", "bean", "avocado", "beet"]:
+    groups.get_or_add(w[0], []).push(w)
+end
+show groups
+let d = {"n": none, "z": 0}
+show d.get_or_add("n", 5), d.get_or_add("z", 5), d.get_or_add("new"), d.get_or_add(7, "seven"), d["7"], d
+let named = {"get_or_add": 3}
+show named.get_or_add("x", 1), named
+
+# What is refused.
+func attempt(f):
+    try:
+        f()
+        show "no error"
+    catch e:
+        show e
+    end
+end
+func a1():
+    "abc".find_last(1)
+end
+func a2():
+    "abc".cut_at("")
+end
+func a3():
+    "abc".cut_at(none)
+end
+func a4():
+    {}.get_or_add()
+end
+func a5():
+    let bad = {}
+    bad.get_or_add([1], 2)
+end
+for each f in [a1, a2, a3, a4, a5]:
+    attempt(f)
+end
+
+# The names Python uses for the same three.
+show "a/b/c".rfind("/"), "a:b".partition(":"), {"a": 1}.setdefault("a", 2)
