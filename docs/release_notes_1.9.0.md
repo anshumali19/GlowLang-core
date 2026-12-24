@@ -7,7 +7,7 @@
   `for each`, a comprehension, `next(g)` or `next(g, default)`, so values are
   made only when needed and a generator can be endless. `yield from` hands
   over every item of a list, set, string or another generator. See
-  [Generators](language_reference.md#generators-yield).
+  [Generators](language_reference.md#generators-hand-out-or-yield).
 
   ```glow
   func count_up(limit):
@@ -26,7 +26,7 @@
   `exit(error)`, or just `close()`: Postgres connections, WebSockets, SQLite
   handles, `Mutex` (locked for the block) and the ORM's `Transaction`
   (committed, or rolled back when the block raises) all work. See
-  [With](language_reference.md#with).
+  [With](language_reference.md#using-or-with).
 
   ```glow
   with sqlite.open("shop.db") as db:

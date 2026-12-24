@@ -116,18 +116,26 @@
                 },
                 {
                     "name": "keyword.control.match.glow",
-                    "match": "^\\s*(match|case)\\b(?=\\s.*:\\s*(#.*)?$)"
+                    "match": "^\\s*(match|case|choose|option)\\b(?=\\s.*:\\s*(#.*)?$)"
                 },
                 {
                     "name": "keyword.control.flow.glow",
-                    "match": "^\\s*(yield)\\b"
+                    "match": "^\\s*(yield|hand\\s+out|give\\s+back)\\b"
+                },
+                {
+                    "name": "keyword.control.exception.glow",
+                    "match": "^\\s*(attempt|always)\\b(?=\\s*:\\s*(#.*)?$)"
+                },
+                {
+                    "name": "keyword.control.loop.glow",
+                    "match": "^\\s*(loop)\\b(?=\\s+when\\b)"
                 },
                 {
                     "name": "entity.name.function.decorator.glow",
                     "match": "^\\s*@[A-Za-z_][\\w.]*"
                 },
                 {
-                    "match": "^\\s*(with)\\b(?:.*\\b(as)\\b(?=\\s+\\w+\\s*[,:]))?",
+                    "match": "^\\s*(with|using)\\b(?!\\s*[=.(\\[])(?:.*\\b(as)\\b(?=\\s+\\w+\\s*[,:]))?",
                     "captures": {
                         "1": { "name": "keyword.control.flow.glow" },
                         "2": { "name": "keyword.control.flow.glow" }
