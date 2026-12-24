@@ -1,10 +1,10 @@
 let depth = 500000
-let head = [None]
+let head = [none]
 let curr = head
 let i = 0
 
 while i < depth:
-    let next_node = [None]
+    let next_node = [none]
     curr[0] = next_node
     curr = next_node
     i = i + 1
