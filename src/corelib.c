@@ -859,6 +859,18 @@ static Value d_get(int argc, Value *args) {
     if (i >= 0) return d->values[i];
     return argc >= 3 ? args[2] : value_none();
 }
+/* dict.get_or_add(key, value): the value under key, stored first when the
+   key is missing. */
+static Value d_get_or_add(int argc, Value *args) {
+    if (argc < 2) return raise("get_or_add() needs a key");
+    Dict *d = AS_DICT(args[0]);
+    int i = dict_get_idx_v(d, args[1]);
+    if (i >= 0) return d->values[i];
+    if (has_exception) return value_none();   /* not a key */
+    Value v = argc >= 3 ? args[2] : value_none();
+    glow_dict_store(d, args[1], v);
+    return v;
+}
 static Value d_items(int argc, Value *args) {
     extern Value glow_native_pairs(int argc, Value *args);
     (void)argc;
@@ -1154,6 +1166,35 @@ static Value pad_impl(int argc, Value *args, int at_start, const char *name) {
 static Value s_pad_start(int argc, Value *args) { return pad_impl(argc, args, 1, "pad_start"); }
 static Value s_pad_end(int argc, Value *args) { return pad_impl(argc, args, 0, "pad_end"); }
 
+/* text.find_last(x): the position (in characters) of the last x, or -1. */
+static Value s_find_last(int argc, Value *args) {
+    if (!arg_is(argc, args, 1, VAL_STRING)) return raise("find_last() needs a string");
+    const char *s = AS_STRING(args[0]), *x = AS_STRING(args[1]);
+    size_t n = rope_length(args[0]), m = rope_length(args[1]);
+    if (m > n) return value_int(-1);
+    for (size_t i = n - m + 1; i-- > 0; )
+        if (memcmp(s + i, x, m) == 0) return value_int(glow_str_char_index(args[0], i));
+    return value_int(-1);
+}
+/* text.cut_at(sep): [before, sep, after] at the first sep, or
+   [text, "", ""] without one. */
+static Value s_cut_at(int argc, Value *args) {
+    if (!arg_is(argc, args, 1, VAL_STRING) || rope_length(args[1]) == 0) return raise("cut_at() needs a separator that is not empty");
+    List *l = list_new(3);
+    Value r = value_list(l);
+    int64_t at = glow_text_find(args[0], args[1]);
+    if (at < 0) {
+        list_push(l, args[0]);
+        list_push(l, value_string_copy(""));
+        list_push(l, value_string_copy(""));
+        return r;
+    }
+    size_t end = (size_t)at + rope_length(args[1]);
+    list_push(l, value_string_copy_len(AS_STRING(args[0]), (size_t)at));
+    list_push(l, args[1]);
+    list_push(l, value_string_copy_len(AS_STRING(args[0]) + end, rope_length(args[0]) - end));
+    return r;
+}
 static Value s_remove_prefix(int argc, Value *args) {
     if (!arg_is(argc, args, 1, VAL_STRING)) return raise("remove_prefix() needs a string");
     size_t n = rope_length(args[0]), m = rope_length(args[1]);
@@ -1406,7 +1447,8 @@ static const MethodEntry string_methods[] = {
     {"trim_start", s_trim_start}, {"trim_end", s_trim_end},
     {"starts_with", s_starts_with}, {"ends_with", s_ends_with}, {"replace", s_replace},
     {"count", s_count}, {"join", s_join}, {"lines", s_lines}, {"is_number", s_is_number},
-    {"contains", native_str_contains}, {"find", native_str_find}, {"slice", native_str_slice},
+    {"contains", native_str_contains}, {"find", native_str_find}, {"find_last", s_find_last}, {"rfind", s_find_last},
+    {"cut_at", s_cut_at}, {"partition", s_cut_at}, {"slice", native_str_slice},
     {"split", native_str_split}, {"len", native_len}, {"byte_len", s_byte_len}, {"bytes", s_bytes},
     {"pad_start", s_pad_start}, {"pad_end", s_pad_end}, {"remove_prefix", s_remove_prefix}, {"remove_suffix", s_remove_suffix},
     {"capitalize", s_capitalize}, {"title", s_title}, {"is_digit", s_is_digit}, {"is_alpha", s_is_alpha},
@@ -1445,7 +1487,7 @@ static const MethodEntry buffer_methods[] = {
 static const MethodEntry dict_methods[] = {
     {"has", native_dict_has}, {"keys", native_dict_keys}, {"values", native_dict_values},
     {"remove", native_dict_remove}, {"merge", native_dict_merge}, {"len", native_len},
-    {"get", d_get}, {"items", d_items}, {"copy", d_copy}, {"is_empty", d_is_empty}, {NULL, NULL}
+    {"get", d_get}, {"get_or_add", d_get_or_add}, {"setdefault", d_get_or_add}, {"items", d_items}, {"copy", d_copy}, {"is_empty", d_is_empty}, {NULL, NULL}
 };
 
 static NativeFuncPtr find_method(const MethodEntry *t, const char *name) {

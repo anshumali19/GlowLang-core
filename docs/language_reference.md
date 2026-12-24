@@ -325,9 +325,10 @@ Indexing pure-ASCII text is constant-time, and walking any string with
 | `s.trim()` (`strip`), `s.trim_start()`, `s.trim_end()` | Whitespace removed; `s.trim("-=")` removes those characters instead |
 | `s.replace(old, new)` | Every occurrence replaced |
 | `s.contains(x)`, `s.starts_with(x)`, `s.ends_with(x)` | `true` / `false` |
-| `s.find(x)` | Position of `x` (in characters), or `-1` |
+| `s.find(x)`, `s.find_last(x)` | Position of the first or last `x` (in characters), or `-1` |
 | `s.count(x)` | Number of non-overlapping occurrences, or zero if `x` is empty |
 | `s.split(sep)`, `s.lines()` | List of parts; `s.split()` with no separator gives the words (split at any spaces, tabs and new lines, none empty) |
+| `s.cut_at(sep)` | `[before, sep, after]` at the first `sep`: `"host:80".cut_at(":")` is `["host", ":", "80"]`; without a `sep` in it, `[s, "", ""]` |
 | `sep.join(list)` | Items joined with `sep` |
 | `s.is_number()` | Whether `float(s)` would succeed |
 | `s.is_digit()`, `s.is_alpha()`, `s.is_alnum()`, `s.is_space()` | Whether `s` is not empty and every character is a digit `0`-`9`, a letter, a letter or digit, or a space, tab or new line: `"2026".is_digit()`, `"Zoë".is_alpha()`. A letter outside ASCII counts when it has an upper and lower case, so Chinese or Arabic letters do not |
@@ -454,6 +455,7 @@ end
 ```glow
 let has = user.has("name")              # Key exists?
 let city = user.get("city", "unknown")  # Value or a default
+let tags = user.get_or_add("tags", [])   # The same, and keeps the default in the dict
 let names = user.keys()
 let entries = user.items()              # [[key, value], ...]
 user.remove("email")
