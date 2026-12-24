@@ -1,0 +1,239 @@
+# Functions defined side by side in a function call each other, and each one
+# still sees the variables of the function around it.
+func outer(k):
+    func a(x):
+        return x * k
+    end
+    func b(x):
+        let r = a(x)
+        return r + 1
+    end
+    func c(x):
+        return a(x)
+    end
+    return [a, b, c]
+end
+let p = outer(10)
+let q = outer(20)
+show p[0](3), p[1](3), p[2](3)
+show q[0](3), q[1](3), q[2](3), p[1](3)
+
+# One defined after its caller, calling back.
+func parity(yes, no):
+    func is_even(n):
+        when n == 0:
+            return yes
+        end
+        return is_odd(n - 1)
+    end
+    func is_odd(n):
+        when n == 0:
+            return no
+        end
+        return is_even(n - 1)
+    end
+    return is_even
+end
+show parity("even", "odd")(10), parity("even", "odd")(7)
+show parity("even", "odd")(2001)
+
+# Used as a value, spawned, and from a lambda and a deeper function.
+func values(k):
+    func a(x):
+        return x * k
+    end
+    func give():
+        return a
+    end
+    func deep(x):
+        func deeper():
+            return a(x) + a(1)
+        end
+        return deeper()
+    end
+    func mapped(xs):
+        return xs.map(a)
+    end
+    let twice = lambda(x):
+        return a(a(x))
+    end
+    return [give()(2), deep(3), mapped([1, 2, 3]), twice(5)]
+end
+show values(3)
+func spawned(k):
+    let out = []
+    func a(x):
+        out.push(x * k)
+    end
+    func start(x):
+        spawn a(x)
+    end
+    start(7)
+    whenever_done(out)
+    return out
+end
+func whenever_done(out):
+    let tries = 0
+    while len(out) == 0 and tries < 500:
+        os.sleep(0.01)
+        tries = tries + 1
+    end
+end
+show spawned(6)
+
+# In a loop each round's functions see that round's variables.
+func rounds():
+    let out = []
+    every i from 1 to 3:
+        func first(x):
+            return second(x) + 1
+        end
+        func second(x):
+            return x * i
+        end
+        out.push(first(10))
+    end
+    return out
+end
+show rounds()
+
+# One function keeps a counter and another uses it.
+func counter():
+    let n = 0
+    func add():
+        n = n + 1
+        return n
+    end
+    func add_twice():
+        add()
+        return add()
+    end
+    return [add, add_twice]
+end
+let pair = counter()
+show pair[0](), pair[1](), pair[0]()
+
+# The variable wins once the program puts something else in it.
+func replaced(k):
+    func a(x):
+        return x * k
+    end
+    a = lambda(x):
+        return "other"
+    end
+    func b(x):
+        return a(x)
+    end
+    return b(1)
+end
+show replaced(2)
+
+# In a method, and many calls.
+blueprint Box:
+    action init(n):
+        self.n = n
+    end
+    action total(rounds):
+        let n = self.n
+        func one(x):
+            return x + n
+        end
+        func many(t):
+            let s = 0
+            every i from 1 to t:
+                s = s + one(i)
+            end
+            return s
+        end
+        return many(rounds)
+    end
+end
+show Box(5).total(3000)
+
+# A closure that only came in as an argument keeps its own variables, also
+# when a variable of it, or a parameter, has the name of a nested function.
+func factory(target):
+    func read():
+        return target
+    end
+    return read
+end
+func unrelated(fn):
+    func target():
+        return 42
+    end
+    return fn()
+end
+let reader = factory(none)
+show unrelated(reader) is none, reader() is none
+func again(first, k):
+    func second():
+        return k
+    end
+    let seen = first
+    when first is none:
+        func first():
+            return second()
+        end
+        return first
+    end
+    return [seen(), second()]
+end
+show again(again(none, 1), 2)
+
+# A tail call reuses the frame, but is a run of its own.
+func in_place(first, k):
+    let seen = first
+    when first is none:
+        func first():
+            return second()
+        end
+    end
+    func second():
+        return k
+    end
+    when seen is none:
+        return in_place(first, 2)
+    end
+    return [seen(), second()]
+end
+show in_place(none, 1)
+
+# Each round's functions stay as they were in that round.
+func kept():
+    let old = none
+    let out = []
+    every i from 1 to 3:
+        func low():
+            return i
+        end
+        func high():
+            return low() * 10
+        end
+        when old is not none:
+            out.push(old())
+        end
+        old = high
+        out.push(high())
+    end
+    return out
+end
+show kept()
+
+# A decorated one is called through its decorator.
+func loud(f):
+    return lambda(x):
+        return "[" + str(f(x)) + "]"
+    end
+end
+func decorated(k):
+    @loud
+    func a(x):
+        return x * k
+    end
+    func b(x):
+        return a(x)
+    end
+    return b(4)
+end
+show decorated(5)

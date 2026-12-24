@@ -2443,7 +2443,47 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     return value_none();
 }
 
- Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure, int base_reg) {
+/* The closure fe runs with when code running in `from` calls it by name: from
+   itself when it calls itself, or the function nested beside it that `from`
+   captured. NULL: fe runs without captured variables. */
+static Closure *callee_closure(Closure *from, FuncEntry *fe) {
+    if (!from || from->body == fe->body) return from;
+    if (!fe->nested) return NULL;
+    for (int i = 0; i < from->captured_count; i++) {
+        if (strcmp(from->captured_names[i], fe->nested) != 0) continue;
+        Value v = from->captured_values[i];
+        int is_it = GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_CLOSURE && AS_CLOSURE(v)->body == fe->body;
+        return is_it ? AS_CLOSURE(v) : NULL;
+    }
+    return NULL;
+}
+
+/* The nested function c was just defined, among the variables of parent (at
+   regs). Those defined before it in the same run of parent captured nothing
+   under its name, or, when it is written after them in a loop, what an earlier
+   round defined: give them this one, so that they can call it too. */
+static void show_nested_function(Closure *c, FuncEntry *parent, Value *regs) {
+    const char *name = c->body->owner->nested;
+    for (int i = 0; i < parent->local_count; i++) {
+        Value v = regs[parent->local_regs[i]];
+        if (GET_TYPE(v) != VAL_OBJECT || !(v & MASK_PAYLOAD) || GET_OBJ_TYPE(v) != OBJ_CLOSURE) continue;
+        Closure *other = AS_CLOSURE(v);
+        if (other->scope != c->scope || other == c || strcmp(other->body->owner->nested, parent->local_names[i]) != 0) continue;
+        int later = c->body->owner->nested_at > other->body->owner->nested_at;
+        for (int k = 0; k < other->captured_count; k++) {
+            if (strcmp(other->captured_names[k], name) != 0) continue;
+            Value old = other->captured_values[k];
+            if (GET_TYPE(old) == VAL_NONE || (later && GET_TYPE(old) == VAL_OBJECT && (old & MASK_PAYLOAD) &&
+                GET_OBJ_TYPE(old) == OBJ_CLOSURE && AS_CLOSURE(old)->body == c->body)) {
+                other->captured_values[k] = value_closure(c);
+                gc_write_barrier((GCObject*)other, value_closure(c));
+            }
+            break;
+        }
+    }
+}
+
+Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure, int base_reg) {
      #ifdef _WIN32
      glow_ensure_veh();
      #endif
@@ -2975,6 +3015,12 @@ Value glow_slice(Value obj, Value startV, Value endV) {
                     goto l_OP_THROW;
                 }
             }
+            /* A nested function used as a value, not called by name. */
+            if (current_closure && GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_BOUND_METHOD &&
+                AS_BOUND_METHOD(v)->method && AS_BOUND_METHOD(v)->method->nested) {
+                Closure *c = callee_closure(current_closure, AS_BOUND_METHOD(v)->method);
+                if (c) v = value_closure(c);
+            }
             R(pc->r0) = v;
         }
         pc++; goto l_DISPATCH;
@@ -3234,10 +3280,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         if (fe && fe->body) CHECK_ARITY(fe->name, ac, fe->param_count);
         if (fe && fe->body) CLEAR_MISSING_ARGS(base_reg + pc->r2, ac, fe->body->preserved_locals);
         call_stack[my_frame_idx].pc = pc; // Update current frame PC
-        /* A nested function calling itself keeps its captured variables. */
-        if (fe && fe->body && current_closure && current_closure->body == fe->body) {
-            DO_CALL(fe->body, current_closure, base_reg + pc->r2, pc->r0);
-        }
+        /* A nested function calling itself or one beside it. */
+        Closure *callee_env = fe && fe->body ? callee_closure(current_closure, fe) : NULL;
+        if (callee_env) DO_CALL(fe->body, callee_env, base_reg + pc->r2, pc->r0);
         if (fe && fe->body) {
             TypeSignature sig = compute_signature(&vm_stack[base_reg + pc->r2], fe->param_count);
 
@@ -3533,9 +3578,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             /* The frame's registers hold the last function's values: the new
                one's variables start as none, as in any call. */
             for (int i = fe->body->preserved_locals; i < fe->reg_floor; i++) vm_stack[base_reg + i] = value_none();
-            /* A closure keeps its captured variables only when it calls itself;
-               any other callee runs without them. */
-            if (current_closure && current_closure->body != fe->body) current_closure = NULL;
+            current_closure = callee_closure(current_closure, fe);
             bc = fe->body; pc = bc->code;
             /* The callee reuses this frame but may have more locals than the
                function it replaces. Compiled code puts the frames of its own
@@ -4404,6 +4447,12 @@ Value glow_slice(Value obj, Value startV, Value endV) {
             c->captured_values = NULL;
         }
         R(pc->r0) = value_closure(c);
+        c->scope = 0;
+        if (fe->nested && parent_fe) {
+            if (GET_TYPE(R(pc->r1)) != VAL_INT) R(pc->r1) = value_int(++vm->nested_scopes);
+            c->scope = AS_INT(R(pc->r1));
+            show_nested_function(c, parent_fe, &vm_stack[base_reg]);
+        }
         pc++; goto l_DISPATCH;
     }
 
