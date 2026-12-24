@@ -6,3 +6,17 @@ for each s in ["", "a", "@AZ[`az{", "abcdefgh", "abcdefghi", "Hello, World!", "0
 end
 show "aaaa".count("aa"), "aaaaa".count("aa"), "abcabcab".count("abc"), "xxxxxxxxxxxxxxxxxxxxy".count("y")
 show "a,b,,c".count(","), "".count("a"), "abc".count("abcd"), "mississippi".count("ss"), ("ab" * 1000).count("ba")
+# A run of nearby hits, a long gap, then another run.
+for each n in [1, 2, 15, 16, 17, 31, 32, 33, 34, 63, 64, 65, 255, 256, 257, 258, 259, 1025]:
+    let row = "," * n + "x" * 4096 + "," * n
+    show row.count(","), row.count("z")
+end
+# The fourth byte of the gzip header is zero.
+let zero = fs.read("tests/gdu_release/archive")[3]
+let binary = "ab"
+every i from 1 to 300:
+    binary = binary + zero
+end
+show (binary + "ab").count(zero), ("xx" + zero + "xx").count("x")
+show ("é,x," * 150).count(","), "ééé".count("é"), "abc".count("")
+show "aaaba".count("ab"), "abc".count("ac"), "ababa".count("aba")

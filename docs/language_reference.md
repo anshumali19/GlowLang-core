@@ -326,7 +326,7 @@ Indexing pure-ASCII text is constant-time, and walking any string with
 | `s.replace(old, new)` | Every occurrence replaced |
 | `s.contains(x)`, `s.starts_with(x)`, `s.ends_with(x)` | `true` / `false` |
 | `s.find(x)` | Position of `x` (in characters), or `-1` |
-| `s.count(x)` | Number of occurrences |
+| `s.count(x)` | Number of non-overlapping occurrences, or zero if `x` is empty |
 | `s.split(sep)`, `s.lines()` | List of parts; `s.split()` with no separator gives the words (split at any spaces, tabs and new lines, none empty) |
 | `sep.join(list)` | Items joined with `sep` |
 | `s.is_number()` | Whether `float(s)` would succeed |
