@@ -408,7 +408,7 @@ static Value core_bool(int argc, Value *args) {
 
 /* upper()/lower(): Unicode case mapping (src/unicode_case.h, generated
    from the Unicode database), including mappings to several characters
-   such as German sharp s to "SS". Pure ASCII text, the common case, is
+   such as German sharp s to "SS". Pure ASCII text, the common case,
    needs no decoding. */
 static size_t utf8_put(char *out, int32_t c) {
     if (c < 0x80) { out[0] = (char)c; return 1; }
