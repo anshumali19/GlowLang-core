@@ -1,0 +1,74 @@
+# One call site, objects of two classes: each call runs the method of the
+# object's own class, also while only one of the two methods is compiled.
+blueprint Account:
+    action allowed():
+        return "account"
+    end
+    action limit(n, extra = 0):
+        return n + extra
+    end
+end
+blueprint Locked extends Account:
+    action allowed():
+        return "locked"
+    end
+    action limit(n, extra = 5):
+        return 0 - n - extra
+    end
+end
+blueprint Other:
+    action allowed():
+        return "other"
+    end
+    action limit(n):
+        return n * 100
+    end
+end
+
+func ask(o):
+    return o.allowed()
+end
+func limit(o, n):
+    return o.limit(n)
+end
+
+func count(o, reps):
+    let seen = {}
+    every i from 1 to reps:
+        let k = ask(o) + " " + limit(o, 1)
+        seen[k] = (seen[k] ?? 0) + 1
+    end
+    return seen
+end
+
+let a = Account()
+let b = Locked()
+let c = Other()
+show count(a, 200)
+show count(b, 200)
+show count(c, 200)
+show count(a, 200)
+
+# Alternating, from a cold start in a second function.
+func mixed(list, reps):
+    let wrong = 0
+    every i from 1 to reps:
+        let o = list[i % len(list)]
+        let want = ["account", "locked", "other"][i % len(list)]
+        when o.allowed() != want:
+            wrong = wrong + 1
+        end
+    end
+    return wrong
+end
+show "wrong:", mixed([a, b, c], 600)
+
+# Too many arguments for one of the classes.
+try:
+    every i from 1 to 100:
+        a.limit(i, 1)
+    end
+    c.limit(1, 1)
+catch e:
+    show e
+end
