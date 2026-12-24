@@ -1744,7 +1744,7 @@ static void compile_stmt(Node *n) {
             analyze_escapes(compiling_bc);
             compiling_bc = p; compiling_func = pf; next_free_reg = old_free; reg_peak = saved_peak;
             pop_outer();
-            bc_emit(compiling_bc, is_method ? OP_METHOD_DEF : OP_FUNC_DEF, 0, (intptr_t)func_name);
+            if (is_method || !pf) bc_emit(compiling_bc, is_method ? OP_METHOD_DEF : OP_FUNC_DEF, 0, (intptr_t)func_name);
             /* A function defined inside another function is a closure, like a
                lambda: it sees the enclosing function's variables as they are
                when the definition runs, and the enclosing code calls it

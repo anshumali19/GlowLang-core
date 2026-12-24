@@ -2068,7 +2068,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
             case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
-            case OP_SHOW: case OP_THROW: case OP_APPEND:
+            case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA:
                 break;
             default: jit_debug_skipped(bc, fe, "unsupported", pc->op); bc->jit_failed = 1; return;
         }
@@ -2429,6 +2429,15 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
+            case OP_LAMBDA:
+                emit_mov_arg1_imm64(&buf, (uintptr_t)orig_pc);
+                jit_emit_byte(&buf, 0x4d); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0xe2); // mov r10, r12
+                emit_mov_arg2_r10(&buf);
+                emit_mov_arg3_imm64(&buf, (uint64_t)bc->captures);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_make_closure);
+                emit_call_rax(&buf);
+                emit_exception_check(&buf, i);
+                break;
             case OP_APPEND:
                 emit_mov_arg1_reg(&buf, pc->r0);
                 emit_mov_arg2_reg(&buf, pc->r1);
@@ -2574,7 +2583,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
-            case OP_SHOW: case OP_THROW: case OP_APPEND:
+            case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA:
                 break;
             default: jit_debug_skipped(bc, fe, "unsupported", pc->op); bc->jit_failed = 1; return;
         }
@@ -2928,6 +2937,15 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_rax_imm64(&buf, pc->op == OP_LIST_LITERAL ? (uintptr_t)jit_list_literal : (uintptr_t)jit_dict_literal);
                 emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r0);
+                break;
+            case OP_LAMBDA:
+                emit_mov_arg1_imm64(&buf, (uintptr_t)orig_pc);
+                jit_emit_byte(&buf, 0x4d); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0xe2); // mov r10, r12
+                emit_mov_arg2_r10(&buf);
+                emit_mov_arg3_imm64(&buf, (uint64_t)bc->captures);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_make_closure);
+                emit_call_rax(&buf);
+                emit_exception_check(&buf, i);
                 break;
             case OP_APPEND:
                 emit_mov_arg1_reg(&buf, pc->r0);
@@ -3889,7 +3907,7 @@ static int a64_supported(OpCode op) {
         case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
         case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
-        case OP_SHOW: case OP_THROW: case OP_APPEND:
+        case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA:
             return 1;
         default:
             return 0;
@@ -4197,6 +4215,13 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_mov_imm(A, 1, (uint64_t)(pc->arg < 0 ? 0 : pc->arg));
                 a64_call(A, pc->op == OP_LIST_LITERAL ? (const void*)jit_list_literal : (const void*)jit_dict_literal);
                 a64_store_reg(A, 0, pc->r0);
+                break;
+            case OP_LAMBDA:
+                a64_mov_imm(A, 0, (uintptr_t)orig_pc);
+                a64_addr_reg(A, 1, 0);
+                a64_mov_imm(A, 2, (uint64_t)bc->captures);
+                a64_call(A, (const void*)jit_make_closure);
+                a64_exception_check(A, i);
                 break;
             case OP_APPEND:
                 a64_load_reg(A, 0, pc->r0);

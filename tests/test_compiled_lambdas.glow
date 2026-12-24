@@ -1,0 +1,114 @@
+# Functions that make functions, called often enough to run compiled.
+func scaled(items, by):
+    let add = 1
+    return items.map(lambda(x): x * by + add)
+end
+func ordered(rows, field):
+    return sorted(rows, lambda(r): r[field])
+end
+func counter(start):
+    let n = start
+    func next_one():
+        n = n + 1
+        return n
+    end
+    return next_one
+end
+func parity(k):
+    func even(n):
+        when n == 0:
+            return true
+        end
+        return odd(n - 1)
+    end
+    func odd(n):
+        when n == 0:
+            return false
+        end
+        return even(n - 1)
+    end
+    return even(k)
+end
+func three_deep(a):
+    return lambda(b):
+        return lambda(c): a * 100 + b * 10 + c
+    end
+end
+func in_a_loop(n):
+    let out = []
+    every i from 1 to n:
+        out.push(lambda(x): x + i)
+    end
+    let total = 0
+    for each f in out:
+        total += f(10)
+    end
+    return total
+end
+func unused(n):
+    let f = lambda(x): x
+    return n + 1
+end
+func declared_later(n):
+    let f = lambda(): [n, later]
+    let later = n * 2
+    return f()
+end
+func fails(n):
+    let check = lambda(x):
+        when x > 190:
+            throw "too big: " + x
+        end
+        return x
+    end
+    return check(n)
+end
+blueprint Box:
+    func init(v):
+        self.v = v
+    end
+    func adder():
+        return lambda(x): x + self.v
+    end
+end
+
+let kept = []
+let sums = [0, 0, 0, 0, 0]
+let caught = 0
+let last = none
+every i from 1 to 200:
+    sums[0] += scaled([1, 2, 3], i)[2]
+    sums[1] += ordered([{"a": i, "b": -i}, {"a": 1, "b": 1}], "b")[0]["a"]
+    let c = counter(i)
+    c()
+    c()
+    kept.push(c)
+    when parity(i % 7):
+        sums[2] += 1
+    end
+    sums[3] += three_deep(i)(2)(3) + in_a_loop(5) + unused(i)
+    sums[4] += Box(i).adder()(1)
+    last = declared_later(i)
+    try:
+        fails(i)
+    catch e:
+        caught += 1
+        last = [e, last]
+    end
+end
+show sums, caught
+show kept[0](), kept[0](), kept[199](), last[1][1] is none
+show last[0], last[1]
+
+# A long loop in one call, which switches to compiled code part-way.
+func long_loop(n):
+    let total = 0
+    let i = 0
+    while i < n:
+        let f = lambda(x): x + i
+        total += f(1)
+        i += 1
+    end
+    return total
+end
+show long_loop(200000)
