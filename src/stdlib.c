@@ -670,14 +670,10 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
            that remembers code of its own can run another class's method. */
         if (!fe->body->jit_code) func_maybe_tier_up(fe);
         void *jit = fe->body->jit_code ? fe->body->jit_code : fe->body->baseline_jit_code;
-<<<<<<< origin/main
-        if (jit) {
-=======
         /* Before the machine stack is low the interpreter takes over: it needs
            none for the calls below. It is given a start because without one
            run_bytecode goes back to the compiled code. */
         if (jit && !glow_closure_stack_low()) {
->>>>>>> HEAD
             typedef Value (*JITFunc)(Value *R, int *pc_idx);
             int deopt_pc = 0;
             call_stack_push(fe, NULL);
