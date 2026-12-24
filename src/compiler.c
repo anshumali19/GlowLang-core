@@ -453,6 +453,7 @@ static void analyze_escapes(Bytecode *bc) {
                 break;
             }
             case OP_SET_PROPERTY: escapes[pc->r1] = 1; break;
+            case OP_CHECK_UNPACK: escapes[pc->r0] = 1; break;   /* its items get names */
             case OP_STORE_INDEX: escapes[pc->r2] = 1; break;
             case OP_LIST_PUSH: escapes[pc->r1] = 1; break;
             case OP_LAMBDA: {
@@ -2043,21 +2044,28 @@ static void compile_stmt(Node *n) {
                 for (int i = 0; i < count; i++) regs[i] = next_free_reg++;
                 for (int i = 0; i < count; i++) compile_expr(n->call_args[i], regs[i]);
             } else {
-                /* __glow_unpack(value, count) checks it is a list of that
-                   many items; then item i goes to register i. */
-                /* With a ...rest name, __glow_unpack(value, count, i) gives
-                   the list its items rearranged: item i is the list of the
-                   ones the other names leave. */
-                Node **args = arena_alloc(sizeof(Node*) * 3);
-                args[0] = n->left;
-                args[1] = newIntNode(count);
-                args[1]->line = n->line;
-                if (n->has_rest) { args[2] = newIntNode(n->has_rest - 1); args[2]->line = n->line; }
-                Node *check = node_new(NODE_CALL);
-                check->name = intern_string("__glow_unpack");
-                check->call_args = args; check->call_arg_count = n->has_rest ? 3 : 2; check->line = n->line;
+                /* The value must be a list of that many items; then item i
+                   goes to register i. */
                 int list_reg = next_free_reg++;
-                compile_expr(check, list_reg);
+                if (n->has_rest) {
+                    /* __glow_unpack(value, count, i) gives the list its items
+                       rearranged: item i is the list of the ones the other
+                       names leave. */
+                    Node **args = arena_alloc(sizeof(Node*) * 3);
+                    args[0] = n->left;
+                    args[1] = newIntNode(count);
+                    args[2] = newIntNode(n->has_rest - 1);
+                    args[1]->line = args[2]->line = n->line;
+                    Node *call = node_new(NODE_CALL);
+                    call->name = intern_string("__glow_unpack");
+                    call->call_args = args; call->call_arg_count = 3; call->line = n->line;
+                    compile_expr(call, list_reg);
+                } else {
+                    compile_expr(n->left, list_reg);
+                    int c = bc_emit_reg(compiling_bc, OP_CHECK_UNPACK, list_reg, 0, 0);
+                    compiling_bc->code[c].arg = count;
+                    compiling_bc->code[c].line = n->line;
+                }
                 for (int i = 0; i < count; i++) regs[i] = next_free_reg++;
                 for (int i = 0; i < count; i++) {
                     Node *ref = node_new(NODE_REG);
