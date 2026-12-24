@@ -950,7 +950,11 @@ static Value bigint_result(BigInt *b) {
    Exact for integers of any size; for floats, floor(a / b). */
 int glow_compiling_module = 0;
 
-Value glow_floordiv(Value a, Value b) {
+static Value glow_floordiv(Value a, Value b) {
+    if (IS_INT(a) && IS_INT(b) && AS_INT(b) > 0) {   /* the usual case; the result always fits */
+        int64_t x = AS_INT(a), y = AS_INT(b), q = x / y;
+        return value_int(q - (q * y > x));
+    }
     if (!is_numeric(a) || !is_numeric(b)) {
         char msg[160];
         snprintf(msg, sizeof msg, "Cannot apply '//' to %s and %s", glow_type_name(a), glow_type_name(b));
@@ -989,11 +993,6 @@ Value glow_floordiv(Value a, Value b) {
         q = copysign(0.0, x / y);
     }
     return num_from_double(q);
-}
-
-Value native_floordiv(int argc, Value *args) {
-    if (argc < 2) return value_none();
-    return glow_floordiv(args[0], args[1]);
 }
 
 /* ---- Bitwise operators: & | ^ << >> ~ ----
@@ -1091,6 +1090,7 @@ Value jit_bitor_helper(Value a, Value b)  { return IS_INT(a) && IS_INT(b) ? valu
 Value jit_bitxor_helper(Value a, Value b) { return IS_INT(a) && IS_INT(b) ? value_int(AS_INT(a) ^ AS_INT(b)) : jit_bit_result(glow_bitop(a, b, '^')); }
 Value jit_shl_helper(Value a, Value b)    { return jit_bit_result(glow_shl_value(a, b)); }
 Value jit_shr_helper(Value a, Value b)    { return jit_bit_result(glow_shr_value(a, b)); }
+Value jit_floordiv_helper(Value a, Value b) { return jit_bit_result(glow_floordiv(a, b)); }
 Value jit_bitnot_helper(Value v)          { return IS_INT(v) ? value_int(~AS_INT(v)) : jit_bit_result(glow_bitnot(v)); }
 
 /* let a, b = value: value must be a list of exactly n items. */
@@ -1545,7 +1545,7 @@ const char *op_names[] = {
     "TRACE_ENTER", "PACKED_ADD", "PACKED_SUB", "PACKED_MUL", "PACKED_LOAD", "PACKED_STORE",
     "PACKED_FUSED_MUL_ADD", "MATRIX_MUL", "USE_FILE", "ITER_START", "ITER_NEXT",
     "IN", "ADD_INT", "SUB_INT", "MUL_INT", "LT_INT", "GT_INT", "LTE_INT", "GTE_INT", "EQ_INT",
-    "CALL_METHOD", "ITER_NEXT2", "BITAND", "BITOR", "BITXOR", "SHL", "SHR", "BITNOT",
+    "CALL_METHOD", "ITER_NEXT2", "BITAND", "BITOR", "BITXOR", "SHL", "SHR", "FLOORDIV", "BITNOT",
     "YIELD", "CHECK_TYPE", "C_BODY"
 };
 
@@ -2719,7 +2719,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         &&l_OP_LT_INT, &&l_OP_GT_INT, &&l_OP_LTE_INT, &&l_OP_GTE_INT, &&l_OP_EQ_INT,
         &&l_OP_CALL_METHOD,
         &&l_OP_ITER_NEXT2,
-        &&l_OP_BITAND, &&l_OP_BITOR, &&l_OP_BITXOR, &&l_OP_SHL, &&l_OP_SHR, &&l_OP_BITNOT,
+        &&l_OP_BITAND, &&l_OP_BITOR, &&l_OP_BITXOR, &&l_OP_SHL, &&l_OP_SHR, &&l_OP_FLOORDIV, &&l_OP_BITNOT,
         &&l_OP_YIELD,
         &&l_OP_CHECK_TYPE,
         &&l_OP_C_BODY
@@ -2883,6 +2883,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         case OP_BITXOR: goto l_OP_BITXOR; \
         case OP_SHL: goto l_OP_SHL; \
         case OP_SHR: goto l_OP_SHR; \
+        case OP_FLOORDIV: goto l_OP_FLOORDIV; \
         case OP_BITNOT: goto l_OP_BITNOT; \
         case OP_YIELD: goto l_OP_YIELD; \
         case OP_CHECK_TYPE: goto l_OP_CHECK_TYPE; \
@@ -4245,6 +4246,11 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         }
         vm_ret_val = R(pc->r0);
         goto l_DO_RETURN;
+    }
+    l_OP_FLOORDIV: {
+        Value r = glow_floordiv(R(pc->r1), R(pc->r2));
+        if (has_exception) goto l_OP_THROW;
+        R(pc->r0) = r; pc++; goto l_DISPATCH;
     }
     l_OP_BITNOT: {
         Value v = R(pc->r1);

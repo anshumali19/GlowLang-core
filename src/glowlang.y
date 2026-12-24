@@ -263,16 +263,12 @@ static Node *enum_node(const char *name, Node *members) {
 /* target op= value: target = target op value. For a field or item
    (x.name op= v, x[i] op= v) x and i are worked out once, as in Python: a
    NODE_COMPOUND_INDEX computes them into registers, then reads the old
-   value, computes the new one and stores it. op is a binary node type, or
-   COMPOUND_FLOORDIV for //=. Errors name the statement's own line (yyerror
+   value, computes the new one and stores it. op is a binary node type.
+   Errors name the statement's own line (yyerror
    would name the next one: the lexer has already read the newline). */
-#define COMPOUND_FLOORDIV ((NodeType)-1)
-static Node *compound_value(NodeType op, Node *old, Node *value) {
-    return op == COMPOUND_FLOORDIV ? newFloorDivNode(old, value) : newBinOp(op, old, value);
-}
 static Node *compound_assign(Node *target, NodeType op, Node *value) {
     if (target->type == NODE_VAR) {
-        Node *a = newAssignNode(target->name, compound_value(op, newVarNode(target->name), value));
+        Node *a = newAssignNode(target->name, newBinOp(op, newVarNode(target->name), value));
         a->line = target->line;
         return a;
     }
@@ -287,7 +283,7 @@ static Node *compound_assign(Node *target, NodeType op, Node *value) {
     old->left = obj; old->right = key; old->name = target->name; old->line = target->line;
     Node *store = node_new(NODE_INDEX_ASSIGN);
     store->left = obj; store->right = key; store->name = target->name; store->line = target->line;
-    store->third = compound_value(op, old, value);
+    store->third = newBinOp(op, old, value);
     Node *c = node_new(NODE_COMPOUND_INDEX);
     c->left = target->left; c->right = target->name ? NULL : target->right;
     c->third = store; c->comp_expr = obj; c->comp_filter = key;
@@ -732,7 +728,7 @@ stmt: postfix ASSIGN expr { $$ = assign_node($1, $3); if (!$$) YYERROR; }
     | postfix MINUS_ASSIGN expr { if ($1->type == NODE_VAR) $$ = newCompoundAssignNode(NODE_COMPOUND_SUB, $1->name, $3); else { $$ = compound_assign($1, NODE_SUB, $3); if (!$$) YYERROR; } }
     | postfix MUL_ASSIGN expr { if ($1->type == NODE_VAR) $$ = newCompoundAssignNode(NODE_COMPOUND_MUL, $1->name, $3); else { $$ = compound_assign($1, NODE_MUL, $3); if (!$$) YYERROR; } }
     | postfix DIV_ASSIGN expr { if ($1->type == NODE_VAR) $$ = newCompoundAssignNode(NODE_COMPOUND_DIV, $1->name, $3); else { $$ = compound_assign($1, NODE_DIV, $3); if (!$$) YYERROR; } }
-    | postfix FLOORDIV_ASSIGN expr { $$ = compound_assign($1, COMPOUND_FLOORDIV, $3); if (!$$) YYERROR; }
+    | postfix FLOORDIV_ASSIGN expr { $$ = compound_assign($1, NODE_FLOORDIV, $3); if (!$$) YYERROR; }
     | postfix MOD_ASSIGN expr { if ($1->type == NODE_VAR) $$ = newCompoundAssignNode(NODE_COMPOUND_MOD, $1->name, $3); else { $$ = compound_assign($1, NODE_MOD, $3); if (!$$) YYERROR; } }
     | postfix BITAND_ASSIGN expr { $$ = compound_assign($1, NODE_BITAND, $3); if (!$$) YYERROR; }
     | postfix BITOR_ASSIGN expr { $$ = compound_assign($1, NODE_BITOR, $3); if (!$$) YYERROR; }
@@ -854,7 +850,7 @@ eif_chain: eif_chain EIF condition COLON NEWLINE lines { $$ = attach_else($1, ne
 otherwise_part: OTHERWISE COLON NEWLINE lines { $$ = $4; } | { $$ = NULL; };
 
 expr: term | expr PLUS expr { $$ = newBinOp(NODE_ADD, $1, $3); } | expr MINUS expr { $$ = newBinOp(NODE_SUB, $1, $3); } | expr EQ expr { $$ = newBinOp(NODE_EQ, $1, $3); } | expr NEQ expr { $$ = newBinOp(NODE_NEQ, $1, $3); } | expr IS expr { $$ = newBinOp(NODE_EQ, $1, $3); } | expr IS_NOT expr { $$ = newBinOp(NODE_NEQ, $1, $3); } | expr IS IN_KW expr { $$ = newBinOp(NODE_IN, $1, $4); } | expr IS_NOT IN_KW expr { $$ = newBinOp(NODE_NOT, newBinOp(NODE_IN, $1, $4), NULL); } | expr IN_KW expr { $$ = newBinOp(NODE_IN, $1, $3); } | expr NOT_OP IN_KW expr { $$ = newBinOp(NODE_NOT, newBinOp(NODE_IN, $1, $4), NULL); } | expr LT expr { $$ = newBinOp(NODE_LT, $1, $3); } | expr GT expr { $$ = newBinOp(NODE_GT, $1, $3); } | expr LTE expr { $$ = newBinOp(NODE_LTE, $1, $3); } | expr GTE expr { $$ = newBinOp(NODE_GTE, $1, $3); } | expr AND_OP expr { $$ = newBinOp(NODE_AND, $1, $3); } | expr OR_OP expr { $$ = newBinOp(NODE_OR, $1, $3); } | expr NULLISH expr { $$ = newBinOp(NODE_NULLISH, $1, $3); } | expr BITOR expr { $$ = newBinOp(NODE_BITOR, $1, $3); } | expr BITXOR expr { $$ = newBinOp(NODE_BITXOR, $1, $3); } | expr BITAND expr { $$ = newBinOp(NODE_BITAND, $1, $3); } | expr SHL expr { $$ = newBinOp(NODE_SHL, $1, $3); } | expr SHR expr { $$ = newBinOp(NODE_SHR, $1, $3); } | NOT_OP expr { $$ = newBinOp(NODE_NOT, $2, NULL); } | expr WHEN expr OTHERWISE expr %prec WHEN { $$ = node_new(NODE_COND); $$->left = $3; $$->right = $1; $$->third = $5; };
-term: unary | term MUL unary { $$ = newBinOp(NODE_MUL, $1, $3); } | term DIV unary { $$ = newBinOp(NODE_DIV, $1, $3); } | term FLOORDIV unary { $$ = newFloorDivNode($1, $3); } | term MOD unary { $$ = newBinOp(NODE_MOD, $1, $3); };
+term: unary | term MUL unary { $$ = newBinOp(NODE_MUL, $1, $3); } | term DIV unary { $$ = newBinOp(NODE_DIV, $1, $3); } | term FLOORDIV unary { $$ = newBinOp(NODE_FLOORDIV, $1, $3); } | term MOD unary { $$ = newBinOp(NODE_MOD, $1, $3); };
 unary: power | MINUS unary { $$ = newBinOp(NODE_NEG, $2, NULL); } | BITNOT unary { $$ = newBinOp(NODE_BITNOT, $2, NULL); };
 power: postfix | postfix POW unary { $$ = newBinOp(NODE_POW, $1, $3); };
 postfix: primary

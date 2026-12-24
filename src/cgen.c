@@ -123,6 +123,12 @@ static int gen_arith(Node *n, GlowType *t, char *res) {
         bput(out, "    if (%s == 0) return 1;\n    int64_t t%d = %s == -1 ? 0 : %s %% %s;\n"
                   "    if (t%d != 0 && ((t%d < 0) != (%s < 0))) t%d += %s;\n", r, k, r, l, r, k, k, r, k, r);
         *t = GT_INT;
+    } else if (n->type == NODE_FLOORDIV) {
+        if (lt != GT_INT || rt != GT_INT) return fail("// on a float");
+        bput(out, "    if (%s == 0 || (%s == INT64_MIN && %s == -1)) return 1;\n"
+                  "    int64_t t%d = %s / %s;\n    if (%s %% %s != 0 && ((%s < 0) != (%s < 0))) t%d--;\n",
+             r, l, r, k, l, r, l, r, l, r, k);
+        *t = GT_INT;
     } else if (lt == GT_INT && rt == GT_INT) {
         const char *op = n->type == NODE_ADD ? "add" : n->type == NODE_SUB ? "sub" : "mul";
         bput(out, "    int64_t t%d;\n    if (__builtin_%s_overflow(%s, %s, &t%d)) return 1;\n", k, op, l, r, k);
@@ -197,24 +203,11 @@ static int gen_cond(Node *n, GlowType *t, char *res) {
     return ok;
 }
 
-/* f(args) is a NODE_CALL_EXPR on the name f; a // b a NODE_CALL. */
+/* f(args) is a NODE_CALL_EXPR on the name f. */
 static int gen_call(Node *n, GlowType *t, char *res) {
     if (store) return fail("a call inside a writer");
     const char *name = n->type == NODE_CALL ? n->name : n->left && n->left->type == NODE_VAR ? n->left->name : NULL;
     if (!name) return fail("a call of a value");
-    if (strcmp(name, "__glow_floordiv") == 0 && n->call_arg_count == 2) {
-        GlowType lt, rt;
-        char l[64], r[64];
-        if (!gen_expr(n->call_args[0], &lt, l) || !gen_expr(n->call_args[1], &rt, r)) return 0;
-        if (lt != GT_INT || rt != GT_INT) return fail("// on a float");
-        int k = new_temp();
-        bput(out, "    if (%s == 0 || (%s == INT64_MIN && %s == -1)) return 1;\n"
-                  "    int64_t t%d = %s / %s;\n    if (%s %% %s != 0 && ((%s < 0) != (%s < 0))) t%d--;\n",
-             r, l, r, k, l, r, l, r, l, r, k);
-        *t = GT_INT;
-        sprintf(res, "t%d", k);
-        return 1;
-    }
     CFunc *f = find_func(name);
     if (!f || find_var(name)) return fail("a call of a function that does not go to C");
     if (!f->ok) return fail("a call of a function that stays GlowLang");
@@ -286,7 +279,7 @@ static int gen_expr(Node *n, GlowType *t, char *res) {
             sprintf(res, "v_%s", v->name);
             return 1;
         }
-        case NODE_ADD: case NODE_SUB: case NODE_MUL: case NODE_DIV: case NODE_MOD:
+        case NODE_ADD: case NODE_SUB: case NODE_MUL: case NODE_DIV: case NODE_MOD: case NODE_FLOORDIV:
             return gen_arith(n, t, res);
         case NODE_LT: case NODE_GT: case NODE_LTE: case NODE_GTE: case NODE_EQ: case NODE_NEQ:
             return gen_compare(n, t, res);

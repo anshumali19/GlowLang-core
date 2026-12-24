@@ -71,13 +71,14 @@ static int jit_tail_calls_rest(const Bytecode *bc) {
     return 0;
 }
 
-/* The runtime helper for a binary bitwise instruction. */
+/* The runtime helper for a binary bitwise instruction or a // b. */
 static uintptr_t jit_bitop_fn(int op) {
     switch (op) {
         case OP_BITAND: return (uintptr_t)jit_bitand_helper;
         case OP_BITOR:  return (uintptr_t)jit_bitor_helper;
         case OP_BITXOR: return (uintptr_t)jit_bitxor_helper;
         case OP_SHL:    return (uintptr_t)jit_shl_helper;
+        case OP_FLOORDIV: return (uintptr_t)jit_floordiv_helper;
         default:        return (uintptr_t)jit_shr_helper;
     }
 }
@@ -245,7 +246,7 @@ static int jit_may_write(const Instruction *p, int r) {
         case OP_RETURN: case OP_THROW:
             return 0;
         case OP_LOAD_VAR: case OP_INDEX: case OP_SLICE: case OP_IN: case OP_GET_PROPERTY: case OP_CHECK_TYPE:
-        case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_BITNOT:
+        case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
         case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
             return p->r0 == r;
         case OP_ITER_NEXT2: return p->r0 == r || p->r2 == r;
@@ -2016,7 +2017,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
             case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING: case OP_CHECK_TYPE:
             case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
-            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_BITNOT:
+            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
             case OP_SHOW: case OP_THROW: case OP_APPEND:
                 break;
             default: jit_debug_skipped(bc, fe, "unsupported", pc->op); bc->jit_failed = 1; return;
@@ -2322,7 +2323,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
-            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
+            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV:
                 emit_call_binop_helper(&buf, pc->r1, pc->r2, jit_bitop_fn(pc->op));
                 emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
@@ -2518,7 +2519,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING: case OP_CHECK_TYPE:
             case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
-            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_BITNOT:
+            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
             case OP_SHOW: case OP_THROW: case OP_APPEND:
                 break;
             default: jit_debug_skipped(bc, fe, "unsupported", pc->op); bc->jit_failed = 1; return;
@@ -2818,7 +2819,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
-            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
+            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV:
                 emit_call_binop_helper(&buf, pc->r1, pc->r2, jit_bitop_fn(pc->op));
                 emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
@@ -3803,7 +3804,7 @@ static int a64_supported(OpCode op) {
         case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING: case OP_CHECK_TYPE:
         case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
         case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
-            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_BITNOT:
+            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
         case OP_SHOW: case OP_THROW: case OP_APPEND:
             return 1;
         default:
@@ -4062,7 +4063,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_deopt_check(A, i);
                 a64_store_reg(A, 0, pc->r0);
                 break;
-            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
+            case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV:
                 a64_call_binop(A, pc->r1, pc->r2, (const void*)jit_bitop_fn(pc->op));
                 a64_deopt_check(A, i);
                 a64_store_reg(A, 0, pc->r0);
