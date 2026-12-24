@@ -69,15 +69,8 @@ func spawned(k):
         spawn a(x)
     end
     start(7)
-    whenever_done(out)
+    threads.join_all()
     return out
-end
-func whenever_done(out):
-    let tries = 0
-    while len(out) == 0 and tries < 500:
-        os.sleep(0.01)
-        tries = tries + 1
-    end
 end
 show spawned(6)
 
