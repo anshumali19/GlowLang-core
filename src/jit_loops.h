@@ -16,10 +16,17 @@
    A global counts as a variable too: nothing but this thread can look at it
    until another thread gets its turn, and the copy writes back before that.
 
+   A call of a small function that only calculates is written into the copy
+   (loop_widen). Nothing it does can be seen from outside, so when something
+   in it cannot be done, the ordinary code makes the call from its start.
+
    This part finds out what the copy needs to know; jit.c emits it. */
 
 #define LOOP_VARS 64          /* a bit per variable */
 #define LOOP_REGS 65536       /* an instruction names a register in 16 bits; from here on, the globals */
+#define LOOP_CALLS 8          /* calls written into a copy, */
+                              /* LOOP_CALLEE (jit.c): the instructions of such a function, */
+#define LOOP_CALL_REGS 256    /* and the registers of all of them: they lie above the frame, where the stack always has 512 left */
 #define LOOP_SPLITS 32        /* registers with more than one lifetime, and those lifetimes */
 #define LOOP_LIVES 255
 #define LOOP_MAX_MISSES 64    /* shortcut: after leaving the copy in the middle this often, a loop stays in the ordinary code for good */
@@ -30,10 +37,16 @@ enum { LV_UNKNOWN, LV_INT, LV_BOOL, LV_LIST, LV_ITER, LV_ANY };   /* LV_ITER: a 
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
 typedef struct {
-    const Bytecode *bc;
+    const Bytecode *bc;                 /* the function, or wide */
     const unsigned char *targets;
+    Bytecode wide;                      /* the function with the calls of the loop replaced by what they call */
+    int *from, *start;                  /* per instruction of wide: the one of the function it stands for, and the first that stands for the same call */
+    int ncalls;
+    const FuncEntry *callee[LOOP_CALLS];   /* what was written in: the copy is right while each still has that body */
+    const Bytecode *body[LOOP_CALLS];
     int head, end;
     int globals;                        /* how many the program has */
+    int own_regs;                       /* the registers of the function; from here on, those of functions written in */
     int n;                              /* variables */
     int name[LOOP_VARS];                /* a register, LOOP_REGS + the slot of a global, or after those a lifetime of a split register */
     int reg[LOOP_VARS];                 /* where in R, or LOOP_REGS + the slot of a global */
@@ -413,6 +426,13 @@ static int loop_live(LoopPlan *l) {
     for (int s = 0; s < l->nsplits; s++)
         for (int i = 0; i <= bc->count; i++)
             if (l->split[s][i]) l->live[i] |= loop_bit(loop_var(l, loop_life(l, l->split[s][i]), 0));
+    if (!l->start) return 1;
+    uint64_t inner = 0;
+    for (int v = 0; v < l->n; v++) if (l->reg[v] >= l->own_regs && l->reg[v] < LOOP_REGS) inner |= loop_bit(v);
+    for (int i = l->head; i <= l->end; i++) {
+        if (l->start[i] == i) { if (l->live[i] & inner) return 0; }   /* reads a variable it has not set: that is none, not what lies there */
+        else l->live[i] |= l->live[l->start[i]];                      /* the call may be made again from its start */
+    }
     return 1;
 }
 
@@ -424,12 +444,124 @@ static uint64_t loop_live_after(const LoopPlan *l, int i) {
     return live;
 }
 
-static void loop_free(LoopPlan *l) { loop_unsplit(l); free(l->run); free(l->live); free(l->at); }
+static void loop_free(LoopPlan *l) {
+    loop_unsplit(l);
+    free(l->run); free(l->live); free(l->at);
+    free(l->from); free(l->start); free(l->wide.code); free(l->wide.exception_table);
+    if (l->bc == &l->wide) free((void *)l->targets);
+}
 
-/* Plans the copy of the loop from head to end; 0 when it gets none. */
-static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end) {
+/* Can a call of the function be written into a copy? It must be short, only
+   calculate, and only jump forward. Marks the instructions that can run. */
+static int loop_callee(const FuncEntry *fe, unsigned char *runs) {
+    const Bytecode *body = fe->body;
+    if (body->count > LOOP_CALLEE || body->exception_count) return 0;
+    memset(runs, 0, LOOP_CALLEE + 1);
+    runs[0] = 1;
+    for (int i = 0; i < body->count; i++) {
+        const Instruction *p = &body->code[i];
+        if (!runs[i]) continue;
+        switch (p->op) {
+            case OP_RETURN: continue;
+            case OP_JUMP: case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
+                if (p->arg <= i || p->arg >= body->count) return 0;
+                runs[p->arg] = 1;
+                if (p->op == OP_JUMP) continue;
+                break;
+            case OP_NOP: case OP_MOVE: case OP_CONST_INT: case OP_CONST_BOOL: case OP_LOAD_VAR:
+            case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
+            case OP_MOD: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
+            case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
+            case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
+            case OP_NEG: case OP_BITNOT: case OP_NOT: case OP_INDEX:
+                break;
+            default: return 0;
+        }
+        runs[i + 1] = 1;
+    }
+    return !runs[body->count];
+}
+
+/* The function whose call instruction i can be written into the copy, or NULL. */
+static const FuncEntry *loop_small(const Bytecode *bc, int i, unsigned char *runs) {
+    const Instruction *p = &bc->code[i];
+    if (p->op != OP_CALL || !p->ptr) return NULL;
+    const FuncEntry *fe = func_get((const char *)p->ptr);
+    return jit_direct_target(p, fe) && !jit_calls_nested(bc, p, fe) && loop_callee(fe, runs) ? fe : NULL;
+}
+
+/* Makes l->wide, with the small functions the loop calls written in; 0 when
+   there are none. */
+static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
+    unsigned char runs[LOOP_CALLEE + 1];
+    size_t room = (size_t)bc->count + 1;
+    int found = 0, k = 0, *pos;
+    for (int i = head; i <= end; i++) if (loop_small(bc, i, runs)) { found = 1; room += LOOP_CALLEE * 2 + 16; }
+    if (!found) return 0;
+    Bytecode *w = &l->wide;
+    *w = *bc;
+    w->code = malloc(room * sizeof(Instruction));
+    w->exception_table = malloc(sizeof(ExceptionEntry) * (size_t)(bc->exception_count + 1));
+    l->from = malloc(sizeof(int) * room); l->start = malloc(sizeof(int) * room);
+    pos = malloc(sizeof(int) * (size_t)(bc->count + 1));
+    if (!w->code || !w->exception_table || !l->from || !l->start || !pos) { free(pos); return 0; }
+#define PUT(at, first, ...) (l->from[k] = (at), l->start[k] = (first), w->code[k++] = (__VA_ARGS__))
+    for (int i = 0; i < bc->count; i++) {
+        const Instruction *p = &bc->code[i];
+        const FuncEntry *fe = i >= head && i <= end && l->ncalls < LOOP_CALLS ? loop_small(bc, i, runs) : NULL;
+        pos[i] = k;
+        if (!fe || w->local_count + 16 + fe->body->local_count - bc->local_count > LOOP_CALL_REGS) { PUT(i, k, *p); continue; }
+        const Bytecode *body = fe->body;
+        int first = k, base = w->local_count + (l->ncalls ? 0 : 16), at[LOOP_CALLEE], last = 0, body_at;
+        w->local_count = base + body->local_count;
+        l->callee[l->ncalls] = fe; l->body[l->ncalls++] = body;
+        for (int a = 0; a < p->arg; a++) PUT(i, first, (Instruction){ .op = OP_MOVE, .r0 = (unsigned short)(base + a), .r1 = (unsigned short)(p->r2 + a) });
+        if (k == first) PUT(i, first, (Instruction){ .op = OP_NOP });
+        body_at = k;
+        for (int j = 0; j < body->count; j++) if (runs[j]) last = j;
+        for (int j = 0; j <= last; j++) {
+            Instruction q = body->code[j];
+            at[j] = k;
+            if (!runs[j]) continue;
+            if (q.op == OP_RETURN) {
+                PUT(i, first, (Instruction){ .op = OP_MOVE, .r0 = p->r0, .r1 = (unsigned short)(base + q.r0) });
+                if (j < last) PUT(i, k, (Instruction){ .op = OP_JUMP, .arg = -1 });
+                continue;
+            }
+            q.r0 += base; q.r1 += base; q.r2 += base;
+            PUT(i, first, q);
+        }
+        for (int j = body_at; j < k; j++) {
+            Instruction *q = &w->code[j];
+            if (glow_jump_target(q) >= 0) q->arg = at[q->arg];
+            else if (q->op == OP_JUMP) q->arg = k;
+        }
+    }
+#undef PUT
+    pos[bc->count] = w->count = k;
+    for (int j = 0; j < k; j++) if (l->start[j] == j && glow_jump_target(&w->code[j]) >= 0 && w->code[j].op == bc->code[l->from[j]].op) w->code[j].arg = pos[w->code[j].arg];
+    for (int e = 0; e < bc->exception_count; e++) {
+        ExceptionEntry *x = &w->exception_table[e];
+        *x = bc->exception_table[e];
+        x->start_pc = pos[x->start_pc]; x->end_pc = pos[x->end_pc]; x->handler_pc = pos[x->handler_pc];
+    }
+    l->head = pos[head]; l->end = pos[end];
+    free(pos);
+    l->bc = w;
+    l->targets = jit_jump_targets(w);
+    return l->targets != NULL;
+}
+
+/* Plans the copy of the loop from head to end, with the small functions it
+   calls written in or not; 0 when it gets none. */
+static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end, int widen) {
     memset(l, 0, sizeof(*l));
     l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count;
+    l->own_regs = bc->local_count;
+    if (widen) {
+        if (!loop_widen(l, bc, head, end)) { loop_free(l); return 0; }
+        bc = l->bc; targets = l->targets; head = l->head; end = l->end;
+    }
     size_t n = (size_t)(end - head + 1);
     unsigned char *leave = calloc(n, 1);
     l->run = calloc(n, 1);

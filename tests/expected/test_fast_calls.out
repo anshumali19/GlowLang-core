@@ -1,0 +1,13 @@
+larger 12
+larger, float 12
+larger, too far error: List index out of range (index 3, length 3)
+larger, text error: Cannot compare int and string with '>'
+nested [805, 45, 30]
+divided 548
+divided by zero error: Division by zero
+grows 13770989289188072635789270799554901596999795308252284177727242330
+powers [3915707522, 25]
+powers, large [66438954090433726, 1]
+unset [none, none, none, none, none, 42, 44, 46]
+ten calls 25039
+a global 26
