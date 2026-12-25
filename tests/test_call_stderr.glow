@@ -1,0 +1,15 @@
+# Compiled code that calls a stored method of a list or an object prints
+# nothing of its own to stderr. (On ARM64 Linux it printed a debug line for
+# each call, as addresses there can be higher than on x86-64.)
+let file = fs.join(os.temp_dir(), "glow_call_stderr_" + str(os.pid()) + ".glow")
+let code = ["blueprint Adder:", "    action init(n):", "        self.n = n", "    end", "    action add(x):", "        return self.n + x", "    end", "end",
+    "func go(f):", "    let r = 0", "    every i from 1 to 200:", "        r = f(i)", "    end", "    return r", "end",
+    "let xs = []", "go(xs.push)", "show len(xs), go(Adder(2).add)"]
+try:
+    fs.write(file, code.join("\n") + "\n")
+    let r = process.run([process.executable, "run", file])
+    show r.code, r.stdout.trim()
+    show len(r.stderr), "bytes on stderr"
+finally:
+    fs.remove(file)
+end
