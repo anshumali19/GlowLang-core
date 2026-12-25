@@ -238,6 +238,7 @@ typedef struct {
     JitLoopBuffer *fills;     /* what to put in the slots before the loop at head */
     unsigned char *slot;      /* per instruction: 1 + the slot it can use, or 0 */
     uint32_t *fill_at;        /* per instruction: the code that fills the slots before it, or 0 */
+    int *end;                 /* per instruction: the last one of the innermost loop that starts there, or 0 */
 } JitLoops;
 
 /* Can instruction p, run by compiled code, change register r? Yes for any
@@ -272,15 +273,15 @@ static int jit_moved_from(const Bytecode *bc, const unsigned char *targets, int 
     return reg;
 }
 
-static void jit_loops_free(JitLoops *l) { free(l->fills); free(l->slot); free(l->fill_at); }
+static void jit_loops_free(JitLoops *l) { free(l->fills); free(l->slot); free(l->fill_at); free(l->end); }
 
 static JitLoops jit_find_loops(const Bytecode *bc) {
     JitLoops l = {0};
     size_t n = (size_t)bc->count + 1;
     int *last = calloc(n, sizeof(int));   /* per instruction: the last jump back to it, or 0 */
     unsigned char *targets = jit_jump_targets(bc);
-    l.fills = calloc(n, sizeof(*l.fills)); l.slot = calloc(n, 1); l.fill_at = calloc(n, sizeof(uint32_t));
-    if (!last || !targets || !l.fills || !l.slot || !l.fill_at) { free(last); free(targets); jit_loops_free(&l); return (JitLoops){0}; }
+    l.fills = calloc(n, sizeof(*l.fills)); l.slot = calloc(n, 1); l.fill_at = calloc(n, sizeof(uint32_t)); l.end = calloc(n, sizeof(int));
+    if (!last || !targets || !l.fills || !l.slot || !l.fill_at || !l.end) { free(last); free(targets); jit_loops_free(&l); return (JitLoops){0}; }
     for (int k = 1; k < bc->count; k++) {
         int to = glow_jump_target(&bc->code[k]);
         if (to >= 0 && to <= k) last[to] = k;
@@ -292,6 +293,7 @@ static JitLoops jit_find_loops(const Bytecode *bc) {
             int to = glow_jump_target(&bc->code[k]);
             if ((k < head || k > end) && to > head && to <= end) ok = 0;
         }
+        if (ok) l.end[head] = end;
         for (int i = head; ok && i <= end; i++) {
             const Instruction *p = &bc->code[i];
             if ((p->op != OP_INDEX && p->op != OP_STORE_INDEX) || !p->type) continue;
@@ -701,11 +703,14 @@ static void emit_gil_poll(JITBuffer *buf) {
 }
 
 /* Code size budget: generous per-instruction bound plus room for OSR stubs. */
-static size_t jit_buffer_size(Bytecode *bc) {
+#define LOOP_COPY_ROOM(n) ((n) * 400 + 2048)   /* for the fast copy of a loop of n instructions (jit_loops_x64.h) */
+
+static size_t jit_buffer_size(const Bytecode *bc, const JitLoops *l) {
     size_t sz = (size_t)bc->count * 320 + 16384;
     /* An index operation has a path for lists, one for buffers and one for a
        buffer of the loop, which is looked at before it. */
     for (int k = 0; k < bc->count; k++) if (bc->code[k].op == OP_INDEX || bc->code[k].op == OP_STORE_INDEX) sz += 640;
+    for (int k = 0; l->end && k < bc->count; k++) if (l->end[k]) sz += LOOP_COPY_ROOM((size_t)(l->end[k] - k + 1));
     return (sz + 65535) & ~(size_t)65535;
 }
 
@@ -1804,12 +1809,27 @@ static int jit_mod_const_divisor(const Bytecode *bc, int i, const unsigned char 
     return 1;
 }
 
-static void emit_jit_int_mod_const(JITBuffer *buf, int r0, int r1, int r2, int64_t d, int i) {
+/* For the whole number n in rax: rcx = n' and rdx = q, as above. Returns off. */
+static uint64_t emit_reciprocal(JITBuffer *buf, int64_t d) {
     int sh = 0;
     while (((uint64_t)1 << (sh + 1)) <= (uint64_t)(d - 1)) sh++;
     uint64_t m = jit_mod_reciprocal((uint64_t)d, sh);
     uint64_t off = (uint64_t)d * ((((uint64_t)1) << 47) / (uint64_t)d + 1);
+    emit_mov_rdx_imm64(buf, off);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x01); jit_emit_byte(buf, 0xd0);                          // add rax, rdx (n')
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc1);                          // mov rcx, rax
+    emit_mov_rdx_imm64(buf, m);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xf7); jit_emit_byte(buf, 0xe2);                          // mul rdx (rdx:rax = n' * m)
+    if (sh) { jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, (uint8_t)sh); } // shr rdx, sh (q)
+    return off;
+}
+/* rcx -= rdx * d */
+static void emit_minus_multiple(JITBuffer *buf, int64_t d) {
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x69); jit_emit_byte(buf, 0xd2); jit_emit_u32(buf, (uint32_t)d); // imul rdx, rdx, d
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x29); jit_emit_byte(buf, 0xd1);                          // sub rcx, rdx (n' - q*d)
+}
 
+static void emit_jit_int_mod_const(JITBuffer *buf, int r0, int r1, int r2, int64_t d, int i) {
     emit_mov_rax_reg(buf, r1);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                          // mov rdx, rax
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
@@ -1817,14 +1837,8 @@ static void emit_jit_int_mod_const(JITBuffer *buf, int r0, int r1, int r2, int64
     uint32_t jne_slow = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10); // shl rax, 16
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0x10); // sar rax, 16  (n)
-    emit_mov_rdx_imm64(buf, off);
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x01); jit_emit_byte(buf, 0xd0);                          // add rax, rdx (n')
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc1);                          // mov rcx, rax
-    emit_mov_rdx_imm64(buf, m);
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xf7); jit_emit_byte(buf, 0xe2);                          // mul rdx (rdx:rax = n' * m)
-    if (sh) { jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, (uint8_t)sh); } // shr rdx, sh (q)
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x69); jit_emit_byte(buf, 0xd2); jit_emit_u32(buf, (uint32_t)d); // imul rdx, rdx, d
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x29); jit_emit_byte(buf, 0xd1);                          // sub rcx, rdx (n' - q*d)
+    emit_reciprocal(buf, d);
+    emit_minus_multiple(buf, d);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc8);                          // mov rax, rcx
     emit_box_int_rax(buf);
     uint32_t jmp_done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
@@ -1855,6 +1869,7 @@ static void emit_jit_div(JITBuffer *buf, int r0, int r1, int r2, int i) {
 }
 
 typedef struct { int instr_idx; uint32_t patch_pos; } X86Jump;
+#define X86_PAST_LOOP(i) (-2 - (i))   /* as instr_idx: instruction i itself, not what comes before a loop there; its own inverse */
 
 static void emit_jcc_to_instr(JITBuffer *buf, unsigned char cc, int target, X86Jump *jumps, int *njumps) {
     jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, cc);
@@ -2085,6 +2100,9 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
     emit_mov_reg_rax(buf, pc->r0);
 }
 
+#include "jit_loops.h"
+#include "jit_loops_x64.h"
+
  void jit_compile_ext(Bytecode *bc, FuncEntry *fe, TypeSignature current_sig) {
     (void)current_sig;
     if (!fe) fe = bc->owner;
@@ -2125,13 +2143,13 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
        DO_CALL does), so they compile like any other function
        (tests/regress_jit_recursive_calls.glow). */
 
-    size_t size = jit_buffer_size(bc);
+    JitLoops loops = jit_find_loops(bc);
+    size_t size = jit_buffer_size(bc, &loops);
     uint8_t *code = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (code == MAP_FAILED) { bc->jit_failed = 1; return; }
+    if (code == MAP_FAILED) { bc->jit_failed = 1; jit_loops_free(&loops); return; }
     JITBuffer buf = {code, 0, size};
 
     // Prologue
-    JitLoops loops = jit_find_loops(bc);
     x86_loop_slots = loops.nslots;
     x86_pins = jit_has_loop(bc);
     x86_direct = jit_wants_state(bc, fe, 0);
@@ -2147,12 +2165,13 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
     emit_zero_registers(&buf, vars, temps);
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
-    X86Jump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five */
+    X86Jump *jumps = calloc((size_t)bc->count * 7 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five, its fast copy three */
     unsigned char *targets = jit_jump_targets(bc);
     int jump_count = 0;
 
     for (int i = 0; i < bc->count; i++) {
         emit_loop_fills(&buf, &loops, i);
+        emit_loop_copy(&buf, bc, fe && fe->body ? fe->body : bc, &loops, targets, i, jumps, &jump_count);
         offsets[i] = buf.size;
         Instruction *pc = &bc->code[i];
         Instruction *orig_pc = (fe && fe->body) ? &fe->body->code[i] : pc;
@@ -2540,7 +2559,8 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
     if (buf.size + 64 >= buf.capacity) { bc->jit_failed = 1; munmap(code, size); free(offsets); free(jumps); free(targets); jit_loops_free(&loops); return; }
     for (int i = 0; i < jump_count; i++) {
         uint32_t patch_pos = jumps[i].patch_pos;
-        uint32_t target_offset = (jumps[i].instr_idx == -1) ? body_start : jit_jump_to(&loops, offsets, jumps[i].instr_idx, patch_pos);
+        int to = jumps[i].instr_idx;
+        uint32_t target_offset = to == -1 ? body_start : to < 0 ? offsets[X86_PAST_LOOP(to)] : jit_jump_to(&loops, offsets, to, patch_pos);
         int32_t rel = (int32_t)target_offset - (int32_t)(patch_pos + 4);
         memcpy(code + patch_pos, &rel, 4);
     }
@@ -2641,12 +2661,12 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
     }
 
 
-    size_t size = jit_buffer_size(bc);
+    JitLoops loops = jit_find_loops(bc);
+    size_t size = jit_buffer_size(bc, &loops);
     uint8_t *code = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (code == MAP_FAILED) { if (osr_mode) bc->osr_failed = 1; else bc->jit_failed = 1; return; }
+    if (code == MAP_FAILED) { if (osr_mode) bc->osr_failed = 1; else bc->jit_failed = 1; jit_loops_free(&loops); return; }
     JITBuffer buf = {code, 0, size};
 
-    JitLoops loops = jit_find_loops(bc);
     x86_loop_slots = loops.nslots;
     x86_pins = jit_has_loop(bc);
     x86_direct = jit_wants_state(bc, fe, osr_mode);
@@ -2662,12 +2682,13 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
     if (!osr_mode) emit_zero_registers(&buf, vars, temps);
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
-    X86Jump *jumps = calloc((size_t)bc->count * 4 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five */
+    X86Jump *jumps = calloc((size_t)bc->count * 7 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five, its fast copy three */
     unsigned char *targets = jit_jump_targets(bc);
     int jump_count = 0;
 
     for (int i = 0; i < bc->count; i++) {
         emit_loop_fills(&buf, &loops, i);
+        emit_loop_copy(&buf, bc, fe && fe->body ? fe->body : bc, &loops, targets, i, jumps, &jump_count);
         offsets[i] = buf.size;
         Instruction *pc = &bc->code[i];
         Instruction *orig_pc = (fe && fe->body) ? &fe->body->code[i] : pc;
@@ -3083,7 +3104,8 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
     }
     for (int i = 0; i < jump_count; i++) {
         uint32_t patch_pos = jumps[i].patch_pos;
-        uint32_t target_offset = (jumps[i].instr_idx == -1) ? body_start : jit_jump_to(&loops, offsets, jumps[i].instr_idx, patch_pos);
+        int to = jumps[i].instr_idx;
+        uint32_t target_offset = to == -1 ? body_start : to < 0 ? offsets[X86_PAST_LOOP(to)] : jit_jump_to(&loops, offsets, to, patch_pos);
         int32_t rel = (int32_t)target_offset - (int32_t)(patch_pos + 4);
         memcpy(code + patch_pos, &rel, 4);
     }

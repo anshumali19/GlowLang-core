@@ -1,0 +1,342 @@
+/* Loops over whole numbers, compiled a second time (included by jit.c).
+
+   The ordinary compiled code keeps every variable in the register file R and
+   checks the type of every operand of every instruction. An inner loop that
+   only counts, compares, calculates with whole numbers and reads or writes
+   lists gets a second copy, placed before its first instruction. That copy
+   checks the types of its variables once, at its start, and keeps them in
+   CPU registers.
+
+   The copy never has to finish an instruction it cannot do: a sum that leaves
+   the 48-bit range, a list item that is not a whole number, a call. All
+   checks of an instruction come before it changes anything, so the copy then
+   writes the variables the program still needs back to R and jumps to that
+   same instruction in the ordinary code. The ordinary code does not change.
+
+   A global counts as a variable too: nothing but this thread can look at it
+   until another thread gets its turn, and the copy writes back before that.
+
+   This part finds out what the copy needs to know; jit.c emits it. */
+
+#define LOOP_VARS 64          /* a bit per variable */
+#define LOOP_REGS 65536       /* an instruction names a register in 16 bits; from here on, the globals */
+#define LOOP_MAX_MISSES 64    /* shortcut: after leaving the copy in the middle this often, a loop stays in the ordinary code for good */
+
+/* What the copy knows about a variable. A whole number may be in a CPU
+   register; all others stay in R. */
+enum { LV_UNKNOWN, LV_INT, LV_BOOL, LV_LIST, LV_ANY };
+enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
+
+typedef struct {
+    const Bytecode *bc;
+    const unsigned char *targets;
+    int head, end;
+    int globals;                        /* how many the program has */
+    int n;                              /* variables */
+    int reg[LOOP_VARS];                 /* where in R, or LOOP_REGS + the slot of a global */
+    unsigned char kind[LOOP_VARS];
+    int uses[LOOP_VARS];
+    uint64_t written;                   /* variables the copy writes */
+    uint64_t apart[LOOP_VARS];          /* variables needed at the same time */
+    unsigned char *run;                 /* per instruction of the loop, from head */
+    unsigned char *at;                  /* per register or global: 1 + its variable, or 0 */
+    uint64_t *live;                     /* per instruction of the function: what may be read from there on */
+} LoopPlan;
+
+/* What one instruction reads and writes, as kinds (LV_UNKNOWN: a value of any
+   kind, the same for a move's two sides). */
+typedef struct { int w, wkind, n, r[3], rkind[3], truth, moves; } LoopOp;
+
+static int loop_const_before(const LoopPlan *l, int i, int *c) {
+    const Instruction *p = &l->bc->code[i];
+    if (i <= l->head || l->targets[i] || p[-1].op != OP_CONST_INT || p[-1].r0 != p->r2 || p->r1 == p->r2) return 0;
+    *c = p[-1].arg;
+    return 1;
+}
+
+/* `skip` and `stop` are jumps too; -1: a `stop` outside any loop. */
+static int loop_jumps(const Instruction *p) { return p->op == OP_JUMP || ((p->op == OP_SKIP || p->op == OP_STOP) && p->arg >= 0); }
+
+static int loop_op(const LoopPlan *l, int i, LoopOp *o) {
+    const Instruction *p = &l->bc->code[i];
+    int c;
+    memset(o, 0, sizeof(*o));
+    o->w = -1;
+    switch (p->op) {
+        case OP_NOP: return 1;
+        case OP_JUMP: case OP_SKIP: case OP_STOP: return loop_jumps(p);
+        case OP_CONST_INT: o->w = p->r0; o->wkind = LV_INT; return 1;
+        case OP_CONST_BOOL: o->w = p->r0; o->wkind = LV_BOOL; return 1;
+        case OP_MOVE: o->w = p->r0; o->r[0] = p->r1; o->n = 1; o->moves = 1; return 1;
+        case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET:
+            if (l->bc->captures || p->arg < 0 || p->arg >= l->globals || !global_slot_declared(p->arg)) return 0;
+            o->n = o->moves = 1;
+            if (p->op == OP_LOAD_VAR) { o->w = p->r0; o->r[0] = LOOP_REGS + p->arg; }
+            else { o->w = LOOP_REGS + p->arg; o->r[0] = p->r0; }
+            return 1;
+        case OP_SHL: case OP_SHR:
+            if (!loop_const_before(l, i, &c) || c < 0 || c > 46) return 0;
+            goto two_ints;
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
+        case OP_MOD: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR:
+        two_ints:
+            o->w = p->r0; o->wkind = LV_INT;
+            o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->rkind[0] = o->rkind[1] = LV_INT;
+            return 1;
+        case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
+        case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
+            o->w = p->r0; o->wkind = LV_BOOL;
+            o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->rkind[0] = o->rkind[1] = LV_INT;
+            return 1;
+        case OP_NEG: case OP_BITNOT:
+            o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_INT;
+            return 1;
+        case OP_NOT:
+            o->w = p->r0; o->wkind = LV_BOOL; o->n = 1; o->r[0] = p->r1; o->truth = 1;
+            return 1;
+        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
+            o->n = 1; o->r[0] = p->r0; o->truth = 1;
+            return 1;
+        case OP_INDEX:
+            if (p->type) return 0;   /* a buffer so far */
+            o->w = p->r0; o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->rkind[0] = LV_LIST; o->rkind[1] = LV_INT;
+            return 1;
+        case OP_STORE_INDEX:
+            if (p->type) return 0;
+            o->n = 3; o->r[0] = p->r0; o->r[1] = p->r1; o->r[2] = p->r2; o->rkind[0] = LV_LIST; o->rkind[1] = LV_INT;
+            return 1;
+        default: return 0;
+    }
+}
+
+/* Where in at register or global r is, or -1. */
+static int loop_place(const LoopPlan *l, int r) {
+    int regs = l->bc->local_count;
+    if (r >= LOOP_REGS) return r - LOOP_REGS < l->globals ? regs + r - LOOP_REGS : -1;
+    return r >= 0 && r < regs ? r : -1;
+}
+/* The variable of register or global r, or -1; add makes one. */
+static int loop_var(LoopPlan *l, int r, int add) {
+    int k = loop_place(l, r);
+    if (k < 0) return -1;
+    if (l->at[k]) return l->at[k] - 1;
+    if (!add || l->n == LOOP_VARS) return -1;
+    l->reg[l->n] = r;
+    l->at[k] = (unsigned char)(l->n + 1);
+    return l->n++;
+}
+static uint64_t loop_bit(int v) { return v < 0 ? 0 : (uint64_t)1 << v; }
+
+static int loop_next(const LoopPlan *l, int i, int next[2]) {
+    const Instruction *p = &l->bc->code[i];
+    int n = 0;
+    if (!loop_jumps(p)) next[n++] = i + 1;
+    if (loop_jumps(p) || p->op == OP_JUMP_IF_FALSE || p->op == OP_JUMP_IF_TRUE) next[n++] = p->arg;
+    return n;
+}
+static int loop_inside(const LoopPlan *l, int i) { return i >= l->head && i <= l->end; }
+
+/* Which instructions the copy has: those reached from the head by
+   instructions it can do. Returns 0 when it cannot do even one full round. */
+static int loop_reach(LoopPlan *l, const unsigned char *leave) {
+    int round = 0, more = 1;
+    memset(l->run, LR_NOT_REACHED, (size_t)(l->end - l->head + 1));
+    l->run[0] = LR_FAST;   /* settled below, like the others */
+    while (more) {
+        more = 0;
+        for (int i = l->head; i <= l->end; i++) {
+            LoopOp o;
+            int next[2];
+            if (l->run[i - l->head] == LR_NOT_REACHED) continue;
+            if (leave[i - l->head] || !loop_op(l, i, &o)) { l->run[i - l->head] = LR_LEAVE; continue; }
+            for (int k = loop_next(l, i, next); k-- > 0;) {
+                if (next[k] == l->head) round = 1;
+                if (loop_inside(l, next[k]) && l->run[next[k] - l->head] == LR_NOT_REACHED) { l->run[next[k] - l->head] = LR_FAST; more = 1; }
+            }
+        }
+    }
+    return round && l->run[0] == LR_FAST;
+}
+
+/* Gives variable r the kind an instruction needs; 0 when it has another. */
+static int loop_kind(LoopPlan *l, int r, int kind, int *changed) {
+    int v = loop_var(l, r, 1);
+    if (v < 0) return 0;
+    if (!kind || l->kind[v] == kind) return 1;
+    if (l->kind[v]) return 0;
+    l->kind[v] = (unsigned char)kind;
+    *changed = 1;
+    return 1;
+}
+
+/* Finds every variable's kind. An instruction that needs a variable to be
+   two things is left to the ordinary code, and the search starts again. */
+static int loop_kinds(LoopPlan *l, unsigned char *leave) {
+again:
+    if (!loop_reach(l, leave)) return 0;
+    while (l->n) l->at[loop_place(l, l->reg[--l->n])] = 0;
+    memset(l->kind, 0, sizeof(l->kind));
+    for (int pass = 0; pass < 3; pass++) {
+        /* 0: what the instructions need. 1: what only decides a jump is a
+           bool. 2: what is only carried around may be anything. */
+        for (int changed = 1; changed;) {
+            changed = 0;
+            for (int i = l->head; i <= l->end; i++) {
+                LoopOp o;
+                if (l->run[i - l->head] != LR_FAST) continue;
+                loop_op(l, i, &o);
+                int ok = o.w < 0 || loop_kind(l, o.w, o.wkind, &changed);
+                for (int k = 0; ok && k < o.n; k++) ok = loop_kind(l, o.r[k], o.rkind[k], &changed);
+                if (ok && o.moves) {
+                    int a = loop_var(l, o.w, 0), b = loop_var(l, o.r[0], 0);
+                    ok = loop_kind(l, o.w, l->kind[b], &changed) && loop_kind(l, o.r[0], l->kind[a], &changed);
+                }
+                if (ok && o.truth) {
+                    int v = loop_var(l, o.r[0], 0);
+                    if (pass == 1 && !l->kind[v]) { l->kind[v] = LV_BOOL; changed = 1; }
+                    ok = l->kind[v] != LV_LIST;
+                }
+                if (ok && pass == 2)
+                    for (int v = 0; v < l->n; v++) if (!l->kind[v]) l->kind[v] = LV_ANY;
+                if (!ok) {
+                    if (l->n == LOOP_VARS) return 0;
+                    leave[i - l->head] = 1;
+                    goto again;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+/* The variables instruction i of any kind may read and those it always
+   writes. What this does not know may read them all. */
+static void loop_reads(const LoopPlan *l, int i, uint64_t *reads, uint64_t *writes) {
+    const Instruction *p = &l->bc->code[i];
+    LoopPlan *m = (LoopPlan *)l;
+    int w, rd[2], nrd, from, to;
+    *reads = *writes = 0;
+    if (jit_simple_rw(p, &w, rd, &nrd)) {
+        for (int k = 0; k < nrd; k++) *reads |= loop_bit(loop_var(m, rd[k], 0));
+        *writes = loop_bit(loop_var(m, w, 0));
+        return;
+    }
+    switch (p->op) {
+        case OP_JUMP: case OP_SKIP: case OP_STOP: return;
+        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET:
+            *reads = loop_bit(loop_var(m, p->r0, 0));
+            return;
+        case OP_LOAD_VAR:
+            *writes = loop_bit(loop_var(m, p->r0, 0));
+            return;
+        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
+            *reads = loop_bit(loop_var(m, p->r1, 0)) | loop_bit(loop_var(m, p->r2, 0));
+            *writes = loop_bit(loop_var(m, p->r0, 0));
+            return;
+        case OP_BITNOT: case OP_ITER_START: case OP_CHECK_TYPE: case OP_GET_PROPERTY:
+            *reads = loop_bit(loop_var(m, p->r1, 0));
+            return;
+        case OP_ITER_NEXT:
+            *reads = loop_bit(loop_var(m, p->r1, 0));
+            return;
+        case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
+            *reads = loop_bit(loop_var(m, p->r0, 0)) | loop_bit(loop_var(m, p->r1, 0)) | loop_bit(loop_var(m, p->r2, 0));
+            return;
+        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:
+            *reads = loop_bit(loop_var(m, p->r1, 0)); from = p->r2 - 1; to = p->r2 + p->arg; break;   /* the object of a method, the arguments */
+        case OP_LIST_LITERAL: from = p->r1; to = from + p->arg; break;
+        case OP_DICT_LITERAL: from = p->r1; to = from + 2 * p->arg; break;
+        case OP_SHOW: from = p->r0; to = from + p->arg; break;
+        default: from = 0; to = LOOP_REGS; break;
+    }
+    for (int v = 0; v < l->n; v++) if (l->reg[v] >= from && l->reg[v] <= to) *reads |= loop_bit(v);
+}
+
+/* What may still be read, from each instruction of the function on. A global
+   may always be. */
+static int loop_live(LoopPlan *l) {
+    const Bytecode *bc = l->bc;
+    uint64_t globals = 0, *reads = malloc(sizeof(uint64_t) * 2 * (size_t)bc->count), *keeps = reads + bc->count;
+    if (!reads) return 0;
+    for (int v = 0; v < l->n; v++) if (l->reg[v] >= LOOP_REGS) globals |= loop_bit(v);
+    for (int i = 0; i < bc->count; i++) {
+        uint64_t writes;
+        loop_reads(l, i, &reads[i], &writes);
+        reads[i] |= globals;
+        keeps[i] = ~writes;
+        l->live[i] = globals;
+    }
+    l->live[bc->count] = globals;
+    for (int changed = 1; changed;) {
+        changed = 0;
+        for (int i = bc->count - 1; i >= 0; i--) {
+            const Instruction *p = &bc->code[i];
+            int to = glow_jump_target(p);
+            uint64_t live = loop_jumps(p) || p->op == OP_RETURN ? 0 : l->live[i + 1];
+            if (to >= 0 && to <= bc->count) live |= l->live[to];
+            live = (live & keeps[i]) | reads[i];
+            for (int k = 0; k < bc->exception_count; k++)   /* an error continues in the handler */
+                if (i >= bc->exception_table[k].start_pc && i < bc->exception_table[k].end_pc) live |= l->live[bc->exception_table[k].handler_pc];
+            /* The one before it is next in this round; only a way here from further on needs another. */
+            if (live != l->live[i]) { l->live[i] = live; changed |= l->targets[i] || bc->exception_count; }
+        }
+    }
+    free(reads);
+    return 1;
+}
+
+/* What is read after instruction i of the copy. */
+static uint64_t loop_live_after(const LoopPlan *l, int i) {
+    int next[2];
+    uint64_t live = 0;
+    for (int k = loop_next(l, i, next); k-- > 0;) live |= l->live[next[k]];
+    return live;
+}
+
+static void loop_free(LoopPlan *l) { free(l->run); free(l->live); free(l->at); }
+
+/* Plans the copy of the loop from head to end; 0 when it gets none. */
+static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end) {
+    memset(l, 0, sizeof(*l));
+    l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count;
+    size_t n = (size_t)(end - head + 1);
+    unsigned char *leave = calloc(n, 1);
+    l->run = calloc(n, 1);
+    l->live = malloc(sizeof(uint64_t) * (size_t)(bc->count + 1));
+    l->at = calloc((size_t)(bc->local_count + l->globals), 1);
+    if (!leave || !l->at || !l->run || !l->live || !targets || !loop_kinds(l, leave) || !loop_live(l)) { free(leave); loop_free(l); return 0; }
+    free(leave);
+    for (int v = 0; v < l->n; v++) if (l->live[head] & loop_bit(v)) l->apart[v] |= l->live[head] & ~loop_bit(v);
+    for (int i = head; i <= end; i++) {
+        LoopOp o;
+        if (l->run[i - head] != LR_FAST) continue;
+        loop_op(l, i, &o);
+        for (int k = 0; k < o.n; k++) l->uses[loop_var(l, o.r[k], 0)]++;
+        if (o.w < 0) continue;
+        int w = loop_var(l, o.w, 0);
+        uint64_t others = loop_live_after(l, i) & ~loop_bit(w);
+        l->uses[w]++;
+        l->written |= loop_bit(w);
+        l->apart[w] |= others;
+        for (int v = 0; v < l->n; v++) if (others & loop_bit(v)) l->apart[v] |= loop_bit(w);
+    }
+    return 1;
+}
+
+/* Gives the whole numbers one of count CPU registers each, the most used
+   first; variables never needed at the same time share one. -1: it stays in R. */
+static void loop_assign(const LoopPlan *l, int count, int *home) {
+    uint64_t left = 0;
+    for (int v = 0; v < l->n; v++) { home[v] = -1; if (l->kind[v] == LV_INT) left |= loop_bit(v); }
+    while (left) {
+        int best = -1, h = 0;
+        for (int v = 0; v < l->n; v++) if ((left & loop_bit(v)) && (best < 0 || l->uses[v] > l->uses[best])) best = v;
+        left &= ~loop_bit(best);
+        for (; h < count; h++) {
+            int taken = 0;
+            for (int v = 0; v < l->n; v++) if (home[v] == h && (l->apart[best] & loop_bit(v))) taken = 1;
+            if (!taken) break;
+        }
+        if (h < count) home[best] = h;
+    }
+}

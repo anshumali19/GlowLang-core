@@ -783,6 +783,7 @@ struct Bytecode {
        compiled in (`use "m.glow" with [...]`). NULL: no limit. */
     const struct GlowPerms *perms;
     uint64_t jit_inputs;         /* what the baseline code was made from (jit_code_inputs) */
+    unsigned int *loop_misses;   /* per loop head: how often its fast copy gave up (jit_loops.h) */
 };
 
 /* The permissions of a module loaded with `use "m.glow" with [...]`. The
