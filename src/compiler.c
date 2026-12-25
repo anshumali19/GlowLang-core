@@ -164,11 +164,13 @@ static void bc_drop_jit(Bytecode *bc) {
     free(bc->baseline_jit_offsets);
     free(bc->osr_entries);
     free(bc->loop_misses);
+    free(bc->loop_floats);
     bc->jit_code = bc->baseline_jit_code = bc->osr_code = bc->direct_entry = NULL;
     bc->jit_size = bc->baseline_jit_size = bc->osr_code_size = 0;
     bc->jit_offsets = bc->baseline_jit_offsets = NULL;
     bc->osr_entries = NULL;
     bc->loop_misses = NULL;
+    bc->loop_floats = NULL;
     bc->jit_tier = JIT_TIER_INTERP;
     bc->exec_count = bc->loop_iterations = 0;
     bc->loops_hot = 0;
