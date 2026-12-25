@@ -1,0 +1,312 @@
+
+# Loops over the characters of a text (see src/jit_loops.h). Each function runs
+# long enough for the fast copy of its loop.
+use json
+
+func words(t):
+    let n = 0
+    let i = 0
+    let inside = false
+    while i < len(t):
+        let c = t[i]
+        when c == " " or c == "\n":
+            inside = false
+        eif not inside:
+            inside = true
+            n = n + 1
+        end
+        i = i + 1
+    end
+    return n
+end
+
+func digits(t):
+    let sum = 0
+    let i = 0
+    while i < len(t):
+        when t[i] >= "0" and t[i] <= "9":
+            sum = sum + 1
+        end
+        when t[i] < "a":
+            sum = sum + 10
+        end
+        when t[i] > "y":
+            sum = sum + 100
+        end
+        i = i + 1
+    end
+    return sum
+end
+
+# The character of the round before is a text from anywhere in the first round.
+func doubles(t, before):
+    let n = 0
+    let i = 0
+    while i < len(t):
+        let c = t[i]
+        when c == before:
+            n = n + 1
+        end
+        when c != before:
+            n = n + 1000
+        end
+        before = c
+        i = i + 1
+    end
+    return n
+end
+
+func count(xs, what):
+    let n = 0
+    let i = 0
+    while i < len(xs):
+        when xs[i] == what:
+            n = n + 1
+        end
+        i = i + 1
+    end
+    return n
+end
+
+func each_of(xs, what):
+    let n = 0
+    for each x in xs:
+        when x == what:
+            n = n + 1
+        end
+        when x != "bb":
+            n = n + 1000000
+        end
+    end
+    return n
+end
+
+func below(xs, what):
+    let n = 0
+    let i = 0
+    while i < len(xs):
+        when xs[i] < what:
+            n = n + 1
+        end
+        when "b" <= xs[i]:
+            n = n + 1000000
+        end
+        i = i + 1
+    end
+    return n
+end
+
+func take(t, n, step):
+    let last = ""
+    let i = 0
+    let r = 0
+    while r < n:
+        last = t[i]
+        i = i + step
+        r = r + 1
+    end
+    return last
+end
+
+func inner(n):
+    let last = ""
+    let size = 0
+    let r = 0
+    while r < n:
+        let word = "éab"
+        last = word[1]
+        size = size + len(word)
+        r = r + 1
+    end
+    return [last, size]
+end
+
+func fill(t, out):
+    let i = 0
+    while i < len(out):
+        out[i] = t[i % len(t)]
+        i = i + 1
+    end
+    return out
+end
+
+func letter(c):
+    return c >= "a" and c <= "z"
+end
+func letters(t):
+    let n = 0
+    let i = 0
+    while i < len(t):
+        when letter(t[i]):
+            n = n + 1
+        end
+        i = i + 1
+    end
+    return n
+end
+
+func copied(t, other):
+    let n = 0
+    let i = 0
+    while i < len(t):
+        let same = other
+        when same == t[i]:
+            n = n + 1
+        end
+        i = i + 1
+    end
+    return n
+end
+
+# The fast copy leaves long texts that start with the same letter to the
+# ordinary code, and is given up when that happens often. So these functions
+# are only for them.
+func ordered(t):
+    let n = 0
+    let i = 0
+    while i < len(t):
+        let word = "abc"
+        when word <= "aa":
+            n = n + 1
+        end
+        i = i + 1
+    end
+    return n
+end
+
+func count_long(xs, what):
+    let n = 0
+    let i = 0
+    while i < len(xs):
+        when xs[i] == what:
+            n = n + 1
+        end
+        i = i + 1
+    end
+    return n
+end
+
+func count_joined(xs, what):
+    let n = 0
+    let i = 0
+    while i < len(xs):
+        when what == xs[i]:
+            n = n + 1
+        end
+        i = i + 1
+    end
+    return n
+end
+
+func filled(xs):
+    let n = 0
+    let i = 0
+    while i < len(xs):
+        when xs[i] == "ab":
+            n = n + 1
+        end
+        let c = xs[i]
+        when c:
+            n = n + 1000000
+        end
+        when not c:
+            c = "none"
+        end
+        i = i + 1
+    end
+    return n
+end
+
+let shared = "a-b-c-" * 5000
+let dash = "-"
+func globals():
+    let n = 0
+    let i = 0
+    while i < len(shared):
+        when shared[i] == dash:
+            n = n + 1
+        end
+        i = i + 1
+    end
+    return n
+end
+
+func attempt(f):
+    try:
+        return f()
+    catch e:
+        return "error: " + str(e)
+    end
+end
+
+let plain = "the quick brown fox\njumps over 12 lazy dogs  " * 1000
+let accents = "où est  l'été ? ñandú 7 " * 2000
+let pieces = ""
+every i from 1 to 3000:
+    pieces = pieces + "ab 1 z"
+end
+
+every k from 1 to 3:
+    show words(plain), words(accents), words(pieces), words(""), words("x")
+    show digits(plain), digits(accents), digits(pieces)
+    show doubles("aabbcd" * 5000, "a"), doubles("aabbcd" * 5000, "abc"[0:1]), doubles("aab" * 5000, ""), doubles("aab" * 5000, "aa"), doubles("aab" * 5000, "é")
+    show letters(plain), letters(accents), globals()
+end
+
+# "a" in an object of its own, texts in more than one piece, and one byte that is no character.
+let own = "A".lower()
+let long = "a" * 401
+let joined = "a" * 200
+every i from 1 to 200:
+    joined = joined + "a"
+end
+joined = joined + "a"
+let high = fs.read("tests/gdu_release/archive")[1]
+func rare(n):
+    let t = "aabbcd" * n
+    let accented = "xyz" * n + "é" + "xyz"
+    return [doubles(t, own), copied(t, own), copied(t, "b"), ordered(t), count([own, "a", "b"] * n, "a"),
+            count_long(["ab", "ac", "b"] * n, "ab"), count_joined([joined, long] * n, long),
+            below([high, "a", own, "c"] * n, "b"), below([high, "a"] * n, high),
+            filled(["", "ab", "", "x"] * n), each_of(["a", 1, none, "aa"] * n, "a"),
+            take(accented, len(accented), 1), take(joined, n, 0), inner(n * 3)]
+end
+# First long enough for the fast copies, then often enough to start in them.
+show rare(5000)
+let seen = []
+every k from 1 to 80:
+    let now = rare(20)
+    when not (now in seen):
+        seen.add(now)
+    end
+end
+show seen
+
+let mixed = ["a", "b", "", "xa", "ab", "bb", "abc"[0:1], "é", "xb"[1:2], "a" + "a"] * 2000
+show count(mixed, "a"), count(mixed, "b"), count(mixed, ""), count(mixed, "cd"), count(mixed, "é"), count(mixed, "xbx"[1:2])
+show each_of(mixed, "a"), each_of(mixed, "cd"), each_of(mixed, "")
+show below(mixed, "b"), below(mixed, "ab"), below(mixed, ""), below(mixed, "é")
+show count(["a", 1, none, true, 2.5, ["a"]] * 3000, "a")
+show count([1, 2, 3] * 5000, 2), count(["1", 1] * 8000, 1)
+
+# Past the end, from the end, a character of more than one byte, a zero byte.
+show take("abc", 20000, 0), take("xyz" * 7000, 20000, 1), take("é" * 30000, 20000, 1), take("é" + "xyz" * 7000, 20000, 1), len("é" + "xyz" * 7000)
+show attempt(lambda():
+    return take("abc" * 5000, 20000, 1)
+end)
+show take("abc" * 7000, 20000, -1)
+let zero = json.parse("\"a\\u0000b\"") * 5000
+show len(zero), count(fill(zero, [none] * 15000), "b"), words(zero), type(fill(zero, [none] * 15000)[14998])
+show fill("wxyz", [0] * 20000)[19996:20000]
+
+# The same functions with other values later on.
+show attempt(lambda():
+    return words(17)
+end), words(["a", " ", "b", "\n", "cc"] * 4000)
+show attempt(lambda():
+    return below([1, 2], "a")
+end)
+dash = "b"
+show globals()
+shared = ["-", "b"] * 6000
+show globals()

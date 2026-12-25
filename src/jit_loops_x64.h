@@ -9,9 +9,9 @@
 
 enum { RAX, RCX, RDX, RBX };
 #ifdef GLOW_JIT_WIN64
-enum { ARG2 = RDX };
+enum { ARG1 = RCX, ARG2 = RDX };
 #else
-enum { ARG2 = 6 };
+enum { ARG1 = 7, ARG2 = 6 };
 #endif
 static const int loop_homes[] = { 6, 7, 8, 9, 10, 11, 14, RBX };   /* the last two hold constants (emit_pins) that need restoring */
 
@@ -196,10 +196,32 @@ static void lc_divide(LoopCode *c, int v, int quotient) {
     lc_fail(c, CC_O);                       /* the lowest whole number // -1 */
 }
 
-/* The list in RAX, without its tag, and its size in RDX. */
+/* The text v without its tag, once it is known to be in one piece. */
+static void lc_flat(LoopCode *c, int m, int v) {
+    JITBuffer *b = c->buf;
+    lc_boxed(c, m, v);
+    x_shift(b, X_SHL, m, 16); x_shift(b, X_SHR, m, 16);
+    if (lc_char(c, v) || c->late[v].how == LATE_VALUE) return;
+    lc_fail(c, CC_E);
+    jit_emit_byte(b, 0x80); x_at(b, 7, m, offsetof(GCObject, type)); jit_emit_byte(b, OBJ_STRING);   /* cmp byte [m + type], OBJ_STRING */
+    lc_fail(c, CC_NE);
+}
+/* The flags for whether the text in RAX, without its tag, is ASCII; its size in RDX. */
+static void x_ascii(JITBuffer *b) {
+    X(b, "\x8b"); x_at(b, RDX, RAX, offsetof(GCString, nchars1));   /* mov edx, [rax + nchars1] */
+    X(b, "\xff\xca");                       /* dec edx */
+    X(b, "\x3b"); x_at(b, RDX, RAX, offsetof(GCString, size));      /* cmp edx, [rax + size] */
+}
+/* The list or text in RAX, without its tag, and its size in RDX. */
 static void lc_list(LoopCode *c, int list) {
     JITBuffer *b = c->buf;
     int s = lc_source(c, list);
+    if (c->l->kind[list] == LV_TEXT) {
+        int checked = (c->checked & loop_bit(s)) != 0;
+        if (checked) { lc_load(b, RAX, c->l->reg[s]); x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16); X(b, "\x8b"); x_at(b, RDX, RAX, offsetof(GCString, size)); }
+        else { lc_flat(c, RAX, list); x_ascii(b); lc_fail(c, CC_NE); }
+        return;
+    }
     lc_load(b, RAX, c->l->reg[s]);
     if (!(c->checked & loop_bit(s))) {
         lc_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
@@ -210,7 +232,7 @@ static void lc_list(LoopCode *c, int list) {
     X(b, "\x8b\x50\x24");                   /* mov edx, [rax + 36] (size) */
 }
 
-/* The list v into rax and the index v2 into rcx, once both are known to be good. */
+/* The list or text v into rax and the index v2 into rcx, once both are known to be good. */
 static void lc_item(LoopCode *c, int list, int index) {
     JITBuffer *b = c->buf;
     int k;
@@ -250,15 +272,56 @@ static int lc_truth(LoopCode *c, int v) {
     return CC_NE;
 }
 
+/* The condition for op after a comparison of numbers without a sign. */
+static int x_unsigned(int op) {
+    int cc = lc_condition(op);
+    return cc == CC_L ? CC_B : cc == CC_G ? CC_A : cc == CC_LE ? CC_BE : cc == CC_GE ? CC_AE : cc;
+}
+
+/* shortcut: longer texts are only told apart by their length and first byte,
+   and only single characters are put in order; the ordinary code does the rest. */
+static int lc_compare_texts(LoopCode *c, int op, const int *v) {
+    JITBuffer *b = c->buf;
+    int equal = op == OP_EQ || op == OP_NEQ, chars = lc_char(c, v[0]) && lc_char(c, v[1]);
+    if (equal && chars) { lc_boxed(c, RAX, v[0]); lc_boxed(c, RCX, v[1]); x_rr(b, X_CMP, RCX, RAX); return lc_condition(op); }
+    lc_flat(c, RAX, v[0]); lc_flat(c, RCX, v[1]);
+    x_rr(b, X_CMP, RCX, RAX);
+    uint32_t same = x_skip(b, CC_E), length = 0, empty = 0;
+    if (!chars) {
+        X(b, "\x8b"); x_at(b, RDX, RAX, offsetof(GCString, size));             /* mov edx, [rax + size] */
+        if (equal) {
+            X(b, "\x3b"); x_at(b, RDX, RCX, offsetof(GCString, size));         /* cmp edx, [rcx + size] */
+            length = x_skip(b, CC_NE);
+            x_rr(b, X_TEST, RDX, RDX);
+            empty = x_skip(b, CC_E);
+        } else {
+            x_ri(b, X_CMP, RDX, 1);
+            lc_fail(c, CC_NE);
+            X(b, "\x83"); x_at(b, 7, RCX, offsetof(GCString, size)); jit_emit_byte(b, 1);   /* cmp dword [rcx + size], 1 */
+            lc_fail(c, CC_NE);
+        }
+    }
+    X(b, "\x0f\xb6"); x_at(b, RAX, RAX, offsetof(GCString, chars));            /* movzx eax, byte [rax + chars] */
+    X(b, "\x3a"); x_at(b, RAX, RCX, offsetof(GCString, chars));                /* cmp al, [rcx + chars] */
+    if (!chars && equal) {
+        uint32_t differ = x_skip(b, CC_NE);
+        x_ri(b, X_CMP, RDX, 1);
+        lc_fail(c, CC_NE);
+        x_land(b, differ); x_land(b, length); x_land(b, empty);
+    }
+    x_land(b, same);
+    return x_unsigned(op);
+}
+
 /* The flags for v[0] compared with v[1]; returns the condition for op. */
 static int lc_compare(LoopCode *c, int op, const int *v) {
     int s = lc_source(c, v[0]), left = RAX;
+    if (c->l->kind[v[0]] == LV_TEXT) return lc_compare_texts(c, op, v);
     if (c->l->kind[v[0]] == LV_NUM || c->l->kind[v[1]] == LV_NUM) {
         int a = lc_number(c, 0, v[0]);
         x_sd(c->buf, 0x66, SD_CMP, a, lc_number(c, 1, v[1]), 0);
         lc_fail(c, CC_P);                       /* not a number */
-        int cc = lc_condition(op);              /* the flags are those of numbers without a sign */
-        return cc == CC_L ? CC_B : cc == CC_G ? CC_A : cc == CC_LE ? CC_BE : cc == CC_GE ? CC_AE : cc;
+        return x_unsigned(op);
     }
     if (c->l->kind[v[0]] == LV_BOOL) { lc_boxed(c, RAX, v[0]); lc_boxed(c, RCX, v[1]); x_rr(c->buf, X_CMP, RCX, RAX); }
     else {
@@ -350,8 +413,17 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             return;
         case OP_INDEX:
             lc_item(c, v[0], v[1]);
+            if (l->kind[v[0]] == LV_TEXT) {
+                X(b, "\x0f\xb6\x4c\x08"); jit_emit_byte(b, offsetof(GCString, chars));   /* movzx ecx, byte [rax + rcx + chars] */
+                lc_imm(b, RAX, (int64_t)(uintptr_t)lc_chars());
+                X(b, "\x48\x8b\x04\xc8");               /* mov rax, [rax + rcx*8] */
+                x_rr(b, X_TEST, RAX, RAX);
+                lc_fail(c, CC_E);                       /* a zero byte is no shared character */
+                lc_set(c, live, w);
+                return;
+            }
             X(b, "\x48\x8b\x50\x30\x48\x8b\x04\xca");   /* mov rdx, [rax + 48] (items); mov rax, [rdx + rcx*8] */
-            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL) {
+            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL || l->kind[w] == LV_TEXT) {
                 lc_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
                 X(b, "\x81\xfa"); jit_emit_u32(b, lc_tag(l->kind[w]));   /* cmp edx, tag */
                 lc_fail(c, CC_NE);
@@ -369,7 +441,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             X(b, "\x3b\x4a\x24");                       /* cmp ecx, [rdx + 36] (size) */
             lc_go(c, CC_AE, p->arg);
             X(b, "\x48\x8b\x52\x30\x48\x8b\x14\xca");   /* mov rdx, [rdx + 48] (items); mov rdx, [rdx + rcx*8] */
-            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL) {
+            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL || l->kind[w] == LV_TEXT) {
                 lc_mov(b, RCX, RDX); x_shift(b, X_SHR, RCX, 48);
                 X(b, "\x81\xf9"); jit_emit_u32(b, lc_tag(l->kind[w]));   /* cmp ecx, tag */
                 lc_fail(c, CC_NE);
@@ -441,8 +513,21 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         x_rr(b, X_CMP, RAX, RDX);
         lc_jump(c, CC_NE, NO_COPY, 0);
     }
+    for (int v = 0; v < l->n; v++) {        /* first, as it calls a function */
+        if (!(l->live[l->head] & l->walked & ~l->written & loop_bit(v))) continue;
+        lc_load(b, RAX, l->reg[v]);
+        lc_mov(b, ARG1, RAX);
+        x_shift(b, X_SHR, RAX, 48);
+        jit_emit_byte(b, 0x3d); jit_emit_u32(b, lc_tag(LV_TEXT));   /* cmp eax, tag */
+        lc_jump(c, CC_NE, NO_COPY, 0);
+        emit_mov_rax_imm64(b, (uintptr_t)glow_str_flat_ascii); emit_call_rax(b);
+        x_rr(b, X_TEST, RAX, RAX);
+        lc_jump(c, CC_E, NO_COPY, 0);
+        lc_store(b, RAX, l->reg[v]);
+        c->checked |= loop_bit(v);
+    }
     for (int v = 0; v < l->n; v++) {
-        if (!(l->live[l->head] & loop_bit(v)) || l->kind[v] == LV_ANY) continue;
+        if (!(l->live[l->head] & ~c->checked & loop_bit(v)) || l->kind[v] == LV_ANY) continue;
         lc_load(b, RAX, l->reg[v]);
         if (l->kind[v] == LV_NUM) { lc_float_load(c, c->home[v] < LOOP_KEEP_XMM ? c->home[v] : 0); continue; }
         x_shift(b, X_SHR, RAX, 48);
