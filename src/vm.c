@@ -1949,6 +1949,193 @@ static const char *embedded_module(const char *name, size_t *len) {
     return NULL;
 }
 
+/* The local file that `file` (Glow.lock or Glow.deps) gives for the module
+   path, or NULL. Each line has the path and, last of its quoted fields, the
+   local file. */
+static const char *locked_module(const char *file, int fields, const char *path) {
+    FILE *f = fopen(file, "r");
+    if (!f) return NULL;
+    const char *found = NULL;
+    char line[512], a[256], b[256], c[256];
+    while (!found && fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "\"%255[^\"]\" \"%255[^\"]\" \"%255[^\"]\"", a, b, c) >= fields && strcmp(a, path) == 0)
+            found = intern_string(fields == 3 ? c : b);
+    }
+    fclose(f);
+    return found;
+}
+/* The text of the module that code in importer uses as path (free it), and in
+   *file the name it is known by. NULL with the reason in err. */
+static char *module_text(const char *path, const char *importer, const char **file, char *err, size_t errn) {
+    size_t len;
+    const char *packed = embedded_module(path, &len);
+    char *text;
+    *file = path;
+    if (packed) {
+        text = malloc(len + 1);
+        memcpy(text, packed, len);
+    } else {
+        const char *local = locked_module("Glow.lock", 3, path);
+        if (!local) local = locked_module("Glow.deps", 2, path);
+        FILE *f = glow_open_module(local ? local : path, importer, file);
+        if (!f) { snprintf(err, errn, "Could not open file: %s", path); return NULL; }
+        fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+        if (sz < 0 || sz > 64 * 1024 * 1024) {
+            fclose(f);
+            snprintf(err, errn, "File too large or invalid: %s", path);
+            return NULL;
+        }
+        text = malloc((size_t)sz + 1);
+        len = fread(text, 1, (size_t)sz, f);
+        fclose(f);
+    }
+    text[len] = '\0';
+    return text;
+}
+/* Compile a module's text; its functions and classes are defined at once, its
+   top level is the result. NULL after a syntax error. */
+static Bytecode *compile_module(const char *text, const char *file, const GlowPerms *perms) {
+    glow_compile_begin();
+    const GlowPerms *old_perms = glow_compiling_perms;
+    Node *old_root = root;
+    const char *old_file = compiling_file;
+    Bytecode *old_bc = compiling_bc;
+    int old_reg = next_free_reg, old_line = line_num;
+    FuncEntry *old_func = compiling_func;
+    Class *old_class = last_compiling_class; Trait *old_trait = last_compiling_trait;
+
+    glow_compiling_perms = perms;
+    compiling_file = file;
+    line_num = 1;
+    YY_BUFFER_STATE old_bp = get_current_buffer();
+    YY_BUFFER_STATE bp = yy_scan_string(text);
+    root = NULL;
+    int failed = yyparse();
+    yy_delete_buffer(bp);
+    if (old_bp) yy_switch_to_buffer(old_bp);
+    line_num = old_line;
+
+    Bytecode *use_bc = NULL;
+    if (!failed) {
+        FuncEntry *fe = arena_alloc(sizeof(FuncEntry)); memset(fe, 0, sizeof(FuncEntry));
+        fe->name = "use_file";
+        use_bc = bc_new(fe); compiling_bc = use_bc; next_free_reg = 0;
+        fe->body = use_bc;   /* the permission check finds the module's limits through it */
+        last_compiling_class = NULL; last_compiling_trait = NULL;
+        /* A module's top level is top-level code: its `let`s are globals
+           its functions (and the importer) can see. */
+        compiling_func = NULL;
+        int old_peak = compiler_reg_peak(); compiler_set_reg_peak(0);
+        glow_compiling_module++;
+        if (root) compile(root);
+        bc_emit(use_bc, OP_RETURN, 0, 0);
+        glow_compiling_module--;
+        use_bc->local_count = compiler_reg_peak();
+        compiler_set_reg_peak(old_peak);
+    }
+    glow_compiling_perms = old_perms;
+    root = old_root; compiling_file = old_file; compiling_bc = old_bc;
+    next_free_reg = old_reg; compiling_func = old_func;
+    last_compiling_class = old_class; last_compiling_trait = old_trait;
+    glow_compile_end();
+    return use_bc;
+}
+
+/* ---- glowlang check: names that nothing defines ----
+   Nothing runs. A name counts as defined when any code of the program or of a
+   module it uses stores it, anywhere: a warning is then a mistake. */
+typedef struct { int slot, line; const char *file; } NameUse;
+typedef struct {
+    unsigned char *known; int nslots;            /* per global slot */
+    NameUse *uses; int nuses;
+    struct { const char *path, *importer; int line; char *text; } *mods; int nmods;
+} NameCheck;
+static void check_know(NameCheck *c, int slot) {
+    if (slot < 0) return;
+    if (slot >= c->nslots) {
+        int n = slot + 256;
+        c->known = realloc(c->known, (size_t)n);
+        memset(c->known + c->nslots, 0, (size_t)(n - c->nslots));
+        c->nslots = n;
+    }
+    c->known[slot] = 1;
+}
+static void check_code(NameCheck *c, const Bytecode *bc, int program) {
+    for (int i = 0; bc && i < bc->count; i++) {
+        const Instruction *p = &bc->code[i];
+        if (p->op == OP_STORE_VAR || p->op == OP_STORE_LET) check_know(c, p->arg);
+        else if (p->op == OP_CLASS_DEF || p->op == OP_TRAIT_DEF) check_know(c, global_get_slot((const char*)p->ptr));
+        else if (p->op == OP_LOAD_VAR && program) {
+            c->uses = realloc(c->uses, sizeof(NameUse) * (size_t)(c->nuses + 1));
+            c->uses[c->nuses++] = (NameUse){ p->arg, p->line, p->file };
+        } else if (p->op == OP_USE_FILE && p->ptr) {
+            int k = 0;
+            while (k < c->nmods && (c->mods[k].importer != p->file || strcmp(c->mods[k].path, (const char*)p->ptr) != 0)) k++;
+            if (k < c->nmods) continue;
+            c->mods = realloc(c->mods, sizeof(*c->mods) * (size_t)(c->nmods + 1));
+            c->mods[c->nmods].path = (const char*)p->ptr;
+            c->mods[c->nmods].line = p->line;
+            c->mods[c->nmods].text = NULL;
+            c->mods[c->nmods++].importer = p->file;
+        }
+    }
+}
+static void check_all(NameCheck *c, const Bytecode *top, int program) {
+    check_code(c, top, program);
+    for (int i = 0; glow_vm->funcs && i < glow_vm->func_cap; i++) {
+        FuncEntry *fe = glow_vm->funcs[i];
+        if (!fe) continue;
+        check_know(c, global_get_slot(fe->name));
+        for (int k = 0; k < fe->local_count; k++) check_know(c, global_get_slot(fe->local_names[k]));
+        check_code(c, fe->body, program);
+    }
+}
+static int by_line(const void *a, const void *b) { return ((const NameUse*)a)->line - ((const NameUse*)b)->line; }
+void glow_check_names(const Bytecode *main_bc) {
+    NameCheck c = {0};
+    int complete = 1;
+    check_all(&c, main_bc, 1);
+    for (int m = 0; m < c.nmods; m++) {   /* a module can add more of them */
+        const char *file;
+        char err[512];
+        char *text = c.mods[m].text = module_text(c.mods[m].path, c.mods[m].importer, &file, err, sizeof err);
+        int same = 0;   /* one file, used from several places or by itself */
+        for (int k = 0; text && k < m && !same; k++) same = c.mods[k].text && strcmp(c.mods[k].text, text) == 0;
+        if (same) continue;
+        quiet_parse = 1;
+        Bytecode *bc = text ? compile_module(text, file, NULL) : NULL;
+        quiet_parse = 0;
+        if (!bc) {
+            if (text) snprintf(err, sizeof(err), "Failed to load module: %s (syntax error)", c.mods[m].path);
+            fprintf(stderr, "Warning: %s:%d: %s\n", c.mods[m].importer ? c.mods[m].importer : "?", c.mods[m].line, err);
+            complete = 0;   /* what it would define is not known */
+            continue;
+        }
+        check_all(&c, bc, 0);
+    }
+    if (complete) {
+        int n = 0, slots = glow_vm->globals.count;
+        const char **cands = malloc(sizeof(char*) * (size_t)(slots + 1));
+        for (int s = 0; s < slots; s++) {
+            if (GET_TYPE(glow_vm->globals.values[s]) != VAL_NONE || global_slot_declared(s)) check_know(&c, s);
+            if (s < c.nslots && c.known[s]) cands[n++] = glow_vm->globals.names[s];
+        }
+        qsort(c.uses, (size_t)c.nuses, sizeof(NameUse), by_line);
+        for (int i = 0; i < c.nuses; i++) {
+            const NameUse *u = &c.uses[i];
+            if (u->slot < c.nslots && c.known[u->slot]) continue;
+            if (i && u[-1].slot == u->slot && u[-1].line == u->line) continue;
+            const char *name = glow_vm->globals.names[u->slot], *near_name = glow_closest(name, cands, n);
+            fprintf(stderr, "Warning: %s:%d: name '%s' is not defined", u->file ? u->file : "?", u->line, name);
+            if (near_name) fprintf(stderr, "; did you mean '%s'?", near_name);
+            fputc('\n', stderr);
+        }
+        free(cands);
+    }
+    for (int m = 0; m < c.nmods; m++) free(c.mods[m].text);
+    free(c.known); free(c.uses); free(c.mods);
+}
+
 /* An index as a whole number (ints and integral floats). */
 int index_value(Value v, int64_t *out) {
     if (GET_TYPE(v) == VAL_INT) { *out = AS_INT(v); return 1; }
@@ -4575,127 +4762,29 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
             pending_exception = value_string_copy("Maximum import depth exceeded (circular import?)");
             has_exception = 1; goto l_OP_THROW;
         }
-        const char *path = (const char*)pc->ptr;
-        if (!path) path = "";
-        const char *resolved_path = path;
-        FILE *lock = fopen("Glow.lock", "r");
-        if (lock) {
-            char line[512];
-            while (fgets(line, sizeof(line), lock)) {
-                char url[256], hash[256], local[256];
-                if (sscanf(line, "\"%255[^\"]\" \"%255[^\"]\" \"%255[^\"]\"", url, hash, local) == 3) {
-                    if (strcmp(url, path) == 0) {
-                        resolved_path = intern_string(local);
-                        break;
-                    }
-                }
-            }
-            fclose(lock);
-        }
-        if (resolved_path == path) {
-            FILE *deps = fopen("Glow.deps", "r");
-            if (deps) {
-                char line[512];
-                while (fgets(line, sizeof(line), deps)) {
-                    char url[256], local[256];
-                    if (sscanf(line, "\"%255[^\"]\" \"%255[^\"]\"", url, local) == 2) {
-                        if (strcmp(url, path) == 0) {
-                            resolved_path = intern_string(local);
-                            break;
-                        }
-                    }
-                }
-                fclose(deps);
-            }
-        }
-        size_t emb_len = 0;
-        const char *emb = embedded_module(path, &emb_len);
-        char *buf;
-        if (emb) {
-            buf = malloc(emb_len + 1);
-            memcpy(buf, emb, emb_len); buf[emb_len] = '\0';
-            resolved_path = path;
-        } else {
-            FILE *f = glow_open_module(resolved_path, pc->file, &resolved_path);
-            if (!f) {
-                char err[512]; snprintf(err, sizeof(err), "Could not open file: %s", path);
-                pending_exception = value_string_copy(err); has_exception = 1; goto l_OP_THROW;
-            }
-            fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
-            if (sz < 0 || sz > 64 * 1024 * 1024) {
-                fclose(f);
-                char err[512]; snprintf(err, sizeof(err), "File too large or invalid: %s", path);
-                pending_exception = value_string_copy(err); has_exception = 1; goto l_OP_THROW;
-            }
-            buf = malloc(sz + 1);
-            size_t nread = fread(buf, 1, sz, f); buf[nread] = '\0'; fclose(f);
-        }
+        const char *path = pc->ptr ? (const char*)pc->ptr : "";
+        const char *file;
+        char err[512];
+        char *text = module_text(path, pc->file, &file, err, sizeof err);
+        if (!text) { pending_exception = value_string_copy(err); has_exception = 1; goto l_OP_THROW; }
 
         /* The module's code gets the importer's limits, narrowed by the
            `with` list when there is one. */
-        const GlowPerms *importer_perms = bc->perms;
-        const GlowPerms *module_perms = importer_perms;
+        const GlowPerms *module_perms = bc->perms;
         if (pc->arg == 1) {
-            module_perms = glow_perms_from_list(R(pc->r1), path, importer_perms);
-            if (!module_perms) { free(buf); goto l_OP_THROW; }
+            module_perms = glow_perms_from_list(R(pc->r1), path, bc->perms);
+            if (!module_perms) { free(text); goto l_OP_THROW; }
         }
-        const GlowPerms *old_perms = glow_compiling_perms;
-        glow_compiling_perms = module_perms;
-
-        glow_compile_begin();
-        Node *old_root = root;
-        const char *old_file = compiling_file;
-        Bytecode *old_bc = compiling_bc;
-        int old_reg = next_free_reg;
-        FuncEntry *old_func = compiling_func;
-        Class *old_class = last_compiling_class; Trait *old_trait = last_compiling_trait;
-
-        compiling_file = resolved_path;
-        int old_line = line_num; line_num = 1;
-        YY_BUFFER_STATE old_bp = get_current_buffer();
-        YY_BUFFER_STATE bp = yy_scan_string(buf);
-        root = NULL; int parse_res = yyparse();
-        yy_delete_buffer(bp);
-        if (old_bp) yy_switch_to_buffer(old_bp);
-        line_num = old_line;
-        if (parse_res != 0) {
-            glow_compiling_perms = old_perms;
-            root = old_root; compiling_file = old_file; compiling_bc = old_bc;
-            next_free_reg = old_reg; compiling_func = old_func;
-            last_compiling_class = old_class; last_compiling_trait = old_trait;
-            char err[512]; snprintf(err, sizeof(err), "Failed to load module: %s (syntax error)", path);
-            pending_exception = value_string_copy(err); has_exception = 1;
-            glow_compile_end();
-            free(buf); goto l_OP_THROW;
+        Bytecode *use_bc = compile_module(text, file, module_perms);
+        free(text);
+        if (!use_bc) {
+            snprintf(err, sizeof(err), "Failed to load module: %s (syntax error)", path);
+            pending_exception = value_string_copy(err); has_exception = 1; goto l_OP_THROW;
         }
-        if (root) {
-            FuncEntry *fe = arena_alloc(sizeof(FuncEntry)); memset(fe, 0, sizeof(FuncEntry));
-            fe->name = "use_file";
-            Bytecode *use_bc = bc_new(fe); compiling_bc = use_bc; next_free_reg = 0;
-            fe->body = use_bc;   /* the permission check finds the module's limits through it */
-            last_compiling_class = NULL; last_compiling_trait = NULL;
-            /* A module's top level is top-level code: its `let`s are globals
-               its functions (and the importer) can see. */
-            compiling_func = NULL;
-            int old_peak = compiler_reg_peak(); compiler_set_reg_peak(0);
-            glow_compiling_module++;
-            compile(root); bc_emit(use_bc, OP_RETURN, 0, 0);
-            glow_compiling_module--;
-            glow_compiling_perms = old_perms;
-            use_bc->local_count = compiler_reg_peak();
-            compiler_set_reg_peak(old_peak);
-            glow_compile_end();
-            import_depth++;
-            run_bytecode(use_bc, NULL, NULL, vm_stack_top);
-            import_depth--;
-            bc_free(use_bc);
-            glow_compile_begin();
-        }
-        root = old_root; compiling_file = old_file; compiling_bc = old_bc;
-        next_free_reg = old_reg; compiling_func = old_func;
-        last_compiling_class = old_class; last_compiling_trait = old_trait;
-        glow_compile_end();
-        free(buf);
+        import_depth++;
+        run_bytecode(use_bc, NULL, NULL, vm_stack_top);
+        import_depth--;
+        bc_free(use_bc);
         if (__builtin_expect(has_exception, 0)) goto l_OP_THROW;
         pc++; goto l_DISPATCH;
     }

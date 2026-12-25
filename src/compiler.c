@@ -731,7 +731,7 @@ extern Node *root;
 int yyparse(void);
 /* While parsing an f-string's {expression}, a syntax error is not
    reported here: the f-string raises a clear error when it runs instead. */
-static int quiet_parse = 0;
+int quiet_parse = 0;
 /* Set by a syntax error found at the end of the input: the REPL then
    reads another line instead of reporting it (see glow_repl_parse). */
 static int error_at_eof = 0;
