@@ -1,0 +1,26 @@
+# A stack trace shows the line of each call, also of a method called once.
+blueprint Inner:
+    can fail(n):
+        throw "failed " + str(n)
+    end
+end
+blueprint Outer:
+    can init():
+        self.inner = Inner()
+    end
+    can run(n):
+        let before = n + 1
+        self.inner.fail(before)
+        before = 0
+        return before
+    end
+end
+let o = Outer()
+let handler = o.run
+try:
+    handler(1)
+catch e:
+    show e
+end
+o.run(2)
+show "not reached"
