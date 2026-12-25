@@ -110,7 +110,7 @@ show f"Hello, {name}!"
 
 # Define a function
 func greet(person):
-    return "Welcome to GlowLang, " + person + "!"
+    give back "Welcome to GlowLang, " + person + "!"
 end
 
 show greet("Developer")
@@ -153,11 +153,11 @@ show f"Pi is approximately {pi}"
 
 ```glow
 func add(a, b):
-    return a + b
+    give back a + b
 end
 
 action multiply(a, b):
-    return a * b
+    give back a * b
 end
 
 show add(3, 4)        # 7
@@ -171,7 +171,7 @@ Conditions can be written in two styles:
 # Traditional style
 if x > 10:
     show "Large"
-else:
+otherwise:
     show "Small"
 end
 
@@ -187,9 +187,9 @@ end
 
 ### Loops
 ```glow
-# While loop
+# Loop while a condition is true
 let i = 0
-while i < 5:
+loop when i < 5:
     show i
     i = i + 1
 end
@@ -208,7 +208,7 @@ end
 
 ### Classes and Objects
 ```glow
-class Animal:
+blueprint Animal:
     func init(name, sound):
         self.name = name
         self.sound = sound
@@ -225,7 +225,7 @@ dog.speak()   # Rex says Woof!
 
 ### Error Handling
 ```glow
-try:
+attempt:
     let result = 10 / 0
 catch e:
     show "Error caught:", e
@@ -256,7 +256,7 @@ glow> double(21)
 ```
 
 - An expression on its own shows its value (unless it is `none`).
-- A block (`func`, `when`, `for`, `class`, ...) continues on `....` lines until its `end`, and so does a line that leaves a bracket open.
+- A block (`func`, `when`, `for`, `blueprint`, ...) continues on `....` lines until its `end`, and so does a line that leaves a bracket open.
 - To give up on an unfinished block, press Enter on two empty lines, or Ctrl+C.
 - Up and Down bring back earlier lines, also from earlier sessions (they are kept in
   `~/.glowlang_history` on Linux and macOS; the Windows console keeps its own). Left, Right,

@@ -113,9 +113,9 @@ without end:
 ```glow
 func factorial(n, acc):
     if n <= 1:
-        return acc
+        give back acc
     end
-    return factorial(n - 1, n * acc)   # reuses the frame
+    give back factorial(n - 1, n * acc)   # reuses the frame
 end
 ```
 

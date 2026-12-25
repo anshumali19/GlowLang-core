@@ -16,12 +16,12 @@ let app = Server(8080)
 
 @app.get("/")
 func home(req):
-    return "<h1>Hello from GlowLang</h1>"
+    give back "<h1>Hello from GlowLang</h1>"
 end
 
 @app.get("/health")
 func health(req):
-    return {"ok": true}
+    give back {"ok": true}
 end
 
 app.start()
@@ -53,7 +53,7 @@ let app = Server(8080)
 
 @app.get("/items")
 func list_items(req):
-    return sqlite.query(db, "SELECT id, name, price FROM items ORDER BY id")
+    give back sqlite.query(db, "SELECT id, name, price FROM items ORDER BY id")
 end
 
 @app.get("/items/:id")
@@ -61,24 +61,24 @@ func one_item(req, res):
     let rows = sqlite.query(db, "SELECT id, name, price FROM items WHERE id = ?", [req.params["id"]])
     when len(rows) == 0:
         res.status(404).send_json({"error": "no such item"})
-        return none
+        give back none
     end
-    return rows[0]
+    give back rows[0]
 end
 
 @app.post("/items")
 func add_item(req, res):
     let item = none
-    try:
+    attempt:
         item = req.json_body()
     catch e:
         res.status(400).send_json({"errors": ["the body is not JSON"]})
-        return none
+        give back none
     end
     let problems = schema.validate(item, new_item)
     when len(problems) > 0:
         res.status(400).send_json({"errors": problems})
-        return none
+        give back none
     end
     let rows = sqlite.query(db, "INSERT INTO items (name, price) VALUES (?, ?) RETURNING id", [item["name"], item["price"]])
     res.status(201).send_json({"id": rows[0]["id"]})
@@ -113,7 +113,7 @@ the request stops there:
 ```glow
 func check_key(req, res):
     when req.path == "/health":
-        return none
+        give back none
     end
     let want = os.getenv("API_KEY") ?? ""
     when len(want) == 0 or not crypto.equal(req.get_header("X-Api-Key") ?? "", want):
@@ -139,10 +139,10 @@ import "web"
 
 func test_health():
     let app = Server(0)
-    app.get("/health", lambda(req): {"ok": true})
+    app.get("/health", func(req): {"ok": true})
     let port = app.bind()
     spawn app.start()
-    let res = http.request("GET", "http://127.0.0.1:" + str(port) + "/health")
+    let res = http.request("GET", "http://127.0.0.1:" + string(port) + "/health")
     assert(res["status"] == 200, "status")
     assert(json.parse(res["body"])["ok"], "body")
     app.shutdown()

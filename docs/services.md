@@ -123,11 +123,11 @@ end
 func incoming(req, res):
     when not whatsapp.verify_signature(req.body, req.get_header("X-Hub-Signature-256"), os.getenv("WA_APP_SECRET")):
         res.status(401).text("bad signature")
-        return none
+        give back none
     end
     for each m in whatsapp.parse_webhook(req.body)["messages"]:
         when m["type"] == "text":
-            wa.send_text(m["from"], "Thanks " + str(m["name"]) + ", we got: " + m["text"])
+            wa.send_text(m["from"], "Thanks " + string(m["name"]) + ", we got: " + m["text"])
         end
     end
     res.text("ok")

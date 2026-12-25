@@ -59,7 +59,7 @@ one result per column, `1` for one per row.
 ```glow
 use "glowframe"
 let df = read_csv("people.csv")
-let adults = df.filter(lambda(row): row["age"] != none and row["age"] >= 18)
+let adults = df.filter(func(row): row["age"] != none and row["age"] >= 18)
 show adults.group_by("team").agg({"score": ["mean", "max"]}).to_string()
 let X = adults.dropna().to_matrix(["age", "score"])
 ```

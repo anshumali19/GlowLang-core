@@ -45,16 +45,16 @@ import "async"
 
 func fetch(name):
     os.sleep(200)                   # stands for a slow request
-    return "page " + name
+    give back "page " + name
 end
 
 let group = TaskGroup("pages")
-group.create("a", lambda(): fetch("a"))
-group.create("b", lambda(): fetch("b"))
-group.create("c", lambda(): fetch("c"))
+group.create("a", func(): fetch("a"))
+group.create("b", func(): fetch("b"))
+group.create("c", func(): fetch("c"))
 show group.start_all()              # [page a, page b, page c], after about 0.2 s
 
-let bad = Task("bad", lambda(): 1 / 0)
+let bad = Task("bad", func(): 1 / 0)
 bad.start()
 bad.wait()
 show bad.status, bad.error          # failed Division by zero
@@ -78,7 +78,7 @@ import "async"
 let jobs = Channel("jobs")
 
 func worker():
-    while true:
+    loop when true:
         let job = jobs.receive_wait(1000)      # wait up to 1 s; none if nothing came
         when job is none:
             stop
@@ -100,7 +100,7 @@ threads.join_all()
 ## Sharing data: locks
 
 A thread can lose its turn between any two steps, so a change that takes more
-than one step needs a lock. `with` takes it and always gives it back, also
+than one step needs a lock. `using` takes it and always gives it back, also
 after an error:
 
 ```glow
@@ -110,7 +110,7 @@ let balance = 100
 let lock = Mutex()
 
 func withdraw(amount):
-    with lock:
+    using lock:
         when balance >= amount:
             balance = balance - amount
         end
@@ -155,7 +155,7 @@ func count(limit):
             n = n + 1
         end
     end
-    return n
+    give back n
 end
 ```
 

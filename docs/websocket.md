@@ -13,7 +13,7 @@ use "websocket"
 ```glow
 let ws = websocket.connect("wss://stream.example.com/prices")
 ws.send_json({"subscribe": ["BTC-INR"]})
-while true:
+loop when true:
     let msg = ws.receive()
     when msg["type"] == "close":
         show "closed:", msg["code"], msg["reason"]
@@ -77,7 +77,7 @@ let clients = []
 
 func chat(ws):
     clients.push(ws)
-    while true:
+    loop when true:
         let msg = ws.receive()
         when msg["type"] == "close":
             stop
@@ -107,7 +107,7 @@ import "lib/web.glow"
 
 func live(ws):
     ws.send("hello " + ws.request.query_params.get("name", "there"))
-    while ws.receive()["type"] != "close":
+    loop when ws.receive()["type"] != "close":
         ws.send("tick")
     end
 end

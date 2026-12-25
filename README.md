@@ -124,19 +124,19 @@ end
 
 # Functions with default and named arguments
 func greet(person, greeting = "Hello", punctuation = "!"):
-    return greeting + ", " + person + punctuation
+    give back greeting + ", " + person + punctuation
 end
 show greet("Ravi", punctuation = "?")      # Hello, Ravi?
 
 # Classes (blueprint is another word for class; self is implicit)
-class Account:
+blueprint Account:
     func init(owner, balance = 0):
         self.owner = owner
         self.balance = balance
     end
     func deposit(amount):
         self.balance = self.balance + amount
-        return self.balance
+        give back self.balance
     end
 end
 let acc = Account("Meera")
@@ -145,13 +145,13 @@ acc.deposit(500)
 # match / case, enums and sets
 enum Size: SMALL, MEDIUM, LARGE
 func describe(value):
-    match value:
-        case 0:
-            return "zero"
-        case [first, ...rest]:
-            return f"a list starting with {first}"
+    choose value:
+        option 0:
+            give back "zero"
+        option [first, ...rest]:
+            give back f"a list starting with {first}"
         otherwise:
-            return "something else"
+            give back "something else"
     end
 end
 show describe([4, 5, 6]), Size.LARGE      # a list starting with 4 Size.LARGE
@@ -160,15 +160,15 @@ show {1, 2, 2, 3} | {3, 4}                # {1, 2, 3, 4}
 # Generators: values made one at a time, as they are asked for
 func count_up(limit):
     let i = 0
-    while i < limit:
-        yield i
+    loop when i < limit:
+        hand out i
         i += 1
     end
 end
 show [n * n for each n in count_up(4)]   # [0, 1, 4, 9]
 
 # with: the resource is let go of however the block ends
-with sqlite.open(":memory:") as db:
+using sqlite.open(":memory:") as db:
     sqlite.exec(db, "CREATE TABLE notes (text TEXT)")
 end                                       # db is closed here
 
@@ -177,25 +177,25 @@ import "functools"
 @cache
 func fib(n):
     when n < 2:
-        return n
+        give back n
     end
-    return fib(n - 1) + fib(n - 2)
+    give back fib(n - 1) + fib(n - 2)
 end
 show fib(90)                              # 2880067194370816120, at once
 func tag(name, **attrs):
-    return name + " " + str(attrs)
+    give back name + " " + string(attrs)
 end
 show tag("p", id = "intro")               # p {"id": "intro"}
 
 # Errors, none-safe access and floor division
-try:
+attempt:
     let user = none
     show user?.name ?? "guest"            # guest
     show 10 // 3, -7 // 2                 # 3 -4
     throw "something went wrong"
 catch e:
     show "caught:", e
-finally:
+always:
     show "done"
 end
 ```
@@ -210,7 +210,7 @@ Comments start with `#` (or `/* ... */`); `//` is floor division, as in Python.
 let server = http.listen(8080)
 show "Server on http://localhost:8080"
 
-while true:
+loop when true:
     let client = http.accept(server)
     let req = http.read(client)
     http.send(client, "HTTP/1.1 200 OK\r\n\r\nHello from GlowLang!")
@@ -354,7 +354,7 @@ How the standard modules compare with their Python counterparts is in
 
 | Category | What exists today |
 |----------|-------------------|
-| **Syntax** | `show`, `when` / `eif` / `otherwise`, `every`, `for each key, value in`, `is in`, `blueprint` / `class`, `action` / `func`, `match` / `case`, `enum`, `try` / `catch` / `finally`, `with` blocks, generators (`yield`, `yield from`, `next`), decorators (`@cache`), unpacking (`let a, b = b, a`), named arguments, `...rest` / `**opts` and `...spread` / `**dict`, `??` and `?.`, list / dict / set comprehensions |
+| **Syntax** | `show`, `when` / `eif` / `otherwise`, `every`, `for each key, value in`, `is in`, `loop when`, `blueprint`, `action` / `func`, `give back`, `choose` / `option`, `enum`, `attempt` / `catch` / `always`, `using` blocks, generators (`hand out`, `hand out from`, `next`), decorators (`@cache`), unpacking (`let a, b = b, a`), named arguments, `...rest` / `**opts` and `...spread` / `**dict`, `??` and `?.`, list / dict / set comprehensions |
 | **Runtime** | Register bytecode VM; JIT compilers for x86-64 (Windows and System V) and ARM64 (Apple silicon, ARM Linux) with on-stack replacement for hot loops; generational, non-moving garbage collector |
 | **Numbers** | Integers of any size (never overflow), floats, exact `**`, Python-style `//` and `%`, bitwise `& \| ^ ~ << >>`, literals like `0xff`, `0b1010` and `1_000` |
 | **Collections** | Lists, dicts and sets compared by contents; slices with steps; `sort`, `map`, `filter`, `reduce`, `sorted`, `min`, `max`, `sum`, `enumerate`, `zip`; a heap, a deque and counting (`collections`); a size-limited cache with expiry (`lru`) |

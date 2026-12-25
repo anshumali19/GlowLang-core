@@ -80,8 +80,8 @@ GlowLang is dynamically typed with the following value types:
 | None | `none` | Null/absent value |
 | Tensor | `tensor.zeros(10)` | SIMD-accelerated numeric array |
 | Buffer | `buffer.zeros(10, "float32")` | Numbers of one type, side by side in memory (see Buffers) |
-| Lambda | `lambda(x): x * 2` | Anonymous function |
-| Generator | `numbers()` (a function that uses `yield`) | Values produced one at a time |
+| Lambda | `func(x): x * 2` | A function without a name |
+| Generator | `numbers()` (a function that uses `hand out`) | Values produced one at a time |
 | Lock | `threads.lock()` | Lets one thread at a time hold it (see Threads) |
 | Object | `MyClass()` | Class instance |
 
@@ -419,8 +419,8 @@ show scores.in_order(none, true)                # [95, 88, 72]
 for each [place, score] in scores.in_order().numbered(1):
     show place, score                           # 1 72, then 2 88, then 3 95
 end
-show scores.map(lambda(x): x + 5)               # [77, 100, 93]
-show scores.filter(lambda(x): x > 80).join(", ")
+show scores.map(func(x): x + 5)                 # [77, 100, 93]
+show scores.filter(func(x): x > 80).join(", ")
 ```
 
 ---
@@ -517,7 +517,7 @@ can, and each object is its own item. `==` compares the items, and
 ```glow
 if x > 0:
     show "Positive"
-else:
+otherwise:
     show "Non-positive"
 end
 ```
@@ -537,7 +537,7 @@ end
 
 A condition does not have to be a bool. These count as false: `false`,
 `none`, `0`, `0.0`, `""`, and an empty list, dict, set, buffer or tensor.
-Everything else counts as true, objects and functions included. `while`,
+Everything else counts as true, objects and functions included. `loop when`,
 `and`, `or`, `not` and `bool(x)` use the same rule:
 ```glow
 let cart = {"tea": 2}
@@ -556,7 +556,7 @@ let kind = "even" when n % 2 == 0 otherwise "odd"
 let size = "big" when n > 100 otherwise "medium" when n > 10 otherwise "small"
 
 func absval(v):
-    return v when v >= 0 otherwise -v
+    give back v when v >= 0 otherwise -v
 end
 ```
 
@@ -570,27 +570,27 @@ choose size:
         show "sold out"
 end
 ```
-`match` runs the first `case` whose pattern fits the value, or the
+`choose` runs the first `option` whose pattern fits the value, or the
 `otherwise` block when none does:
 ```glow
-match command:
-    case "start", "go":              # equal to any of these
+choose command:
+    option "start", "go":            # equal to any of these
         start()
-    case ["move", x, y]:             # a list of three: captures x and y
+    option ["move", x, y]:           # a list of three: captures x and y
         move(x, y)
-    case ["say", ...words]:          # ...words gets the rest of the list
+    option ["say", ...words]:        # ...words gets the rest of the list
         show " ".join(words)
-    case n when type(n) == "int" and n > 100:   # a bare name captures; when adds a test
+    option n when type(n) == "int" and n > 100: # a bare name captures; when adds a test
         show "big number", n
-    case _:                          # anything
+    option _:                        # anything
         show "unknown"
 end
 ```
 In a pattern, a bare name captures the value and `_` matches anything.
 `none`, numbers, text, dotted names such as `Color.RED`, and other expressions
 are compared with `==`. To compare with a variable, use a guard:
-`case v when v == limit:`. `stop`, `skip` and `return` inside a case work as
-anywhere else. `match`, `case` and `enum` remain ordinary names outside
+`option v when v == limit:`. `stop`, `skip` and `give back` inside an option work as
+anywhere else. `choose`, `option`, `match`, `case` and `enum` remain ordinary names outside
 these statements.
 
 ### Loop When (or `while`)
@@ -619,7 +619,7 @@ end
 
 With names in brackets, each item (a list) is unpacked into them:
 ```glow
-for each [name, score] in zip(names, scores):
+for each [name, score] in names.pair_up(scores):
     show name, score
 end
 ```
@@ -651,12 +651,12 @@ GlowLang provides three synonymous keywords for functions:
 ```glow
 # Using 'func'
 func add(a, b):
-    return a + b
+    give back a + b
 end
 
 # Using 'action'
 action greet(name):
-    return "Hello, " + name
+    give back "Hello, " + name
 end
 
 # Using 'can'
@@ -675,14 +675,14 @@ All three are semantically identical. Convention:
 
 ```glow
 func square(n):
-    return n * n
+    give back n * n
 end
 
 let result = square(5)   # 25
 ```
 
 ### Default Returns
-Functions without an explicit `return` statement return `none`, and so does
+Functions without a `give back` return `none`, and so does
 a function that ends without reaching one.
 
 ### Variables in Functions
@@ -706,14 +706,14 @@ lambda or class `init` declares is an error, such as
 
 ```glow
 func greet(name, greeting = "Hello", mark = "!"):
-    return greeting + ", " + name + mark
+    give back greeting + ", " + name + mark
 end
 
 greet("Ana")              # Hello, Ana!
 greet("Ana", "Hi")        # Hi, Ana!
 greet("Ana", none, ".")   # Hello, Ana.
 
-let add = lambda(x, y = 10): x + y
+let add = func(x, y = 10): x + y
 add(1)                    # 11
 ```
 
@@ -727,20 +727,20 @@ The two can be mixed, and parameters without a type take anything:
 ```glow
 func fib(n: int) -> int:
     when n < 2:
-        return n
+        give back n
     end
-    return fib(n - 1) + fib(n - 2)
+    give back fib(n - 1) + fib(n - 2)
 end
 
 func half(x as float) gives float:
-    return x / 2
+    give back x / 2
 end
 
 func label(item, count: int = 1) -> string:
-    return f"{count} x {item}"
+    give back f"{count} x {item}"
 end
 
-let square = lambda(x: int) -> int: x * x
+let square = func(x: int) -> int: x * x
 ```
 The types are the names `type()` gives: `int`, `float`, `bool`, `string`,
 `list`, `dict` and `set`. A value of another type raises an error when the
@@ -752,8 +752,8 @@ fib("5")      # fib: n must be int, not string
 A parameter is checked after its default is applied. A `float` parameter
 or return value takes an int and turns it into a float (`half(3)` is
 `1.5`); nothing else is converted. An `int` stays exact at any size. A
-function with a return type that ends without `return` raises, because it
-returned `none`. A generator function (one that uses `yield`) checks its
+function with a return type that ends without `give back` raises, because it
+returned `none`. A generator function (one that uses `hand out`) checks its
 parameters when the first value is asked for, which is also when their
 defaults are applied.
 
@@ -790,7 +790,7 @@ A top-level function goes to C when:
   types or a typed buffer annotation, without defaults;
 - it uses those scalar values and the buffer operations described below;
 - it uses only `let`, `=`, the compound assignments, `when`/`eif`/`otherwise`,
-  `while`, `for x from a to b`, `stop`, `skip`, `return`, arithmetic,
+  `loop when`, `for x from a to b`, `stop`, `skip`, `give back`, arithmetic,
   comparisons, `and`/`or`/`not` and `value when c otherwise d`;
 - it calls only functions that also go to C.
 
@@ -871,11 +871,11 @@ A last parameter written `...name` collects the extra arguments into a list
 `init`:
 ```glow
 func total(first, ...rest):
-    return first + sum(rest)
+    give back first + sum(rest)
 end
 total(1)            # 1, rest is []
 total(1, 2, 3)      # 6, rest is [2, 3]
-let count = lambda(...xs): len(xs)
+let count = func(...xs): len(xs)
 ```
 
 ### Spreading a List: `...list`
@@ -898,7 +898,7 @@ may follow a `...rest` parameter. `**dict` in a call passes a dict's entries
 as `name = value` arguments:
 ```glow
 func tag(name, ...children, **attrs):
-    return name + " " + str(children) + " " + str(attrs)
+    give back name + " " + string(children) + " " + string(attrs)
 end
 tag("p", "hi", id = "intro")     # p ["hi"] {"id": "intro"}
 
@@ -908,9 +908,9 @@ tag("span", **style)             # span [] {"color": "red", "size": 2}
 Together they let a wrapper pass on every argument it is given:
 ```glow
 func logged(f):
-    return lambda(...args, **opts):
-        show "calling " + str(args) + " " + str(opts)
-        return f(...args, **opts)
+    give back func(...args, **opts):
+        show "calling " + string(args) + " " + string(opts)
+        give back f(...args, **opts)
     end
 end
 ```
@@ -921,17 +921,17 @@ error, and so is `**` on anything but a dict.
 `hand out x` and `yield x` are the same, and so are `hand out from xs` and
 `yield from xs`.
 
-A function whose body contains `yield` is a generator function. Calling it runs
+A function whose body contains `hand out` is a generator function. Calling it runs
 none of its code yet: it returns a generator, and the body runs a piece at a
-time as the generator is stepped, pausing at each `yield` and handing over its
+time as the generator is stepped, pausing at each `hand out` and handing over its
 value. Values are made only when they are needed, so a generator can be
 endless.
 
 ```glow
 func count_up(limit):
     let i = 0
-    while i < limit:
-        yield i
+    loop when i < limit:
+        hand out i
         i += 1
     end
 end
@@ -947,8 +947,8 @@ show next(g, "done")             # done: g has no more values
 
 func naturals():
     let n = 1
-    while true:
-        yield n
+    loop when true:
+        hand out n
         n += 1
     end
 end
@@ -960,15 +960,15 @@ for each n in naturals():
 end
 
 func chain(a, b):
-    yield from a                 # each item of a list, set, string or generator
-    yield from b
+    hand out from a              # each item of a list, set, string or generator
+    hand out from b
 end
 show [v for each v in chain([1, 2], count_up(2))]   # [1, 2, 0, 1]
 ```
 
 - `next(g)` gives the next value and raises once `g` has finished;
   `next(g, default)` returns `default` instead.
-- `return` ends a generator. A bare `yield` hands over `none`.
+- `give back` ends a generator. A bare `yield` hands over `none`.
 - Methods and lambdas can be generators. Inside a method, `self` works as
   usual.
 - An error raised in the body reaches whoever is stepping the generator, and
@@ -976,12 +976,12 @@ show [v for each v in chain([1, 2], count_up(2))]   # [1, 2, 0, 1]
 - `for each i, x in g` numbers the values as they come (0, 1, 2, ...), as
   for a list, so it works on an endless generator too. Write
   `for each [a, b] in g` to take each value apart instead.
-- `g.close()` finishes a generator early: the `finally` blocks around the
-  `yield` it is paused at run, and `next(g)` then finds it finished. A
+- `g.close()` finishes a generator early: the `always` blocks around the
+  `hand out` it is paused at run, and `next(g)` then finds it finished. A
   `catch` in the generator does not see the close, as Python's
-  `except Exception` does not see `GeneratorExit`. `with g as x:` closes
+  `except Exception` does not see `GeneratorExit`. `using g as x:` closes
   it when the block ends.
-- A generator dropped while paused inside a `try` still runs its `finally`
+- A generator dropped while paused inside an `attempt` still runs its `always`
   blocks: once the collector finds nothing uses it any more, or at the
   latest when the program ends. An error raised there is reported and the
   program goes on.
@@ -1000,31 +1000,31 @@ import "functools"
 @cache
 func fib(n):
     when n < 2:
-        return n
+        give back n
     end
-    return fib(n - 1) + fib(n - 2)
+    give back fib(n - 1) + fib(n - 2)
 end
 show fib(90)                     # 2880067194370816120, at once
 
 func shout(f):
-    return lambda(...args, **opts): str(f(...args, **opts)).upper() + "!"
+    give back func(...args, **opts): string(f(...args, **opts)).upper() + "!"
 end
 func repeated(count):            # a decorator that takes arguments
-    return lambda(f):
-        return lambda(...args): [f(...args) for each i in range(count)]
+    give back func(f):
+        give back func(...args): [f(...args) for each i in range(count)]
     end
 end
 
 @shout
 func greet(name):
-    return "hello " + name
+    give back "hello " + name
 end
 show greet("asha")               # HELLO ASHA!
 
 @repeated(2)
 @shout
 func hi():
-    return "hi"
+    give back "hi"
 end
 show hi()                        # ["HI!", "HI!"]
 ```
@@ -1034,7 +1034,7 @@ show hi()                        # ["HI!", "HI!"]
 - `@d` is short for writing `name = d(name)` after the function; that works
   too (`fib = cache(fib)`), and every call to the name, from anywhere, runs
   what it holds now.
-- A wrapper written as `lambda(...args, **opts)` that calls
+- A wrapper written as `func(...args, **opts)` that calls
   `f(...args, **opts)` passes on every argument, `name = value` ones
   included (see `**opts` above).
 - `cache` compares numbers, text, `true` / `false` and `none` by value and
@@ -1052,24 +1052,24 @@ and through `super` alike:
 import "functools"
 
 func logged(f):
-    return lambda(obj, ...args, **opts):
-        show "calling with " + str(args)
-        return f(obj, ...args, **opts)
+    give back func(obj, ...args, **opts):
+        show "calling with " + string(args)
+        give back f(obj, ...args, **opts)
     end
 end
 
-class Account:
+blueprint Account:
     func init(balance):
         self.balance = balance
     end
     @logged
     func deposit(amount):
         self.balance = self.balance + amount
-        return self.balance
+        give back self.balance
     end
     @cache                       # keyed on the object and the arguments
     func fee(months):
-        return months * 2
+        give back months * 2
     end
 end
 let a = Account(10)
@@ -1086,9 +1086,9 @@ show a.deposit(5)                # calling with [5], then 15
 ```glow
 func fibonacci(n):
     if n <= 1:
-        return n
+        give back n
     end
-    return fibonacci(n - 1) + fibonacci(n - 2)
+    give back fibonacci(n - 1) + fibonacci(n - 2)
 end
 
 show fibonacci(10)   # 55
@@ -1106,10 +1106,10 @@ show triple(5)    # 15
 ```
 
 ```glow
-let double = lambda(x): x * 2
+let double = func(x): x * 2
 show double(5)    # 10
 
-let add = lambda(x, y): x + y
+let add = func(x, y): x + y
 show add(3, 4)    # 7
 ```
 
@@ -1118,14 +1118,14 @@ write the statements, and close with `end`. This works anywhere a value goes,
 including inside a call's parentheses, a list or a dict:
 
 ```glow
-show [3, 1, 2].map(lambda(x):
+show [3, 1, 2].map(func(x):
     let sq = x * x
-    return sq + 1
+    give back sq + 1
 end)              # [10, 2, 5]
 
 let handlers = {
-    "double": lambda(x):
-        return x * 2
+    "double": func(x):
+        give back x * 2
     end
 }
 show handlers["double"](21)    # 42
@@ -1141,9 +1141,9 @@ func make_counter():
     let count = 0
     func next():
         count = count + 1
-        return count
+        give back count
     end
-    return next
+    give back next
 end
 
 let counter = make_counter()
@@ -1160,7 +1160,7 @@ name means the nested function; everywhere else it does not.
 
 ### Lambdas in Collections
 ```glow
-let ops = [lambda(x): x * 2, lambda(x): x * x]
+let ops = [func(x): x * 2, func(x): x * x]
 show ops[0](5)   # 10
 show ops[1](5)   # 25
 ```
@@ -1172,10 +1172,10 @@ func apply(fn, list):
     for each item in list:
         append(result, fn(item))
     end
-    return result
+    give back result
 end
 
-let squared = apply(lambda(x): x * x, [1, 2, 3, 4])
+let squared = apply(func(x): x * x, [1, 2, 3, 4])
 show squared   # [1, 4, 9, 16]
 ```
 
@@ -1184,10 +1184,10 @@ show squared   # [1, 4, 9, 16]
 ## 11. Classes and Objects
 
 ### Class Declaration
-GlowLang provides two synonymous keywords — `class` and `blueprint`:
+`blueprint` defines a class. `class` means the same:
 
 ```glow
-class Person:
+blueprint Person:
     func init(name, age):
         self.name = name
         self.age = age
@@ -1220,7 +1220,7 @@ end
 ### Self Reference
 Inside methods, `self` refers to the current instance:
 ```glow
-class Counter:
+blueprint Counter:
     action init():
         self.count = 0
     end
@@ -1230,7 +1230,7 @@ class Counter:
     end
 
     action value():
-        return self.count
+        give back self.count
     end
 end
 ```
@@ -1248,13 +1248,13 @@ An object whose class has a `to_string()` method shows as the text it
 returns: in `show`, `str()`, f-strings and inside lists. It must return
 text.
 ```glow
-class Point:
+blueprint Point:
     func init(x, y):
         self.x = x
         self.y = y
     end
     func to_string():
-        return "(" + str(self.x) + ", " + str(self.y) + ")"
+        give back "(" + string(self.x) + ", " + string(self.y) + ")"
     end
 end
 show Point(1, 2)        # (1, 2)
@@ -1270,13 +1270,13 @@ blueprint Animal:
         self.name = name
     end
     action speak():
-        return self.name + " makes a sound"
+        give back self.name + " makes a sound"
     end
 end
 
 blueprint Dog extends Animal:
     action speak():
-        return self.name + " barks"
+        give back self.name + " barks"
     end
 end
 
@@ -1296,7 +1296,7 @@ blueprint Puppy extends Dog:
         self.age = age
     end
     action speak():
-        return super.speak() + " softly"
+        give back super.speak() + " softly"
     end
 end
 
@@ -1335,7 +1335,7 @@ end
 ```
 An enum is a dict from each name to its member. Each member has a `name`
 and a `value` and shows as `Color.RED`. Members are equal only to
-themselves, work in `match` (`case Color.RED:`) and in sets, and
+themselves, work in `choose` (`option Color.RED:`) and in sets, and
 `class_name(Color.RED)` is `"Color"`. The first member's default value is
 0.
 
@@ -1357,7 +1357,7 @@ trait Resizable:
     end
 end
 
-class Widget:
+blueprint Widget:
     use Drawable
     use Resizable
 
@@ -1390,7 +1390,7 @@ end
 ```
 
 ```glow
-try:
+attempt:
     show "Risky operation"
     throw "Something went wrong"
 catch e:
@@ -1398,40 +1398,40 @@ catch e:
 end
 ```
 
-### Finally
-A `finally` block runs however the `try` is left: after the body finishes,
+### Always (or `finally`)
+An `always` block runs however the `attempt` is left: after the body finishes,
 after `catch` handles an error, when an error is not caught (it then goes
-on), and when `return`, `stop` or `skip` leaves early. Use it for cleanup
+on), and when `give back`, `stop` or `skip` leaves early. Use it for cleanup
 that must always happen, such as closing a file or a connection:
 ```glow
 let db = sqlite.open("shop.db")
-try:
+attempt:
     sqlite.exec(db, "insert into orders (item) values ('pen')")
 catch e:
-    show "could not save: " + str(e)
-finally:
+    show "could not save: " + string(e)
+always:
     sqlite.close(db)          # runs in every case
 end
 ```
-`catch` is optional (`try:` ... `finally:` ... `end`). A `return` value is
-worked out before `finally` runs, and a `return` inside `finally` replaces
-it. An error raised inside `finally` is not caught by its own `catch`; it
-goes to the enclosing `try`. An error that passes through a `finally` is
+`catch` is optional (`attempt:` ... `always:` ... `end`). A `give back` value is
+worked out before `always` runs, and a `give back` inside `always` replaces
+it. An error raised inside `always` is not caught by its own `catch`; it
+goes to the enclosing `attempt`. An error that passes through an `always` is
 reported at the line where it was raised.
 
 ### Using (or `with`)
-`using a as b:` and `with a as b:` are the same. `with` uses a resource for the length of a block and lets go of it however
-the block is left: when it ends, when it raises, and on `return`, `stop` or
-`skip`:
+`using a as b:` and `with a as b:` are the same. They use a resource for the
+length of a block and let go of it however the block is left: when it ends,
+when it raises, and on `give back`, `stop` or `skip`:
 ```glow
-with sqlite.open("shop.db") as db:
+using sqlite.open("shop.db") as db:
     sqlite.exec(db, "create table if not exists orders (item text)")
     sqlite.exec(db, "insert into orders (item) values ('pen')")
 end                           # db is closed here, error or not
 
 use "lib/sync.glow"
 let m = Mutex()
-with m:
+using m:
     show m.is_locked()        # true: held for the block
 end
 show m.is_locked()            # false
@@ -1446,10 +1446,10 @@ An object takes part through its methods:
   Postgres connection, a WebSocket, a `Channel`). SQLite handles, TCP
   connections and generators are closed too.
 
-`with a() as x, b() as y:` opens both, in order, and lets go of them in
+`using a() as x, b() as y:` opens both, in order, and lets go of them in
 the opposite order. If `enter()` raises, the block and `exit()` do not run.
 `Mutex` (lock and unlock) and the ORM's `Transaction` (commit, or roll back
-when the block raises) work with `with`. Using `with` on a value with no
+when the block raises) work with `using`. `using` a value with no
 `exit()` or `close()` is an error.
 
 ### Throw
@@ -1458,14 +1458,14 @@ func divide(a, b):
     when b == 0:
         throw "Division by zero!"
     end
-    return a / b
+    give back a / b
 end
 ```
 
 ### Nested Try/Catch
 ```glow
-try:
-    try:
+attempt:
+    attempt:
         throw "Inner error"
     catch e1:
         show "Caught inner:", e1
@@ -1482,7 +1482,7 @@ func risky():
     throw "Error from function"
 end
 
-try:
+attempt:
     risky()
 catch e:
     show "Caught:", e
@@ -1541,11 +1541,11 @@ A name without `.glow` is looked up next to the importing file, then in
 ```glow
 # math_utils.glow
 func square(n):
-    return n * n
+    give back n * n
 end
 
 func cube(n):
-    return n * n * n
+    give back n * n * n
 end
 ```
 
@@ -1589,8 +1589,8 @@ func fetch(n):
 end
 
 let group = TaskGroup("work")
-group.create("a", lambda(): fetch(2))
-group.create("b", lambda(): fetch(3))
+group.create("a", func(): fetch(2))
+group.create("b", func(): fetch(3))
 group.start_all()                  # run on threads and wait
 show results.drain()
 ```
@@ -1696,7 +1696,7 @@ Every name below exists in the runtime (checked against `<module>.keys()`).
 | `random()`, `random_int(lo, hi)`, `random_seed(n)` | A float in [0, 1); a whole number from lo to hi inclusive; restart the sequence for repeatable runs (xoshiro256\*\*; for secrets use `crypto.random_bytes`) |
 | `sorted(list, key, descending)`, `reversed(x)` | New ordered list (or reversed string) |
 | `input(prompt)` / `ask(prompt)` | Read a line from standard input (`none` at end of input) |
-| `assert(condition, message)` | Raise an error ("Assertion failed: message") when the condition is false; `try`/`catch` can handle it |
+| `assert(condition, message)` | Raise an error ("Assertion failed: message") when the condition is false; `attempt`/`catch` can handle it |
 | `dict()` | Empty dictionary |
 | `set()`, `set(items)` | A set (see Sets) |
 
@@ -1712,8 +1712,8 @@ false, and every ordering comparison with NaN is false.
 import "lru"
 let users = lru.Cache(1000, 60)       # 1,000 items, each kept 60 seconds
 func load_user(id):
-    return users.get_or_set(str(id), lambda():
-        return {"id": id}                 # the slow lookup goes here
+    give back users.get_or_set(string(id), func():
+        give back {"id": id}              # the slow lookup goes here
     end)
 end
 show load_user(7), users.stats()      # {"id": 7} {"hits": 0, "misses": 1, "evictions": 0}
@@ -1983,7 +1983,7 @@ show yaml.stringify({"name": "shop", "ports": [80, 443], "debug": "no"})
 
 ### Redis (`redis.`)
 `redis.connect(host, port, seconds)` opens a connection, a `tcp` value (so
-`close()` and `with` work on it), and raises an error when the server cannot
+`close()` and `using` work on it), and raises an error when the server cannot
 be reached within `seconds` (default 10). After that, `seconds` is also how
 long the server may go quiet while it replies.
 
@@ -2001,7 +2001,7 @@ raises an error and closes the connection, so no later call reads a reply
 meant for another command. A connection is for one thread at a time.
 `net:HOST` allows it in a module with permissions.
 ```glow
-with redis.connect("127.0.0.1", 6379) as r:
+using redis.connect("127.0.0.1", 6379) as r:
     redis.set(r, "greeting", "hello")
     show redis.get(r, "greeting")   # hello
     show redis.get(r, "nothing")    # none
@@ -2071,7 +2071,7 @@ let m = re.find("(?<year>\d{4})-(\d\d)", "due 2026-10-31")
 show m.text, m.start, m.stop, m.group(1), m.group("year")   # 2026-10 4 11 2026 2026
 show re.findall("(\w+)=(\d+)", "x=1, y=2")          # [[x, 1], [y, 2]]
 show re.replace("(\w+)@(\w+)", "ana@glow", "\2:\1")  # glow:ana
-show re.replace("\d+", "3 apples", lambda(m): str(int(m.text) * 2))
+show re.replace("\d+", "3 apples", func(m): string(int(m.text) * 2))
 show re.split("[,;] *", "a, b;c")                    # [a, b, c]
 ```
 | Function | Result |
@@ -2128,7 +2128,7 @@ func connect():
     when tries < 3:
         throw "connection refused"
     end
-    return "connected"
+    give back "connected"
 end
 show retry.call(connect, {"tries": 5, "delay": 0.05}), tries   # connected 3
 ```
@@ -2305,7 +2305,7 @@ let l = threads.lock()
 let queue = []
 func consumer():
     l.acquire()
-    while len(queue) == 0:
+    loop when len(queue) == 0:
         l.wait()
     end
     show "got", queue.pop()
@@ -2426,8 +2426,8 @@ the HTML escaping on its own.
 ### Heaps, Deques and Counting (`import "collections"`)
 ```glow
 import "collections"
-let jobs = collections.Heap(lambda(j):
-    return j["priority"]
+let jobs = collections.Heap(func(j):
+    give back j["priority"]
 end)
 jobs.push({"priority": 2, "name": "deploy"})
 jobs.push({"priority": 1, "name": "test"})

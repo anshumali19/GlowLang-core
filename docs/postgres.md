@@ -133,12 +133,12 @@ DETAIL: Key (name)=(pen) already exists.
 what to do:
 
 ```glow
-try:
+attempt:
     db.insert("users", {"email": email})
 catch e:
     if postgres.error_code(e) == "23505":
         show "That email is already registered."
-    else:
+    otherwise:
         throw e
     end
 end
