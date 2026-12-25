@@ -34,6 +34,19 @@ from the end 321
 sorted [-2, 0, 1, 3, 5, 9, 9]
 sorted fractions [-2.5, 0.25, 3, 5, 9]
 primes 168
+for each [144, 25]
+for each, all [225, 29]
+for each, none [0, 0]
+for each, float [228.5, 3]
+for each, text error: Cannot apply '%' to string and int
+for each, set [12, 8]
+for each, dict [2, "a"]
+for each, letters [5, "l"]
+for each, rows 68
+for each, growing [104, 40]
+for each, shrinking [513, 43]
+for each, generator [27, 15]
+for each, any kind [4, none]
 wrong texts 0
 error inside ["Modulo by zero", 12, 26, 0]
 flag seen

@@ -47,7 +47,7 @@ Source (.glow)
 | `cgen.c` | `glowlang build --c`: typed functions as C source. |
 | `vm.c` | Interpreter loop, calls and frames, exceptions, threads and the GIL, imports. |
 | `jit.c`, `jit_a64.h` | The JIT: a baseline and an optimizing x86-64 back end (Microsoft x64 and System V ABIs) and an ARM64 back end. |
-| `jit_loops.h`, `jit_loops_x64.h` | The fast copy of an inner loop over whole numbers, with its variables in CPU registers (x86-64). |
+| `jit_loops.h`, `jit_loops_x64.h` | The fast copy of an inner loop over whole numbers and lists, with its variables in CPU registers (x86-64). |
 | `worker.c` | Workers: interpreters with their own heap and lock, which run in parallel. |
 | `perms.c` | Permissions (`run --allow`, module permissions), enforced by the kernel on Linux (Landlock, seccomp). |
 | `gc.c` | Garbage collector. |
