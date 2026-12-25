@@ -46,6 +46,7 @@ typedef struct {
     const Bytecode *body[LOOP_CALLS];
     int head, end;
     int globals;                        /* how many the program has */
+    int calls;                          /* only looking: calls that can be written in count as possible */
     int own_regs;                       /* the registers of the function; from here on, those of functions written in */
     int n;                              /* variables */
     int name[LOOP_VARS];                /* a register, LOOP_REGS + the slot of a global, or after those a lifetime of a split register */
@@ -65,6 +66,45 @@ typedef struct {
 /* What one instruction reads and writes, as kinds (LV_UNKNOWN: a value of any
    kind, the same for a move's two sides). */
 typedef struct { int w, wkind, n, r[3], rkind[3], truth, moves, equal; } LoopOp;
+
+/* Can a call of the function be written into a copy? It must be short, only
+   calculate, and only jump forward. Marks the instructions that can run. */
+static int loop_callee(const FuncEntry *fe, unsigned char *runs) {
+    const Bytecode *body = fe->body;
+    if (body->count > LOOP_CALLEE || body->exception_count) return 0;
+    memset(runs, 0, LOOP_CALLEE + 1);
+    runs[0] = 1;
+    for (int i = 0; i < body->count; i++) {
+        const Instruction *p = &body->code[i];
+        if (!runs[i]) continue;
+        switch (p->op) {
+            case OP_RETURN: continue;
+            case OP_JUMP: case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
+                if (p->arg <= i || p->arg >= body->count) return 0;
+                runs[p->arg] = 1;
+                if (p->op == OP_JUMP) continue;
+                break;
+            case OP_NOP: case OP_MOVE: case OP_CONST_INT: case OP_CONST_BOOL: case OP_LOAD_VAR:
+            case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
+            case OP_MOD: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
+            case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
+            case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
+            case OP_NEG: case OP_BITNOT: case OP_NOT: case OP_INDEX:
+                break;
+            default: return 0;
+        }
+        runs[i + 1] = 1;
+    }
+    return !runs[body->count];
+}
+
+/* The function whose call instruction i can be written into the copy, or NULL. */
+static const FuncEntry *loop_small(const Bytecode *bc, int i, unsigned char *runs) {
+    const Instruction *p = &bc->code[i];
+    if (p->op != OP_CALL || !p->ptr) return NULL;
+    const FuncEntry *fe = func_get((const char *)p->ptr);
+    return jit_direct_target(p, fe) && !jit_calls_nested(bc, p, fe) && loop_callee(fe, runs) ? fe : NULL;
+}
 
 static int loop_const_before(const LoopPlan *l, int i, int *c) {
     const Instruction *p = &l->bc->code[i];
@@ -132,6 +172,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             if (p->arg >= l->head && p->arg <= l->end) return 0;   /* its end is the loop's */
             o->w = p->r0; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_ITER;
             return 1;
+        case OP_CALL: { unsigned char runs[LOOP_CALLEE + 1]; return l->calls && loop_small(l->bc, i, runs); }
         default: return 0;
     }
 }
@@ -460,45 +501,6 @@ static void loop_free(LoopPlan *l) {
     if (l->bc == &l->wide) free((void *)l->targets);
 }
 
-/* Can a call of the function be written into a copy? It must be short, only
-   calculate, and only jump forward. Marks the instructions that can run. */
-static int loop_callee(const FuncEntry *fe, unsigned char *runs) {
-    const Bytecode *body = fe->body;
-    if (body->count > LOOP_CALLEE || body->exception_count) return 0;
-    memset(runs, 0, LOOP_CALLEE + 1);
-    runs[0] = 1;
-    for (int i = 0; i < body->count; i++) {
-        const Instruction *p = &body->code[i];
-        if (!runs[i]) continue;
-        switch (p->op) {
-            case OP_RETURN: continue;
-            case OP_JUMP: case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
-                if (p->arg <= i || p->arg >= body->count) return 0;
-                runs[p->arg] = 1;
-                if (p->op == OP_JUMP) continue;
-                break;
-            case OP_NOP: case OP_MOVE: case OP_CONST_INT: case OP_CONST_BOOL: case OP_LOAD_VAR:
-            case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
-            case OP_MOD: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
-            case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
-            case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
-            case OP_NEG: case OP_BITNOT: case OP_NOT: case OP_INDEX:
-                break;
-            default: return 0;
-        }
-        runs[i + 1] = 1;
-    }
-    return !runs[body->count];
-}
-
-/* The function whose call instruction i can be written into the copy, or NULL. */
-static const FuncEntry *loop_small(const Bytecode *bc, int i, unsigned char *runs) {
-    const Instruction *p = &bc->code[i];
-    if (p->op != OP_CALL || !p->ptr) return NULL;
-    const FuncEntry *fe = func_get((const char *)p->ptr);
-    return jit_direct_target(p, fe) && !jit_calls_nested(bc, p, fe) && loop_callee(fe, runs) ? fe : NULL;
-}
-
 /* Makes l->wide, with the small functions the loop calls written in; 0 when
    there are none. */
 static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
@@ -559,6 +561,20 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
     l->bc = w;
     l->targets = jit_jump_targets(w);
     return l->targets != NULL;
+}
+
+/* Can the loop get a copy, as far as its instructions tell? */
+static int loop_possible(const Bytecode *bc, const unsigned char *targets, int head, int end) {
+    size_t n = (size_t)(end - head + 1);
+    unsigned char *leave = calloc(n, 2);
+    LoopPlan *l = calloc(1, sizeof(LoopPlan));
+    int ok = 0;
+    if (leave && l && targets) {
+        l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count; l->calls = 1; l->run = leave + n;
+        ok = loop_reach(l, leave);
+    }
+    free(leave); free(l);
+    return ok;
 }
 
 /* Plans the copy of the loop from head to end, with the small functions it

@@ -740,6 +740,8 @@ typedef enum {
     JIT_TIER_OPTIMIZING = 2
 } JITTier;
 
+struct OldCode { struct OldCode *next; void *code; size_t size; };
+
 struct Bytecode {
     Instruction *code;
     int capacity;
@@ -784,6 +786,9 @@ struct Bytecode {
     const struct GlowPerms *perms;
     uint64_t jit_inputs;         /* what the baseline code was made from (jit_code_inputs) */
     unsigned int *loop_misses;   /* per loop head: how often its fast copy gave up (jit_loops.h) */
+    int loops_hot;               /* its loops have run long enough to get fast copies (jit_loops_hot) */
+    int loop_rounds;             /* how many rounds are left until then */
+    struct OldCode *old_code;    /* compiled before that; a caller may still be running it */
 };
 
 /* The permissions of a module loaded with `use "m.glow" with [...]`. The
