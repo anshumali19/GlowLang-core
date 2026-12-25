@@ -589,6 +589,15 @@ static int copy_file(const char *src, const char *dst) {
    when it exits with 0; on Windows, otherwise its exit code or -1. */
 static int run_tool(char *const argv[]) {
 #ifdef _WIN32
+    /* Given a bare name, _spawnvp tries the current folder before PATH, so a
+       project could bring its own curl.exe. Look on PATH only. */
+    char found[MAX_PATH];
+    const char *exe = argv[0], *path = getenv("PATH");
+    if (!strpbrk(exe, "\\/")) {
+        DWORD len = path ? SearchPathA(path, exe, ".exe", sizeof(found), found, NULL) : 0;
+        if (len == 0 || len >= sizeof(found)) { errno = ENOENT; return -1; }
+        exe = found;
+    }
     /* _spawnvp joins the arguments with spaces, so each one is quoted the
        way the C runtime splits a command line back up: a path with a space
        stays one argument. */
@@ -619,7 +628,7 @@ static int run_tool(char *const argv[]) {
         quoted[n] = q;
     }
     quoted[n] = NULL;
-    code = (int)_spawnvp(_P_WAIT, argv[0], (const char *const *)quoted);
+    code = (int)_spawnvp(_P_WAIT, exe, (const char *const *)quoted);
     while (n > 0) free(quoted[--n]);
     free(quoted);
     return code;

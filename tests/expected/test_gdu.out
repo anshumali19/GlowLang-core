@@ -29,6 +29,8 @@
 0 true
 1 true
 1 true
+--- a curl in the project folder is not run
+0 true
 --- install by name from the registry
 0 true
 --- the registry's version must match the one asked for
