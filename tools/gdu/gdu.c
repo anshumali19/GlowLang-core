@@ -1513,21 +1513,32 @@ int cmd_publish(int argc, char **argv) {
     return 0;
 }
 
-void cmd_cache(int argc, char **argv) {
+int cmd_cache(int argc, char **argv) {
     if (argc < 3) {
         printf("Usage: gdu cache <clean|list>\n");
-        return;
+        return 0;
     }
 
     if (strcmp(argv[2], "clean") == 0) {
-        char cmd[256];
-        snprintf(cmd, sizeof(cmd), "rm -rf %s/*", CACHE_DIR);
-        if (system(cmd) < 0) { /* ignore */ }
+        DIR *dir = opendir(CACHE_DIR);
+        int failed = 0;
+        struct dirent *entry;
+        while (dir && (entry = readdir(dir)) != NULL) {
+            if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+            char full_path[MAX_PATH];
+            snprintf(full_path, sizeof(full_path), "%s/%s", CACHE_DIR, entry->d_name);
+            if (unlink(full_path) != 0) {
+                fprintf(stderr, "Error: could not delete %s: %s\n", full_path, strerror(errno));
+                failed = 1;
+            }
+        }
+        if (dir) closedir(dir);
+        if (failed) return 1;
         printf("Package cache cleared.\n");
     } else if (strcmp(argv[2], "list") == 0) {
         printf("Cached packages (%s/):\n\n", CACHE_DIR);
         DIR *dir = opendir(CACHE_DIR);
-        if (!dir) { printf("  (none)\n"); return; }
+        if (!dir) { printf("  (none)\n"); return 0; }
         int count = 0;
         struct dirent *entry;
         while ((entry = readdir(dir)) != NULL) {
@@ -1543,6 +1554,7 @@ void cmd_cache(int argc, char **argv) {
     } else {
         printf("Unknown cache command: %s\n", argv[2]);
     }
+    return 0;
 }
 
 void cmd_info(int argc, char **argv) {
@@ -1643,7 +1655,7 @@ int main(int argc, char **argv) {
     else if (strcmp(cmd, "list") == 0 || strcmp(cmd, "ls") == 0)  cmd_list();
     else if (strcmp(cmd, "search") == 0 || strcmp(cmd, "s") == 0) return cmd_search(argc, argv);
     else if (strcmp(cmd, "publish") == 0 || strcmp(cmd, "pub") == 0) return cmd_publish(argc, argv);
-    else if (strcmp(cmd, "cache") == 0)                          cmd_cache(argc, argv);
+    else if (strcmp(cmd, "cache") == 0)                          return cmd_cache(argc, argv);
     else if (strcmp(cmd, "info") == 0)                           cmd_info(argc, argv);
     else if (strcmp(cmd, "outdated") == 0)                       cmd_outdated();
     else if (strcmp(cmd, "run") == 0) {

@@ -17,6 +17,10 @@
 0 true true
 1 true false false
 0 true
+--- cache clean empties the cache and nothing else
+0 Package cache cleared. false true
+1 true false
+0 true
 --- a checksum that is not one
 1 true
 --- search reads the registry's index
