@@ -140,7 +140,7 @@ server.get("/chapter/:slug", lambda(req, res):
 end)
 
 server.get("/api/health", lambda(req, res):
-    res.send_json({"ok": true, "chapters": len(manifest), "version": "1.17.0"})
+    res.send_json({"ok": true, "chapters": len(manifest), "version": "1.17.1"})
 end)
 
 server.get("/api/search", lambda(req, res):
