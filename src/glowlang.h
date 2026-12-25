@@ -466,11 +466,10 @@ typedef struct JitThreadState {
     Value *stack;            /*  0: vm_stack */
     int *top;                /*  8: &vm_stack_top */
     int64_t size;            /* 16: vm_stack_size */
-    int *depth;              /* 24: &call_depth */
-    int *frames_len;         /* 32: &call_stack_ptr */
-    struct CallFrame *frames;/* 40: call_stack */
-    int *has_exception;      /* 48: &has_exception */
-    char *machine_limit;     /* 56: the machine stack must stay above this */
+    int *frames_len;         /* 24: &call_stack_ptr */
+    struct CallFrame *frames;/* 32: call_stack */
+    int *has_exception;      /* 40: &has_exception */
+    char *machine_limit;     /* 48: the machine stack must stay above this */
 } JitThreadState;
 extern JitThreadState *jit_thread_state(void);
 extern Value jit_direct_finish(struct FuncEntry *fe, int new_base, int *pc_idx);
@@ -1370,7 +1369,13 @@ static inline char *glow_stack_pointer(void) {
 #endif
     return sp;
 }
-static inline int glow_stack_low(void) { return glow_stack_pointer() < (char*)glow_thread_ctx.stack_limit; }
+/* No room for one more call: the machine stack is nearly full, or the call
+   stack is. Every call that call_stack_push records asks this first. */
+#define GLOW_MAX_CALLS 65500
+#define MAX_CALL_STACK (GLOW_MAX_CALLS + 1)   /* the size of call_stack */
+static inline int glow_stack_low(void) {
+    return glow_stack_pointer() < (char*)glow_thread_ctx.stack_limit || call_stack_ptr >= GLOW_MAX_CALLS;
+}
 
 /* Compiled calls of closures use the machine stack, the interpreter's do not,
    and take more of the VM stack: before either is low they go on in the
@@ -1396,7 +1401,6 @@ void glow_threads_join_all(void);
 int glow_threads_alive(void);
 void glow_thread_ctx_init(void);
 extern THREAD_LOCAL int call_stack_ptr;
-extern THREAD_LOCAL int call_depth;
 /* Cached debug environment flags (defined in vm.c, checked once at startup) */
 extern int glow_jit_debug;
 extern int glow_nojitexec;

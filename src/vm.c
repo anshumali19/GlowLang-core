@@ -177,7 +177,6 @@ static inline int glow_mul_overflow_i64(int64_t a, int64_t b, int64_t *res) {
 #define __builtin_mul_overflow glow_mul_overflow_i64
 #endif
 
-#define MAX_CALL_STACK 65536
 
 // VM Thread local Stack and frames
 THREAD_LOCAL Value *vm_stack = NULL;
@@ -415,7 +414,6 @@ THREAD_LOCAL int glow_quiet_errors = 0;
 
 THREAD_LOCAL int profiling_active = 0;
 THREAD_LOCAL int trace_mode = 0;
-THREAD_LOCAL int call_depth = 0;
 int next_free_reg = 0;
 THREAD_LOCAL StackTrace *exception_stack_trace = NULL;
 THREAD_LOCAL const char *error_file = NULL;
@@ -430,12 +428,10 @@ THREAD_LOCAL int caught_error_line = 0;
 
 
 void call_stack_push(FuncEntry *fe, Instruction *pc) {
-    if (call_stack_ptr < MAX_CALL_STACK) {
-        call_stack[call_stack_ptr].fe = fe;
-        call_stack[call_stack_ptr].pc = pc;
-        if (__builtin_expect(profiling_active, 0)) glow_prof_enter(fe, call_stack_ptr);
-        call_stack_ptr++;
-    }
+    call_stack[call_stack_ptr].fe = fe;
+    call_stack[call_stack_ptr].pc = pc;
+    if (__builtin_expect(profiling_active, 0)) glow_prof_enter(fe, call_stack_ptr);
+    call_stack_ptr++;
 }
 
 void call_stack_pop(void) {
@@ -1616,16 +1612,14 @@ Value vm_call_jit_direct(void *code, FuncEntry *fe, Closure *c, int callee_base,
     if (glow_nojitexec || glow_stack_low()) return VAL_DEOPT_SENTINEL;
     int new_base = vm_stack_top;
     int need = new_base + fe->body->local_count + 4;
-    if (call_depth >= 65500 || need + VM_STACK_HEADROOM_ENTRY >= vm_stack_size) return VAL_DEOPT_SENTINEL;
+    if (need + VM_STACK_HEADROOM_ENTRY >= vm_stack_size) return VAL_DEOPT_SENTINEL;
     int saved_top = vm_stack_top;
     /* The parameters, after self for a method. */
     memmove(&vm_stack[new_base], &vm_stack[callee_base], (size_t)fe->body->preserved_locals * sizeof(Value));
     vm_stack_top = need;
     *frame_base = new_base;
     call_stack_push(fe, fe->body->code);
-    call_depth++;
     Value res = jit_enter(fe->body->captures, c, code, &vm_stack[new_base], deopt_pc);
-    call_depth--;
     call_stack_pop();
     vm_stack_top = saved_top;
     return res;
@@ -2421,7 +2415,7 @@ Value glow_gen_resume(Generator *g, int *done) {
     Bytecode *bc = c->body;
     int base = vm_stack_top;
     int needed = base + bc->local_count + 16;
-    if (call_depth >= 65500 || glow_stack_low() || needed + 512 >= vm_stack_size) {
+    if (glow_stack_low() || needed + 512 >= vm_stack_size) {
         pending_exception = value_string_copy("Maximum recursion depth exceeded");
         has_exception = 1;
         return value_none();
@@ -2868,10 +2862,9 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
      glow_ensure_veh();
      #endif
      if (glow_entrydbg) { fprintf(stderr, "[ENTER] owner=%s start_pc=%p count=%d jf=%d local_count=%d base_reg=%d\n", (bc->owner&&bc->owner->name)?bc->owner->name:"(null)", (void*)start_pc, bc->count, bc->jit_failed, bc->local_count, base_reg); fflush(stderr); }
-     if (++call_depth > 65500 || glow_stack_low() || base_reg + bc->local_count + VM_STACK_HEADROOM_ENTRY >= vm_stack_size) {
+     if (glow_stack_low() || base_reg + bc->local_count + VM_STACK_HEADROOM_ENTRY >= vm_stack_size) {
         pending_exception = value_string_copy("Maximum recursion depth exceeded");
         has_exception = 1;
-        call_depth--;
         return value_none();
     }
 
@@ -2881,8 +2874,8 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     /* A sanity check for corrupted bytecode. It used to stop at 100,000
        instructions, which a script of about 25,000 lines reaches. */
     if (entry_count <= 0 || entry_count > GLOW_MAX_BYTECODE) {
-        fprintf(stderr, "[ENTRY-CORRUPT] bc->count=%d owner=%s call_depth=%d\n", entry_count,
-                (bc->owner && bc->owner->name) ? bc->owner->name : "?", call_depth);
+        fprintf(stderr, "[ENTRY-CORRUPT] bc->count=%d owner=%s calls=%d\n", entry_count,
+                (bc->owner && bc->owner->name) ? bc->owner->name : "?", call_stack_ptr);
         for (int _s = call_stack_ptr - 1; _s >= 0; _s--)
             fprintf(stderr, "  frame[%d] fe=%s\n", _s,
                     (call_stack[_s].fe && call_stack[_s].fe->name) ? call_stack[_s].fe->name : "?");
@@ -2954,7 +2947,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
 #define DO_CALL_AT(target_bc, target_closure, new_base_reg, target_ret_reg, start_idx) do { \
     int _eval_new_base = (new_base_reg); \
     int _start_idx = (start_idx); \
-    if (__builtin_expect(call_depth + internal_depth >= 65500 || \
+    if (__builtin_expect(call_stack_ptr >= GLOW_MAX_CALLS || \
                          frame_base + internal_depth >= GLOW_MAX_VM_FRAMES - 1 || \
                          _eval_new_base + (target_bc)->local_count + VM_STACK_HEADROOM >= vm_stack_size, 0)) { \
         pending_exception = value_string_copy("Maximum recursion depth exceeded"); has_exception = 1; goto l_OP_THROW; } \
@@ -4989,6 +4982,5 @@ l_FINISH:
     vm_stack_top = old_top;
     gc_free_stack_arena_range(old_arena_used, stack_arena_used);
     stack_arena_used = old_arena_used;
-    call_depth--;
     return (has_exception) ? value_none() : R(0);
 }

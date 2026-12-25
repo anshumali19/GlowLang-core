@@ -372,7 +372,7 @@ Value jit_self_call_direct(FuncEntry *fe, Value *args) {
     Closure *c = body->captures ? glow_thread_ctx.closure : NULL;
     int new_base = vm_stack_top;
     int needed = new_base + body->local_count + 4;
-    if (call_depth >= 65500 || glow_stack_low() || needed + 512 >= vm_stack_size) {
+    if (glow_stack_low() || needed + 512 >= vm_stack_size) {
         pending_exception = value_string_copy("Maximum recursion depth exceeded");
         has_exception = 1;
         return VAL_DEOPT_SENTINEL;
@@ -388,9 +388,7 @@ Value jit_self_call_direct(FuncEntry *fe, Value *args) {
     } else if (code && !glow_nojitexec) {
         int deopt_pc = 0;
         call_stack_push(fe, body->code);
-        call_depth++;
         res = jit_enter(body->captures, c, code, &vm_stack[new_base], &deopt_pc);
-        call_depth--;
         call_stack_pop();
         if (IS_DEOPT(res)) res = run_bytecode(body, &body->code[deopt_pc], c, new_base);
     } else {
@@ -407,7 +405,6 @@ JitThreadState *jit_thread_state(void) {
     jit_ts.stack = vm_stack;
     jit_ts.top = &vm_stack_top;
     jit_ts.size = vm_stack_size;
-    jit_ts.depth = &call_depth;
     jit_ts.frames_len = &call_stack_ptr;
     jit_ts.frames = call_stack;
     jit_ts.has_exception = &has_exception;
@@ -458,7 +455,7 @@ static Value jit_construct(Class *k, int argc, Value *args, Instruction *pc) {
     int new_base = vm_stack_top;
     int frame = body->local_count > ife->param_count + 1 ? body->local_count : ife->param_count + 1;
     int needed = new_base + frame + 16;
-    if (glow_stack_low() || call_depth >= 65500 || needed + 512 >= vm_stack_size) {
+    if (glow_stack_low() || needed + 512 >= vm_stack_size) {
         pending_exception = value_string_copy("Maximum recursion depth exceeded");
         has_exception = 1;
         return value_none();
@@ -479,9 +476,7 @@ static Value jit_construct(Class *k, int argc, Value *args, Instruction *pc) {
     if (code && !glow_nojitexec) {
         int deopt_pc = 0;
         call_stack_push(ife, NULL);
-        call_depth++;
         Value res = ((JITFunc)code)(&vm_stack[new_base], &deopt_pc);
-        call_depth--;
         call_stack_pop();
         if (IS_DEOPT(res)) run_bytecode(body, &body->code[deopt_pc], NULL, new_base);
     } else {
@@ -675,9 +670,7 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
             typedef Value (*JITFunc)(Value *R, int *pc_idx);
             int deopt_pc = 0;
             call_stack_push(fe, NULL);
-            call_depth++;
             final_res = ((JITFunc)jit)(args, &deopt_pc);
-            call_depth--;
             call_stack_pop();
             /* Compiled code can bail out mid-method; finish in the interpreter. */
             if (IS_DEOPT(final_res)) final_res = run_bytecode(fe->body, &fe->body->code[deopt_pc], NULL, (int)(args - vm_stack));
@@ -795,7 +788,6 @@ Value value_from_double(double d) {
     return value_float(d);
 }
 
-#define MAX_CALL_STACK 65536
 
 Value value_string_copy(const char *s) {
     if (!s) s = "";
