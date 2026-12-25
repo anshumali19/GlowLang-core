@@ -238,6 +238,88 @@ func primes_below(n, unused):
 end
 many("primes", primes_below, 1000, 0)
 
+# for each: over whole numbers, lists, mixed lists and lists that change.
+func each_total(items, limit):
+    let sum = 0
+    let last = 0
+    for each x in items:
+        last = x
+        when x == limit:
+            stop
+        end
+        when x % 2 == 0:
+            skip
+        end
+        sum = sum + x
+    end
+    return [sum, last]
+end
+func each_row(rows, k):
+    let sum = 0
+    for each row in rows:
+        sum = sum + row[0] * row[k]
+    end
+    return sum
+end
+func each_growing(items, limit):
+    let own = items[0:]
+    let seen = 0
+    for each x in own:
+        own[seen % 5] = seen
+        when len(own) < limit:
+            own.add(x)
+        end
+        seen = seen + x % 3 + 1
+    end
+    return [seen, len(own)]
+end
+func each_shrinking(items, n):
+    let rest = items + items
+    let sum = 0
+    for each x in rest:
+        sum = sum + x
+        when sum % n == 0:
+            rest.pop()
+        end
+    end
+    return [sum, len(rest)]
+end
+func each_kept(items, n):
+    let kept = 0
+    let held = none
+    for each x in items:
+        when kept % n == 0:
+            held = x
+        end
+        kept = kept + 1
+    end
+    return [kept, held]
+end
+func each_made(n, step):
+    func made():
+        let k = 0
+        while k < n:
+            yield k * step
+            k = k + 1
+        end
+    end
+    return each_total(made(), 99)
+end
+let numbers = range(30)
+many("for each", each_total, numbers, 25)
+many("for each, all", each_total, numbers, 99)
+many("for each, none", each_total, [], 1)
+many("for each, float", each_total, numbers + [0.5, 3], 99)
+many("for each, text", each_total, numbers + ["x"], 99)
+many("for each, set", each_total, {5, 7, 8}, 99)
+many("for each, dict", each_kept, {"a": 1, "b": 2}, 2)
+many("for each, letters", each_kept, "héllo", 3)
+many("for each, rows", each_row, [[2, 3], [4, 5], [6, 7]], 1)
+many("for each, growing", each_growing, [1, 2, 3, 4, 5], 40)
+many("for each, shrinking", each_shrinking, numbers, 5)
+many("for each, generator", each_made, 6, 3)
+many("for each, any kind", each_kept, ["a", 2.5, none, [1]], 2)
+
 # New texts moved into a list that has lived long: the collector must see them.
 let kept = []
 every i from 0 to 199:
