@@ -357,6 +357,8 @@ static int jit_fusable_branch(const Bytecode *bc, int i, const unsigned char *ta
     return j->op == OP_JUMP_IF_TRUE;
 }
 
+#define LOOP_CALLEE 32   /* longer functions are never written into a loop (jit_loops.h) */
+
 /* Both tiers make the same code, unless something it depends on has changed in
    between: an instruction's kind (the interpreter turns LT into LT_INT), the
    type of buffer it has seen, a function it calls, a global being declared, or
@@ -380,6 +382,8 @@ static uint64_t jit_code_inputs(const Bytecode *bc) {
             case OP_CALL: case OP_TAIL_CALL: {
                 const FuncEntry *t = p->ptr ? func_get((const char *)p->ptr) : NULL;
                 MIX((uintptr_t)t);
+                if (t && t->body && t->body->count <= LOOP_CALLEE)   /* may be written into a loop */
+                    for (int k = 0; k < t->body->count; k++) { MIX(t->body->code[k].op); MIX(t->body->code[k].type); }
                 if (t) { MIX((uintptr_t)t->body); MIX(t->param_count * 4 + (t->rest_param ? 2 : 0) + (t->nested ? 1 : 0)); }
                 break;
             }

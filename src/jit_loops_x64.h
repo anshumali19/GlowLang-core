@@ -83,7 +83,7 @@ static int lc_exit(LoopCode *c, int how, int i, int miss) {
 }
 /* A check of this instruction fails on condition cc: the ordinary code does it. */
 static void lc_fail(LoopCode *c, int cc) {
-    if (c->fail < 0) c->fail = lc_exit(c, LEAVE_AT, c->i, 1);
+    if (c->fail < 0) c->fail = lc_exit(c, LEAVE_AT, c->l->start ? c->l->start[c->i] : c->i, 1);
     lc_jump(c, cc, c->fail, 0);
 }
 
@@ -454,21 +454,26 @@ static void lc_leave(LoopCode *c, const LoopExit *e, int pins, uint32_t entry, u
     if (e->how == LEAVE_POLL) { emit_mov_rax_imm64(c->buf, (uintptr_t)glow_gil_yield); emit_call_rax(c->buf); }
     jit_emit_byte(c->buf, 0xe9);
     if (e->how == LEAVE_POLL) { jit_emit_u32(c->buf, entry - (c->buf->size + 4)); return; }
-    jumps[*njumps].instr_idx = e->how == LEAVE_AT ? X86_PAST_LOOP(e->i) : e->i;
+    int to = l->from ? l->from[e->i] : e->i;
+    jumps[*njumps].instr_idx = e->how == LEAVE_AT ? X86_PAST_LOOP(to) : to;
     jumps[(*njumps)++].patch_pos = c->buf->size;
     jit_emit_u32(c->buf, 0);
 }
 
 /* Before the ordinary code of instruction head, when a loop starts there that
    gets a copy: the copy. */
-static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int head, X86Jump *jumps, int *njumps) {
+static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int at_head, X86Jump *jumps, int *njumps) {
     LoopPlan l;
-    if (!loops->end || !loops->end[head] || !loop_plan(&l, bc, targets, head, loops->end[head])) return;
+    if (!loops->end || !loops->end[at_head]) return;
+    size_t room = LOOP_COPY_ROOM((size_t)(loops->end[at_head] - at_head + 1));
+    if (!loop_plan(&l, bc, targets, at_head, loops->end[at_head], 1) && !loop_plan(&l, bc, targets, at_head, loops->end[at_head], 0)) return;
+    int head = l.head;
     size_t n = (size_t)(l.end - head + 1);
+    bc = l.bc; targets = l.targets;
     LoopCode c = { .buf = b, .l = &l };
     if (!owner->loop_misses) owner->loop_misses = calloc((size_t)owner->count, sizeof(unsigned int));
     c.exits = malloc(sizeof(LoopExit) * (n * 3 + 1));
-    c.patches = malloc(sizeof(LoopPatch) * (n * 8 + LOOP_VARS * 4 + 1));
+    c.patches = malloc(sizeof(LoopPatch) * (n * 8 + LOOP_VARS * 4 + LOOP_CALLS + 1));
     c.labels = calloc(n, sizeof(uint32_t));
     if (!owner->loop_misses || !c.exits || !c.patches || !c.labels) goto done;
     loop_assign(&l, LOOP_HOMES, c.home);
@@ -476,12 +481,18 @@ static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, Ji
     for (int v = 0; v < l.n; v++) if (c.home[v] >= LOOP_FREE_HOMES) pins = 1;
 
     /* The way in: is every variable what the copy needs? */
-    uint32_t entry = b->size, filled = loops->fill_at[head];
+    uint32_t entry = b->size, filled = loops->fill_at[at_head];
     int first_jump = *njumps;
-    if (!loops->fill_at[head]) loops->fill_at[head] = entry;
-    emit_mov_rax_imm64(b, (uintptr_t)&owner->loop_misses[head]);
+    if (!loops->fill_at[at_head]) loops->fill_at[at_head] = entry;
+    emit_mov_rax_imm64(b, (uintptr_t)&owner->loop_misses[at_head]);
     X(b, "\x83\x38"); jit_emit_byte(b, LOOP_MAX_MISSES);   /* cmp dword [rax], LOOP_MAX_MISSES */
     lc_jump(&c, CC_AE, NO_COPY, 0);
+    for (int k = 0; k < l.ncalls; k++) {   /* is the function still the one written in? */
+        emit_mov_rax_imm64(b, (uintptr_t)&l.callee[k]->body);
+        emit_mov_rcx_imm64(b, (uintptr_t)l.body[k]);
+        X(b, "\x48\x39\x08");              /* cmp [rax], rcx */
+        lc_jump(&c, CC_NE, NO_COPY, 0);
+    }
     for (int v = 0; v < l.n; v++) {
         if (!(l.live[head] & loop_bit(v)) || l.kind[v] == LV_ANY) continue;
         x_slot(b, 0x8b, RAX, l.reg[v]);
@@ -512,7 +523,7 @@ static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, Ji
         c.i = i; c.fail = -1;
         c.labels[i - head] = b->size;
         if (l.run[i - head] == LR_LEAVE) {
-            lc_jump(&c, CC_ALWAYS, lc_exit(&c, LEAVE_AT, i, bc->code[i].op != OP_RETURN && bc->code[i].op != OP_THROW), 0);
+            lc_jump(&c, CC_ALWAYS, lc_exit(&c, LEAVE_AT, l.start ? l.start[i] : i, bc->code[i].op != OP_RETURN && bc->code[i].op != OP_THROW), 0);
             lc_nothing_late(&c);
             i++;
             continue;
@@ -524,13 +535,13 @@ static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, Ji
     }
     int made = c.nexits;
     uint32_t *at = malloc(sizeof(uint32_t) * (size_t)(made + 1));
-    for (int k = 0; at && k < made; k++) { at[k] = b->size; lc_leave(&c, &c.exits[k], pins, entry, &owner->loop_misses[head], jumps, njumps); }
+    for (int k = 0; at && k < made; k++) { at[k] = b->size; lc_leave(&c, &c.exits[k], pins, entry, &owner->loop_misses[at_head], jumps, njumps); }
     for (int k = 0; at && k < c.npatches; k++) {
         LoopPatch *q = &c.patches[k];
         uint32_t to = q->exit == NO_COPY ? b->size : q->exit >= 0 ? at[q->exit] : c.labels[q->label - head], rel = to - (q->pos + 4);
         if (q->pos + 4 <= b->capacity) memcpy(b->code + q->pos, &rel, 4);
     }
-    if (!at || b->size - entry > LOOP_COPY_ROOM(n)) { b->size = entry; loops->fill_at[head] = filled; *njumps = first_jump; }   /* no copy, then */
+    if (!at || b->size - entry > room) { b->size = entry; loops->fill_at[at_head] = filled; *njumps = first_jump; }   /* no copy, then */
     free(at);
 done:
     free(c.exits); free(c.patches); free(c.labels);

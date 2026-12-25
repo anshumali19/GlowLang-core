@@ -131,6 +131,11 @@ int main(void) {
     CHECK(glow_embed_eval("both(true, 1) and not both(true, 0)", "<c>", &out) == 0 && glow_to_bool(out), "bool arguments and result");
     CHECK(glow_embed_eval("plain(4)", "<c>", &out) == 0 && glow_to_int(out) == 4 && plain_calls == 0, "untyped function keeps its GlowLang body");
 
+    /* A compiled loop has the small function it calls written in, and must see a new one. */
+    CHECK(glow_embed_eval("func step(x):\n    return x + 1\nend\nfunc walk(n):\n    let at = 0\n    let i = 0\n    while i < n:\n        at = step(at)\n        i = i + 1\n    end\n    return at\nend\n"
+                          "let w = 0\nfor i from 1 to 100:\n    w = walk(200)\nend\nw", "<step>", &out) == 0 && glow_to_int(out) == 200, "small function in a hot loop");
+    CHECK(glow_embed_eval("func step(x):\n    return x + 2\nend\nwalk(200)", "<step>", &out) == 0 && glow_to_int(out) == 400, "the loop sees the new function");
+
     glow_embed_cleanup();
     printf("embed_test: all checks passed\n");
     return 0;
