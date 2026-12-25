@@ -34,6 +34,10 @@ from the end 321
 sorted [-2, 0, 1, 3, 5, 9, 9]
 sorted fractions [-2.5, 0.25, 3, 5, 9]
 primes 168
+bools [3, 404, false]
+bools, a number [3, 605, false]
+bools, a text [3, 105, false]
+bools, none [2, 306, false]
 for each [144, 25]
 for each, all [225, 29]
 for each, none [0, 0]
