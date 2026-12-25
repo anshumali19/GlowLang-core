@@ -17,7 +17,7 @@ let check_targets = [
 let syntax_ok = true
 for each target in check_targets:
     let r = process.run([process.executable, "check", target], {"timeout": 15.0})
-    when not r["ok"]:
+    when not r["ok"] or r["stderr"] != "":
         show "check failed:", target, r["stderr"]
         syntax_ok = false
     end
