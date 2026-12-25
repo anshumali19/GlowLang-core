@@ -464,7 +464,7 @@ typedef struct { int instr_idx; uint32_t patch_pos; } JitJump;
 
 /* Compiled code calls this when the rounds are used up, and then goes on in
    the interpreter, which enters the new code at the end of the round. */
-static void jit_loops_hot(Bytecode *bc) {
+static void jit_loops_hot(Bytecode *bc, const Value *regs) {
     bc->loop_rounds = LOOP_HOT_ROUNDS;
     if (bc->loops_hot) {   /* the old code was called again, by code that goes straight to it */
         if (!bc->jit_code && !bc->baseline_jit_code) jit_compile_baseline(bc);
@@ -483,6 +483,8 @@ static void jit_loops_hot(Bytecode *bc) {
     bc->baseline_jit_offsets = NULL; bc->osr_entries = NULL;
     bc->jit_tier = JIT_TIER_INTERP;
     bc->loops_hot = 1;
+    bc->loop_floats = malloc((size_t)bc->local_count + 1);
+    for (int r = 0; bc->loop_floats && r < bc->local_count; r++) bc->loop_floats[r] = IS_FLOAT_BITS(regs[r]);
     bc->loop_iterations = GLOW_OSR_THRESHOLD;
 }
 
@@ -2162,6 +2164,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
     jit_emit_byte(buf, 0x75);                             // jnz skip
     uint32_t pos = buf->size; jit_emit_byte(buf, 0);
     emit_mov_arg1_imm64(buf, (uintptr_t)bc);
+    lc_mov(buf, ARG2, 12);                                // R
     emit_mov_rax_imm64(buf, (uintptr_t)jit_loops_hot);
     emit_call_rax(buf);
     emit_side_exit(buf, i);
@@ -3253,6 +3256,7 @@ void jit_compile_specialized(FuncEntry *fe, TypeSignature sig) {
     sbc->local_count = fe->body->local_count;
     sbc->captures = fe->body->captures;
     sbc->loops_hot = 1;   /* it goes away: nothing can count for it */
+    sbc->loop_floats = fe->body->loop_floats;
     propagate_types(sbc->code, sbc->count, fe->param_count, sig, fe);
     jit_compile_ext(sbc, fe, sig);
     if (sbc->jit_code) func_add_specialization(fe, sig, sbc->jit_code, sbc->jit_size);
@@ -4071,6 +4075,7 @@ static void a64_round_end(A64 *a, Bytecode *bc, const JitLoops *loops, int i) {
     uint32_t skip = a64_here(a);
     a64_emit(a, a64_cbnz(10, 0));
     a64_mov_imm(a, 0, (uintptr_t)bc);
+    a64_emit(a, a64_mov_reg(1, 19));   /* R */
     a64_call(a, (const void*)jit_loops_hot);
     a64_side_exit(a, i);
     a64_link_here(a, skip);
@@ -4501,6 +4506,7 @@ void jit_compile_specialized(FuncEntry *fe, TypeSignature sig) {
     sbc->local_count = fe->body->local_count;
     sbc->captures = fe->body->captures;
     sbc->loops_hot = 1;   /* it goes away: nothing can count for it */
+    sbc->loop_floats = fe->body->loop_floats;
     jit_compile_ext(sbc, fe, sig);
     if (sbc->jit_code) func_add_specialization(fe, sig, sbc->jit_code, sbc->jit_size);
     else func_add_specialization(fe, sig, (void*)1, 0);

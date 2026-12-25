@@ -58,6 +58,52 @@ static void lc_is(JITBuffer *b, int m, int kind) {
     a64_emit(b, a64_cmp(9, 16));
 }
 
+/* ---- Floating-point registers: d8 to d15 would need restoring ---- */
+
+static const int loop_float_homes[] = { 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 };
+
+static void lc_float(JITBuffer *b, int to, int from) { if (to != from) a64_emit(b, a64_fmov(to, from)); }
+static void lc_float_bits(JITBuffer *b, int to, int from) { a64_emit(b, a64_fmov_d_x(to, from)); }
+static void lc_float_int(JITBuffer *b, int to, int from) { a64_emit(b, a64_scvtf_fixed(to, from, 16)); }
+/* The flags for whether from has a fraction; m is it without. Costs d2. */
+static void a64_fraction(JITBuffer *b, int m, int from) {
+    a64_emit(b, a64_fcvtzs(m, from)); a64_emit(b, a64_scvtf(2, m)); a64_emit(b, a64_fcmp(2, from));
+}
+static void lc_float_box(JITBuffer *b, int m, int from, int given) {
+    uint32_t is = 0;
+    if (given) {
+        a64_emit(b, a64_lsr_imm(16, m, 48));
+        a64_emit(b, a64_eor_ones(16, 16, 3, 12));   /* 0x7ff8 */
+        is = a64_here(b);
+        a64_emit(b, a64_cbnz(16, 0));
+    }
+    a64_fraction(b, 16, from);
+    a64_emit(b, a64_fmov_x_d(m, from));
+    a64_emit(b, a64_movk(16, 0x7FF8, 3));
+    a64_emit(b, a64_csel(m, 16, m, A64_EQ));
+    if (given) a64_link_here(b, is);
+}
+/* The flags for the exponent of the double with the bits m: from 0x42e on it is 2^47 or more, infinite or not a number. */
+static void a64_exponent(JITBuffer *b, int m) { a64_emit(b, a64_ubfx(9, m, 52, 11)); a64_emit(b, a64_cmp_imm(9, 0x42e)); }
+static void lc_float_load(LoopCode *c, int to) {
+    JITBuffer *b = c->buf;
+    lc_is(b, 0, LV_INT);
+    uint32_t other = a64_bcond_fwd(b, A64_NE);
+    a64_emit(b, a64_lsl_imm(16, 0, 16)); lc_float_int(b, to, 16);
+    uint32_t done = a64_b_fwd(b);
+    a64_link_here(b, other);
+    a64_emit(b, a64_and_ones(9, 9, 3, 13)); a64_emit(b, a64_cmp(9, 16));   /* IS_FLOAT_BITS */
+    lc_fail(c, A64_EQ);
+    lc_float_bits(b, to, 0);
+    a64_link_here(b, done);
+}
+static void lc_float_do(LoopCode *c, int op, int a, int d) {
+    JITBuffer *b = c->buf;
+    a64_emit(b, op == OP_DIV ? a64_fdiv(0, a, d) : op == OP_ADD || op == OP_ADD_INT ? a64_fadd(0, a, d) : op == OP_SUB || op == OP_SUB_INT ? a64_fsub(0, a, d) : a64_fmul(0, a, d));
+    a64_emit(b, a64_fmov_x_d(0, 0)); a64_exponent(b, 0);
+    lc_fail(c, A64_HS);                           /* also after a division by zero, where the ordinary code raises */
+}
+
 /* x0 = v % or // v2, shifted. */
 static void lc_divide(LoopCode *c, int v, int v2, int quotient) {
     JITBuffer *b = c->buf;
@@ -137,7 +183,12 @@ static int lc_truth(LoopCode *c, int v) {
 
 /* The flags for v[0] compared with v[1]; returns the condition for op. */
 static int lc_compare(LoopCode *c, int op, const int *v) {
-    if (c->l->kind[v[0]] == LV_BOOL) { lc_boxed(c, 0, v[0]); lc_boxed(c, 1, v[1]); a64_emit(c->buf, a64_cmp(0, 1)); }
+    if (c->l->kind[v[0]] == LV_NUM || c->l->kind[v[1]] == LV_NUM) {
+        int a = lc_number(c, 0, v[0]);
+        a64_emit(c->buf, a64_fcmp(a, lc_number(c, 1, v[1])));
+        lc_fail(c, A64_VS);                       /* not a number */
+    }
+    else if (c->l->kind[v[0]] == LV_BOOL) { lc_boxed(c, 0, v[0]); lc_boxed(c, 1, v[1]); a64_emit(c->buf, a64_cmp(0, 1)); }
     else lc_sum(c, A64_XZR, 1, v[0], v[1]);
     return lc_condition(op);
 }
@@ -212,6 +263,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             a64_emit(b, a64_ldr_elem(0, 2, 1));
             if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL) { lc_is(b, 0, l->kind[w]); lc_fail(c, A64_NE); }
             if (l->kind[w] == LV_INT) { lc_unbox(b, 0); lc_set_int(c, live, w); }
+            else if (l->kind[w] == LV_NUM) { lc_float_load(c, 0); lc_set_number(c, live, w); }
             else lc_set(c, live, w);
             return;
         case OP_ITER_NEXT:
@@ -226,6 +278,14 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             a64_emit(b, a64_ldr(2, 2, offsetof(List, items)));
             a64_emit(b, a64_ldr_elem(2, 2, 1));
             if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL) { lc_is(b, 2, l->kind[w]); lc_fail(c, A64_NE); }
+            if (l->kind[w] == LV_NUM) {
+                lc_mov(b, 17, 0); lc_mov(b, 0, 2);
+                lc_float_load(c, 0);
+                a64_emit(b, a64_add_imm(1, 1, 1));
+                a64_emit(b, a64_str(1, 17, offsetof(Iterator, index)));
+                lc_set_number(c, live, w);
+                return;
+            }
             a64_emit(b, a64_add_imm(1, 1, 1));
             a64_emit(b, a64_str(1, 0, offsetof(Iterator, index)));
             lc_mov(b, 0, 2);
@@ -236,7 +296,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             lc_item(c, v[0], v[1]);
             /* The write barrier, as in a64_list_put. It is for the collector,
                which does not look for numbers and bools. */
-            if (l->kind[v[2]] != LV_INT && l->kind[v[2]] != LV_BOOL) {
+            if (!loop_is_number(l->kind[v[2]]) && l->kind[v[2]] != LV_BOOL) {
                 a64_emit(b, a64_ldrb(2, 0, offsetof(GCObject, generation)));
                 uint32_t young = a64_here(b);
                 a64_emit(b, a64_cbz(2, 0));
@@ -260,10 +320,12 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
 
 /* The way in: goes to the ordinary code unless every variable is what the copy
    needs, and loads the CPU registers. */
-static void lc_enter(LoopCode *c, const unsigned int *misses) {
+static int lc_enter(LoopCode *c, const unsigned int *misses) {
     LoopPlan *l = c->l;
     JITBuffer *b = c->buf;
-    loop_assign(l, loop_homes, sizeof(loop_homes) / sizeof(*loop_homes), c->home);
+    loop_assign(l, LV_INT, loop_homes, sizeof(loop_homes) / sizeof(*loop_homes), c->home);
+    loop_assign(l, LV_NUM, loop_float_homes, sizeof(loop_float_homes) / sizeof(*loop_float_homes), c->home);
+    for (int v = 0; v < l->n; v++) if (l->kind[v] == LV_NUM && c->home[v] < 0) return 0;
     a64_mov_imm(b, 0, (uintptr_t)misses);
     a64_emit(b, a64_ldr_w(0, 0, 0));
     a64_emit(b, a64_cmp_imm(0, LOOP_MAX_MISSES));
@@ -278,6 +340,7 @@ static void lc_enter(LoopCode *c, const unsigned int *misses) {
     for (int v = 0; v < l->n; v++) {
         if (!(l->live[l->head] & loop_bit(v)) || l->kind[v] == LV_ANY) continue;
         lc_load(b, 0, l->reg[v]);
+        if (l->kind[v] == LV_NUM) { lc_float_load(c, c->home[v]); continue; }
         lc_is(b, 0, l->kind[v]);
         lc_jump(c, A64_NE, NO_COPY, 0);
         if (l->kind[v] == LV_ITER) {
@@ -299,6 +362,7 @@ static void lc_enter(LoopCode *c, const unsigned int *misses) {
         lc_unbox(b, c->home[v]);
     }
     a64_mov_imm(b, 15, (uintptr_t)&glow_vm->gil.waiters);
+    return 1;
 }
 
 /* Before the copy is left, once R has what the program still reads. */

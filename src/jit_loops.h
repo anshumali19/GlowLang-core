@@ -1,8 +1,8 @@
-/* Loops over whole numbers, compiled a second time (included by jit.c).
+/* Loops over numbers, compiled a second time (included by jit.c).
 
    The ordinary compiled code keeps every variable in the register file R and
    checks the type of every operand of every instruction. An inner loop that
-   only counts, compares, calculates with whole numbers and reads or writes
+   only counts, compares, calculates with numbers and reads or writes
    lists gets a second copy, placed before its first instruction. That copy
    checks the types of its variables once, at its start, and keeps them in
    CPU registers.
@@ -12,6 +12,15 @@
    checks of an instruction come before it changes anything, so the copy then
    writes the variables the program still needs back to R and jumps to that
    same instruction in the ordinary code. The ordinary code does not change.
+
+   A number that may have a fraction (LV_NUM) is in a floating-point register,
+   as the double equal to it. A program can tell a whole number from a float
+   that holds one (type(2.0)). What the copy calculates is nearer to 0 than
+   2^47, and a whole number when it has no fraction, as in num_from_double; the
+   ordinary code does the rest. A variable that may get a value as it is, from
+   a list, a constant or before the loop (LoopPlan.given), has that value in R
+   too. A calculation puts a whole number there instead: then the register
+   tells what the value is.
 
    A global counts as a variable too: nothing but this thread can look at it
    until another thread gets its turn, and the copy writes back before that.
@@ -33,8 +42,8 @@
 #define LOOP_MAX_MISSES 64    /* shortcut: after leaving the copy in the middle this often, a loop stays in the ordinary code for good */
 
 /* What the copy knows about a variable. A whole number may be in a CPU
-   register; all others stay in R. */
-enum { LV_UNKNOWN, LV_INT, LV_BOOL, LV_LIST, LV_ITER, LV_ANY };   /* LV_ITER: a `for each` over a list */
+   register, and a number that may have a fraction is; all others stay in R. */
+enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_LIST, LV_ITER, LV_ANY };   /* LV_ITER: a `for each` over a list */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
 typedef struct {
@@ -47,6 +56,7 @@ typedef struct {
     const Bytecode *body[LOOP_CALLS];
     int head, end;
     int globals;                        /* how many the program has */
+    int floats;                         /* numbers may have a fraction; else such instructions are left to the ordinary code */
     int calls;                          /* only looking: calls that can be written in count as possible */
     int own_regs;                       /* the registers of the function; from here on, those of functions written in */
     int n;                              /* variables */
@@ -58,6 +68,7 @@ typedef struct {
     unsigned char kind[LOOP_VARS];
     int uses[LOOP_VARS];
     uint64_t written;                   /* variables the copy writes */
+    uint64_t given, made;               /* LV_NUM variables that may get a value as it is, and those that may get one the copy calculated */
     uint64_t apart[LOOP_VARS];          /* variables needed at the same time */
     unsigned char *run;                 /* per instruction of the loop, from head */
     unsigned char *at;                  /* per register or global: 1 + its variable, or 0 */
@@ -65,8 +76,9 @@ typedef struct {
 } LoopPlan;
 
 /* What one instruction reads and writes, as kinds (LV_UNKNOWN: a value of any
-   kind, the same for a move's two sides). */
-typedef struct { int w, wkind, n, r[3], rkind[3], truth, moves, equal; } LoopOp;
+   kind, the same for a move's two sides). numbers: it reads numbers of either
+   kind. result: LV_INT when whole numbers give a whole number, else LV_NUM. */
+typedef struct { int w, wkind, n, r[3], rkind[3], truth, moves, equal, numbers, result; } LoopOp;
 
 /* Can a call of the function be written into a copy? It must be short, only
    calculate, and only jump forward. Marks the instructions that can run. */
@@ -85,7 +97,7 @@ static int loop_callee(const FuncEntry *fe, unsigned char *runs) {
                 runs[p->arg] = 1;
                 if (p->op == OP_JUMP) continue;
                 break;
-            case OP_NOP: case OP_MOVE: case OP_CONST_INT: case OP_CONST_BOOL: case OP_LOAD_VAR:
+            case OP_NOP: case OP_MOVE: case OP_CONST_INT: case OP_CONST_FLOAT: case OP_CONST_BOOL: case OP_LOAD_VAR: case OP_DIV:
             case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
             case OP_MOD: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
             case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
@@ -126,6 +138,11 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_NOP: return 1;
         case OP_JUMP: case OP_SKIP: case OP_STOP: return loop_jumps(p);
         case OP_CONST_INT: o->w = p->r0; o->wkind = LV_INT; return 1;
+        case OP_CONST_FLOAT: {   /* also a whole number that does not fit in 32 bits; a very large one is an object */
+            Value number = *(const Value *)p->ptr;
+            o->w = p->r0; o->wkind = LV_NUM;
+            return l->floats && (IS_INT(number) || GET_TYPE(number) == VAL_FLOAT);
+        }
         case OP_CONST_BOOL: o->w = p->r0; o->wkind = LV_BOOL; return 1;
         case OP_MOVE: o->w = p->r0; o->r[0] = p->r1; o->n = 1; o->moves = 1; return 1;
         case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET:
@@ -137,7 +154,12 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_SHL: case OP_SHR:
             if (!loop_const_before(l, i, &c) || c < 0 || c > 46) return 0;
             goto two_ints;
+        case OP_DIV:
+            if (!l->floats) return 0;   /* fall through */
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
+            o->w = p->r0; o->result = p->op == OP_DIV ? LV_NUM : LV_INT;
+            o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->numbers = 1;
+            return 1;
         case OP_MOD: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR:
         two_ints:
             o->w = p->r0; o->wkind = LV_INT;
@@ -150,9 +172,12 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_LT: case OP_GT: case OP_LTE: case OP_GTE:
         case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
             o->w = p->r0; o->wkind = LV_BOOL;
-            o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->rkind[0] = o->rkind[1] = LV_INT;
+            o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->numbers = 1;
             return 1;
-        case OP_NEG: case OP_BITNOT:
+        case OP_NEG:
+            o->w = p->r0; o->result = LV_INT; o->n = 1; o->r[0] = p->r1; o->numbers = 1;
+            return 1;
+        case OP_BITNOT:
             o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_INT;
             return 1;
         case OP_NOT:
@@ -248,6 +273,30 @@ static int loop_kind(LoopPlan *l, int v, int kind, int *changed) {
     l->kind[v] = (unsigned char)kind;
     *changed = 1;
     return 1;
+}
+
+static int loop_is_number(int kind) { return kind == LV_INT || kind == LV_NUM; }
+
+/* The same for a number: LV_INT, or LV_NUM when it may have a fraction. */
+static int loop_number(LoopPlan *l, int v, int kind, int *changed) {
+    if (!l->kind[v] || (l->kind[v] == LV_INT && kind == LV_NUM)) { l->kind[v] = (unsigned char)kind; *changed = 1; }
+    return loop_is_number(l->kind[v]);
+}
+
+/* Did the register or global of variable v hold a float when the loops had
+   run long? Only a hint: the copy checks what it reads. */
+static int loop_saw_float(const LoopPlan *l, int v) {
+    int r = l->reg[v];
+    if (!l->floats) return 0;
+    if (r >= LOOP_REGS) return IS_FLOAT_BITS(glow_vm->globals.values[r - LOOP_REGS]);
+    return r < l->own_regs && l->bc->loop_floats && l->bc->loop_floats[r];
+}
+/* Is what variable v has at the start of a round what its register had then? */
+static int loop_at_head(const LoopPlan *l, int v) {
+    if (l->name[v] < LOOP_REGS + l->globals) return 1;
+    for (int s = 0; s < l->nsplits; s++)
+        if (l->split[s][l->head] && loop_life(l, l->split[s][l->head]) == l->name[v]) return 1;
+    return 0;
 }
 
 /* The registers an instruction may read, r and all in from..to, and the one it
@@ -377,15 +426,18 @@ static int loop_split_at(LoopPlan *l, int i) {
 
 /* Finds every variable's kind. An instruction that needs a variable to be
    two things gets its registers split; if that was done already, it is left
-   to the ordinary code. Then the search starts again. */
+   to the ordinary code. Then the search starts again. When that need was a
+   whole number and it may have a fraction, there is no plan with floats. */
 static int loop_kinds(LoopPlan *l, unsigned char *leave) {
-    int whole = 0;   /* too many variables when registers are split */
+    int number, split, whole = 0;   /* too many variables when registers are split */
     LoopOp *ops = malloc(sizeof(LoopOp) * (size_t)(l->end - l->head + 1));   /* with variables for registers */
     int i, full, done = 0;
     if (!ops) return 0;
 again:
     if (!loop_reach(l, leave)) goto end;
     memset(l->kind, 0, sizeof(l->kind));
+    uint64_t needs = 0, reads = 0;   /* variables that must be whole numbers; those that get items of a list */
+    split = 0;
     for (i = l->head; i <= l->end; i++) {
         LoopOp *o = &ops[i - l->head];
         if (l->run[i - l->head] != LR_FAST) continue;
@@ -394,26 +446,53 @@ again:
         for (int k = 0; k < o->n; k++) if ((o->r[k] = loop_var(l, o->r[k], 1)) < 0) goto conflict;
     }
     for (int pass = 0; pass < 3; pass++) {
-        /* 0: what the instructions need. 1: what only decides a jump is a
+        /* A number is a whole one until something shows it may have a fraction.
+           0: what the instructions need. 1: what only decides a jump is a
            bool, and what is only compared a whole number. 2: what is only carried around may be anything. */
         if (pass == 2) for (int v = 0; v < l->n; v++) if (!l->kind[v]) l->kind[v] = LV_ANY;
         for (int changed = 1; changed;) {
             changed = 0;
+            for (int v = 0; v < l->n; v++)
+                if (l->kind[v] == LV_INT && loop_at_head(l, v) && loop_saw_float(l, v)) { l->kind[v] = LV_NUM; changed = 1; }
             for (i = l->head; i <= l->end; i++) {
                 if (l->run[i - l->head] != LR_FAST) continue;
                 const LoopOp *o = &ops[i - l->head];
                 int a = o->r[0], b = o->r[1], ok = 1;
-                if (o->w >= 0) ok = loop_kind(l, o->w, o->wkind, &changed);
+                if (o->w >= 0) ok = loop_is_number(o->wkind) ? loop_number(l, o->w, o->wkind, &changed) : loop_kind(l, o->w, o->wkind, &changed);
                 for (int k = 0; ok && k < o->n; k++) ok = loop_kind(l, o->r[k], o->rkind[k], &changed);
-                if (ok && o->w >= 0 && !o->wkind && !o->moves) ok = l->kind[o->w] != LV_ITER;   /* read from a list: the check for it is only at the start */
-                if (ok && o->moves) ok = loop_kind(l, o->w, l->kind[a], &changed) && loop_kind(l, a, l->kind[o->w], &changed);
+                for (int k = 0; k < o->n; k++) if (o->rkind[k] == LV_INT || (o->w >= 0 && (o->moves || o->result) && (needs & loop_bit(o->w)))) {
+                    if (!(needs & loop_bit(o->r[k]))) { needs |= loop_bit(o->r[k]); changed = 1; }
+                }
+                if (ok && o->numbers) {
+                    int kind = o->result;
+                    for (int k = 0; ok && k < o->n; k++) {
+                        ok = loop_number(l, o->r[k], LV_INT, &changed);
+                        if (l->kind[o->r[k]] == LV_NUM) kind = LV_NUM;
+                    }
+                    if (ok && o->result) ok = loop_number(l, o->w, kind, &changed);
+                    /* An item of a list used with a number that may have a fraction may have one too. */
+                    for (int k = 0; ok && pass && kind == LV_NUM && k < o->n; k++) {
+                        int v = o->r[k];
+                        if (l->kind[v] != LV_INT || !(reads & loop_bit(v))) continue;
+                        if (!(needs & loop_bit(v))) { l->kind[v] = LV_NUM; changed = 1; }
+                        else if (!whole && loop_split(l, l->reg[v])) { split = 1; goto conflict; }
+                    }
+                } else if (ok && o->w >= 0 && !o->wkind && !o->moves) {   /* read from a list */
+                    reads |= loop_bit(o->w);
+                    ok = l->kind[o->w] != LV_ITER;   /* the check for it is only at the start */
+                    if (l->kind[o->w] == LV_INT && loop_saw_float(l, o->w)) { l->kind[o->w] = LV_NUM; changed = 1; }
+                }
+                if (ok && o->moves && (loop_is_number(l->kind[a]) || loop_is_number(l->kind[o->w])))
+                    ok = loop_number(l, a, LV_INT, &changed) && loop_number(l, o->w, l->kind[a], &changed);
+                else if (ok && o->moves) ok = loop_kind(l, o->w, l->kind[a], &changed) && loop_kind(l, a, l->kind[o->w], &changed);
                 if (ok && o->equal) {
                     if (pass == 1 && !l->kind[a] && !l->kind[b]) { l->kind[a] = LV_INT; changed = 1; }
-                    ok = loop_kind(l, a, l->kind[b], &changed) && loop_kind(l, b, l->kind[a], &changed) && l->kind[a] <= LV_BOOL;
+                    if (loop_is_number(l->kind[a]) || loop_is_number(l->kind[b])) ok = loop_number(l, a, LV_INT, &changed) && loop_number(l, b, LV_INT, &changed);
+                    else ok = loop_kind(l, a, l->kind[b], &changed) && loop_kind(l, b, l->kind[a], &changed) && l->kind[a] <= LV_BOOL;
                 }
                 if (ok && o->truth) {
                     if (pass == 1 && !l->kind[a]) { l->kind[a] = LV_BOOL; changed = 1; }
-                    ok = l->kind[a] != LV_LIST && l->kind[a] != LV_ITER;
+                    ok = l->kind[a] != LV_LIST && l->kind[a] != LV_ITER && l->kind[a] != LV_NUM;
                 }
                 if (!ok) goto conflict;
             }
@@ -424,9 +503,19 @@ again:
 conflict:
     full = l->n == LOOP_VARS;
     if (full && !l->nsplits) goto end;
+    number = 0;
+    if (!full) {
+        const LoopOp *o = &ops[i - l->head];
+        number = o->w >= 0 && l->kind[o->w] == LV_NUM;
+        for (int k = 0; k < o->n; k++) number |= l->kind[o->r[k]] == LV_NUM;
+    }
     while (l->n) l->at[loop_place(l, l->name[--l->n])] = 0;   /* while the lifetimes they name are still known */
     if (full) { loop_unsplit(l); whole = 1; }
-    else if (whole || !loop_split_at(l, i)) leave[i - l->head] = 1;
+    else if (split) goto again;
+    else if (whole || !loop_split_at(l, i)) {
+        if (number) goto end;
+        leave[i - l->head] = 1;
+    }
     goto again;
 end:
     free(ops);
@@ -572,7 +661,7 @@ static int loop_possible(const Bytecode *bc, const unsigned char *targets, int h
     LoopPlan *l = calloc(1, sizeof(LoopPlan));
     int ok = 0;
     if (leave && l && targets) {
-        l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count; l->calls = 1; l->run = leave + n;
+        l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count; l->calls = l->floats = 1; l->run = leave + n;
         ok = loop_reach(l, leave);
     }
     free(leave); free(l);
@@ -581,10 +670,11 @@ static int loop_possible(const Bytecode *bc, const unsigned char *targets, int h
 
 /* Plans the copy of the loop from head to end, with the small functions it
    calls written in or not; 0 when it gets none. */
-static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end, int widen) {
+static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end, int widen, int floats) {
     memset(l, 0, sizeof(*l));
     l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count;
     l->own_regs = bc->local_count;
+    l->floats = floats;
     if (widen) {
         if (!loop_widen(l, bc, head, end)) { loop_free(l); return 0; }
         bc = l->bc; targets = l->targets; head = l->head; end = l->end;
@@ -610,14 +700,30 @@ static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targe
         l->apart[w] |= others;
         for (int v = 0; v < l->n; v++) if (others & loop_bit(v)) l->apart[v] |= loop_bit(w);
     }
+    for (int v = 0; v < l->n; v++) if (l->kind[v] == LV_NUM) l->given |= l->live[head] & loop_bit(v);
+    for (int changed = 1; changed;) {
+        uint64_t given = l->given, made = l->made;
+        for (int i = head; i <= end; i++) {
+            LoopOp o;
+            if (l->run[i - head] != LR_FAST) continue;
+            loop_op(l, i, &o);
+            int w = o.w < 0 ? -1 : loop_var(l, o.w, 0);
+            if (w < 0 || l->kind[w] != LV_NUM) continue;
+            int from = o.moves ? loop_var(l, o.r[0], 0) : -1;
+            int is_int = (o.moves ? l->kind[from] : o.wkind) == LV_INT;
+            if (is_int || o.result || (l->made & loop_bit(from))) l->made |= loop_bit(w);
+            if (o.moves ? (l->given & loop_bit(from)) != 0 : !is_int && !o.result) l->given |= loop_bit(w);
+        }
+        changed = given != l->given || made != l->made;
+    }
     return 1;
 }
 
-/* Gives the whole numbers one of the count CPU registers in regs each, the most used
-   first; variables never needed at the same time share one. -1: it stays in R. */
-static void loop_assign(const LoopPlan *l, const int *regs, int count, int *home) {
+/* Gives the variables of this kind one of the count CPU registers in regs each, the most used
+   first; variables never needed at the same time share one. The others keep -1. */
+static void loop_assign(const LoopPlan *l, int kind, const int *regs, int count, int *home) {
     uint64_t left = 0, in[LOOP_VARS] = {0};
-    for (int v = 0; v < l->n; v++) { home[v] = -1; if (l->kind[v] == LV_INT) left |= loop_bit(v); }
+    for (int v = 0; v < l->n; v++) if (l->kind[v] == kind) left |= loop_bit(v);
     while (left) {
         int best = -1, h = 0;
         for (int v = 0; v < l->n; v++) if ((left & loop_bit(v)) && (best < 0 || l->uses[v] > l->uses[best])) best = v;
@@ -631,8 +737,8 @@ static void loop_assign(const LoopPlan *l, const int *regs, int count, int *home
 
 /* A move or a constant is not done when it is met: many are only for the next
    instruction, which can use the source itself. */
-enum { LATE_NO, LATE_CONST, LATE_COPY };
-typedef struct { int how, arg; } LoopLate;   /* the constant, or the variable to copy */
+enum { LATE_NO, LATE_CONST, LATE_FLOAT, LATE_COPY };
+typedef struct { int how, arg; } LoopLate;   /* the constant, the instruction that has the float, or the variable to copy */
 
 enum { LEAVE_AT, LEAVE_TO, LEAVE_POLL };   /* at instruction i of the ordinary code; to what follows a jump to i; let another thread run, then start again */
 typedef struct { int how, i, miss; LoopLate late[LOOP_VARS]; } LoopExit;
@@ -642,14 +748,14 @@ typedef struct { uint32_t pos; int exit, label; } LoopPatch;   /* exit -1: to th
 typedef struct {
     JITBuffer *buf;
     LoopPlan *l;
-    int home[LOOP_VARS];     /* the CPU register of each variable, or -1 */
+    int home[LOOP_VARS];     /* the CPU register of each variable, or -1; the floating-point register of an LV_NUM one */
     LoopLate late[LOOP_VARS];
     uint64_t checked;        /* lists checked before the loop */
     LoopExit *exits; int nexits;
     LoopPatch *patches; int npatches;
     uint32_t *labels;        /* per instruction, from head */
     int fail;                /* the exit for a failed check of this instruction, or -1 */
-    int i;
+    int i;                   /* the instruction, or -1: on the way in */
 } LoopCode;
 
 enum { CC_ALWAYS = -1 };              /* else a condition of the CPU, whose inverse is ^ 1 */
@@ -662,6 +768,12 @@ static void lc_load(JITBuffer *b, int to, int r);      /* from r of LoopPlan.reg
 static void lc_store(JITBuffer *b, int from, int r);
 static void lc_box(JITBuffer *b, int m);               /* a shifted whole number to how R holds it */
 static void lc_unbox(JITBuffer *b, int m);
+static void lc_float(JITBuffer *b, int to, int from);              /* a move between floating-point registers; 0 to 2 are for calculations */
+static void lc_float_bits(JITBuffer *b, int to, int from);         /* the double whose bits are in the CPU register from */
+static void lc_float_int(JITBuffer *b, int to, int from);          /* the double equal to a shifted whole number; changes from */
+static void lc_float_box(JITBuffer *b, int m, int from, int given);   /* m = what R holds for a number the copy calculated; given: unless m is a float, then that is it. Costs 2 */
+static void lc_float_load(LoopCode *c, int to);                    /* the number LC_RESULT, as R holds it; fails for any other value */
+static void lc_float_do(LoopCode *c, int op, int a, int d);        /* 0 = a op d, unless the ordinary code has to do it */
 static uint32_t lc_hop(JITBuffer *b, int cc);
 static int lc_patch(JITBuffer *b, uint32_t at, uint32_t to);   /* 0: too far */
 static void lc_round(LoopCode *c, int cc);
@@ -669,7 +781,7 @@ static int lc_truth(LoopCode *c, int v);
 static int lc_compare(LoopCode *c, int op, const int *v);
 static void lc_bool(JITBuffer *b, int cc);
 static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint64_t live);
-static void lc_enter(LoopCode *c, const unsigned int *misses);
+static int lc_enter(LoopCode *c, const unsigned int *misses);   /* 0: too few floating-point registers */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses);
 
 static void lc_jump(LoopCode *c, int cc, int exit, int label) {
@@ -688,6 +800,7 @@ static int lc_const(const LoopCode *c, int v, int *k) { *k = c->late[v].arg; ret
 
 /* A check of this instruction fails on condition cc: the ordinary code does it. */
 static void lc_fail(LoopCode *c, int cc) {
+    if (c->i < 0) { lc_jump(c, cc, NO_COPY, 0); return; }
     if (c->fail < 0) c->fail = lc_exit(c, LEAVE_AT, c->l->start ? c->l->start[c->i] : c->i, 1);
     lc_jump(c, cc, c->fail, 0);
 }
@@ -701,18 +814,53 @@ static void lc_int(LoopCode *c, int m, int v) {
     lc_load(c->buf, m, c->l->reg[v]);
     lc_unbox(c->buf, m);
 }
+static int lc_given(const LoopCode *c, int v) { return (c->l->given & loop_bit(v)) != 0; }
+/* The number of an OP_CONST_FLOAT: a float, or a whole number that does not fit in 32 bits. */
+static Value lc_float_const(const LoopCode *c, int i) { return *(const Value *)c->l->bc->code[i].ptr; }
+
+/* The floating-point register that has the number v: its own, or x. Costs LC_SPARE. */
+static int lc_number(LoopCode *c, int x, int v) {
+    int k, s = lc_source(c, v);
+    if (lc_const(c, v, &k) || c->late[v].how == LATE_FLOAT) {
+        Value number = c->late[v].how == LATE_FLOAT ? lc_float_const(c, k) : value_int(k);
+        lc_imm(c->buf, LC_SPARE, (int64_t)(IS_INT(number) ? value_float((double)AS_INT(number)) : number));
+        lc_float_bits(c->buf, x, LC_SPARE);
+        return x;
+    }
+    if (c->l->kind[s] == LV_NUM) return c->home[s];
+    lc_int(c, LC_SPARE, s);
+    lc_float_int(c->buf, x, LC_SPARE);
+    return x;
+}
 /* v as R holds it, into register m. */
 static void lc_boxed(LoopCode *c, int m, int v) {
     int k, s = lc_source(c, v);
+    if (c->late[v].how == LATE_FLOAT) { lc_imm(c->buf, m, (int64_t)lc_float_const(c, c->late[v].arg)); return; }
     if (lc_const(c, v, &k)) { lc_imm(c->buf, m, (int64_t)(c->l->kind[v] == LV_BOOL ? value_bool(k) : value_int(k))); return; }
+    if (c->l->kind[s] == LV_NUM) {
+        if (lc_given(c, s)) lc_load(c->buf, m, c->l->reg[s]);
+        if (c->l->made & loop_bit(s)) lc_float_box(c->buf, m, c->home[s], lc_given(c, s));
+        return;
+    }
     if (c->l->kind[s] != LV_INT || c->home[s] < 0) { lc_load(c->buf, m, c->l->reg[s]); return; }
     lc_mov(c->buf, m, c->home[s]);
     lc_box(c->buf, m);
 }
+/* What R[w] becomes when w gets the number v, into register m. */
+static void lc_given_as(LoopCode *c, int m, int v) {
+    int s = lc_source(c, v);
+    if (c->late[v].how == LATE_CONST || c->late[v].how == LATE_FLOAT) lc_boxed(c, m, v);
+    else if (lc_given(c, s)) lc_load(c->buf, m, c->l->reg[s]);
+    else lc_imm(c->buf, m, (int64_t)value_int(0));
+}
 /* Does the late move or constant of v; uses LC_SPARE only. */
 static void lc_do(LoopCode *c, int v) {
     if (c->l->kind[v] == LV_INT && c->home[v] >= 0) lc_int(c, c->home[v], v);
-    else { lc_boxed(c, LC_SPARE, v); lc_store(c->buf, LC_SPARE, c->l->reg[v]); }
+    else if (c->l->kind[v] != LV_NUM) { lc_boxed(c, LC_SPARE, v); lc_store(c->buf, LC_SPARE, c->l->reg[v]); }
+    else {
+        if (lc_given(c, v)) { lc_given_as(c, LC_SPARE, v); lc_store(c->buf, LC_SPARE, c->l->reg[v]); }
+        lc_float(c->buf, c->home[v], lc_number(c, c->home[v], v));
+    }
     c->late[v].how = LATE_NO;
 }
 /* Before variable w (or -1) changes and what is not live any more loses its
@@ -746,6 +894,11 @@ static uint32_t lc_tag(int kind) { return kind == LV_INT ? 0x7ff8 : kind == LV_B
 static void lc_set_int(LoopCode *c, uint64_t live, int w) {
     lc_settle(c, live, w);
     if (!(live & loop_bit(w))) return;
+    if (c->l->kind[w] == LV_NUM) {
+        lc_float_int(c->buf, c->home[w], LC_RESULT);
+        if (lc_given(c, w)) { lc_imm(c->buf, LC_RESULT, (int64_t)value_int(0)); lc_store(c->buf, LC_RESULT, c->l->reg[w]); }
+        return;
+    }
     if (c->home[w] >= 0) { lc_mov(c->buf, c->home[w], LC_RESULT); return; }
     lc_box(c->buf, LC_RESULT);
     lc_store(c->buf, LC_RESULT, c->l->reg[w]);
@@ -753,6 +906,14 @@ static void lc_set_int(LoopCode *c, uint64_t live, int w) {
 static void lc_set(LoopCode *c, uint64_t live, int w) {
     lc_settle(c, live, w);
     if (live & loop_bit(w)) lc_store(c->buf, LC_RESULT, c->l->reg[w]);
+}
+
+/* The same for a number in floating-point register 0; LC_RESULT is what R[w] becomes. */
+static void lc_set_number(LoopCode *c, uint64_t live, int w) {
+    lc_settle(c, live, w);
+    if (!(live & loop_bit(w))) return;
+    lc_float(c->buf, c->home[w], 0);
+    if (lc_given(c, w)) lc_store(c->buf, LC_RESULT, c->l->reg[w]);
 }
 
 /* Goes to instruction i on condition cc. */
@@ -794,13 +955,22 @@ static int lc_instruction(LoopCode *c, int i) {
             lc_settle(c, live, w);
             c->late[w] = (LoopLate){ LATE_CONST, p->arg };
             return 1;
+        case OP_CONST_FLOAT:
+            lc_settle(c, live, w);
+            c->late[w] = (LoopLate){ LATE_FLOAT, i };
+            return 1;
         case OP_MOVE: case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET: {
             LoopLate from = c->late[v[0]];
             int s = lc_source(c, v[0]);
             if (s == w) { lc_settle(c, live, -1); return 1; }
-            if (from.how == LATE_CONST) { lc_settle(c, live, w); c->late[w] = from; return 1; }
+            if (from.how == LATE_CONST || from.how == LATE_FLOAT) { lc_settle(c, live, w); c->late[w] = from; return 1; }
             if (live & loop_bit(s)) { lc_settle(c, live, w); c->late[w] = (LoopLate){ LATE_COPY, s }; return 1; }
-            if (l->kind[w] == LV_INT) { lc_int(c, LC_RESULT, s); lc_set_int(c, live, w); }
+            if (l->kind[w] == LV_NUM) {
+                lc_float(c->buf, 0, lc_number(c, 0, s));
+                if (lc_given(c, w)) lc_given_as(c, LC_RESULT, s);
+                lc_set_number(c, live, w);
+            }
+            else if (l->kind[w] == LV_INT) { lc_int(c, LC_RESULT, s); lc_set_int(c, live, w); }
             else { lc_boxed(c, LC_RESULT, s); lc_set(c, live, w); }
             return 1;
         }
@@ -821,6 +991,16 @@ static int lc_instruction(LoopCode *c, int i) {
             lc_set(c, live, w);
             return 1;
         }
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT: case OP_DIV: case OP_NEG:
+            if (p->op == OP_DIV || l->kind[v[0]] == LV_NUM || (o.n == 2 && l->kind[v[1]] == LV_NUM)) {
+                int a = 0;
+                if (o.n == 2) a = lc_number(c, 0, v[0]);
+                else { lc_imm(c->buf, LC_SPARE, 0); lc_float_bits(c->buf, 0, LC_SPARE); }   /* 0 - v */
+                lc_float_do(c, o.n == 2 ? p->op : OP_SUB, a, lc_number(c, 1, v[o.n - 1]));
+                if (lc_given(c, w)) lc_imm(c->buf, LC_RESULT, (int64_t)value_int(0));
+                lc_set_number(c, live, w);
+                return 1;
+            }   /* fall through */
         default: lc_calculate(c, p, v, w, live); return 1;
     }
 }
@@ -831,7 +1011,7 @@ static void lc_leave(LoopCode *c, const LoopExit *e, uint32_t entry, const unsig
     memcpy(c->late, e->late, sizeof(LoopLate) * (size_t)l->n);
     for (int v = 0; v < l->n; v++) {
         if (!(l->live[e->i] & l->written & loop_bit(v))) continue;
-        if (c->late[v].how == LATE_NO && (l->kind[v] != LV_INT || c->home[v] < 0)) continue;
+        if (c->late[v].how == LATE_NO && !(l->made & loop_bit(v)) && (l->kind[v] != LV_INT || c->home[v] < 0)) continue;
         lc_boxed(c, LC_RESULT, v);
         lc_store(c->buf, LC_RESULT, l->reg[v]);
     }
@@ -842,27 +1022,27 @@ static void lc_leave(LoopCode *c, const LoopExit *e, uint32_t entry, const unsig
     jumps[(*njumps)++] = (JitJump){ e->how == LEAVE_AT ? JIT_PAST_LOOP(to) : to, at };
 }
 
-/* Before the ordinary code of instruction head, when a loop starts there that
-   gets a copy: the copy. */
-static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int at_head, JitJump *jumps, int *njumps) {
+/* The copy, with calls written in and numbers that have a fraction or not; 0 when there is none like that. */
+static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int at_head, JitJump *jumps, int *njumps, int widen, int floats) {
     LoopPlan l;
-    if (!loops->end || !loops->end[at_head]) return;
+    int ok = 0;
     size_t room = LOOP_COPY_ROOM((size_t)(loops->end[at_head] - at_head + 1));
-    if (!loop_plan(&l, bc, targets, at_head, loops->end[at_head], 1) && !loop_plan(&l, bc, targets, at_head, loops->end[at_head], 0)) return;
+    if (!loop_plan(&l, bc, targets, at_head, loops->end[at_head], widen, floats)) return 0;
     int head = l.head;
     size_t n = (size_t)(l.end - head + 1);
     bc = l.bc; targets = l.targets;
-    LoopCode c = { .buf = b, .l = &l };
+    LoopCode c = { .buf = b, .l = &l, .i = -1 };
+    for (int v = 0; v < l.n; v++) c.home[v] = -1;
     if (!owner->loop_misses) owner->loop_misses = calloc((size_t)owner->count, sizeof(unsigned int));
     c.exits = malloc(sizeof(LoopExit) * (n * 3 + 1));
-    c.patches = malloc(sizeof(LoopPatch) * (n * 8 + LOOP_VARS * 4 + LOOP_CALLS + 1));
+    c.patches = malloc(sizeof(LoopPatch) * (n * 8 + LOOP_VARS * 8 + LOOP_CALLS + 1));
     c.labels = calloc(n, sizeof(uint32_t));
     if (!owner->loop_misses || !c.exits || !c.patches || !c.labels) goto done;
 
     uint32_t entry = b->size, filled = loops->fill_at[at_head];
     int first_jump = *njumps;
+    if (!lc_enter(&c, &owner->loop_misses[at_head])) goto done;
     if (!loops->fill_at[at_head]) loops->fill_at[at_head] = entry;
-    lc_enter(&c, &owner->loop_misses[at_head]);
 
     for (int i = head; i <= l.end;) {
         if (l.run[i - head] == LR_NOT_REACHED) { i++; continue; }
@@ -886,9 +1066,18 @@ static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, Ji
         LoopPatch *q = &c.patches[k];
         reached &= lc_patch(b, q->pos, q->exit == NO_COPY ? (uint32_t)b->size : q->exit >= 0 ? at[q->exit] : c.labels[q->label - head]);
     }
-    if (!at || !reached || b->size - entry > room) { b->size = entry; loops->fill_at[at_head] = filled; *njumps = first_jump; }   /* no copy, then */
+    ok = at && reached && b->size - entry <= room;
+    if (!ok) { b->size = entry; loops->fill_at[at_head] = filled; *njumps = first_jump; }
     free(at);
 done:
     free(c.exits); free(c.patches); free(c.labels);
     loop_free(&l);
+    return ok;
+}
+
+/* Before the ordinary code of instruction head, when a loop starts there that
+   gets a copy: the copy. */
+static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int at_head, JitJump *jumps, int *njumps) {
+    if (!loops->end || !loops->end[at_head]) return;
+    for (int how = 3; how >= 0; how--) if (loop_copy(b, bc, owner, loops, targets, at_head, jumps, njumps, how & 1, how >> 1)) return;
 }

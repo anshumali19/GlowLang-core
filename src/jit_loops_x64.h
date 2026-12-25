@@ -8,6 +8,11 @@
    r15 the whole number tag, as in the rest of the compiled code. */
 
 enum { RAX, RCX, RDX, RBX };
+#ifdef GLOW_JIT_WIN64
+enum { ARG2 = RDX };
+#else
+enum { ARG2 = 6 };
+#endif
 static const int loop_homes[] = { 6, 7, 8, 9, 10, 11, 14, RBX };   /* the last two hold constants (emit_pins) that need restoring */
 
 static void x_rr(JITBuffer *b, int op, int reg, int rm) {
@@ -45,7 +50,7 @@ static void lc_store(JITBuffer *b, int from, int r) { x_slot(b, 0x89, from, r); 
 static void x_bytes(JITBuffer *b, const char *s, int n) { for (int k = 0; k < n; k++) jit_emit_byte(b, (uint8_t)s[k]); }
 #define X(b, s) x_bytes(b, s, (int)sizeof(s) - 1)
 
-enum { CC_O = 0x80, CC_AE = 0x83, CC_E = 0x84, CC_NE = 0x85, CC_L = 0x8c, CC_GE = 0x8d, CC_LE = 0x8e, CC_G = 0x8f };
+enum { CC_O = 0x80, CC_B = 0x82, CC_AE = 0x83, CC_E = 0x84, CC_NE = 0x85, CC_BE = 0x86, CC_A = 0x87, CC_P = 0x8a, CC_L = 0x8c, CC_GE = 0x8d, CC_LE = 0x8e, CC_G = 0x8f };
 /* A jump on condition cc, still to be patched; returns where. */
 static uint32_t lc_hop(JITBuffer *b, int cc) {
     if (cc != CC_ALWAYS) jit_emit_byte(b, 0x0f);
@@ -60,6 +65,75 @@ static int lc_patch(JITBuffer *b, uint32_t at, uint32_t to) {
 }
 static void lc_box(JITBuffer *b, int m) { x_shift(b, X_SHR, m, 16); x_rr(b, X_OR, 15, m); }
 static void lc_unbox(JITBuffer *b, int m) { x_shift(b, X_SHL, m, 16); }
+
+/* ---- Floating-point registers ---- */
+
+/* The first one that a function must leave as it was. */
+#ifdef GLOW_JIT_WIN64
+#define LOOP_KEEP_XMM 6
+#elif !defined(LOOP_KEEP_XMM)   /* a build for testing may want the Windows rule */
+#define LOOP_KEEP_XMM 16
+#endif
+static const int loop_float_homes[] = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+
+enum { SD_MOV = 0x28, SD_CMP = 0x2e, SD_FROM_INT = 0x2a, SD_TO_INT = 0x2c, SD_XOR = 0x57, SD_MUL = 0x59, SD_ADD = 0x58, SD_SUB = 0x5c, SD_DIV = 0x5e, SD_FROM_BITS = 0x6e, SD_TO_BITS = 0x7e };
+static void x_sd(JITBuffer *b, int prefix, int op, int reg, int rm, int wide) {
+    int rex = wide << 3 | (reg >> 3) << 2 | rm >> 3;
+    if (prefix) jit_emit_byte(b, (uint8_t)prefix);
+    if (rex) jit_emit_byte(b, (uint8_t)(0x40 | rex));
+    jit_emit_byte(b, 0x0f); jit_emit_byte(b, (uint8_t)op); jit_emit_byte(b, (uint8_t)(0xc0 | (reg & 7) << 3 | (rm & 7)));
+}
+static void lc_float(JITBuffer *b, int to, int from) { if (to != from) x_sd(b, 0, SD_MOV, to, from, 0); }
+static void lc_float_bits(JITBuffer *b, int to, int from) { x_sd(b, 0x66, SD_FROM_BITS, to, from, 1); }
+static void x_from_int(JITBuffer *b, int to, int from) {   /* cvtsi2sd keeps the rest of the register: cleared, so it need not wait for it */
+    x_sd(b, 0, SD_XOR, to, to, 0); x_sd(b, 0xf2, SD_FROM_INT, to, from, 1);
+}
+static void lc_float_int(JITBuffer *b, int to, int from) { x_shift(b, X_SAR, from, 16); x_from_int(b, to, from); }
+/* A short jump on condition cc, and where it lands. */
+static uint32_t x_skip(JITBuffer *b, int cc) { jit_emit_byte(b, cc == CC_ALWAYS ? 0xeb : (uint8_t)(cc - 0x10)); jit_emit_byte(b, 0); return (uint32_t)b->size - 1; }
+static void x_land(JITBuffer *b, uint32_t at) { if (b->size < b->capacity) b->code[at] = (uint8_t)(b->size - (at + 1)); }
+/* The flags for whether from has a fraction; m is it without. Costs xmm2. */
+static void x_fraction(JITBuffer *b, int m, int from) { x_sd(b, 0xf2, SD_TO_INT, m, from, 1); x_from_int(b, 2, m); x_sd(b, 0x66, SD_CMP, 2, from, 0); }
+/* m = the exponent of the double with the bits m: from 0x42e on it is 2^47 or more, infinite or not a number. */
+static void x_exponent(JITBuffer *b, int m) { x_rr(b, X_ADD, m, m); x_shift(b, X_SHR, m, 53); x_ri(b, X_CMP, m, 0x42e); }
+static void lc_float_box(JITBuffer *b, int m, int from, int given) {
+    uint32_t is = 0;
+    if (given) {   /* costs xmm2, as the other registers may be in use */
+        x_sd(b, 0x66, SD_FROM_BITS, 2, m, 1); x_shift(b, X_SHR, m, 48);
+        x_ri(b, X_CMP, m, 0x7ff8);
+        is = x_skip(b, CC_NE);
+    }
+    x_fraction(b, m, from);
+    uint32_t fraction = x_skip(b, CC_NE);
+    x_shift(b, X_SHL, m, 16); lc_box(b, m);
+    uint32_t done = x_skip(b, CC_ALWAYS);
+    x_land(b, fraction);
+    lc_float(b, 2, from);
+    if (given) x_land(b, is);
+    x_sd(b, 0x66, SD_TO_BITS, 2, m, 1);
+    x_land(b, done);
+}
+static void lc_float_load(LoopCode *c, int to) {   /* costs rcx and rdx */
+    JITBuffer *b = c->buf;
+    lc_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
+    X(b, "\x81\xfa\xf8\x7f\x00\x00");         /* cmp edx, 0x7ff8 (whole number) */
+    uint32_t other = x_skip(b, CC_NE);
+    lc_mov(b, RCX, RAX); x_shift(b, X_SHL, RCX, 16); lc_float_int(b, to, RCX);
+    uint32_t done = x_skip(b, CC_ALWAYS);
+    x_land(b, other);
+    X(b, "\x81\xe2\xf8\xff\x00\x00\x81\xfa\xf8\x7f\x00\x00");   /* and edx, 0xfff8; cmp edx, 0x7ff8: IS_FLOAT_BITS */
+    lc_fail(c, CC_E);
+    lc_float_bits(b, to, RAX);
+    x_land(b, done);
+}
+static void lc_float_do(LoopCode *c, int op, int a, int d) {
+    JITBuffer *b = c->buf;
+    int how = op == OP_DIV ? SD_DIV : op == OP_ADD || op == OP_ADD_INT ? SD_ADD : op == OP_SUB || op == OP_SUB_INT ? SD_SUB : SD_MUL;
+    lc_float(b, 0, a);
+    x_sd(b, 0xf2, how, 0, d, 0);
+    x_sd(b, 0x66, SD_TO_BITS, 0, RAX, 1); x_exponent(b, RAX);
+    lc_fail(c, CC_AE);                          /* also after a division by zero, where the ordinary code raises */
+}
 
 /* m op= the shifted whole number v; may use rcx. */
 static void lc_with(LoopCode *c, int op, int m, int v) {
@@ -168,6 +242,13 @@ static int lc_truth(LoopCode *c, int v) {
 /* The flags for v[0] compared with v[1]; returns the condition for op. */
 static int lc_compare(LoopCode *c, int op, const int *v) {
     int s = lc_source(c, v[0]), left = RAX;
+    if (c->l->kind[v[0]] == LV_NUM || c->l->kind[v[1]] == LV_NUM) {
+        int a = lc_number(c, 0, v[0]);
+        x_sd(c->buf, 0x66, SD_CMP, a, lc_number(c, 1, v[1]), 0);
+        lc_fail(c, CC_P);                       /* not a number */
+        int cc = lc_condition(op);              /* the flags are those of numbers without a sign */
+        return cc == CC_L ? CC_B : cc == CC_G ? CC_A : cc == CC_LE ? CC_BE : cc == CC_GE ? CC_AE : cc;
+    }
     if (c->l->kind[v[0]] == LV_BOOL) { lc_boxed(c, RAX, v[0]); lc_boxed(c, RCX, v[1]); x_rr(c->buf, X_CMP, RCX, RAX); }
     else {
         if (c->late[v[0]].how != LATE_CONST && c->home[s] >= 0) left = c->home[s];
@@ -260,6 +341,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
                 lc_fail(c, CC_NE);
             }
             if (l->kind[w] == LV_INT) { x_shift(b, X_SHL, RAX, 16); lc_set_int(c, live, w); }
+            else if (l->kind[w] == LV_NUM) { lc_float_load(c, 0); lc_set_number(c, live, w); }
             else lc_set(c, live, w);
             return;
         case OP_ITER_NEXT:
@@ -276,6 +358,14 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
                 X(b, "\x81\xf9"); jit_emit_u32(b, lc_tag(l->kind[w]));   /* cmp ecx, tag */
                 lc_fail(c, CC_NE);
             }
+            if (l->kind[w] == LV_NUM) {
+                lc_mov(b, RAX, RDX); lc_float_load(c, 0);
+                lc_load(b, RCX, l->reg[lc_source(c, v[0])]);
+                x_shift(b, X_SHL, RCX, 16); x_shift(b, X_SHR, RCX, 16);
+                X(b, "\x48\xff"); x_at(b, 0, RCX, offsetof(Iterator, index));   /* inc qword [rcx + index] */
+                lc_set_number(c, live, w);
+                return;
+            }
             X(b, "\x48\xff"); x_at(b, 0, RAX, offsetof(Iterator, index));       /* inc qword [rax + index] */
             lc_mov(b, RAX, RDX);
             if (l->kind[w] == LV_INT) { x_shift(b, X_SHL, RAX, 16); lc_set_int(c, live, w); }
@@ -285,7 +375,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             lc_item(c, v[0], v[1]);
             /* The write barrier, as in emit_fast_store_index. It is for the
                collector, which does not look for numbers and bools. */
-            if (l->kind[v[2]] != LV_INT && l->kind[v[2]] != LV_BOOL) {
+            if (!loop_is_number(l->kind[v[2]]) && l->kind[v[2]] != LV_BOOL) {
             X(b, "\x80\x78"); jit_emit_byte(b, JIT_OFF_GENERATION); jit_emit_byte(b, 0);    /* cmp byte [rax + generation], 0 */
             uint32_t young = b->size; X(b, "\x74\x00");                                     /* je young */
             X(b, "\x80\x78"); jit_emit_byte(b, JIT_OFF_REMEMBERED); jit_emit_byte(b, 0);    /* cmp byte [rax + in_remembered_set], 0 */
@@ -305,12 +395,28 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
     }
 }
 
+/* How many floating-point registers have to be as before when the copy is left; saves (op 0x11) or loads (0x10) them. */
+static int x_kept(const LoopCode *c) {
+    int last = LOOP_KEEP_XMM - 1;
+    for (int v = 0; v < c->l->n; v++) if (c->l->kind[v] == LV_NUM && c->home[v] > last) last = c->home[v];
+    return last - (LOOP_KEEP_XMM - 1);
+}
+static void x_keep(JITBuffer *b, int op, int n) {
+    for (int k = 0; k < n; k++) {   /* movups [rsp + k*16], xmm */
+        int x = LOOP_KEEP_XMM + k;
+        if (x > 7) jit_emit_byte(b, 0x44);
+        jit_emit_byte(b, 0x0f); jit_emit_byte(b, (uint8_t)op); x_at(b, x, 4, k * 16);
+    }
+}
+
 /* The way in: goes to the ordinary code unless every variable is what the copy
    needs, and loads the CPU registers. */
-static void lc_enter(LoopCode *c, const unsigned int *misses) {
+static int lc_enter(LoopCode *c, const unsigned int *misses) {
     LoopPlan *l = c->l;
     JITBuffer *b = c->buf;
-    loop_assign(l, loop_homes, sizeof(loop_homes) / sizeof(*loop_homes), c->home);
+    loop_assign(l, LV_INT, loop_homes, sizeof(loop_homes) / sizeof(*loop_homes), c->home);
+    loop_assign(l, LV_NUM, loop_float_homes, sizeof(loop_float_homes) / sizeof(*loop_float_homes), c->home);
+    for (int v = 0; v < l->n; v++) if (l->kind[v] == LV_NUM && c->home[v] < 0) return 0;
     emit_mov_rax_imm64(b, (uintptr_t)misses);
     X(b, "\x83\x38"); jit_emit_byte(b, LOOP_MAX_MISSES);   /* cmp dword [rax], LOOP_MAX_MISSES */
     lc_jump(c, CC_AE, NO_COPY, 0);
@@ -323,6 +429,7 @@ static void lc_enter(LoopCode *c, const unsigned int *misses) {
     for (int v = 0; v < l->n; v++) {
         if (!(l->live[l->head] & loop_bit(v)) || l->kind[v] == LV_ANY) continue;
         lc_load(b, RAX, l->reg[v]);
+        if (l->kind[v] == LV_NUM) { lc_float_load(c, c->home[v] < LOOP_KEEP_XMM ? c->home[v] : 0); continue; }
         x_shift(b, X_SHR, RAX, 48);
         jit_emit_byte(b, 0x3d); jit_emit_u32(b, lc_tag(l->kind[v]));   /* cmp eax, tag */
         lc_jump(c, CC_NE, NO_COPY, 0);
@@ -344,6 +451,14 @@ static void lc_enter(LoopCode *c, const unsigned int *misses) {
         lc_load(b, c->home[v], l->reg[v]);
         x_shift(b, X_SHL, c->home[v], 16);
     }
+    int keep = x_kept(c);
+    if (keep) { x_ri(b, X_SUB, 4, keep * 16); x_keep(b, 0x11, keep); }   /* sub rsp */
+    for (int v = 0; v < l->n; v++) {
+        if (!(l->live[l->head] & loop_bit(v)) || l->kind[v] != LV_NUM || c->home[v] < LOOP_KEEP_XMM) continue;
+        lc_load(b, RAX, l->reg[v]);
+        lc_float_load(c, c->home[v]);   /* a number: that was checked */
+    }
+    return 1;
 }
 
 /* Before the copy is left, once R has what the program still reads. */
@@ -351,6 +466,8 @@ static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misse
     int pins = 0;
     for (int v = 0; v < c->l->n; v++) if (c->home[v] == 14 || c->home[v] == RBX) pins = 1;
     if (pins) emit_pins(c->buf);
+    int keep = x_kept(c);
+    if (keep) { x_keep(c->buf, 0x10, keep); x_ri(c->buf, X_ADD, 4, keep * 16); }
     if (e->miss) { emit_mov_rax_imm64(c->buf, (uintptr_t)misses); X(c->buf, "\xff\x00"); }   /* inc dword [rax] */
     if (e->how == LEAVE_POLL) { emit_mov_rax_imm64(c->buf, (uintptr_t)glow_gil_yield); emit_call_rax(c->buf); }
 }
