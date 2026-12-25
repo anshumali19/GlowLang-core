@@ -1,0 +1,48 @@
+# The second compile of a function is skipped when it would give the same code
+# (jit_code_inputs in src/jit.c), and done when something changed in between.
+
+let path = "compile_once_tmp.glow"
+let lines = [
+    "let mode = 1",
+    "func steady(n):",
+    "    let t = 1",
+    "    every k from 1 to n:",
+    "        t = t + 2",
+    "    end",
+    "    return t",
+    "end",
+    "func picks(n):",
+    "    let k = 0",
+    "    while k < 3:",
+    "        k = k + 1",
+    "    end",
+    "    when n == mode:",
+    "        return 100",
+    "    end",
+    "    return n",
+    "end",
+    "let sum = 0",
+    "every i from 1 to 8:",
+    "    sum = sum + steady(i) + picks(i % 4)",
+    "end",
+    "show sum",
+    "mode = 2",
+    "every i from 1 to 100:",
+    "    sum = sum + steady(i) + picks(i % 4)",
+    "end",
+    "show sum"
+]
+try:
+    fs.write(path, lines.join("\n") + "\n")
+    let r = process.run([process.executable, path], {"env": {"GLOW_JIT_DEBUG": "1"}, "timeout": 60})
+    for each line in r["stdout"].lines():      # Windows ends them with \r\n
+        show line
+    end
+    for each line in r["stderr"].lines():
+        when line.starts_with("[jit] kept: ") or line.starts_with("[jit] optimizing: "):
+            show line.split(" (")[0]
+        end
+    end
+finally:
+    fs.remove(path)
+end
