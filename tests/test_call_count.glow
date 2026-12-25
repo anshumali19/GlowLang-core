@@ -1,0 +1,38 @@
+# A function and a method that call each other: together they stop at the same
+# number of calls as either would alone, and the program goes on. A module that
+# was limited is still limited after calls that deep.
+use "modules/perm_deep.glow" with []
+blueprint Counter:
+    can down(n):
+        when n == 0:
+            return 0
+        end
+        return step(self, n - 1)
+    end
+end
+func step(o, n):
+    when n == 0:
+        return 0
+    end
+    return o.down(n - 1)
+end
+
+let c = Counter()
+every i from 1 to 100:
+    step(c, 50)
+end
+every i from 1 to 3:
+    try:
+        show step(c, 66500)
+    catch e:
+        show e
+    end
+    show step(c, 60000)
+end
+every n in [10, 66500, 100000]:
+    try:
+        show read_after(n, "README.md")
+    catch e:
+        show e
+    end
+end

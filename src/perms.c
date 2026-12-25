@@ -39,7 +39,6 @@ THREAD_LOCAL const GlowPerms *glow_compiling_perms = NULL;
 THREAD_LOCAL const GlowPerms **glow_thread_perms = NULL;
 THREAD_LOCAL int glow_thread_perms_count = 0;
 
-#define MAX_CALL_STACK 65536
 #define PERM_PATH 4096
 
 /* How a rule reads its argument. */

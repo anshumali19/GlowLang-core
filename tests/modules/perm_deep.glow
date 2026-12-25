@@ -1,0 +1,23 @@
+# Calls itself through a method, then uses the file system.
+blueprint Steps:
+    action down(n):
+        when n == 0:
+            return 0
+        end
+        return pace(self, n - 1)
+    end
+end
+func pace(o, n):
+    when n == 0:
+        return 0
+    end
+    return o.down(n - 1)
+end
+func read_after(n, path):
+    try:
+        show pace(Steps(), n)
+    catch e:
+        show e
+    end
+    return fs.exists(path)
+end

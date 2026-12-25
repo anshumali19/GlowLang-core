@@ -606,11 +606,10 @@ _Static_assert(JIT_STATE_SLOT + 16 * JIT_LOOP_SLOTS <= 128, "a slot's displaceme
 #define JTS_STACK 0
 #define JTS_TOP 8
 #define JTS_SIZE 16
-#define JTS_DEPTH 24
-#define JTS_FRAMES_LEN 32
-#define JTS_FRAMES 40
-#define JTS_EXC 48
-#define JTS_MACHINE 56
+#define JTS_FRAMES_LEN 24
+#define JTS_FRAMES 32
+#define JTS_EXC 40
+#define JTS_MACHINE 48
 
 /* The part of the prologue that saves registers and makes the frame; every
    entry into a function's code builds this same frame, so one epilogue
@@ -914,10 +913,9 @@ static void emit_self_call_slow(JITBuffer *buf, FuncEntry *fe, Instruction *pc, 
    this code is compiled. The steps are those of the helper that used to
    make the call (jit_self_call_direct or jit_call_helper), done inline: a
    fresh frame above vm_stack_top with the arguments copied in, a call-stack
-   entry, the depth count (self only, as in the helpers), then a call to the
-   callee's direct entry (emit_direct_entry). Afterwards the frame is
-   dropped; if the callee left compiled code part-way, jit_direct_finish
-   completes it in the interpreter.
+   entry, then a call to the callee's direct entry (emit_direct_entry).
+   Afterwards the frame is dropped; if the callee left compiled code part-way,
+   jit_direct_finish completes it in the interpreter.
 
    Whenever something is not as expected (a limit is near, the callee has
    no direct entry, or it has been redefined since) the code jumps to the
@@ -946,31 +944,17 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x88); jit_emit_u32(buf, 512);       // lea rcx, [rax + 512]
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x3b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_SIZE);  // cmp rcx, [r11 + size]
     slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x8d); jit_emit_u32(buf, 0);        // jge slow (VM stack nearly full)
-    if (self) {
-        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_DEPTH); // mov rcx, [r11 + depth]
-        jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0x39); jit_emit_u32(buf, 65500);                           // cmp dword [rcx], 65500
-        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x8d); jit_emit_u32(buf, 0);    // jge slow
-    }
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x3b); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, JTS_MACHINE); // cmp rsp, [r11 + machine_limit]
     slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x82); jit_emit_u32(buf, 0);        // jb slow (machine stack nearly full)
     jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_FRAMES_LEN); // mov r9, [r11 + frames_len]
-    if (self) {
-        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0x39); jit_emit_u32(buf, 65535); // cmp dword [r9], 65535
-        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x8d); jit_emit_u32(buf, 0);    // jge slow (call stack full)
-    } else {
-        /* There must be a caller entry to record the call site in, and room
-           for one more: 1 <= length <= 65534. */
-        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x09);                           // mov ecx, [r9]
-        jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0xc9);                                                     // dec ecx
-        jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, 65534);                           // cmp ecx, 65534
-        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x83); jit_emit_u32(buf, 0);    // jae slow
-    }
+    /* There must be a caller entry to record the call site in, and room for
+       one more: 1 <= length < GLOW_MAX_CALLS. */
+    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x09);                               // mov ecx, [r9]
+    jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0xc9);                                                         // dec ecx
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, GLOW_MAX_CALLS - 1);                  // cmp ecx, GLOW_MAX_CALLS - 1
+    slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x83); jit_emit_u32(buf, 0);        // jae slow
 
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x02);                               // mov [r10], eax (vm_stack_top = frame end)
-    if (self) {
-        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_DEPTH); // mov rcx, [r11 + depth]
-        jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x01);                                                     // inc dword [rcx] (call_depth)
-    }
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x0b);                               // mov rcx, [r11] (vm_stack)
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x14); jit_emit_byte(buf, 0xd1);     // lea r10, [rcx + rdx*8] (the new frame)
     for (int k = 0; k < fe->param_count; k++) {
@@ -1007,10 +991,6 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5b);                                                         // pop r11
     jit_emit_byte(buf, 0x5a);                                                                                   // pop rdx
 
-    if (self) {
-        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_DEPTH); // mov rcx, [r11 + depth]
-        jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x09);                                                     // dec dword [rcx]
-    }
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_FRAMES_LEN); // mov rcx, [r11 + frames_len]
     jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x09);                                                         // dec dword [rcx]
     emit_mov_rcx_imm64(buf, VAL_DEOPT_SENTINEL);
