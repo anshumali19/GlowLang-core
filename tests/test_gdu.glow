@@ -118,6 +118,16 @@ try:
     r = gdu_run(["install"])
     show r[0], fs.read(pkg) == served["text"]
 
+    show "--- cache clean empties the cache and nothing else"
+    r = gdu_run(["cache", "clean"])
+    show r[0], r[1].trim(), fs.exists(cache), fs.exists(pkg)
+    fs.mkdirs(cache)                    # a folder, which it does not delete
+    r = gdu_run(["cache", "clean"])
+    show r[0], says(r[1], "could not delete"), says(r[1], "cleared")
+    fs.remove(cache)
+    r = gdu_run(["install"])
+    show r[0], fs.exists(cache)
+
     show "--- a checksum that is not one"
     fs.write(fs.join(dir, "Glow.lock"), "hello@1.0.0 sha256:abc\n")
     r = gdu_run(["install"])
