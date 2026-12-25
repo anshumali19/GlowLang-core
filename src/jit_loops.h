@@ -199,10 +199,8 @@ static int loop_reach(LoopPlan *l, const unsigned char *leave) {
     return round && l->run[0] == LR_FAST;
 }
 
-/* Gives variable r the kind an instruction needs; 0 when it has another. */
-static int loop_kind(LoopPlan *l, int r, int kind, int *changed) {
-    int v = loop_var(l, r, 1);
-    if (v < 0) return 0;
+/* Gives variable v the kind an instruction needs; 0 when it has another. */
+static int loop_kind(LoopPlan *l, int v, int kind, int *changed) {
     if (!kind || l->kind[v] == kind) return 1;
     if (l->kind[v]) return 0;
     l->kind[v] = (unsigned char)kind;
@@ -265,6 +263,9 @@ static int loop_split(LoopPlan *l, int r) {
     int n = bc->count, first = l->nlives, ok = 0;
     if (r < 0 || r >= LOOP_REGS || l->nsplits == LOOP_SPLITS) return 0;
     for (int s = 0; s < l->nsplits; s++) if (l->split_reg[s] == r) return 0;
+    int written = 0;   /* if not in the loop, all of it reads the one value from before */
+    for (int i = l->head; i <= l->end && !written; i++) { LoopTouch t; loop_touch(&bc->code[i], &t); written = t.w == r; }
+    if (!written) return 0;
     unsigned char *split = calloc((size_t)n + 1, 2), *writes = calloc((size_t)n + 1, 2), *live = writes + n + 1;
     int *part = malloc(sizeof(int) * ((size_t)n + 1));
     if (!split || !writes || !part) goto done;
@@ -337,48 +338,56 @@ static int loop_split_at(LoopPlan *l, int i) {
    to the ordinary code. Then the search starts again. */
 static int loop_kinds(LoopPlan *l, unsigned char *leave) {
     int whole = 0;   /* too many variables when registers are split */
+    LoopOp *ops = malloc(sizeof(LoopOp) * (size_t)(l->end - l->head + 1));   /* with variables for registers */
+    int i, done = 0;
+    if (!ops) return 0;
 again:
-    if (!loop_reach(l, leave)) return 0;
+    if (!loop_reach(l, leave)) goto end;
     while (l->n) l->at[loop_place(l, l->name[--l->n])] = 0;
     memset(l->kind, 0, sizeof(l->kind));
+    for (i = l->head; i <= l->end; i++) {
+        LoopOp *o = &ops[i - l->head];
+        if (l->run[i - l->head] != LR_FAST) continue;
+        loop_op(l, i, o);
+        if (o->w >= 0 && (o->w = loop_var(l, o->w, 1)) < 0) goto conflict;
+        for (int k = 0; k < o->n; k++) if ((o->r[k] = loop_var(l, o->r[k], 1)) < 0) goto conflict;
+    }
     for (int pass = 0; pass < 3; pass++) {
         /* 0: what the instructions need. 1: what only decides a jump is a
            bool, and what is only compared a whole number. 2: what is only carried around may be anything. */
+        if (pass == 2) for (int v = 0; v < l->n; v++) if (!l->kind[v]) l->kind[v] = LV_ANY;
         for (int changed = 1; changed;) {
             changed = 0;
-            for (int i = l->head; i <= l->end; i++) {
-                LoopOp o;
+            for (i = l->head; i <= l->end; i++) {
                 if (l->run[i - l->head] != LR_FAST) continue;
-                loop_op(l, i, &o);
-                int ok = o.w < 0 || loop_kind(l, o.w, o.wkind, &changed);
-                for (int k = 0; ok && k < o.n; k++) ok = loop_kind(l, o.r[k], o.rkind[k], &changed);
-                if (ok && o.w >= 0 && !o.wkind && !o.moves) ok = l->kind[loop_var(l, o.w, 0)] != LV_ITER;   /* read from a list: the check for it is only at the start */
-                if (ok && o.moves) {
-                    int a = loop_var(l, o.w, 0), b = loop_var(l, o.r[0], 0);
-                    ok = loop_kind(l, o.w, l->kind[b], &changed) && loop_kind(l, o.r[0], l->kind[a], &changed);
-                }
-                if (ok && o.equal) {
-                    int a = loop_var(l, o.r[0], 0), b = loop_var(l, o.r[1], 0);
+                const LoopOp *o = &ops[i - l->head];
+                int a = o->r[0], b = o->r[1], ok = 1;
+                if (o->w >= 0) ok = loop_kind(l, o->w, o->wkind, &changed);
+                for (int k = 0; ok && k < o->n; k++) ok = loop_kind(l, o->r[k], o->rkind[k], &changed);
+                if (ok && o->w >= 0 && !o->wkind && !o->moves) ok = l->kind[o->w] != LV_ITER;   /* read from a list: the check for it is only at the start */
+                if (ok && o->moves) ok = loop_kind(l, o->w, l->kind[a], &changed) && loop_kind(l, a, l->kind[o->w], &changed);
+                if (ok && o->equal) {
                     if (pass == 1 && !l->kind[a] && !l->kind[b]) { l->kind[a] = LV_INT; changed = 1; }
-                    ok = loop_kind(l, o.r[0], l->kind[b], &changed) && loop_kind(l, o.r[1], l->kind[a], &changed) && l->kind[a] <= LV_BOOL;
+                    ok = loop_kind(l, a, l->kind[b], &changed) && loop_kind(l, b, l->kind[a], &changed) && l->kind[a] <= LV_BOOL;
                 }
-                if (ok && o.truth) {
-                    int v = loop_var(l, o.r[0], 0);
-                    if (pass == 1 && !l->kind[v]) { l->kind[v] = LV_BOOL; changed = 1; }
-                    ok = l->kind[v] != LV_LIST && l->kind[v] != LV_ITER;
+                if (ok && o->truth) {
+                    if (pass == 1 && !l->kind[a]) { l->kind[a] = LV_BOOL; changed = 1; }
+                    ok = l->kind[a] != LV_LIST && l->kind[a] != LV_ITER;
                 }
-                if (ok && pass == 2)
-                    for (int v = 0; v < l->n; v++) if (!l->kind[v]) l->kind[v] = LV_ANY;
-                if (!ok) {
-                    if (l->n == LOOP_VARS && !l->nsplits) return 0;
-                    if (l->n == LOOP_VARS) { loop_unsplit(l); whole = 1; }
-                    else if (whole || !loop_split_at(l, i)) leave[i - l->head] = 1;
-                    goto again;
-                }
+                if (!ok) goto conflict;
             }
         }
     }
-    return 1;
+    done = 1;
+    goto end;
+conflict:
+    if (l->n == LOOP_VARS && !l->nsplits) goto end;
+    if (l->n == LOOP_VARS) { loop_unsplit(l); whole = 1; }
+    else if (whole || !loop_split_at(l, i)) leave[i - l->head] = 1;
+    goto again;
+end:
+    free(ops);
+    return done;
 }
 
 /* The variables instruction i of any kind may read and those it always
@@ -589,17 +598,13 @@ static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targe
 /* Gives the whole numbers one of count CPU registers each, the most used
    first; variables never needed at the same time share one. -1: it stays in R. */
 static void loop_assign(const LoopPlan *l, int count, int *home) {
-    uint64_t left = 0;
+    uint64_t left = 0, in[LOOP_VARS] = {0};
     for (int v = 0; v < l->n; v++) { home[v] = -1; if (l->kind[v] == LV_INT) left |= loop_bit(v); }
     while (left) {
         int best = -1, h = 0;
         for (int v = 0; v < l->n; v++) if ((left & loop_bit(v)) && (best < 0 || l->uses[v] > l->uses[best])) best = v;
         left &= ~loop_bit(best);
-        for (; h < count; h++) {
-            int taken = 0;
-            for (int v = 0; v < l->n; v++) if (home[v] == h && (l->apart[best] & loop_bit(v))) taken = 1;
-            if (!taken) break;
-        }
-        if (h < count) home[best] = h;
+        while (h < count && (l->apart[best] & in[h])) h++;
+        if (h < count) { home[best] = h; in[h] |= loop_bit(best); }
     }
 }
