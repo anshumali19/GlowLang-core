@@ -31,6 +31,12 @@ static inline uint32_t a64_cmp_imm(int rn, uint32_t imm12) { return 0xF1000000u 
 static inline uint32_t a64_add(int rd, int rn, int rm) { return 0x8B000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_sub(int rd, int rn, int rm) { return 0xCB000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_cmp(int rn, int rm) { return 0xEB000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | 31u; }
+static inline uint32_t a64_adds(int rd, int rn, int rm) { return 0xAB000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
+static inline uint32_t a64_subs(int rd, int rn, int rm) { return 0xEB000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
+/* The same with imm12 << 12. */
+static inline uint32_t a64_adds_imm12(int rd, int rn, uint32_t imm12) { return 0xB1400000u | ((imm12 & 0xFFFu) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
+static inline uint32_t a64_subs_imm12(int rd, int rn, uint32_t imm12) { return 0xF1400000u | ((imm12 & 0xFFFu) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
+static inline uint32_t a64_cmp_asr(int rn, int rm, int sh) { return 0xEB800000u | (A64_R(rm) << 16) | ((uint32_t)sh << 10) | (A64_R(rn) << 5) | 31u; }   /* with rm >> sh */
 static inline uint32_t a64_and(int rd, int rn, int rm) { return 0x8A000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_orr(int rd, int rn, int rm) { return 0xAA000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_mul(int rd, int rn, int rm) { return 0x9B007C00u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
@@ -40,6 +46,8 @@ static inline uint32_t a64_msub(int rd, int rn, int rm, int ra) { return 0x9B008
 static inline uint32_t a64_eor(int rd, int rn, int rm) { return 0xCA000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 /* rd = rn ^ (n ones from bit lo up). */
 static inline uint32_t a64_eor_ones(int rd, int rn, int lo, int n) { return 0xD2400000u | ((uint32_t)((64 - lo) & 63) << 16) | ((uint32_t)(n - 1) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
+static inline uint32_t a64_and_ones(int rd, int rn, int lo, int n) { return 0x92400000u | ((uint32_t)((64 - lo) & 63) << 16) | ((uint32_t)(n - 1) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
+static inline uint32_t a64_tst_ones(int rn, int lo, int n) { return 0xF2400000u | ((uint32_t)((64 - lo) & 63) << 16) | ((uint32_t)(n - 1) << 10) | (A64_R(rn) << 5) | 31u; }
 static inline uint32_t a64_cmn(int rn, int rm) { return 0xAB000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | 31u; }   /* flags of rn + rm */
 static inline uint32_t a64_smulh(int rd, int rn, int rm) { return 0x9B407C00u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 /* Bitfield moves: sbfx/ubfx extract `width` bits from `lsb`; asr/lsr. */
@@ -47,10 +55,12 @@ static inline uint32_t a64_sbfx(int rd, int rn, int lsb, int width) { return 0x9
 static inline uint32_t a64_ubfx(int rd, int rn, int lsb, int width) { return 0xD3400000u | ((uint32_t)lsb << 16) | ((uint32_t)(lsb + width - 1) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_asr_imm(int rd, int rn, int sh) { return 0x9340FC00u | ((uint32_t)sh << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_lsr_imm(int rd, int rn, int sh) { return 0xD340FC00u | ((uint32_t)sh << 16) | (A64_R(rn) << 5) | A64_R(rd); }
+static inline uint32_t a64_lsl_imm(int rd, int rn, int sh) { return 0xD3400000u | ((uint32_t)((64 - sh) & 63) << 16) | ((uint32_t)(63 - sh) << 10) | (A64_R(rn) << 5) | A64_R(rd); }
 /* When cond holds, the flags of a compare; else the flags nzcv (4 is "equal").
    Joins several checks into one branch: the core takes only two per cycle. */
 static inline uint32_t a64_ccmp(int rn, int rm, int nzcv, int cond) { return 0xFA400000u | (A64_R(rm) << 16) | ((uint32_t)cond << 12) | (A64_R(rn) << 5) | (uint32_t)nzcv; }
 static inline uint32_t a64_ccmp_imm(int rn, uint32_t imm5, int nzcv, int cond) { return 0xFA400800u | ((imm5 & 31u) << 16) | ((uint32_t)cond << 12) | (A64_R(rn) << 5) | (uint32_t)nzcv; }
+static inline uint32_t a64_csel(int rd, int rn, int rm, int cond) { return 0x9A800000u | (A64_R(rm) << 16) | ((uint32_t)cond << 12) | (A64_R(rn) << 5) | A64_R(rd); }   /* cond ? rn : rm */
 /* cset xd, cond (csinc xd, xzr, xzr, !cond) */
 static inline uint32_t a64_cset(int rd, int cond) { return 0x9A9F07E0u | ((uint32_t)(cond ^ 1) << 12) | A64_R(rd); }
 

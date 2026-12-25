@@ -20,7 +20,8 @@
    (loop_widen). Nothing it does can be seen from outside, so when something
    in it cannot be done, the ordinary code makes the call from its start.
 
-   This part finds out what the copy needs to know; jit.c emits it. */
+   This part finds out what the copy needs to know; jit_loops_x64.h and
+   jit_loops_a64.h emit it. */
 
 #define LOOP_VARS 64          /* a bit per variable */
 #define LOOP_REGS 65536       /* an instruction names a register in 16 bits; from here on, the globals */
@@ -612,9 +613,9 @@ static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targe
     return 1;
 }
 
-/* Gives the whole numbers one of count CPU registers each, the most used
+/* Gives the whole numbers one of the count CPU registers in regs each, the most used
    first; variables never needed at the same time share one. -1: it stays in R. */
-static void loop_assign(const LoopPlan *l, int count, int *home) {
+static void loop_assign(const LoopPlan *l, const int *regs, int count, int *home) {
     uint64_t left = 0, in[LOOP_VARS] = {0};
     for (int v = 0; v < l->n; v++) { home[v] = -1; if (l->kind[v] == LV_INT) left |= loop_bit(v); }
     while (left) {
@@ -622,6 +623,272 @@ static void loop_assign(const LoopPlan *l, int count, int *home) {
         for (int v = 0; v < l->n; v++) if ((left & loop_bit(v)) && (best < 0 || l->uses[v] > l->uses[best])) best = v;
         left &= ~loop_bit(best);
         while (h < count && (l->apart[best] & in[h])) h++;
-        if (h < count) { home[best] = h; in[h] |= loop_bit(best); }
+        if (h < count) { home[best] = regs[h]; in[h] |= loop_bit(best); }
     }
+}
+
+/* ---- What both back ends need to write a copy ---- */
+
+/* A move or a constant is not done when it is met: many are only for the next
+   instruction, which can use the source itself. */
+enum { LATE_NO, LATE_CONST, LATE_COPY };
+typedef struct { int how, arg; } LoopLate;   /* the constant, or the variable to copy */
+
+enum { LEAVE_AT, LEAVE_TO, LEAVE_POLL };   /* at instruction i of the ordinary code; to what follows a jump to i; let another thread run, then start again */
+typedef struct { int how, i, miss; LoopLate late[LOOP_VARS]; } LoopExit;
+typedef struct { uint32_t pos; int exit, label; } LoopPatch;   /* exit -1: to the instruction label; NO_COPY: to the ordinary code after the copy */
+#define NO_COPY -2
+
+typedef struct {
+    JITBuffer *buf;
+    LoopPlan *l;
+    int home[LOOP_VARS];     /* the CPU register of each variable, or -1 */
+    LoopLate late[LOOP_VARS];
+    uint64_t checked;        /* lists checked before the loop */
+    LoopExit *exits; int nexits;
+    LoopPatch *patches; int npatches;
+    uint32_t *labels;        /* per instruction, from head */
+    int fail;                /* the exit for a failed check of this instruction, or -1 */
+    int i;
+} LoopCode;
+
+enum { CC_ALWAYS = -1 };              /* else a condition of the CPU, whose inverse is ^ 1 */
+enum { LC_RESULT = 0, LC_SPARE = 2 };   /* rax and rdx, or x0 and x2 */
+
+/* These the back end has: jit_loops_x64.h or jit_loops_a64.h. */
+static void lc_mov(JITBuffer *b, int to, int from);
+static void lc_imm(JITBuffer *b, int reg, int64_t v);
+static void lc_load(JITBuffer *b, int to, int r);      /* from r of LoopPlan.reg */
+static void lc_store(JITBuffer *b, int from, int r);
+static void lc_box(JITBuffer *b, int m);               /* a shifted whole number to how R holds it */
+static void lc_unbox(JITBuffer *b, int m);
+static uint32_t lc_hop(JITBuffer *b, int cc);
+static int lc_patch(JITBuffer *b, uint32_t at, uint32_t to);   /* 0: too far */
+static void lc_round(LoopCode *c, int cc);
+static int lc_truth(LoopCode *c, int v);
+static int lc_compare(LoopCode *c, int op, const int *v);
+static void lc_bool(JITBuffer *b, int cc);
+static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint64_t live);
+static void lc_enter(LoopCode *c, const unsigned int *misses);
+static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses);
+
+static void lc_jump(LoopCode *c, int cc, int exit, int label) {
+    c->patches[c->npatches++] = (LoopPatch){ lc_hop(c->buf, cc), exit, label };
+}
+
+static int lc_exit(LoopCode *c, int how, int i, int miss) {
+    LoopExit *e = &c->exits[c->nexits];
+    e->how = how; e->i = i; e->miss = miss;
+    memcpy(e->late, c->late, sizeof(LoopLate) * (size_t)c->l->n);
+    return c->nexits++;
+}
+/* Where v's value is now: the variable a late move copies, or v. */
+static int lc_source(const LoopCode *c, int v) { return c->late[v].how == LATE_COPY ? c->late[v].arg : v; }
+static int lc_const(const LoopCode *c, int v, int *k) { *k = c->late[v].arg; return c->late[v].how == LATE_CONST; }
+
+/* A check of this instruction fails on condition cc: the ordinary code does it. */
+static void lc_fail(LoopCode *c, int cc) {
+    if (c->fail < 0) c->fail = lc_exit(c, LEAVE_AT, c->l->start ? c->l->start[c->i] : c->i, 1);
+    lc_jump(c, cc, c->fail, 0);
+}
+
+/* The whole number v, shifted, into register m. */
+static void lc_int(LoopCode *c, int m, int v) {
+    int k;
+    if (lc_const(c, v, &k)) { lc_imm(c->buf, m, (int64_t)((uint64_t)(int64_t)k << 16)); return; }
+    v = lc_source(c, v);
+    if (c->home[v] >= 0) { lc_mov(c->buf, m, c->home[v]); return; }
+    lc_load(c->buf, m, c->l->reg[v]);
+    lc_unbox(c->buf, m);
+}
+/* v as R holds it, into register m. */
+static void lc_boxed(LoopCode *c, int m, int v) {
+    int k, s = lc_source(c, v);
+    if (lc_const(c, v, &k)) { lc_imm(c->buf, m, (int64_t)(c->l->kind[v] == LV_BOOL ? value_bool(k) : value_int(k))); return; }
+    if (c->l->kind[s] != LV_INT || c->home[s] < 0) { lc_load(c->buf, m, c->l->reg[s]); return; }
+    lc_mov(c->buf, m, c->home[s]);
+    lc_box(c->buf, m);
+}
+/* Does the late move or constant of v; uses LC_SPARE only. */
+static void lc_do(LoopCode *c, int v) {
+    if (c->l->kind[v] == LV_INT && c->home[v] >= 0) lc_int(c, c->home[v], v);
+    else { lc_boxed(c, LC_SPARE, v); lc_store(c->buf, LC_SPARE, c->l->reg[v]); }
+    c->late[v].how = LATE_NO;
+}
+/* Before variable w (or -1) changes and what is not live any more loses its
+   register: does the late moves that still need them. */
+static void lc_settle(LoopCode *c, uint64_t live, int w) {
+    for (int v = 0; v < c->l->n; v++) {
+        if (c->late[v].how == LATE_NO) continue;
+        if (v == w || !(live & loop_bit(v))) c->late[v].how = LATE_NO;
+        else if (c->late[v].how == LATE_COPY && (c->late[v].arg == w || !(live & loop_bit(c->late[v].arg)))) lc_do(c, v);
+    }
+}
+/* The end of a straight run of code: what the instructions of the copy that
+   may follow read has to be in its place. */
+static void lc_flush(LoopCode *c, uint64_t live) {
+    for (int v = 0; v < c->l->n; v++) if (c->late[v].how != LATE_NO && (live & loop_bit(v))) lc_do(c, v);
+}
+static void lc_nothing_late(LoopCode *c) { memset(c->late, 0, sizeof(c->late)); }
+
+/* What the copy itself reads after instruction i, which jumps. */
+static uint64_t lc_live_inside(const LoopCode *c, int i) {
+    int next[2];
+    uint64_t live = 0;
+    for (int k = loop_next(c->l, i, next); k-- > 0;) if (loop_inside(c->l, next[k])) live |= c->l->live[next[k]];
+    return live;
+}
+
+/* The top 16 bits of a value of this kind. */
+static uint32_t lc_tag(int kind) { return kind == LV_INT ? 0x7ff8 : kind == LV_BOOL ? 0x7ffa : kind == LV_LIST ? 0x7ffc : 0x7ffe; }
+
+/* The result of this instruction, in LC_RESULT: a shifted whole number, or a value as R holds it. */
+static void lc_set_int(LoopCode *c, uint64_t live, int w) {
+    lc_settle(c, live, w);
+    if (!(live & loop_bit(w))) return;
+    if (c->home[w] >= 0) { lc_mov(c->buf, c->home[w], LC_RESULT); return; }
+    lc_box(c->buf, LC_RESULT);
+    lc_store(c->buf, LC_RESULT, c->l->reg[w]);
+}
+static void lc_set(LoopCode *c, uint64_t live, int w) {
+    lc_settle(c, live, w);
+    if (live & loop_bit(w)) lc_store(c->buf, LC_RESULT, c->l->reg[w]);
+}
+
+/* Goes to instruction i on condition cc. */
+static void lc_go(LoopCode *c, int cc, int i) {
+    if (i != c->l->head) {
+        if (loop_inside(c->l, i)) lc_jump(c, cc, -1, i);
+        else lc_jump(c, cc, lc_exit(c, LEAVE_TO, i, 0), 0);
+        return;
+    }
+    lc_round(c, cc);
+}
+
+/* The conditional jump at i, true on condition cc. */
+static void lc_branch(LoopCode *c, int cc, int i) {
+    const Instruction *p = &c->l->bc->code[i];
+    lc_go(c, p->op == OP_JUMP_IF_TRUE ? cc : cc ^ 1, p->arg);
+    if (!loop_inside(c->l, i + 1)) lc_go(c, CC_ALWAYS, i + 1);
+    lc_nothing_late(c);
+}
+
+/* One instruction; returns how many it did (2: a comparison and its jump). */
+static int lc_instruction(LoopCode *c, int i) {
+    LoopPlan *l = c->l;
+    const Instruction *p = &l->bc->code[i];
+    LoopOp o;
+    int v[3];
+    loop_op(l, i, &o);
+    for (int j = 0; j < o.n; j++) v[j] = loop_var(l, o.r[j], 0);
+    int w = o.w < 0 ? -1 : loop_var(l, o.w, 0);
+    uint64_t live = loop_live_after(l, i);
+    switch (p->op) {
+        case OP_NOP: lc_settle(c, live, -1); return 1;
+        case OP_JUMP: case OP_SKIP: case OP_STOP:
+            lc_flush(c, lc_live_inside(c, i));
+            lc_go(c, CC_ALWAYS, p->arg);
+            lc_nothing_late(c);
+            return 1;
+        case OP_CONST_INT: case OP_CONST_BOOL:
+            lc_settle(c, live, w);
+            c->late[w] = (LoopLate){ LATE_CONST, p->arg };
+            return 1;
+        case OP_MOVE: case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET: {
+            LoopLate from = c->late[v[0]];
+            int s = lc_source(c, v[0]);
+            if (s == w) { lc_settle(c, live, -1); return 1; }
+            if (from.how == LATE_CONST) { lc_settle(c, live, w); c->late[w] = from; return 1; }
+            if (live & loop_bit(s)) { lc_settle(c, live, w); c->late[w] = (LoopLate){ LATE_COPY, s }; return 1; }
+            if (l->kind[w] == LV_INT) { lc_int(c, LC_RESULT, s); lc_set_int(c, live, w); }
+            else { lc_boxed(c, LC_RESULT, s); lc_set(c, live, w); }
+            return 1;
+        }
+        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
+            lc_flush(c, lc_live_inside(c, i));
+            lc_branch(c, lc_truth(c, v[0]), i);
+            return 1;
+        case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
+        case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT: {
+            int j = i + 1;
+            const Instruction *q = &l->bc->code[j];
+            int fused = loop_inside(l, j) && !l->targets[j] && (q->op == OP_JUMP_IF_FALSE || q->op == OP_JUMP_IF_TRUE) &&
+                        q->r0 == p->r0 && l->run[j - l->head] == LR_FAST && !(loop_live_after(l, j) & loop_bit(w));
+            if (fused) lc_flush(c, lc_live_inside(c, j));
+            int cc = lc_compare(c, p->op, v);
+            if (fused) { lc_branch(c, cc, j); return 2; }
+            lc_bool(c->buf, cc);
+            lc_set(c, live, w);
+            return 1;
+        }
+        default: lc_calculate(c, p, v, w, live); return 1;
+    }
+}
+
+/* The code that leaves the copy: writes back what the program still reads. */
+static void lc_leave(LoopCode *c, const LoopExit *e, uint32_t entry, const unsigned int *misses, JitJump *jumps, int *njumps) {
+    LoopPlan *l = c->l;
+    memcpy(c->late, e->late, sizeof(LoopLate) * (size_t)l->n);
+    for (int v = 0; v < l->n; v++) {
+        if (!(l->live[e->i] & l->written & loop_bit(v))) continue;
+        if (c->late[v].how == LATE_NO && (l->kind[v] != LV_INT || c->home[v] < 0)) continue;
+        lc_boxed(c, LC_RESULT, v);
+        lc_store(c->buf, LC_RESULT, l->reg[v]);
+    }
+    lc_restore(c, e, misses);
+    uint32_t at = lc_hop(c->buf, CC_ALWAYS);
+    if (e->how == LEAVE_POLL) { lc_patch(c->buf, at, entry); return; }
+    int to = l->from ? l->from[e->i] : e->i;
+    jumps[(*njumps)++] = (JitJump){ e->how == LEAVE_AT ? JIT_PAST_LOOP(to) : to, at };
+}
+
+/* Before the ordinary code of instruction head, when a loop starts there that
+   gets a copy: the copy. */
+static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int at_head, JitJump *jumps, int *njumps) {
+    LoopPlan l;
+    if (!loops->end || !loops->end[at_head]) return;
+    size_t room = LOOP_COPY_ROOM((size_t)(loops->end[at_head] - at_head + 1));
+    if (!loop_plan(&l, bc, targets, at_head, loops->end[at_head], 1) && !loop_plan(&l, bc, targets, at_head, loops->end[at_head], 0)) return;
+    int head = l.head;
+    size_t n = (size_t)(l.end - head + 1);
+    bc = l.bc; targets = l.targets;
+    LoopCode c = { .buf = b, .l = &l };
+    if (!owner->loop_misses) owner->loop_misses = calloc((size_t)owner->count, sizeof(unsigned int));
+    c.exits = malloc(sizeof(LoopExit) * (n * 3 + 1));
+    c.patches = malloc(sizeof(LoopPatch) * (n * 8 + LOOP_VARS * 4 + LOOP_CALLS + 1));
+    c.labels = calloc(n, sizeof(uint32_t));
+    if (!owner->loop_misses || !c.exits || !c.patches || !c.labels) goto done;
+
+    uint32_t entry = b->size, filled = loops->fill_at[at_head];
+    int first_jump = *njumps;
+    if (!loops->fill_at[at_head]) loops->fill_at[at_head] = entry;
+    lc_enter(&c, &owner->loop_misses[at_head]);
+
+    for (int i = head; i <= l.end;) {
+        if (l.run[i - head] == LR_NOT_REACHED) { i++; continue; }
+        c.i = i; c.fail = -1;
+        c.labels[i - head] = b->size;
+        if (l.run[i - head] == LR_LEAVE) {
+            lc_jump(&c, CC_ALWAYS, lc_exit(&c, LEAVE_AT, l.start ? l.start[i] : i, bc->code[i].op != OP_RETURN && bc->code[i].op != OP_THROW), 0);
+            lc_nothing_late(&c);
+            i++;
+            continue;
+        }
+        int op = bc->code[i].op, jumped = loop_jumps(&bc->code[i]) || op == OP_JUMP_IF_FALSE || op == OP_JUMP_IF_TRUE;
+        int did = lc_instruction(&c, i);
+        i += did;
+        if (!jumped && did == 1 && targets[i]) { lc_flush(&c, l.live[i]); lc_nothing_late(&c); }   /* others jump to the next one */
+    }
+    int made = c.nexits, reached = 1;
+    uint32_t *at = malloc(sizeof(uint32_t) * (size_t)(made + 1));
+    for (int k = 0; at && k < made; k++) { at[k] = b->size; lc_leave(&c, &c.exits[k], entry, &owner->loop_misses[at_head], jumps, njumps); }
+    for (int k = 0; at && k < c.npatches; k++) {
+        LoopPatch *q = &c.patches[k];
+        reached &= lc_patch(b, q->pos, q->exit == NO_COPY ? (uint32_t)b->size : q->exit >= 0 ? at[q->exit] : c.labels[q->label - head]);
+    }
+    if (!at || !reached || b->size - entry > room) { b->size = entry; loops->fill_at[at_head] = filled; *njumps = first_jump; }   /* no copy, then */
+    free(at);
+done:
+    free(c.exits); free(c.patches); free(c.labels);
+    loop_free(&l);
 }
