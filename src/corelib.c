@@ -184,7 +184,7 @@ static Value join_values(List *l, const char *sep, size_t seplen) {
 
 /* ---- global functions ---- */
 
-static Value core_abs(int argc, Value *args) {
+Value core_abs(int argc, Value *args) {
     if (argc < 1 || !is_num(args[0])) return raise("abs() needs a number");
     Value v = args[0];
     if (GET_TYPE(v) == VAL_INT) { int64_t x = AS_INT(v); return x < 0 ? value_from_double(-(double)x) : v; }
@@ -229,8 +229,8 @@ static Value extreme(int argc, Value *args, int want, const char *name) {
     }
     return best;
 }
-static Value core_min(int argc, Value *args) { return extreme(argc, args, -1, "min"); }
-static Value core_max(int argc, Value *args) { return extreme(argc, args, 1, "max"); }
+Value core_min(int argc, Value *args) { return extreme(argc, args, -1, "min"); }
+Value core_max(int argc, Value *args) { return extreme(argc, args, 1, "max"); }
 
 static Value core_sum(int argc, Value *args) {
     Value as_list;

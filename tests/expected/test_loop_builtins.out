@@ -1,0 +1,42 @@
+[-417122, 537205, 954327]
+[-490791.75, 595483.75, 1086275.5]
+[-425656.5, 536558.5, 962215]
+[1, "int", 1, "int", 1, "int"] true
+[1, "int", 1, "int", 1, "int"]
+[1, "float", 1, "float", 1, "int"] true
+[1, "float", 1, "float", 1, "int"]
+[2, "float", 3, "int", 2, "int"] true
+[2, "float", 3, "int", 2, "int"]
+[-2, "int", 3, "int", 2, "int"] true
+[-2, "int", 3, "int", 2, "int"]
+[0, "int", 0, "int", 0, "int"] true
+[0, "int", 0, "int", 0, "int"]
+[0, "int", 0, "int", 0, "int"] true
+[0, "int", 0, "int", 0, "int"]
+[1, "int", 140737488355327, "int", 140737488355327, "int"] true
+[1, "int", 140737488355327, "int", 140737488355327, "int"]
+[-140737488355328, "int", 1, "int", 140737488355328, "int"] true
+[-140737488355328, "int", 1, "int", 140737488355328, "int"]
+[5, "int", 1152921504606846976, "int", 1.152921504606847e+18, "float"] true
+[5, "int", 1152921504606846976, "int", 1.152921504606847e+18, "float"]
+[-1152921504606846976, "int", 5.5, "float", 1.152921504606847e+18, "float"] true
+[-1152921504606846976, "int", 5.5, "float", 1.152921504606847e+18, "float"]
+[1, "int", inf, "float", inf, "float"] true
+[1, "int", inf, "float", inf, "float"]
+[-inf, "float", 1, "int", 1, "int"] true
+[-inf, "float", 1, "int", 1, "int"]
+[-7, "int", -7, "int", 7, "int"] true
+[-7, "int", -7, "int", 7, "int"]
+[-0.5, "float", 0.5, "float", 0.5, "float"] true
+[-0.5, "float", 0.5, "float", 0.5, "float"]
+[nan, "float", nan, "float", nan, "float"] [1, "int", 1, "int", 1, "int"]
+fig [2, 0] 0 false
+90000 120000 30000 0 60000
+156000
+[468546, 2, "min() cannot compare none and int"]
+30000
+96
+450015000
+1515000 3000000
+999
+-1

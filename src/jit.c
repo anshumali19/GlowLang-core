@@ -194,17 +194,24 @@ static int jit_const_key(const Instruction *pc, int i, const unsigned char *targ
 static const BufferDtype jit_dtypes[] = { BUF_FLOAT32, BUF_INT32, BUF_UINT8, BUF_INT8 };
 
 /* Instruction i calls the value the instruction before it loaded from a
-   global. If that global holds the built-in len right now, returns that value,
-   else 0. The JIT then emits: "still that very value, and the argument is a
-   list or a buffer -> its size", with the ordinary call for the rest. */
-static Value jit_len_callee(Instruction *pc, int i, const unsigned char *targets) {
-    if (pc->op != OP_CALL_VALUE || pc->arg != 1 || pc->is_method) return 0;
+   global. If that global holds a built-in function right now, returns that
+   value, else 0. */
+static Value jit_builtin_callee(const Instruction *pc, int i, const unsigned char *targets) {
+    if (pc->op != OP_CALL_VALUE || pc->is_method) return 0;
     if (i < 1 || !targets || targets[i]) return 0;
     if (pc[-1].op != OP_LOAD_VAR || pc[-1].r0 != pc->r1) return 0;
     if (pc[-1].arg < 0 || pc[-1].arg >= glow_vm->globals.count) return 0;
     Value fn = glow_vm->globals.values[pc[-1].arg];
     if (GET_TYPE(fn) != VAL_OBJECT || !(fn & MASK_PAYLOAD) || GET_OBJ_TYPE(fn) != OBJ_NATIVE_FUNC) return 0;
-    if (AS_NATIVE_FUNC(fn)->func != native_len) return 0;
+    return fn;
+}
+
+/* The same for the built-in len with one argument. The JIT then emits: "still
+   that very value, and the argument is a list or a buffer -> its size", with
+   the ordinary call for the rest. */
+static Value jit_len_callee(const Instruction *pc, int i, const unsigned char *targets) {
+    Value fn = jit_builtin_callee(pc, i, targets);
+    if (!fn || pc->arg != 1 || AS_NATIVE_FUNC(fn)->func != native_len) return 0;
     /* The code compares against this object's address, so it must never be
        freed (and its address reused) while the code lives. */
     static THREAD_LOCAL Value rooted = 0;
@@ -499,7 +506,7 @@ static void jit_loops_hot(Bytecode *bc, const Value *regs) {
     bc->jit_tier = JIT_TIER_INTERP;
     bc->loops_hot = 1;
     bc->loop_floats = malloc((size_t)bc->local_count + 1);
-    for (int r = 0; bc->loop_floats && r < bc->local_count; r++) bc->loop_floats[r] = IS_FLOAT_BITS(regs[r]);
+    for (int r = 0; bc->loop_floats && r < bc->local_count; r++) bc->loop_floats[r] = IS_FLOAT_BITS(regs[r]) ? 1 : GET_TYPE(regs[r]) == VAL_STRING ? 2 : 0;
     bc->loop_iterations = GLOW_OSR_THRESHOLD;
 }
 
