@@ -1198,7 +1198,7 @@ static int glow_package(const char *src_file, const char *out_file, const char *
         uint64_t old = 0;
         if (fread(marker, 1, 12, fself) == 12 && memcmp(marker, "GLOW_ARCHIVE", 12) == 0) {
             fseek(fself, -20, SEEK_END);
-            if (fread(&old, sizeof old, 1, fself) == 1 && old + 20 <= (uint64_t)runtime_size) runtime_size -= (long)old + 20;
+            if (fread(&old, sizeof old, 1, fself) == 1 && old <= (uint64_t)runtime_size - 20) runtime_size -= (long)old + 20;
         }
     }
     fseek(fself, 0, SEEK_SET);
@@ -1250,7 +1250,7 @@ static int glow_run_package(int argc, char **argv, int *rc) {
     char *payload = NULL;
     if (fsize >= 20 && fseek(f, -12, SEEK_END) == 0 && fread(marker, 1, 12, f) == 12 &&
         memcmp(marker, "GLOW_ARCHIVE", 12) == 0 && fseek(f, -20, SEEK_END) == 0 &&
-        fread(&total, sizeof total, 1, f) == 1 && total + 20 <= (uint64_t)fsize &&
+        fread(&total, sizeof total, 1, f) == 1 && total <= (uint64_t)fsize - 20 &&
         (payload = malloc((size_t)total + 1)) != NULL) {
         fseek(f, fsize - 20 - (long)total, SEEK_SET);
         if (fread(payload, 1, (size_t)total, f) != (size_t)total) { free(payload); payload = NULL; }
@@ -1269,7 +1269,7 @@ static int glow_run_package(int argc, char **argv, int *rc) {
         char *name = malloc(nl + 1);
         memcpy(name, payload + at, nl); name[nl] = '\0'; at += nl;
         memcpy(&sz, payload + at, sizeof sz); at += sizeof sz;
-        if (at + sz > total) { free(name); break; }
+        if (sz > total - at) { free(name); break; }   /* at + sz could wrap */
         if (!main_src) { main_name = name; main_src = payload + at; main_len = (size_t)sz; }
         else glow_embed_module(name, payload + at, (size_t)sz);
         at += sz;

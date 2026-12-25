@@ -6,5 +6,7 @@
 args: ["one", "two words"]
 42 23416728348467685
 class
+0 true
+0 true
 0
 hello from the .env

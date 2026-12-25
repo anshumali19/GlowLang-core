@@ -17,6 +17,27 @@ try:
     let ran = process.run([exe, "one", "two words"], {"cwd": dir})
     show ran["code"]
     show ran["stdout"].replace("\r\n", "\n").strip()
+    # A damaged size larger than the file: the package is not used, and what
+    # is left is plain GlowLang.
+    let original = fs.mmap_buffer(exe, "uint8")
+    let size = len(original)
+    let total = 0
+    every i from 1 to 8:
+        total = total * 256 + original[size - 12 - i]
+    end
+    let first = size - 20 - total + 4 + original[size - 20 - total]
+    for each at in [size - 20, first]:
+        let changed = buffer.zeros(size, "uint8")
+        changed.copy_from(original)
+        changed.slice(at, 8).fill(255)
+        let bad = fs.join(dir, "bad" + str(at) + ".exe")
+        fs.write(bad, changed)
+        when os.platform != "windows":
+            process.run(["chmod", "+x", bad])
+        end
+        let run = process.run([bad, "--version"], {})
+        show run["code"], run["stdout"].starts_with("GlowLang ")
+    end
     # A packaged program finds the .env next to the executable, not in the
     # folder it is started from.
     let env_exe = fs.join(dir, "envtool")
