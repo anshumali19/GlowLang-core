@@ -1,0 +1,186 @@
+# Calls of small functions inside a loop, which the JIT writes into its fast
+# copy of the loop (loop_widen in src/jit_loops.h). Everything runs often
+# enough to be compiled, and has to give the same each time.
+func many(name, f, a, b):
+    let first = none
+    every run from 1 to 70:
+        let r = none
+        try:
+            r = str(f(a, b))
+        catch e:
+            r = "error: " + str(e)
+        end
+        when run == 1:
+            first = r
+            show name, r
+        eif r != first:
+            show name, "changed in run", run, "from", first, "to", r
+            stop
+        end
+    end
+end
+
+func larger(a, b):
+    when a > b:
+        return a
+    end
+    return b
+end
+func square(x):
+    return x * x
+end
+func item(l, i):
+    return l[i]
+end
+func odd(n):
+    return n % 2 == 1
+end
+func three():
+    return 3
+end
+func part(a, b):
+    return a // b + a % b
+end
+func maybe(a):
+    when a > 20:
+        let extra = a * 2
+    end
+    return extra
+end
+func clamp(x, low, high):
+    let r = x
+    when x < low:
+        r = low
+    eif x > high:
+        r = high
+    end
+    return r
+end
+
+func best(items, n):
+    let top = -5
+    let i = 0
+    while i < n:
+        top = larger(top, item(items, i))
+        i = i + 1
+    end
+    return top
+end
+many("larger", best, [3, 9, 4, 12, 7, 1], 6)
+many("larger, float", best, [3, 9.5, 4, 12, 7, 1], 6)
+many("larger, too far", best, [3, 9, 4], 4)
+many("larger, text", best, [3, 9, "x", 4], 4)
+
+func nested(a, n):
+    let sum = 0
+    let hits = 0
+    let i = 0
+    while i < n:
+        sum = larger(square(clamp(i - a, -3, 6)), three()) + sum
+        when odd(i):
+            hits = hits + three()
+        end
+        i = i + 1
+    end
+    return [sum, hits, i]
+end
+many("nested", nested, 4, 30)
+
+func divided(d, n):
+    let sum = 100
+    let i = 0
+    while i < n:
+        let before = sum
+        sum = sum + part(i * 7, d - i)
+        i = i + 1
+    end
+    return sum
+end
+many("divided", divided, 40, 30)
+many("divided by zero", divided, 20, 30)
+
+func grows(a, n):
+    let x = a
+    let i = 0
+    while i < n:
+        x = square(x) + 1
+        i = i + 1
+    end
+    return x
+end
+many("grows", grows, 3, 7)
+
+func power(x, y):
+    let t = x + y
+    let u = t * t
+    return u * t
+end
+# Too large in the middle of power(), when its x and y are used up.
+func powers(a, n):
+    let sum = a
+    let small = 0
+    let i = 0
+    while i < n:
+        let r = power(i * a, sum % 1000 + i)
+        when r < 1000000000:
+            small = small + 1
+        end
+        sum = sum + r
+        i = i + 1
+    end
+    return [sum, small]
+end
+many("powers", powers, 1, 25)
+many("powers, large", powers, 9000, 25)
+
+# Leaves numbers on the stack, where maybe() then has its variables.
+func fill(n):
+    let a = n + 1
+    let b = a + 1
+    let c = b + 1
+    let d = c + 1
+    let e = d + 1
+    when n > 0:
+        a = fill(n - 1)
+    end
+    return a + b + c + d + e
+end
+func unset(a, n):
+    let out = [0, 0, 0, 0, 0, 0, 0, 0]
+    fill(20)
+    let i = 0
+    while i < n:
+        out[i] = maybe(i + a)
+        i = i + 1
+    end
+    return out
+end
+many("unset", unset, 16, 8)
+
+func ten_calls(a, n):
+    let s = 0
+    every i from 1 to n:
+        s = larger(s, square(a)) + larger(i, 2) + square(i) + three() + larger(three(), i) + square(2) + larger(a, i) + three()
+    end
+    return s
+end
+many("ten calls", ten_calls, 5, 40)
+
+let limit = 10
+func under(x):
+    return x < limit
+end
+func counted(a, n):
+    let c = 0
+    every i from 1 to n:
+        when under(i + a):
+            c = c + 1
+        end
+        when i == 20:
+            limit = limit + 5
+        end
+    end
+    limit = 10
+    return c
+end
+many("a global", counted, -12, 40)
