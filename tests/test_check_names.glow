@@ -1,0 +1,44 @@
+# glowlang check warns about names that nothing defines, and only about those.
+let dir = fs.join(os.temp_dir(), "glow_check_" + str(os.pid()))
+fs.mkdirs(fs.join(dir, "a"))
+fs.mkdirs(fs.join(dir, "b"))
+
+func check(code):
+    let main = fs.join(dir, "main.glow")
+    fs.write(main, code)
+    let r = process.run([process.executable, "check", main], {})
+    show r["code"], r["stdout"].strip()
+    for each line in r["stderr"].replace("\r\n", "\n").split("\n"):
+        when line != "":
+            # The line number comes after the last "main.glow:".
+            show "  " + line.split("main.glow:")[-1]
+        end
+    end
+end
+
+try:
+    show "misspelled names"
+    check("let total = 5\nfunc f(a):\n    return a + totl\nend\nblueprint Box:\n    action size():\n        return widht\n    end\nend\nfunc g():\n    let h = lambda(x): x + mising\n    return h(1) + nothing_like_it(2)\nend\n")
+
+    show "names defined later, elsewhere or by the language"
+    check("func f():\n    return later + len([1]) + math.floor(2.5) + set_in_g\nend\nfunc g():\n    set_in_g = 3\nend\nlet later = 1\nfor each [k, v] in [[1, 2]]:\n    show k, v\nend\ntry:\n    throw 1\ncatch problem:\n    show problem\nend\nshow [n * 2 for each n in [1, 2]]\nblueprint Box:\n    action size():\n        return self\n    end\nend\nshow Box().size(), g(), f()\n")
+
+    # Both folders have a util.glow, and each of them defines another name.
+    fs.write(fs.join(dir, "a/part.glow"), "use \"util.glow\"\n")
+    fs.write(fs.join(dir, "a/util.glow"), "func from_a():\n    return 1\nend\n")
+    fs.write(fs.join(dir, "b/part.glow"), "use \"util.glow\"\nuse \"../a/part.glow\"\n")
+    fs.write(fs.join(dir, "b/util.glow"), "let from_b = 2\nuse \"part.glow\"\n")
+    show "names from modules"
+    check("use \"a/part.glow\"\nuse \"b/part.glow\"\nshow from_a(), from_b\nshow from_c\n")
+
+    show "a module that is missing, and one with a syntax error"
+    check("use \"nowhere.glow\"\nshow unknown\n")
+    fs.write(fs.join(dir, "broken.glow"), "when true:\n")
+    check("use \"broken.glow\"\nshow unknown\n")
+
+    show "nothing runs"
+    check("fs.write(\"" + fs.join(dir, "ran").replace("\\", "/") + "\", \"x\")\n")
+    show fs.exists(fs.join(dir, "ran"))
+finally:
+    fs.remove_all(dir)
+end

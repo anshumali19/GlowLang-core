@@ -1,0 +1,19 @@
+misspelled names
+0 Syntax Check: OK
+  3: name 'totl' is not defined; did you mean 'total'?
+  7: name 'widht' is not defined
+  11: name 'mising' is not defined
+  12: name 'nothing_like_it' is not defined
+names defined later, elsewhere or by the language
+0 Syntax Check: OK
+names from modules
+0 Syntax Check: OK
+  4: name 'from_c' is not defined; did you mean 'from_a'?
+a module that is missing, and one with a syntax error
+0 Syntax Check: OK
+  2: Could not open file: nowhere.glow
+0 Syntax Check: OK
+  2: Failed to load module: broken.glow (syntax error)
+nothing runs
+0 Syntax Check: OK
+false

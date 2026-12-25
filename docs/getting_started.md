@@ -275,6 +275,7 @@ glowlang new myapi            # a web API: sign-up, login, SQLite, tests
 glowlang new mytool --cli     # or a command-line tool
 cd myapi
 glowlang test                 # runs the test_*.glow files
+glowlang check app.glow       # finds syntax errors and undefined names, runs nothing
 glowlang watch app.glow       # runs the app again on every save
 glowlang fmt                  # re-indents every .glow file here
 glowlang profile app.glow     # lists hot lines and time per function
