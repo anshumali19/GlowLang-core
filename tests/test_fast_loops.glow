@@ -238,6 +238,38 @@ func primes_below(n, unused):
 end
 many("primes", primes_below, 1000, 0)
 
+# == and != with true and false, and with lists that hold both and more.
+func bools(marks, n):
+    let set = 0
+    let unlike = 0
+    let last = false
+    let i = 0
+    while i < len_of_marks:
+        when marks[i] == true:
+            set = set + 1
+        end
+        when marks[i] != last:
+            unlike = unlike + 1
+            last = marks[i]
+        end
+        let big = i > n
+        when big == false:
+            unlike = unlike + 100
+        end
+        i = i + 1
+    end
+    return [set, unlike, last]
+end
+let marks = [true, true, false, true, false, false]
+let len_of_marks = 6
+many("bools", bools, marks, 3)
+marks[4] = 1
+many("bools, a number", bools, marks, 9)
+marks[2] = "x"
+many("bools, a text", bools, marks, 0)
+marks[0] = none
+many("bools, none", bools, marks, 2)
+
 # for each: over whole numbers, lists, mixed lists and lists that change.
 func each_total(items, limit):
     let sum = 0

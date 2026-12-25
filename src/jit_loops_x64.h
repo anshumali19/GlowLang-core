@@ -424,9 +424,12 @@ static int lc_instruction(LoopCode *c, int i) {
                         q->r0 == p->r0 && l->run[j - l->head] == LR_FAST && !(loop_live_after(l, j) & loop_bit(w));
             if (fused) lc_flush(c, lc_live_inside(c, j));
             int s = lc_source(c, v[0]), left = RAX;
+            if (l->kind[v[0]] == LV_BOOL) { lc_boxed(c, RAX, v[0]); lc_boxed(c, RCX, v[1]); x_rr(b, X_CMP, RCX, RAX); }
+            else {
             if (c->late[v[0]].how != LATE_CONST && c->home[s] >= 0) left = loop_homes[c->home[s]];
             else lc_int(c, RAX, v[0]);
             lc_with(c, X_CMP, left, v[1]);
+            }
             if (fused) { lc_branch(c, cc, j); return 2; }
             jit_emit_byte(b, 0x0f); jit_emit_byte(b, (uint8_t)(cc + 0x10)); X(b, "\xc0\x0f\xb6\xc0");   /* setcc al; movzx eax, al */
             x_imm(b, RCX, (int64_t)value_bool(0)); x_rr(b, X_OR, RCX, RAX);
