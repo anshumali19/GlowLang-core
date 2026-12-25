@@ -1,0 +1,4 @@
+bad 99
+  at Shape::check (tests/test_method_direct.glow:18)
+  at last (tests/test_method_direct.glow:149)
+  at <main> (tests/test_method_direct.glow:156)

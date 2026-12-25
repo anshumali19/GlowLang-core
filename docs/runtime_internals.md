@@ -84,6 +84,10 @@ stay in registers, `xs[1]` with a constant index becomes a register move, and `l
 A call of a known function skips the lookup of the name. A function that calls itself, or returns
 the result of a call, gets the faster self-call and tail-call instructions.
 
+On x86-64, compiled code jumps straight into the compiled code of a function it calls. It does the
+same for a method while the object is of the class that this call saw last; an object of another
+class goes through the runtime, which finds the method of its class.
+
 ---
 
 ## 4. Register-Based Virtual Machine

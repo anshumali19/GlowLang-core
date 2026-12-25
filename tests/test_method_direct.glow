@@ -1,0 +1,156 @@
+# Methods called again and again from compiled code: default and missing
+# arguments, objects of another class at the same call, values that are not
+# objects, errors inside the method, and a class defined again.
+blueprint Shape:
+    can init(size):
+        self.size = size
+        self.calls = 0
+    end
+    can area(scale, extra = 5, more = none):
+        self.calls = self.calls + 1
+        when more != none:
+            return more
+        end
+        return self.size * scale + extra
+    end
+    can check(n):
+        when n % 100 == 99:
+            throw "bad " + str(n)
+        end
+        return n
+    end
+    can depth(n):
+        when n == 0:
+            return self.size
+        end
+        return self.depth(n - 1) + 1
+    end
+end
+blueprint Circle extends Shape:
+    can area(scale, extra = 1, more = none):
+        return super.area(scale, extra, more) * 3
+    end
+end
+blueprint Loose:
+    can area(first, ...others):
+        return len(others)
+    end
+end
+
+func areas(list, n):
+    let sum = 0
+    every i from 1 to n:
+        let o = list[i % len(list)]
+        sum = sum + o.area(i) + o.area(i, 2) + o.area(i, 2, 7)
+    end
+    return sum
+end
+let s = Shape(2)
+let c = Circle(2)
+every round from 1 to 60:
+    areas([s], 5)
+end
+show areas([s], 300), s.calls
+show areas([c], 300), c.calls
+show areas([Loose()], 300)
+show areas([s, c, Loose()], 300)
+show areas([s], 300), s.calls
+func loose(o, i):
+    return o.area(i, 2)
+end
+let sum = 0
+every i from 1 to 100:
+    sum = sum + loose(Loose(), i)
+end
+show sum
+
+func check(o, i):
+    return o.check(i)
+end
+func checks(o, n):
+    let good = 0
+    let bad = []
+    every i from 1 to n:
+        try:
+            good = good + check(o, i)
+        catch e:
+            bad.push(e)
+        end
+    end
+    return [good, bad]
+end
+show checks(s, 400)
+
+func depths(o, n):
+    let sum = 0
+    every i from 1 to n:
+        sum = sum + o.depth(i % 20)
+    end
+    return sum
+end
+show depths(s, 500), depths(c, 500), s.depth(60000)
+
+# The same call with a dict, a text and none after many objects.
+func one(o):
+    return o.area(1)
+end
+every i from 1 to 200:
+    one(s)
+end
+func times_ten(n):
+    return n * 10
+end
+show one({"area": times_ten})
+every bad in ["text", none, 5, set([1, 2]), times_ten]:
+    try:
+        one(bad)
+    catch e:
+        show e
+    end
+end
+
+# Too many arguments, seen first at a call that is compiled already.
+func many(o):
+    return o.check(1, 2, 3)
+end
+let same = {}
+every i from 1 to 100:
+    try:
+        many(s)
+    catch e:
+        same[e] = (same[e] ?? 0) + 1
+    end
+end
+show same
+
+# Each round makes a new class of the same name.
+func again(round):
+    blueprint Made:
+        can value(n):
+            return n + round
+        end
+    end
+    return Made()
+end
+sum = 0
+every round from 1 to 40:
+    let made = again(round)
+    every i from 1 to 30:
+        sum = sum + made.value(i)
+    end
+end
+show sum
+
+# An error that nothing catches names the line of the call it came through.
+func last(o, n):
+    every i from 1 to n:
+        o.area(1)
+        o.check(
+            i)
+        o.depth(1)
+    end
+end
+every round from 1 to 60:
+    last(s, 5)
+end
+last(s, 100)

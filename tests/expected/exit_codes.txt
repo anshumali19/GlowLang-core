@@ -20,3 +20,4 @@ regress_optchain_assign.glow  1
 regress_match_capture_error.glow  1
 test_jit_show_throw.glow  1
 test_trace_text.glow  1
+test_method_direct.glow 1
