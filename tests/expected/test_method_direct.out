@@ -1,0 +1,16 @@
+184800 1800
+550800 900
+900
+244700
+184800 3000
+100
+[79204, ["bad 99", "bad 199", "bad 299", "bad 399"]]
+5750 5750 60002
+10
+string has no method 'area'
+cannot call method 'area' of none
+int has no method 'area'
+set has no method 'area'
+function has no method 'area'
+{"Shape.check() takes 1 argument but 3 were given": 100}
+43200

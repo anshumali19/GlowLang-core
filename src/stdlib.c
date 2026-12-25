@@ -409,16 +409,18 @@ JitThreadState *jit_thread_state(void) {
     jit_ts.frames = call_stack;
     jit_ts.has_exception = &has_exception;
     jit_ts.machine_limit = (char*)glow_thread_ctx.stack_limit;
+    jit_ts.half = vm_stack_size / 2;
+    jit_ts.machine_early = jit_ts.machine_limit + GLOW_CLOSURE_STACK;
     return &jit_ts;
 }
 
-/* A directly called function left compiled code part-way (its frame starts
-   at vm_stack[new_base], the instruction to resume at is *pc_idx): finish
-   it in the interpreter and drop its frame, as jit_self_call_direct does. */
-Value jit_direct_finish(FuncEntry *fe, int new_base, int *pc_idx) {
+/* A directly called function left compiled code part-way (the instruction to
+   resume at is *pc_idx): finish it in the interpreter and drop its frame, as
+   jit_self_call_direct does. */
+Value jit_direct_finish(FuncEntry *fe, Value *frame, int *pc_idx, int old_top) {
     Bytecode *body = fe->body;
-    Value res = run_bytecode(body, &body->code[*pc_idx], NULL, new_base);
-    vm_stack_top = new_base;
+    Value res = run_bytecode(body, &body->code[*pc_idx], NULL, (int)(frame - vm_stack));
+    vm_stack_top = old_top;
     return res;
 }
 
