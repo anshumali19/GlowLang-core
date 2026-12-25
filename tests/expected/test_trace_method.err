@@ -1,0 +1,4 @@
+failed 3
+  at Inner::fail (tests/test_trace_method.glow:4)
+  at Outer::run (tests/test_trace_method.glow:13)
+  at <main> (tests/test_trace_method.glow:25)

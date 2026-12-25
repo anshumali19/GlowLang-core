@@ -2952,6 +2952,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
                          _eval_new_base + (target_bc)->local_count + VM_STACK_HEADROOM >= vm_stack_size, 0)) { \
         pending_exception = value_string_copy("Maximum recursion depth exceeded"); has_exception = 1; goto l_OP_THROW; } \
     GLOW_GIL_POLL(vm); \
+    call_stack[my_frame_idx].pc = pc;   /* the line a stack trace shows */ \
     frames[internal_depth].bc = bc; \
     frames[internal_depth].pc = pc; \
     frames[internal_depth].closure = current_closure; \
