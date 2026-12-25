@@ -109,7 +109,8 @@ mid-execution (on-stack replacement) after 1,000 back-edge iterations.
 
 Compiled code counts the rounds of its inner loops over numbers, bools and lists. After
 10,000 rounds the function is compiled again, and each such loop gets a fast copy that keeps its variables in
-CPU registers and contains the small functions it calls. Where the copy meets something it cannot do (a
+CPU registers and contains the small functions it calls, also the
+built-in `min`, `max` and `abs` of numbers and `len` of a list. Where the copy meets something it cannot do (a
 text, an overflow, an error), the ordinary code goes on from the same instruction.
 
 ### Call Frames

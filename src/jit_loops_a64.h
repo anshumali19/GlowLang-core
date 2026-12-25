@@ -23,6 +23,7 @@ static void a64_slot(JITBuffer *b, int store, int reg, int r) {   /* costs x17, 
 }
 static void lc_load(JITBuffer *b, int to, int r) { a64_slot(b, 0, to, r); }
 static void lc_store(JITBuffer *b, int from, int r) { a64_slot(b, 1, from, r); }
+static void lc_word(JITBuffer *b, int to, const void *at) { a64_mov_imm(b, to, (uintptr_t)at); a64_emit(b, a64_ldr(to, to, 0)); }
 static void lc_box(JITBuffer *b, int m) { a64_emit(b, a64_lsr_imm(m, m, 16)); a64_emit(b, a64_movk(m, 0x7FF8, 3)); }
 static void lc_unbox(JITBuffer *b, int m) { a64_emit(b, a64_lsl_imm(m, m, 16)); }
 
@@ -139,16 +140,23 @@ static void lc_divide(LoopCode *c, int v, int v2, int quotient) {
     lc_fail(c, A64_NE);                           /* the lowest whole number // -1 */
 }
 
-/* The list v into x0 and the index v2 into x1, once both are known to be good. */
-static void lc_item(LoopCode *c, int list, int index) {
+/* The list in x0, without its tag, and its size in x2. */
+static void lc_list(LoopCode *c, int list) {
     JITBuffer *b = c->buf;
-    int k, s = lc_source(c, list);
-    if (lc_const(c, index, &k)) lc_imm(b, 1, k);
-    else a64_emit(b, a64_asr_imm(1, lc_in(c, 1, index), 16));
+    int s = lc_source(c, list);
     lc_load(b, 0, c->l->reg[s]);
     if (!(c->checked & loop_bit(s))) { lc_is(b, 0, LV_LIST); lc_fail(c, A64_NE); }
     a64_emit(b, a64_ubfx(0, 0, 0, 48));
     a64_emit(b, a64_ldr_w(2, 0, offsetof(List, size)));
+}
+
+/* The list v into x0 and the index v2 into x1, once both are known to be good. */
+static void lc_item(LoopCode *c, int list, int index) {
+    JITBuffer *b = c->buf;
+    int k;
+    if (lc_const(c, index, &k)) lc_imm(b, 1, k);
+    else a64_emit(b, a64_asr_imm(1, lc_in(c, 1, index), 16));
+    lc_list(c, list);
     a64_emit(b, a64_cmp(1, 2));
     lc_fail(c, A64_HS);                           /* also below zero: from the end */
 }
@@ -257,6 +265,11 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             else { a64_emit(b, a64_cmp_imm(lc_in(c, 0, v[0]), 0)); lc_bool(b, A64_EQ); }
             lc_set(c, live, w);
             return;
+        case OP_LEN:
+            lc_list(c, v[0]);
+            a64_emit(b, a64_lsl_imm(0, 2, 16));
+            lc_set_int(c, live, w);
+            return;
         case OP_INDEX:
             lc_item(c, v[0], v[1]);
             a64_emit(b, a64_ldr(2, 0, offsetof(List, items)));
@@ -331,10 +344,8 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     a64_emit(b, a64_cmp_imm(0, LOOP_MAX_MISSES));
     lc_jump(c, A64_HS, NO_COPY, 0);
     for (int k = 0; k < l->ncalls; k++) {   /* is the function still the one written in? */
-        a64_mov_imm(b, 0, (uintptr_t)&l->callee[k]->body);
-        a64_emit(b, a64_ldr(0, 0, 0));
-        a64_mov_imm(b, 1, (uintptr_t)l->body[k]);
-        a64_emit(b, a64_cmp(0, 1));
+        lc_callee(c, k);
+        a64_emit(b, a64_cmp(0, 2));
         lc_jump(c, A64_NE, NO_COPY, 0);
     }
     for (int v = 0; v < l->n; v++) {

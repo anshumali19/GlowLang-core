@@ -1,0 +1,165 @@
+# min, max, abs and len in hot loops give the same as outside them: for whole
+# numbers, numbers with a fraction, and everything else they take.
+func both(xs, ys):
+    let low = 0
+    let high = 0
+    let off = 0
+    let i = 0
+    while i < len(xs):
+        low = low + min(xs[i], ys[i])
+        high = high + max(xs[i], ys[i])
+        off = off + abs(xs[i] - ys[i])
+        i = i + 1
+    end
+    return [low, high, off]
+end
+func numbers(n, step, start):
+    let xs = []
+    let v = start
+    every i from 1 to n:
+        xs.add(v)
+        v = v + step
+        when v > 50:
+            v = v - 97
+        end
+    end
+    return xs
+end
+let N = 30000
+show both(numbers(N, 7, 0), numbers(N, 11, 3))
+show both(numbers(N, 0.5, 0), numbers(N, 0.25, 3))
+show both(numbers(N, 7, 0), numbers(N, 0.25, 3))
+
+# Which of two equal values, the kind of the result, and the ends of the range.
+func kinds(a, b, n):
+    let r = none
+    let s = none
+    let t = none
+    every i from 1 to n:
+        r = min(a, b)
+        s = max(a, b)
+        t = abs(a)
+    end
+    return [r, type(r), s, type(s), t, type(t)]
+end
+every pair in [[1, 1.0], [1.0, 1], [2.0, 3], [-2.0, 3], [0.0 * -1, 0], [0, 0.0 * -1], [140737488355327, 1], [-140737488355328, 1],
+               [2 ** 60, 5], [-(2 ** 60), 5.5], [math.inf, 1], [1, -math.inf], [-7, -7], [-0.5, 0.5]]:
+    show kinds(pair[0], pair[1], 3), kinds(pair[0], pair[1], N) == kinds(pair[0], pair[1], 3)
+    show kinds(pair[0], pair[1], N)
+end
+let nan = math.inf - math.inf
+show kinds(nan, 1, N), kinds(1, nan, N)
+
+# Not numbers: texts, lists, bools, a list of numbers, a text's length.
+func smallest(a, b, n):
+    let r = none
+    every i from 1 to n:
+        r = min(a, b)
+    end
+    return r
+end
+show smallest("pear", "fig", N), smallest([2, 1], [2, 0], N), smallest(true, 0, N), smallest(false, 1, N)
+func sizes(x, n):
+    let s = 0
+    every i from 1 to n:
+        s = s + len(x)
+    end
+    return s
+end
+show sizes([1, 2, 3], N), sizes("four", N), sizes({"a": 1}, N), sizes([], N), sizes(set([1, 2]), N)
+func one(xs, n):
+    let r = 0
+    every i from 1 to n:
+        r = r + min(xs) + max(3, i % 5, 1)
+    end
+    return r
+end
+show one([4, 2, 9], N)
+
+# Errors come from the same line, once for each bad call.
+func wrong(xs):
+    let bad = 0
+    let last = ""
+    let s = 0
+    every i from 0 to len(xs) - 1:
+        try:
+            s = s + min(xs[i], 5)
+            s = s + abs(xs[i])
+        catch e:
+            bad = bad + 1
+            last = str(e)
+        end
+    end
+    return [s, bad, last]
+end
+let mixed = numbers(N, 7, 0)
+mixed[100] = "x"
+mixed[20000] = none
+show wrong(mixed)
+
+# The list grows and shrinks while the loop runs.
+func grow(xs, n):
+    let i = 0
+    while i < len(xs):
+        when len(xs) < n:
+            xs.add(i)
+        end
+        i = i + 1
+    end
+    return i
+end
+show grow([0], N)
+
+# A loop that ends with the length of the list, and one inside another.
+func pairs(xs):
+    let best = 0
+    every i from 0 to len(xs) - 1:
+        let j = i + 1
+        while j < len(xs):
+            best = max(best, abs(xs[i] - xs[j]))
+            j = j + 1
+        end
+    end
+    return best
+end
+show pairs(numbers(400, 7, 0))
+
+# A name of the program's own, and one that changes while the loop runs.
+func own(n):
+    let min = lambda(a, b):
+        return a + b
+    end
+    let s = 0
+    every i from 1 to n:
+        s = min(s, i)
+    end
+    return s
+end
+show own(N)
+let abs = abs
+func swap(n):
+    let s = 0
+    every i from 1 to n:
+        s = s + abs(0 - 1)
+        when i == n / 2:
+            abs = lambda(x):
+                return 100
+            end
+        end
+    end
+    return s
+end
+show swap(N), swap(N)
+let max = max
+func later(n):
+    let s = 0
+    every i from 1 to n:
+        s = max(s, i % 1000)
+    end
+    return s
+end
+show later(N)
+max = lambda(a, b):
+    return 0 - 1
+end
+show later(N)

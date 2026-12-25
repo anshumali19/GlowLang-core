@@ -47,6 +47,10 @@ static void x_slot(JITBuffer *b, int op, int reg, int r) {
 }
 static void lc_load(JITBuffer *b, int to, int r) { x_slot(b, 0x8b, to, r); }
 static void lc_store(JITBuffer *b, int from, int r) { x_slot(b, 0x89, from, r); }
+static void lc_word(JITBuffer *b, int to, const void *at) {
+    lc_imm(b, to, (int64_t)(uintptr_t)at);
+    jit_emit_byte(b, (uint8_t)(0x48 | (to >> 3) << 2 | to >> 3)); jit_emit_byte(b, 0x8b); x_at(b, to, to, 0);
+}
 static void x_bytes(JITBuffer *b, const char *s, int n) { for (int k = 0; k < n; k++) jit_emit_byte(b, (uint8_t)s[k]); }
 #define X(b, s) x_bytes(b, s, (int)sizeof(s) - 1)
 
@@ -192,12 +196,10 @@ static void lc_divide(LoopCode *c, int v, int quotient) {
     lc_fail(c, CC_O);                       /* the lowest whole number // -1 */
 }
 
-/* The list v into rax and the index v2 into rcx, once both are known to be good. */
-static void lc_item(LoopCode *c, int list, int index) {
+/* The list in RAX, without its tag, and its size in RDX. */
+static void lc_list(LoopCode *c, int list) {
     JITBuffer *b = c->buf;
-    int k, s = lc_source(c, list);
-    if (lc_const(c, index, &k)) lc_imm(b, RCX, k);
-    else { lc_int(c, RCX, index); x_shift(b, X_SAR, RCX, 16); }
+    int s = lc_source(c, list);
     lc_load(b, RAX, c->l->reg[s]);
     if (!(c->checked & loop_bit(s))) {
         lc_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
@@ -206,6 +208,15 @@ static void lc_item(LoopCode *c, int list, int index) {
     }
     x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
     X(b, "\x8b\x50\x24");                   /* mov edx, [rax + 36] (size) */
+}
+
+/* The list v into rax and the index v2 into rcx, once both are known to be good. */
+static void lc_item(LoopCode *c, int list, int index) {
+    JITBuffer *b = c->buf;
+    int k;
+    if (lc_const(c, index, &k)) lc_imm(b, RCX, k);
+    else { lc_int(c, RCX, index); x_shift(b, X_SAR, RCX, 16); }
+    lc_list(c, list);
     x_rr(b, X_CMP, RDX, RCX);
     lc_fail(c, CC_AE);                      /* also below zero: from the end */
 }
@@ -332,6 +343,11 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             }
             lc_set(c, live, w);
             return;
+        case OP_LEN:
+            lc_list(c, v[0]);
+            lc_mov(b, RAX, RDX); x_shift(b, X_SHL, RAX, 16);
+            lc_set_int(c, live, w);
+            return;
         case OP_INDEX:
             lc_item(c, v[0], v[1]);
             X(b, "\x48\x8b\x50\x30\x48\x8b\x04\xca");   /* mov rdx, [rax + 48] (items); mov rax, [rdx + rcx*8] */
@@ -421,9 +437,8 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     X(b, "\x83\x38"); jit_emit_byte(b, LOOP_MAX_MISSES);   /* cmp dword [rax], LOOP_MAX_MISSES */
     lc_jump(c, CC_AE, NO_COPY, 0);
     for (int k = 0; k < l->ncalls; k++) {   /* is the function still the one written in? */
-        emit_mov_rax_imm64(b, (uintptr_t)&l->callee[k]->body);
-        emit_mov_rcx_imm64(b, (uintptr_t)l->body[k]);
-        X(b, "\x48\x39\x08");              /* cmp [rax], rcx */
+        lc_callee(c, k);
+        x_rr(b, X_CMP, RAX, RDX);
         lc_jump(c, CC_NE, NO_COPY, 0);
     }
     for (int v = 0; v < l->n; v++) {

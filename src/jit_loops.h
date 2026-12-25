@@ -27,7 +27,8 @@
 
    A call of a small function that only calculates is written into the copy
    (loop_widen). Nothing it does can be seen from outside, so when something
-   in it cannot be done, the ordinary code makes the call from its start.
+   in it cannot be done, the ordinary code makes the call from its start. The
+   built-in min, max, abs and len are such functions too (loop_builtins).
 
    This part finds out what the copy needs to know; jit_loops_x64.h and
    jit_loops_a64.h emit it. */
@@ -52,8 +53,8 @@ typedef struct {
     Bytecode wide;                      /* the function with the calls of the loop replaced by what they call */
     int *from, *start;                  /* per instruction of wide: the one of the function it stands for, and the first that stands for the same call */
     int ncalls;
-    const FuncEntry *callee[LOOP_CALLS];   /* what was written in: the copy is right while each still has that body */
-    const Bytecode *body[LOOP_CALLS];
+    struct { const FuncEntry *fe; const Bytecode *body; int global; Value fn; } callee[LOOP_CALLS];
+                                        /* what was written in: the copy is right while fe still has that body, or without fe the global still holds fn */
     int head, end;
     int globals;                        /* how many the program has */
     int floats;                         /* numbers may have a fraction; else such instructions are left to the ordinary code */
@@ -111,12 +112,45 @@ static int loop_callee(const FuncEntry *fe, unsigned char *runs) {
     return !runs[body->count];
 }
 
-/* The function whose call instruction i can be written into the copy, or NULL. */
-static const FuncEntry *loop_small(const Bytecode *bc, int i, unsigned char *runs) {
+/* What the built-in functions do with numbers, and len with a list. An
+   argument of another kind is left to the ordinary code, which makes the call.
+   abs adds 0 because it gives a whole number for 2.0, and 0 for -0.0. */
+static Instruction loop_min[] = { {.op = OP_LT, .r0 = 2, .r1 = 1, .r2 = 0}, {.op = OP_JUMP_IF_FALSE, .r0 = 2, .arg = 3}, {.op = OP_RETURN, .r0 = 1}, {.op = OP_RETURN, .r0 = 0} };
+static Instruction loop_max[] = { {.op = OP_GT, .r0 = 2, .r1 = 1, .r2 = 0}, {.op = OP_JUMP_IF_FALSE, .r0 = 2, .arg = 3}, {.op = OP_RETURN, .r0 = 1}, {.op = OP_RETURN, .r0 = 0} };
+static Instruction loop_abs[] = { {.op = OP_CONST_INT, .r0 = 1, .arg = 0}, {.op = OP_LT, .r0 = 2, .r1 = 0, .r2 = 1}, {.op = OP_JUMP_IF_FALSE, .r0 = 2, .arg = 5},
+                                  {.op = OP_SUB, .r0 = 3, .r1 = 1, .r2 = 0}, {.op = OP_RETURN, .r0 = 3}, {.op = OP_ADD, .r0 = 3, .r1 = 0, .r2 = 1}, {.op = OP_RETURN, .r0 = 3} };
+static Instruction loop_len[] = { {.op = OP_LEN, .r0 = 1, .r1 = 0}, {.op = OP_RETURN, .r0 = 1} };
+#define LOOP_BODY(code_, regs) { .code = code_, .count = sizeof(code_) / sizeof(*code_), .local_count = regs }
+static const struct { Value (*func)(int argc, Value *args); int argc; Bytecode body; } loop_builtins[] = {
+    { core_min, 2, LOOP_BODY(loop_min, 3) }, { core_max, 2, LOOP_BODY(loop_max, 3) },
+    { core_abs, 1, LOOP_BODY(loop_abs, 4) }, { native_len, 1, LOOP_BODY(loop_len, 2) },
+};
+
+/* The body of the built-in function that instruction i calls, when that can be
+   written into the copy, or NULL. The instruction before loads the function;
+   nothing in the loop may put another there. */
+static const Bytecode *loop_builtin(const LoopPlan *l, int i) {
+    const Bytecode *bc = l->bc;
     const Instruction *p = &bc->code[i];
+    Value fn = i > l->head && i <= l->end ? jit_builtin_callee(p, i, l->targets) : 0;
+    if (!fn) return NULL;
+    for (int a = 0; a < p->arg; a++) if (bc->loop_floats && bc->loop_floats[p->r2 + a] == 2) return NULL;   /* that was a text */
+    for (int j = l->head; j <= l->end; j++)
+        if ((bc->code[j].op == OP_STORE_VAR || bc->code[j].op == OP_STORE_LET) && bc->code[j].arg == p[-1].arg) return NULL;
+    for (size_t k = 0; k < sizeof(loop_builtins) / sizeof(*loop_builtins); k++)
+        if (AS_NATIVE_FUNC(fn)->func == loop_builtins[k].func && p->arg == loop_builtins[k].argc) return &loop_builtins[k].body;
+    return NULL;
+}
+
+/* The body of the function that instruction i calls, when that can be written
+   into the copy, or NULL; fe is NULL for a built-in one. */
+static const Bytecode *loop_small(const LoopPlan *l, int i, unsigned char *runs, const FuncEntry **fe) {
+    const Instruction *p = &l->bc->code[i];
+    *fe = NULL;
+    if (p->op == OP_CALL_VALUE) { memset(runs, 1, LOOP_CALLEE); return loop_builtin(l, i); }
     if (p->op != OP_CALL || !p->ptr) return NULL;
-    const FuncEntry *fe = func_get((const char *)p->ptr);
-    return jit_direct_target(p, fe) && !jit_calls_nested(bc, p, fe) && loop_callee(fe, runs) ? fe : NULL;
+    *fe = func_get((const char *)p->ptr);
+    return jit_direct_target(p, *fe) && !jit_calls_nested(l->bc, p, *fe) && loop_callee(*fe, runs) ? (*fe)->body : NULL;
 }
 
 static int loop_const_before(const LoopPlan *l, int i, int *c) {
@@ -128,6 +162,12 @@ static int loop_const_before(const LoopPlan *l, int i, int *c) {
 
 /* `skip` and `stop` are jumps too; -1: a `stop` outside any loop. */
 static int loop_jumps(const Instruction *p) { return p->op == OP_JUMP || ((p->op == OP_SKIP || p->op == OP_STOP) && p->arg >= 0); }
+
+/* Is global slot known to hold a built-in function, as the copy checks at its start? */
+static int loop_holds_builtin(const LoopPlan *l, int slot) {
+    for (int k = 0; k < l->ncalls; k++) if (!l->callee[k].fe && l->callee[k].global == slot) return 1;
+    return 0;
+}
 
 static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
     const Instruction *p = &l->bc->code[i];
@@ -146,10 +186,12 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_CONST_BOOL: o->w = p->r0; o->wkind = LV_BOOL; return 1;
         case OP_MOVE: o->w = p->r0; o->r[0] = p->r1; o->n = 1; o->moves = 1; return 1;
         case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET:
-            if (l->bc->captures || p->arg < 0 || p->arg >= l->globals || !global_slot_declared(p->arg)) return 0;
+            if (l->calls && loop_builtin(l, i + 1)) return 1;
+            if (l->bc->captures || p->arg < 0 || p->arg >= l->globals || !(global_slot_declared(p->arg) || loop_holds_builtin(l, p->arg))) return 0;
             o->n = o->moves = 1;
             if (p->op == OP_LOAD_VAR) { o->w = p->r0; o->r[0] = LOOP_REGS + p->arg; }
             else { o->w = LOOP_REGS + p->arg; o->r[0] = p->r0; }
+            if (loop_holds_builtin(l, p->arg)) { o->moves = 0; o->wkind = o->rkind[0] = LV_ANY; }   /* not what else is in that register at other times */
             return 1;
         case OP_SHL: case OP_SHR:
             if (!loop_const_before(l, i, &c) || c < 0 || c > 46) return 0;
@@ -198,7 +240,14 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             if (p->arg >= l->head && p->arg <= l->end) return 0;   /* its end is the loop's */
             o->w = p->r0; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_ITER;
             return 1;
-        case OP_CALL: { unsigned char runs[LOOP_CALLEE + 1]; return l->calls && loop_small(l->bc, i, runs); }
+        case OP_LEN:
+            o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_LIST;
+            return 1;
+        case OP_CALL: case OP_CALL_VALUE: {
+            unsigned char runs[LOOP_CALLEE + 1];
+            const FuncEntry *fe;
+            return l->calls && loop_small(l, i, runs, &fe);
+        }
         default: return 0;
     }
 }
@@ -289,7 +338,7 @@ static int loop_saw_float(const LoopPlan *l, int v) {
     int r = l->reg[v];
     if (!l->floats) return 0;
     if (r >= LOOP_REGS) return IS_FLOAT_BITS(glow_vm->globals.values[r - LOOP_REGS]);
-    return r < l->own_regs && l->bc->loop_floats && l->bc->loop_floats[r];
+    return r < l->own_regs && l->bc->loop_floats && l->bc->loop_floats[r] == 1;
 }
 /* Is what variable v has at the start of a round what its register had then? */
 static int loop_at_head(const LoopPlan *l, int v) {
@@ -314,7 +363,7 @@ static void loop_touch(const Instruction *p, LoopTouch *t) {
         case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
             t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
             return;
-        case OP_BITNOT: case OP_ITER_START: case OP_GET_PROPERTY:
+        case OP_BITNOT: case OP_LEN: case OP_ITER_START: case OP_GET_PROPERTY:
         case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
             t->w = p->r0; t->n = 1; t->r[0] = p->r1;
             return;
@@ -596,9 +645,10 @@ static void loop_free(LoopPlan *l) {
    there are none. */
 static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
     unsigned char runs[LOOP_CALLEE + 1];
+    const FuncEntry *fe;
     size_t room = (size_t)bc->count + 1;
     int found = 0, k = 0, *pos;
-    for (int i = head; i <= end; i++) if (loop_small(bc, i, runs)) { found = 1; room += LOOP_CALLEE * 2 + 16; }
+    for (int i = head; i <= end; i++) if (loop_small(l, i, runs, &fe)) { found = 1; room += LOOP_CALLEE * 2 + 16; }
     if (!found) return 0;
     Bytecode *w = &l->wide;
     *w = *bc;
@@ -610,13 +660,24 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
 #define PUT(at, first, ...) (l->from[k] = (at), l->start[k] = (first), w->code[k++] = (__VA_ARGS__))
     for (int i = 0; i < bc->count; i++) {
         const Instruction *p = &bc->code[i];
-        const FuncEntry *fe = i >= head && i <= end && l->ncalls < LOOP_CALLS ? loop_small(bc, i, runs) : NULL;
-        pos[i] = k;
-        if (!fe || w->local_count + 16 + fe->body->local_count - bc->local_count > LOOP_CALL_REGS) { PUT(i, k, *p); continue; }
-        const Bytecode *body = fe->body;
+        const Bytecode *body = NULL;
+        int call = i, global = 0;
+        Value fn = 0;
+        if (i >= head && i <= end && l->ncalls < LOOP_CALLS) {
+            if (p->op == OP_LOAD_VAR && i < end && (body = loop_small(l, i + 1, runs, &fe))) { global = p->arg; fn = glow_vm->globals.values[global]; call++; }
+            else if (p->op == OP_CALL) body = loop_small(l, i, runs, &fe);
+        }
+        pos[i] = pos[call] = k;
+        if (!body || w->local_count + 16 + body->local_count - bc->local_count > LOOP_CALL_REGS) { PUT(i, k, *p); continue; }
         int first = k, base = w->local_count + (l->ncalls ? 0 : 16), at[LOOP_CALLEE], last = 0, body_at;
         w->local_count = base + body->local_count;
-        l->callee[l->ncalls] = fe; l->body[l->ncalls++] = body;
+        l->callee[l->ncalls].fe = fe; l->callee[l->ncalls].body = body;
+        l->callee[l->ncalls].global = global; l->callee[l->ncalls++].fn = fn;
+        if (fn) {
+            gc_register_constant_root(fn);   /* the copy compares with its address */
+            PUT(i, first, *p);
+            p = &bc->code[call];
+        }
         for (int a = 0; a < p->arg; a++) PUT(i, first, (Instruction){ .op = OP_MOVE, .r0 = (unsigned short)(base + a), .r1 = (unsigned short)(p->r2 + a) });
         if (k == first) PUT(i, first, (Instruction){ .op = OP_NOP });
         body_at = k;
@@ -638,6 +699,7 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
             if (glow_jump_target(q) >= 0) q->arg = at[q->arg];
             else if (q->op == OP_JUMP) q->arg = k;
         }
+        i = call;
     }
 #undef PUT
     pos[bc->count] = w->count = k;
@@ -766,6 +828,7 @@ static void lc_mov(JITBuffer *b, int to, int from);
 static void lc_imm(JITBuffer *b, int reg, int64_t v);
 static void lc_load(JITBuffer *b, int to, int r);      /* from r of LoopPlan.reg */
 static void lc_store(JITBuffer *b, int from, int r);
+static void lc_word(JITBuffer *b, int to, const void *at);   /* the 8 bytes at this address */
 static void lc_box(JITBuffer *b, int m);               /* a shifted whole number to how R holds it */
 static void lc_unbox(JITBuffer *b, int m);
 static void lc_float(JITBuffer *b, int to, int from);              /* a move between floating-point registers; 0 to 2 are for calculations */
@@ -885,6 +948,14 @@ static uint64_t lc_live_inside(const LoopCode *c, int i) {
     uint64_t live = 0;
     for (int k = loop_next(c->l, i, next); k-- > 0;) if (loop_inside(c->l, next[k])) live |= c->l->live[next[k]];
     return live;
+}
+
+/* What call k would call now into LC_RESULT, and what was written in for it into LC_SPARE. */
+static void lc_callee(LoopCode *c, int k) {
+    const FuncEntry *fe = c->l->callee[k].fe;
+    if (fe) lc_word(c->buf, LC_RESULT, &fe->body);
+    else lc_load(c->buf, LC_RESULT, LOOP_REGS + c->l->callee[k].global);
+    lc_imm(c->buf, LC_SPARE, fe ? (int64_t)(uintptr_t)c->l->callee[k].body : (int64_t)c->l->callee[k].fn);
 }
 
 /* The top 16 bits of a value of this kind. */
