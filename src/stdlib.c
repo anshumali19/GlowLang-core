@@ -8479,7 +8479,9 @@ static Value native_glow_caught(int argc, Value *args) {
     Value out = value_list(l);
     list_push(l, caught_error_file ? value_string_copy(caught_error_file) : value_none());
     list_push(l, value_int(caught_error_line));
-    list_push(l, caught_stack_trace ? value_string_copy(caught_stack_trace) : value_none());
+    char *trace = caught_stack_trace ? stack_trace_text(caught_stack_trace) : NULL;
+    list_push(l, trace ? value_string_copy(trace) : value_none());
+    free(trace);
     return out;
 }
 static Value native_glow_rethrow(int argc, Value *args) {
@@ -8488,7 +8490,7 @@ static Value native_glow_rethrow(int argc, Value *args) {
     if (argc >= 2 && GET_TYPE(args[1]) == VAL_LIST && AS_LIST(args[1])->size == 3) {
         List *w = AS_LIST(args[1]);
         free(exception_stack_trace);
-        exception_stack_trace = GET_TYPE(w->items[2]) == VAL_STRING ? strdup(AS_STRING(w->items[2])) : NULL;
+        exception_stack_trace = GET_TYPE(w->items[2]) == VAL_STRING ? stack_trace_from_text(AS_STRING(w->items[2])) : NULL;
         if (GET_TYPE(w->items[0]) == VAL_STRING) error_file = intern_string(AS_STRING(w->items[0]));
         if (GET_TYPE(w->items[1]) == VAL_INT) error_line = (int)AS_INT(w->items[1]);
     }

@@ -1257,7 +1257,18 @@ void print_bytecode(Bytecode *bc);
 void print_error_trace(Value exception);
 void print_error_line(const char *file, int line);
 void print_stack_trace(void);
-char* format_stack_trace(void);
+/* Where an error was raised: the innermost calls, as names and lines. Most
+   errors are caught, so the text is made only when somebody wants it. One
+   block of memory; free() releases it. */
+typedef struct {
+    int depth;            /* calls on the stack */
+    int shown;            /* how many of them are in frames */
+    const char *text;     /* the text, when it is known already (then there are no frames) */
+    struct { const char *name, *file; int line; } frames[];
+} StackTrace;
+StackTrace *stack_trace_take(void);
+StackTrace *stack_trace_from_text(const char *text);
+char *stack_trace_text(const StackTrace *t);
 void vm_stack_init(void);
 void vm_stack_cleanup(void);
 void call_stack_push(FuncEntry *fe, Instruction *pc);
@@ -1271,10 +1282,10 @@ extern THREAD_LOCAL int vm_stack_top;
 extern THREAD_LOCAL Value pending_exception;
 extern THREAD_LOCAL int has_exception;
 extern THREAD_LOCAL int runtime_error_thrown;
-extern THREAD_LOCAL char *exception_stack_trace;
+extern THREAD_LOCAL StackTrace *exception_stack_trace;
 extern THREAD_LOCAL const char *error_file;
 extern THREAD_LOCAL int error_line;
-extern THREAD_LOCAL char *caught_stack_trace;
+extern THREAD_LOCAL StackTrace *caught_stack_trace;
 extern THREAD_LOCAL const char *caught_error_file;
 extern THREAD_LOCAL int caught_error_line;
 extern THREAD_LOCAL int profiling_active;

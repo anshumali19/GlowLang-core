@@ -417,13 +417,13 @@ THREAD_LOCAL int profiling_active = 0;
 THREAD_LOCAL int trace_mode = 0;
 THREAD_LOCAL int call_depth = 0;
 int next_free_reg = 0;
-THREAD_LOCAL char *exception_stack_trace = NULL;
+THREAD_LOCAL StackTrace *exception_stack_trace = NULL;
 THREAD_LOCAL const char *error_file = NULL;
 THREAD_LOCAL int error_line = 0;
 /* Where the error a catch most recently took was raised, kept so that code
    which catches an error only to raise it again (a with block) can report
    it where it happened (see __glow_caught / __glow_rethrow). */
-THREAD_LOCAL char *caught_stack_trace = NULL;
+THREAD_LOCAL StackTrace *caught_stack_trace = NULL;
 THREAD_LOCAL const char *caught_error_file = NULL;
 THREAD_LOCAL int caught_error_line = 0;
 
@@ -1448,20 +1448,38 @@ static void run_spawned(ThreadData *td) {
 }
 
 
-char* format_stack_trace(void) {
-    int max_frames = 30;
-    int frames_to_show = call_stack_ptr;
-    if (frames_to_show > max_frames) frames_to_show = max_frames;
-
-    char *buf = malloc((frames_to_show + 3) * 256);
+/* The calls that are running now. */
+StackTrace *stack_trace_take(void) {
+    int shown = call_stack_ptr > 30 ? 30 : call_stack_ptr;
+    StackTrace *t = malloc(sizeof(StackTrace) + (size_t)shown * sizeof(t->frames[0]));
+    if (!t) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    t->depth = call_stack_ptr;
+    t->shown = shown;
+    t->text = NULL;
+    for (int i = 0; i < shown; i++) {
+        const CallFrame *f = &call_stack[call_stack_ptr - 1 - i];
+        t->frames[i].name = f->fe && f->fe->name ? f->fe->name : "<unknown>";
+        t->frames[i].file = f->pc && f->pc->file ? f->pc->file : "<unknown>";
+        t->frames[i].line = f->pc ? f->pc->line : 0;
+    }
+    return t;
+}
+StackTrace *stack_trace_from_text(const char *text) {
+    size_t n = strlen(text) + 1;
+    StackTrace *t = malloc(sizeof(StackTrace) + n);
+    if (!t) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    t->depth = t->shown = 0;
+    t->text = memcpy(t->frames, text, n);
+    return t;
+}
+char *stack_trace_text(const StackTrace *t) {
+    if (t->text) return strdup(t->text);
+    char *buf = malloc(((size_t)t->shown + 3) * 256);
     buf[0] = '\0';
     strcat(buf, "Stack Trace:\n");
-    for (int i = call_stack_ptr - 1; i >= call_stack_ptr - frames_to_show; i--) {
-        FuncEntry *fe = call_stack[i].fe;
-        Instruction *pc = call_stack[i].pc;
-        int line = pc ? pc->line : 0;
-        const char *file = (pc && pc->file) ? pc->file : "<unknown>";
-        const char *func_name = (fe && fe->name) ? fe->name : "<unknown>";
+    for (int i = 0; i < t->shown; i++) {
+        int line = t->frames[i].line;
+        const char *file = t->frames[i].file, *func_name = t->frames[i].name;
         if (func_name[0] == '@') func_name++;   /* a decorated function */
         /* A decorated method "C::@m" shows as C::m. */
         const char *dm = strstr(func_name, "::@");
@@ -1470,18 +1488,23 @@ char* format_stack_trace(void) {
         else snprintf(frame, 256, "  at %s (%s:%d)\n", func_name, file, line);
         strcat(buf, frame);
     }
-    if (call_stack_ptr > max_frames) {
+    if (t->depth > t->shown) {
         char extra[128];
-        snprintf(extra, 128, "  ... and %d more frames\n", call_stack_ptr - max_frames);
+        snprintf(extra, 128, "  ... and %d more frames\n", t->depth - t->shown);
         strcat(buf, extra);
     }
     return buf;
 }
 
-void print_stack_trace(void) {
-    char *s = format_stack_trace();
+static void print_trace(const StackTrace *t) {
+    char *s = stack_trace_text(t);
     fprintf(stderr, "%s", s);
     free(s);
+}
+void print_stack_trace(void) {
+    StackTrace *t = stack_trace_take();
+    print_trace(t);
+    free(t);
 }
 
 void print_error_line(const char *file, int line) {
@@ -1540,7 +1563,7 @@ void print_error_trace(Value exception) {
     }
 
     if (exception_stack_trace) {
-        fprintf(stderr, "%s", exception_stack_trace);
+        print_trace(exception_stack_trace);
         free(exception_stack_trace);
         exception_stack_trace = NULL;
     } else {
@@ -2133,7 +2156,7 @@ Value glow_gen_close(Generator *g) {
     }
     if (g->state != GEN_SUSPENDED) return value_none();
     Value ex = gen_exit_value();
-    char *saved_trace = exception_stack_trace;
+    StackTrace *saved_trace = exception_stack_trace;
     exception_stack_trace = NULL;
     g->closing = 1;
     int done;
@@ -3787,7 +3810,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         call_stack[my_frame_idx].pc = pc; // Record error location
 
         if (!exception_stack_trace) {
-            exception_stack_trace = format_stack_trace();
+            exception_stack_trace = stack_trace_take();
             error_file = pc->file;
             error_line = pc->line;
         }

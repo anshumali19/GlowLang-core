@@ -1,0 +1,38 @@
+# Where an error was raised, as a with block passes it on and as the program
+# reports it when nothing catches it (see the .err file).
+func broken(n):
+    when n == 0:
+        throw "no paper"
+    end
+    broken(n - 1)
+end
+blueprint Tray:
+    action open():
+        broken(2)
+    end
+    action exit():
+        show "tray closed"
+    end
+end
+func through_with(tray):
+    with tray as t:
+        t.open()
+    end
+end
+
+# Errors that are caught leave nothing behind for the next one.
+let caught = 0
+every i from 1 to 2000:
+    try:
+        broken(i % 40)
+    catch e:
+        caught = caught + 1
+    end
+end
+show caught
+try:
+    through_with(Tray())
+catch e:
+    show "caught", e
+end
+through_with(Tray())
