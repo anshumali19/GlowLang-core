@@ -345,7 +345,7 @@ html, body { height: 100%; background: var(--bg-page); color: var(--fg-0); font-
     <div class='book-brand'>
       <div class='book-kicker'>Official Language Book</div>
       <div class='book-title'>Programming in GlowLang</div>
-      <div class='book-sub'>Edition 1.17.0 · Register VM &amp; Native JIT</div>
+      <div class='book-sub'>Edition 1.17.1 · Register VM &amp; Native JIT</div>
     </div>
     <div class='search-box'>
       <input class='search-input' id='book-search' type='search' placeholder='Search all chapters (Ctrl+K)…' autocomplete='off'>
@@ -672,7 +672,7 @@ func render_printable_book_html(chapters_rendered):
 <html lang='en'>
 <head>
 <meta charset='UTF-8'>
-<title>Programming in GlowLang — GlowLang 1.17.0</title>
+<title>Programming in GlowLang — GlowLang 1.17.1</title>
 <style>
 @page { size: A4; margin: 20mm 18mm 20mm 18mm; }
 body {
@@ -750,7 +750,7 @@ th { background: #f1f5f9; font-weight: 600; }
   <div class='cover-kicker'>The Official Language &amp; Runtime Book</div>
   <h1>Programming in GlowLang</h1>
   <div class='cover-sub'>From First Script to Production Systems — and Inside the NaN-Boxed Register Virtual Machine, Native JIT, and Generational Garbage Collector.</div>
-  <div class='cover-meta'>Covers GlowLang 1.17.0</div>
+  <div class='cover-meta'>Covers GlowLang 1.17.1</div>
 </section>
 """
     let toc = ["<section class='toc-page'><h2>Contents</h2>"]
