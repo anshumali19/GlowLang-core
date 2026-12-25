@@ -29,11 +29,11 @@ blueprint Dual:
     end
 
     action add(other):
-        return Dual(self.val + other.val, self.grad + other.grad)
+        give back Dual(self.val + other.val, self.grad + other.grad)
     end
 
     action mul(other):
-        return Dual(self.val * other.val, self.val * other.grad + self.grad * other.val)
+        give back Dual(self.val * other.val, self.val * other.grad + self.grad * other.val)
     end
 end
 

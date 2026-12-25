@@ -13,8 +13,8 @@ debug.assert(x > 0, "x must be positive")   # raises when the condition is false
 debug.stacktrace()          # prints the current call stack
 
 let stats = debug.heap_stats()
-show "Allocated: " + str(stats["allocated"]) + " bytes"
-show "Next collection at: " + str(stats["threshold"]) + " bytes"
+show "Allocated: " + string(stats["allocated"]) + " bytes"
+show "Next collection at: " + string(stats["threshold"]) + " bytes"
 ```
 
 ### Available Functions

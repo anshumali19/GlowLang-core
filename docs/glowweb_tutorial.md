@@ -12,8 +12,8 @@ use "lib/web.glow"
 
 let app = Server(8080)
 
-app.route("/", lambda(req): "<h1>Welcome to GlowLang</h1>")
-app.route("/api/health", lambda(req): {"status": "ok"})
+app.route("/", func(req): "<h1>Welcome to GlowLang</h1>")
+app.route("/api/health", func(req): {"status": "ok"})
 
 app.start()
 ```
@@ -26,7 +26,7 @@ Tests use this so they never clash over a fixed port:
 let app = Server(0)
 let port = app.bind()
 spawn app.start()
-let res = http.request("GET", "http://127.0.0.1:" + str(port) + "/")
+let res = http.request("GET", "http://127.0.0.1:" + string(port) + "/")
 ```
 
 `bind()` throws if the port is taken.
@@ -60,7 +60,7 @@ parts are tried first, so `/notes/latest` wins over `/notes/:id`.
 ```glow
 @app.get("/notes/:id")
 func note(req):
-    return {"id": req.params["id"]}
+    give back {"id": req.params["id"]}
 end
 ```
 
@@ -90,7 +90,7 @@ end
 
 @app.get("/me")
 func me(req):
-    return {"session": req.cookies()["session"] ?? none}
+    give back {"session": req.cookies()["session"] ?? none}
 end
 ```
 
@@ -124,7 +124,7 @@ func add_note(req, res):
     let problems = schema.validate(req.json_body(), new_note)
     when len(problems) > 0:
         res.status(400).send_json({"errors": problems})
-        return none
+        give back none
     end
     res.send_json({"saved": true})
 end
@@ -159,21 +159,21 @@ Each connection gets its own thread here, so a slow client does not hold up the 
 
 ```glow
 func handle(client):
-    try:
+    attempt:
         let req = http.read(client, 10)
         when req != none:
             let path = req.split(" ")[1]
             let body = json.stringify({"path": path})
             http.send(client, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
-                      str(body.byte_len()) + "\r\nConnection: close\r\n\r\n" + body)
+                      string(body.byte_len()) + "\r\nConnection: close\r\n\r\n" + body)
         end
-    finally:
+    always:
         http.close(client)
     end
 end
 
 let server = http.listen(8080)
-while true:
+loop when true:
     let client = http.accept(server)
     when client >= 0:
         spawn handle(client)

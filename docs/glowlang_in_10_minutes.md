@@ -76,7 +76,7 @@ every i from 1 to 3:       # 1, 2 and 3
 end
 
 let n = 1
-while n < 10:
+loop when n < 10:
     n = n + 3
 end
 ```
@@ -87,12 +87,12 @@ end
 
 ```glow
 func area(w, h = 1):
-    return w * h
+    give back w * h
 end
 show area(3, 4)            # 12
 show area(5)               # 5
 
-let double = lambda(x): x * 2
+let double = func(x): x * 2
 show double(21)            # 42
 ```
 
@@ -101,7 +101,7 @@ checked on every call, return and assignment:
 
 ```glow
 func half(x: float) -> float:
-    return x / 2
+    give back x / 2
 end
 show half(3)               # 1.5
 let count: int = 0
@@ -115,14 +115,14 @@ machine code automatically, with nothing for you to switch on: on the
 ## 6. Classes
 
 ```glow
-class Counter:
+blueprint Counter:
     func init(start):
         self.count = start
     end
 
     func tick():
         self.count = self.count + 1
-        return self
+        give back self
     end
 end
 
@@ -134,13 +134,13 @@ show c.count               # 12
 ## 7. Errors
 
 ```glow
-try:
+attempt:
     if b == 0:
         throw "cannot divide by zero"
     end
-    return a / b
+    give back a / b
 catch e:
-    show "caught: " + str(e)
+    show "caught: " + string(e)
 end
 ```
 
@@ -149,12 +149,12 @@ end
 ```glow
 # Named arguments, ...rest and ...spread
 func label(text, size = 12, bold = false):
-    return f"{text} ({size}px, bold: {bold})"
+    give back f"{text} ({size}px, bold: {bold})"
 end
 show label("Title", bold = true)    # Title (12px, bold: true)
 
 func total(first, ...rest):
-    return first + sum(rest)
+    give back first + sum(rest)
 end
 let more = [2, 3, 4]
 show total(1, ...more)              # 10
@@ -162,11 +162,11 @@ show total(1, ...more)              # 10
 # Decorators: @shout wraps the function below it; **opts collects
 # name = value arguments, so the wrapper passes on every argument
 func shout(f):
-    return lambda(...args, **opts): str(f(...args, **opts)).upper() + "!"
+    give back func(...args, **opts): string(f(...args, **opts)).upper() + "!"
 end
 @shout
 func hello(name, greeting = "hello"):
-    return greeting + " " + name
+    give back greeting + " " + name
 end
 show hello("asha", greeting = "hi") # HI ASHA!
 
@@ -175,16 +175,16 @@ let a, b = 1, 2
 a, b = b, a
 show a, b                           # 2 1
 
-# match / case and enum
+# choose / option and enum
 enum Color: RED, GREEN, BLUE
 func kind(x):
-    match x:
-        case 0:
-            return "zero"
-        case [head, ...tail]:
-            return f"list starting {head}"
+    choose x:
+        option 0:
+            give back "zero"
+        option [head, ...tail]:
+            give back f"list starting {head}"
         otherwise:
-            return "other"
+            give back "other"
     end
 end
 show kind(0), kind([7, 8]), Color.GREEN    # zero list starting 7 Color.GREEN
@@ -197,10 +197,10 @@ show seen | {3, 4}, 2 in seen       # {1, 2, 3, 4} true
 let user = none
 show user?.name ?? "guest"          # guest
 
-# finally runs however the try is left
-try:
+# always runs however the attempt is left
+attempt:
     show 7 // 2, -7 // 2            # 3 -4
-finally:
+always:
     show "cleaned up"
 end
 ```

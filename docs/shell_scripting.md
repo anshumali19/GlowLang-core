@@ -30,8 +30,8 @@ if sh_run(["npm", "run", "build"]) != 0:
 end
 
 if args["--dry-run"]:
-    show "would upload " + str(len(fs.walk("dist"))) + " files to " + args["--env"]
-else:
+    show "would upload " + string(len(fs.walk("dist"))) + " files to " + args["--env"]
+otherwise:
     sh(["rsync", "-a", "dist/", "deploy@" + args["--env"] + ".example.com:/srv/site"])
 end
 ```

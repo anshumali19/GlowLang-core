@@ -124,7 +124,7 @@ bridge.python({"timeout": 30, "cwd": "scripts"})
 An exception in Python or JavaScript becomes a GlowLang error:
 
 ```glow
-try:
+attempt:
     py.call("math.sqrt", [-1])
 catch e:
     show e                     # python ValueError: math domain error (wording varies by Python version)

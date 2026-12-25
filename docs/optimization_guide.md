@@ -91,12 +91,12 @@ can go as deep as you like:
 ```glow
 func factorial(n, result = 1):
     when n <= 1:
-        return result
+        give back result
     end
-    return factorial(n - 1, n * result)
+    give back factorial(n - 1, n * result)
 end
 
-show len(str(factorial(1000)))        # 2568 digits
+show len(string(factorial(1000)))     # 2568 digits
 ```
 
 ## Use more than one core

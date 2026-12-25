@@ -290,7 +290,7 @@ closed, or `read_line` / `read_all` times out. A program that runs and fails
 does not raise: check `ok` or `code`.
 
 ```glow
-try:
+attempt:
     process.run(["no-such-tool"], {})
 catch e:
     show e    # process.run: program not found: no-such-tool

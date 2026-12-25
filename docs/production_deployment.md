@@ -63,7 +63,7 @@ Measured requests per second are in
   @app.get("/health")
   func health(req):
       sqlite.query(db, "SELECT 1")
-      return {"ok": true}
+      give back {"ok": true}
   end
   ```
 
