@@ -10,7 +10,7 @@ let HIGH = 2 ** 47 - 1
 # Runs f(a, b) seventy times, so that both compilers get to it, and shows the result, or the error.
 func many(name, f, a, b):
     let first = none
-    every i from 1 to 70:
+    every i from 1 to 1500:
         let r = none
         try:
             r = f(a, b)

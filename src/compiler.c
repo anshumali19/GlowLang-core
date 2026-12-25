@@ -154,6 +154,12 @@ static void bc_drop_jit(Bytecode *bc) {
     if (bc->jit_code) munmap(bc->jit_code, bc->jit_size);
     if (bc->baseline_jit_code) munmap(bc->baseline_jit_code, bc->baseline_jit_size);
     if (bc->osr_code) munmap(bc->osr_code, bc->osr_code_size);
+    while (bc->old_code) {
+        struct OldCode *o = bc->old_code;
+        bc->old_code = o->next;
+        munmap(o->code, o->size);
+        free(o);
+    }
     free(bc->jit_offsets);
     free(bc->baseline_jit_offsets);
     free(bc->osr_entries);
@@ -165,6 +171,7 @@ static void bc_drop_jit(Bytecode *bc) {
     bc->loop_misses = NULL;
     bc->jit_tier = JIT_TIER_INTERP;
     bc->exec_count = bc->loop_iterations = 0;
+    bc->loops_hot = 0;
 }
 
 int bc_emit(Bytecode *bc, OpCode op, int arg, intptr_t ptr) {

@@ -3,7 +3,7 @@
 # enough to be compiled, and has to give the same each time.
 func many(name, f, a, b):
     let first = none
-    every run from 1 to 70:
+    every run from 1 to 1500:
         let r = none
         try:
             r = str(f(a, b))

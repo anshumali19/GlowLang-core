@@ -2158,8 +2158,6 @@ void index_error(const char *what, int64_t i, int64_t size) {
 /* Lets compiled code ask whether a runtime call it just made raised. */
 int jit_exception_pending(void) { return has_exception; }
 
-/* Back-edge threshold after which a loop is compiled for on-stack entry. */
-#define GLOW_OSR_THRESHOLD 1000
 
 /* ---- Helpers for compiled code (see glowlang.h) ---- */
 
