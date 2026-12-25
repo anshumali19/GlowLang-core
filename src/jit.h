@@ -13,7 +13,8 @@ void jit_compile_ext(Bytecode *bc, FuncEntry *fe, TypeSignature sig);
 void jit_compile_baseline(Bytecode *bc);
 void jit_compile_baseline_ext(Bytecode *bc, FuncEntry *fe, TypeSignature sig);
 
-// On-stack replacement: native entry points at loop headers
+// On-stack replacement: native entry points at loop headers, compiled after this many rounds
+#define GLOW_OSR_THRESHOLD 1000
 void jit_compile_osr(Bytecode *bc);
 
 // Tier management

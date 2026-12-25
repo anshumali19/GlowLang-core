@@ -2107,6 +2107,64 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
 #include "jit_loops.h"
 #include "jit_loops_x64.h"
 
+/* Making the fast copies takes longer than a short loop runs. So the first
+   code of a function only counts the rounds of its loops, and after this many
+   it is compiled again, with the copies. */
+#ifndef LOOP_HOT_ROUNDS   /* a build for testing may want them at once */
+#define LOOP_HOT_ROUNDS 10000
+#endif
+
+/* Compiled code calls this when the rounds are used up, and then goes on in
+   the interpreter, which enters the new code at the end of the round. */
+static void jit_loops_hot(Bytecode *bc) {
+    bc->loop_rounds = LOOP_HOT_ROUNDS;
+    if (bc->loops_hot) {   /* the old code was called again, by code that goes straight to it */
+        if (!bc->jit_code && !bc->baseline_jit_code) jit_compile_baseline(bc);
+        return;
+    }
+    void *code[] = { bc->jit_code, bc->baseline_jit_code, bc->osr_code };
+    size_t size[] = { bc->jit_size, bc->baseline_jit_size, bc->osr_code_size };
+    for (int k = 0; k < 3; k++) {
+        struct OldCode *o = code[k] ? malloc(sizeof(*o)) : NULL;
+        if (!o) continue;
+        *o = (struct OldCode){ bc->old_code, code[k], size[k] };
+        bc->old_code = o;
+    }
+    free(bc->baseline_jit_offsets); free(bc->osr_entries);
+    bc->jit_code = bc->baseline_jit_code = bc->osr_code = NULL;   /* direct_entry stays: old code calls it unchecked */
+    bc->baseline_jit_offsets = NULL; bc->osr_entries = NULL;
+    bc->jit_tier = JIT_TIER_INTERP;
+    bc->loops_hot = 1;
+    bc->loop_iterations = GLOW_OSR_THRESHOLD;
+}
+
+/* Drops the loops that cannot get a fast copy from loops. Are there others,
+   whose rounds the code must count? */
+static int jit_counts_rounds(Bytecode *bc, const JitLoops *loops, const unsigned char *targets) {
+    int some = 0;
+    for (int i = 0; !bc->loops_hot && loops->end && i < bc->count; i++) {
+        if (loops->end[i] && !loop_possible(bc, targets, i, loops->end[i])) loops->end[i] = 0;
+        some |= loops->end[i];
+    }
+    if (some && !bc->loop_rounds) bc->loop_rounds = LOOP_HOT_ROUNDS;
+    return some != 0;
+}
+
+/* Before the jump at i back to a loop's start. */
+static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, int i) {
+    emit_gil_poll(buf);
+    if (bc->loops_hot || !loops->end || !loops->end[bc->code[i].arg]) return;
+    emit_mov_rax_imm64(buf, (uintptr_t)&bc->loop_rounds);
+    jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x08);   // dec dword [rax]
+    jit_emit_byte(buf, 0x75);                             // jnz skip
+    uint32_t pos = buf->size; jit_emit_byte(buf, 0);
+    emit_mov_arg1_imm64(buf, (uintptr_t)bc);
+    emit_mov_rax_imm64(buf, (uintptr_t)jit_loops_hot);
+    emit_call_rax(buf);
+    emit_side_exit(buf, i);
+    if (pos < buf->size) buf->code[pos] = (uint8_t)(buf->size - (pos + 1));
+}
+
  void jit_compile_ext(Bytecode *bc, FuncEntry *fe, TypeSignature current_sig) {
     (void)current_sig;
     if (!fe) fe = bc->owner;
@@ -2157,9 +2215,10 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
     x86_loop_slots = loops.nslots;
     x86_pins = jit_has_loop(bc);
     x86_direct = jit_wants_state(bc, fe, 0);
-    x86_direct_cell = NULL;
     x86_self_call_count = 0;
     int has_entry = x86_has_entry = fe && fe->body;
+    unsigned char *targets = jit_jump_targets(bc);
+    x86_direct_cell = jit_counts_rounds(bc, &loops, targets) && has_entry && bc == fe->body ? &bc->direct_entry : NULL;   /* better code may follow */
     emit_prologue(&buf);
     uint32_t direct_resume = buf.size;
     int vars, temps;
@@ -2170,12 +2229,11 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
     X86Jump *jumps = calloc((size_t)bc->count * 7 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five, its fast copy three */
-    unsigned char *targets = jit_jump_targets(bc);
     int jump_count = 0;
 
     for (int i = 0; i < bc->count; i++) {
         emit_loop_fills(&buf, &loops, i);
-        emit_loop_copy(&buf, bc, fe && fe->body ? fe->body : bc, &loops, targets, i, jumps, &jump_count);
+        if (bc->loops_hot) emit_loop_copy(&buf, bc, fe && fe->body ? fe->body : bc, &loops, targets, i, jumps, &jump_count);
         offsets[i] = buf.size;
         Instruction *pc = &bc->code[i];
         Instruction *orig_pc = (fe && fe->body) ? &fe->body->code[i] : pc;
@@ -2281,12 +2339,12 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_SKIP: case OP_STOP:
-                if (pc->arg >= 0) { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; }
+                if (pc->arg >= 0) { if (pc->arg <= i) emit_round_end(&buf, bc, &loops, i); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; }
                 else if (pc->op == OP_STOP) emit_side_exit(&buf, i);
                 break;
-            case OP_JUMP: { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
+            case OP_JUMP: { if (pc->arg <= i) emit_round_end(&buf, bc, &loops, i); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
             case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
-                if (pc->arg <= i) emit_gil_poll(&buf);
+                if (pc->arg <= i) emit_round_end(&buf, bc, &loops, i);
                 emit_jump_if(&buf, pc->r0, jit_tests_bool(bc, i, targets), pc->op == OP_JUMP_IF_TRUE, pc->arg, jumps, &jump_count);
                 break;
              case OP_CALL_SELF_FAST: {
@@ -2676,6 +2734,8 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
     x86_direct = jit_wants_state(bc, fe, osr_mode);
     int has_entry = x86_has_entry = !osr_mode && fe && fe->body;
     x86_direct_cell = (has_entry && bc == fe->body) ? &bc->direct_entry : NULL;
+    unsigned char *targets = jit_jump_targets(bc);
+    jit_counts_rounds(bc, &loops, targets);
     x86_self_call_count = 0;
     jit_baseline_emit_prologue(&buf);
     uint32_t direct_resume = buf.size;
@@ -2687,12 +2747,11 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
     X86Jump *jumps = calloc((size_t)bc->count * 7 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five, its fast copy three */
-    unsigned char *targets = jit_jump_targets(bc);
     int jump_count = 0;
 
     for (int i = 0; i < bc->count; i++) {
         emit_loop_fills(&buf, &loops, i);
-        emit_loop_copy(&buf, bc, fe && fe->body ? fe->body : bc, &loops, targets, i, jumps, &jump_count);
+        if (bc->loops_hot) emit_loop_copy(&buf, bc, fe && fe->body ? fe->body : bc, &loops, targets, i, jumps, &jump_count);
         offsets[i] = buf.size;
         Instruction *pc = &bc->code[i];
         Instruction *orig_pc = (fe && fe->body) ? &fe->body->code[i] : pc;
@@ -2798,12 +2857,12 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_SKIP: case OP_STOP:
-                if (pc->arg >= 0) { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; }
+                if (pc->arg >= 0) { if (pc->arg <= i) emit_round_end(&buf, bc, &loops, i); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; }
                 else if (pc->op == OP_STOP) emit_side_exit(&buf, i);
                 break;
-            case OP_JUMP: { if (pc->arg <= i) emit_gil_poll(&buf); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
+            case OP_JUMP: { if (pc->arg <= i) emit_round_end(&buf, bc, &loops, i); jit_emit_byte(&buf, 0xe9); jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++; break; }
             case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
-                if (pc->arg <= i) emit_gil_poll(&buf);
+                if (pc->arg <= i) emit_round_end(&buf, bc, &loops, i);
                 emit_jump_if(&buf, pc->r0, jit_tests_bool(bc, i, targets), pc->op == OP_JUMP_IF_TRUE, pc->arg, jumps, &jump_count);
                 break;
              case OP_CALL_SELF_FAST: {
@@ -3190,6 +3249,7 @@ void jit_compile_specialized(FuncEntry *fe, TypeSignature sig) {
     for (int i=0; i<sbc->count; i++) sbc->code[i].trace = NULL;
     sbc->local_count = fe->body->local_count;
     sbc->captures = fe->body->captures;
+    sbc->loops_hot = 1;   /* it goes away: nothing can count for it */
     propagate_types(sbc->code, sbc->count, fe->param_count, sig, fe);
     jit_compile_ext(sbc, fe, sig);
     if (sbc->jit_code) func_add_specialization(fe, sig, sbc->jit_code, sbc->jit_size);
