@@ -1,3 +1,4 @@
 waiter saw the kill: true
 wait after the kill: true
 alive: false
+missed: 0
