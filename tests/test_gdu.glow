@@ -180,6 +180,25 @@ try:
     r = gdu_run(["install", "hello"], other)
     show r[0], says(r[1], "not signed by the GlowLang release key"), fs.exists(pkg)
 
+    show "--- run starts the glowlang next to gdu"
+    fs.write(fs.join(dir, "my app.glow"), "show os.args\nos.exit(3)\n")
+    r = gdu_run(["run", "my app.glow", "two words", "a\"b", "$HOME;id"])
+    show r[0], r[1].trim()
+    let many = []
+    for i from 1 to 20:
+        many.append(str(i))
+    end
+    r = gdu_run(["run", "my app.glow"] + many)
+    show r[0], says(r[1], "20")
+    let real_gdu = gdu
+    when not exe.ends_with(".exe"):
+        gdu = fs.join(dir, "linked_gdu")
+        process.run(["ln", "-s", real_gdu, gdu])
+    end
+    r = gdu_run(["run", "my app.glow", "through a link"])
+    show r[0], r[1].trim()
+    gdu = real_gdu
+
     show "--- publish prepares a folder and uploads nothing"
     fs.write(fs.join(dir, "mypkg.glow"), "func mypkg():\n    return 1\nend\n")
     r = gdu_run(["publish", "mypkg", "1.2.0"])

@@ -41,6 +41,10 @@
 1 true false false
 1 true false
 1 true false
+--- run starts the glowlang next to gdu
+3 ["two words", "a\"b", "$HOME;id"]
+3 true
+3 ["through a link"]
 --- publish prepares a folder and uploads nothing
 0 true false
 true
