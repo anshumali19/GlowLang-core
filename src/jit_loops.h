@@ -380,11 +380,10 @@ static int loop_split_at(LoopPlan *l, int i) {
 static int loop_kinds(LoopPlan *l, unsigned char *leave) {
     int whole = 0;   /* too many variables when registers are split */
     LoopOp *ops = malloc(sizeof(LoopOp) * (size_t)(l->end - l->head + 1));   /* with variables for registers */
-    int i, done = 0;
+    int i, full, done = 0;
     if (!ops) return 0;
 again:
     if (!loop_reach(l, leave)) goto end;
-    while (l->n) l->at[loop_place(l, l->name[--l->n])] = 0;
     memset(l->kind, 0, sizeof(l->kind));
     for (i = l->head; i <= l->end; i++) {
         LoopOp *o = &ops[i - l->head];
@@ -422,8 +421,10 @@ again:
     done = 1;
     goto end;
 conflict:
-    if (l->n == LOOP_VARS && !l->nsplits) goto end;
-    if (l->n == LOOP_VARS) { loop_unsplit(l); whole = 1; }
+    full = l->n == LOOP_VARS;
+    if (full && !l->nsplits) goto end;
+    while (l->n) l->at[loop_place(l, l->name[--l->n])] = 0;   /* while the lifetimes they name are still known */
+    if (full) { loop_unsplit(l); whole = 1; }
     else if (whole || !loop_split_at(l, i)) leave[i - l->head] = 1;
     goto again;
 end:

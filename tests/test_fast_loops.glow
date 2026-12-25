@@ -491,3 +491,21 @@ while n != 1:
     steps = steps + 1
 end
 show "steps", steps
+
+# Two calls of a small function with values of two kinds, in a loop with nearly
+# as many variables as a fast loop can have.
+func same(x, y):
+    return x == y
+end
+func many_variables(n):
+    let sum = 0
+    let flag = false
+    every i from 1 to n:
+        when same(i % 3, 1):
+            flag = same(flag, false)
+        end
+        sum = (sum + i % 2 + i % 3 + i % 4 + i % 5 + i % 6 + i % 7 + i % 8 + i % 9 + i % 10 + i % 11 + n) % 1000
+    end
+    return [sum, flag]
+end
+show "many variables", many_variables(39999)

@@ -60,3 +60,4 @@ globals [389, 29]
 globals, error ["Division by zero", -368, 20]
 ready seen
 steps 111
+many variables [967, true]
