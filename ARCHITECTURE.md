@@ -47,6 +47,7 @@ Source (.glow)
 | `cgen.c` | `glowlang build --c`: typed functions as C source. |
 | `vm.c` | Interpreter loop, calls and frames, exceptions, threads and the GIL, imports. |
 | `jit.c`, `jit_a64.h` | The JIT: a baseline and an optimizing x86-64 back end (Microsoft x64 and System V ABIs) and an ARM64 back end. |
+| `jit_loops.h`, `jit_loops_x64.h` | The fast copy of an inner loop over whole numbers, with its variables in CPU registers (x86-64). |
 | `worker.c` | Workers: interpreters with their own heap and lock, which run in parallel. |
 | `perms.c` | Permissions (`run --allow`, module permissions), enforced by the kernel on Linux (Landlock, seccomp). |
 | `gc.c` | Garbage collector. |
@@ -88,6 +89,10 @@ thread's machine stack runs out; both raise a catchable "Maximum recursion depth
   handle exactly (an unsupported operation, a failed type guard, a raised exception) leaves compiled
   code at that instruction and the interpreter continues in the same frame.
 - Integer arithmetic checks for overflow and falls back to the numeric tower.
+- On x86-64 an inner loop over whole numbers and lists is compiled a second time, with its variables
+  in CPU registers. The kinds of the variables are checked once, on the way in. When something else
+  turns up (a float, an overflow, an error, another thread waiting), the copy stores its variables
+  back and goes on at the same instruction of the ordinary code.
 - x86-64 and ARM64 (Apple Silicon, ARM Linux); on other CPUs everything runs in the interpreter.
 - Memory for compiled code is never writable and executable at the same time.
 

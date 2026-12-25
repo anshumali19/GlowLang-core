@@ -1,0 +1,355 @@
+# Loops over whole numbers are compiled a second time, with their variables in
+# CPU registers (src/jit_loops.h). What that copy cannot do, the ordinary code
+# goes on with from the same instruction. Every function here runs often
+# enough to be compiled; the results are the interpreter's. (A loop of a few
+# rounds, known beforehand, is written out by the compiler and is no loop.)
+
+let LOW = -(2 ** 47)   # the lowest and highest numbers kept without an object
+let HIGH = 2 ** 47 - 1
+
+# Runs f(a, b) seventy times, so that both compilers get to it, and shows the result, or the error.
+func many(name, f, a, b):
+    let first = none
+    every i from 1 to 70:
+        let r = none
+        try:
+            r = f(a, b)
+        catch e:
+            r = "error: " + str(e)
+        end
+        when i == 1:
+            first = r
+        eif r != first:
+            show name, "changed in run", i, "from", first, "to", r
+        end
+    end
+    show name, first
+end
+
+func climb(start, step):
+    let n = start
+    every i from 1 to 40:
+        n = n + step
+    end
+    return n
+end
+many("sum", climb, 5, 3)
+many("sum past the highest", climb, HIGH - 30, 3)
+many("sum past the lowest", climb, LOW + 30, -3)
+
+func powers(base, rounds):
+    let n = 1
+    let i = 0
+    while i < rounds:
+        n = n * base
+        i = i + 1
+    end
+    return [n, i]
+end
+many("product", powers, 3, 20)
+many("product past the range", powers, -7, 25)
+
+func opposite(n, rounds):
+    let i = 0
+    let m = 0
+    while i < rounds:
+        m = -n
+        i = i + 1
+    end
+    return m
+end
+many("minus", opposite, 12, 5)
+many("minus the lowest", opposite, LOW, 5)
+
+func divided(n, d):
+    let q = 0
+    let r = 0
+    every i from 1 to 40:
+        q = n // d
+        r = n % d
+    end
+    return [q, r]
+end
+for each [n, d] in [[17, 5], [-17, 5], [17, -5], [-17, -5], [15, -5], [5000000000, 7], [-1, 5000000000], [LOW, -1], [LOW, 1], [HIGH, LOW], [9, 0]]:
+    many("divided " + str(n) + " " + str(d), divided, n, d)
+end
+
+func by_constants(low, high):
+    let t = 0
+    every i from low to high:
+        t = t * 3 + (i // 7) * 5 + i % 7 + i // 8 + i % 8 + (i // 100000) + i % 100000 + i % 1
+        t = t % 1000003
+    end
+    return t
+end
+many("by constants", by_constants, -300, 300)
+
+func bits(a, b):
+    let t = 0
+    every i from 0 to 40:
+        t = t ^ ((a << 3) + (b >> 2) - (a & i) + (b | i) + (~i))
+        a = a + 77
+        b = b - 1001
+    end
+    return t
+end
+many("bits", bits, 123456789, -987654321)
+many("shifted out of the range", bits, HIGH - 5000, 5)
+
+func turns(a, b):
+    let c = 1
+    let last = 0
+    let latest = 0
+    every i from 1 to 100:
+        last = a
+        let t = a
+        a = b
+        b = c
+        c = (t + i) % 1009
+        latest = i
+    end
+    return [a, b, c, last, latest]
+end
+many("variables changing places", turns, 10, 20)
+
+func crowded(a, b):
+    let c = 1
+    let d = 2
+    let e = 3
+    let f = 4
+    let g = 5
+    let h = 6
+    let k = 7
+    let m = 8
+    every i from 1 to 50:
+        c = (c + a) % 101
+        d = (d + c) % 103
+        e = (e + d) % 107
+        f = (f + e) % 109
+        g = (g + f) % 113
+        h = (h + g) % 127
+        k = (k + h) % 131
+        m = (m + k) % 137
+        a = (a + m) % 139
+        b = b + a
+    end
+    return [a, b, c, d, e, f, g, h, k, m]
+end
+many("more variables than registers", crowded, 1, 2)
+
+func becomes_float(n, at):
+    let i = 0
+    while i < 30:
+        when i == at:
+            n = n + 0.5
+        end
+        n = n + 1
+        i = i + 1
+    end
+    return n
+end
+many("a number with a fraction", becomes_float, 1, 11)
+
+func leaves(items, wanted):
+    let seen = 0
+    let i = 0
+    while i < len(items):
+        let x = items[i]
+        i = i + 1
+        when x < 0:
+            skip
+        end
+        when x == 99:
+            stop
+        end
+        seen = seen + 1
+        when x == wanted:
+            return ["found", i, seen]
+        end
+    end
+    return ["not found", i, seen]
+end
+many("found", leaves, [4, -1, 7, 8], 7)
+many("stopped", leaves, [4, -1, 99, 7], 7)
+many("not found", leaves, [4, -1, 6], 7)
+
+func add_up(items, n):
+    let t = 0
+    let i = 0
+    while i < n:
+        t = t + items[i]
+        i = i + 1
+    end
+    return [t, i]
+end
+many("items", add_up, [1, 2, 3, 4, 5], 5)
+many("an item with a fraction", add_up, [1, 2, 0.5, 4, 5], 5)
+many("an item that is a text", add_up, [1, 2, "x", 4], 4)
+many("a big item", add_up, [1, 2 ** 60, 4], 3)
+many("past the end", add_up, [1, 2, 3], 5)
+
+func from_the_end(items, n):
+    let t = 0
+    let i = -1
+    while i >= 0 - n:
+        t = t * 10 + items[i]
+        i = i - 1
+    end
+    return t
+end
+many("from the end", from_the_end, [1, 2, 3], 3)
+
+func sorted_by_hand(items, n):
+    let a = items[0:n]
+    every i from 1 to n - 1:
+        let x = a[i]
+        let j = i - 1
+        while j >= 0 and a[j] > x:
+            a[j + 1] = a[j]
+            j = j - 1
+        end
+        a[j + 1] = x
+    end
+    return a
+end
+many("sorted", sorted_by_hand, [5, -2, 9, 0, 3, 9, 1], 7)
+many("sorted fractions", sorted_by_hand, [5, -2.5, 9, 0.25, 3], 5)
+
+func primes_below(n, unused):
+    let s = [true] * n
+    let i = 2
+    while i * i < n:
+        when s[i]:
+            let j = i * i
+            while j < n:
+                s[j] = false
+                j = j + i
+            end
+        end
+        i = i + 1
+    end
+    let c = 0
+    every k from 2 to n - 1:
+        when s[k]:
+            c = c + 1
+        end
+    end
+    return c
+end
+many("primes", primes_below, 1000, 0)
+
+# New texts moved into a list that has lived long: the collector must see them.
+let kept = []
+every i from 0 to 199:
+    kept.append("")
+end
+func move_texts(old, new):
+    let i = 0
+    while i < 200:
+        new[i] = old[i]
+        i = i + 1
+    end
+    return none
+end
+let wrong = 0
+every round from 1 to 60:
+    let fresh = []
+    every i from 0 to 199:
+        fresh.append("text " + str(round * 1000 + i))
+    end
+    move_texts(fresh, kept)
+    fresh = none
+    let filler = []
+    every i from 0 to 99:
+        filler.append([str(i), i])
+    end
+    every i from 0 to 199:
+        when kept[i] != "text " + str(round * 1000 + i):
+            wrong = wrong + 1
+        end
+    end
+end
+show "wrong texts", wrong
+
+# The way out by an error keeps every variable.
+func until_zero(d, unused):
+    let done = 0
+    let t = 0
+    try:
+        while true:
+            t = t + 1000 % d
+            d = d - 1
+            done = done + 1
+        end
+    catch e:
+        return [str(e), done, t, d]
+    end
+end
+many("error inside", until_zero, 12, 0)
+
+# A loop that waits for another thread lets it run.
+let flag = [0]
+func set_flag():
+    os.sleep(20)
+    flag[0] = 1
+end
+func wait_for_flag(f):
+    let rounds = 0
+    while f[0] == 0:
+        rounds = (rounds + 1) % 1000
+    end
+    return "seen"
+end
+spawn set_flag()
+show "flag", wait_for_flag(flag)
+
+# Globals: changed by a loop, kept when an error ends it, changed by a thread.
+let total = 0
+let last = 0
+let ready = false
+func add_to_globals(n, bad):
+    total = 0
+    let i = 0
+    while i < n:
+        last = i
+        total = total + 100 // (i - bad)
+        i = i + 1
+    end
+    return total
+end
+func read_after(n, bad):
+    try:
+        add_to_globals(n, bad)
+    catch e:
+        return [e, total, last]
+    end
+    return [total, last]
+end
+many("globals", read_after, 30, -1)
+many("globals, error", read_after, 30, 20)
+func set_ready():
+    os.sleep(20)
+    ready = true
+end
+func wait_until_ready():
+    let rounds = 0
+    while not ready:
+        rounds = (rounds + 1) % 1000
+    end
+    return "seen"
+end
+spawn set_ready()
+show "ready", wait_until_ready()
+
+# A loop of the program itself, entered while it runs.
+let n = 27
+let steps = 0
+while n != 1:
+    when n % 2 == 0:
+        n = n // 2
+    otherwise:
+        n = 3 * n + 1
+    end
+    steps = steps + 1
+end
+show "steps", steps

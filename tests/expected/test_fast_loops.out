@@ -1,0 +1,43 @@
+sum 125
+sum past the highest 140737488355417
+sum past the lowest -140737488355418
+product [3486784401, 20]
+product past the range [-1341068619663964900807, 25]
+minus -12
+minus the lowest 140737488355328
+divided 17 5 [3, 2]
+divided -17 5 [-4, 3]
+divided 17 -5 [-4, -3]
+divided -17 -5 [3, -2]
+divided 15 -5 [-3, 0]
+divided 5000000000 7 [714285714, 2]
+divided -1 5000000000 [-1, 4999999999]
+divided -140737488355328 -1 [140737488355328, 0]
+divided -140737488355328 1 [-140737488355328, 0]
+divided 140737488355327 -140737488355328 [-1, -1]
+divided 9 0 error: Division by zero
+by constants 106501
+bits -246937121
+shifted out of the range 1125899906802011
+variables changing places [661, 675, 718, 618, 100]
+more variables than registers [59, 3659, 65, 70, 9, 20, 19, 87, 123, 117]
+a number with a fraction 31.5
+found ["found", 3, 2]
+stopped ["not found", 3, 1]
+not found ["not found", 3, 2]
+items [15, 5]
+an item with a fraction [12.5, 5]
+an item that is a text ["3x4", 4]
+a big item [1152921504606846981, 3]
+past the end error: List index out of range (index 3, length 3)
+from the end 321
+sorted [-2, 0, 1, 3, 5, 9, 9]
+sorted fractions [-2.5, 0.25, 3, 5, 9]
+primes 168
+wrong texts 0
+error inside ["Modulo by zero", 12, 26, 0]
+flag seen
+globals [389, 29]
+globals, error ["Division by zero", -368, 20]
+ready seen
+steps 111
