@@ -917,11 +917,11 @@ static int wait_until(pid_t pid, double deadline) {
         if (kevent(fd, &ev, 1, NULL, 0, NULL) < 0) { close(fd); fd = -1; }
     }
 #endif
-    int sleep_us = 500, res;
+    int sleep_us = 500, res, look = WNOHANG;
     for (;;) {
         siginfo_t si;
         si.si_pid = 0;
-        int r = waitid(P_PID, (id_t)pid, &si, WEXITED | WNOHANG | WNOWAIT);
+        int r = waitid(P_PID, (id_t)pid, &si, WEXITED | look | WNOWAIT);
         if (r == 0 && si.si_pid == pid) { res = 1; break; }
         if (r < 0 && errno != EINTR) { res = -1; break; }
         double left = deadline - glow_monotonic_s();
@@ -930,7 +930,8 @@ static int wait_until(pid_t pid, double deadline) {
 #ifdef GLOW_KQUEUE
             struct kevent out;
             struct timespec ts = { (time_t)left, (long)((left - (double)(time_t)left) * 1e9) };
-            kevent(fd, NULL, 0, &out, 1, &ts);
+            /* Reported once, and a moment before waitid can see it: wait for that. */
+            if (kevent(fd, NULL, 0, &out, 1, &ts) > 0) look = 0;
 #else
             struct pollfd pf = { fd, POLLIN, 0 };
             poll(&pf, 1, left > 86400 ? 86400000 : (int)(left * 1000.0) + 1);
