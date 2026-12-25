@@ -20,6 +20,8 @@
 
 #define LOOP_VARS 64          /* a bit per variable */
 #define LOOP_REGS 65536       /* an instruction names a register in 16 bits; from here on, the globals */
+#define LOOP_SPLITS 32        /* registers with more than one lifetime, and those lifetimes */
+#define LOOP_LIVES 255
 #define LOOP_MAX_MISSES 64    /* shortcut: after leaving the copy in the middle this often, a loop stays in the ordinary code for good */
 
 /* What the copy knows about a variable. A whole number may be in a CPU
@@ -33,7 +35,11 @@ typedef struct {
     int head, end;
     int globals;                        /* how many the program has */
     int n;                              /* variables */
+    int name[LOOP_VARS];                /* a register, LOOP_REGS + the slot of a global, or after those a lifetime of a split register */
     int reg[LOOP_VARS];                 /* where in R, or LOOP_REGS + the slot of a global */
+    int nsplits, split_reg[LOOP_SPLITS];
+    unsigned char *split[LOOP_SPLITS];  /* per instruction 1 + the lifetime that may be read from there on, or 0; then the same for what each instruction writes */
+    int nlives, live_reg[LOOP_LIVES];   /* the lifetimes, and the register of each */
     unsigned char kind[LOOP_VARS];
     int uses[LOOP_VARS];
     uint64_t written;                   /* variables the copy writes */
@@ -57,7 +63,7 @@ static int loop_const_before(const LoopPlan *l, int i, int *c) {
 /* `skip` and `stop` are jumps too; -1: a `stop` outside any loop. */
 static int loop_jumps(const Instruction *p) { return p->op == OP_JUMP || ((p->op == OP_SKIP || p->op == OP_STOP) && p->arg >= 0); }
 
-static int loop_op(const LoopPlan *l, int i, LoopOp *o) {
+static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
     const Instruction *p = &l->bc->code[i];
     int c;
     memset(o, 0, sizeof(*o));
@@ -117,10 +123,23 @@ static int loop_op(const LoopPlan *l, int i, LoopOp *o) {
     }
 }
 
-/* Where in at register or global r is, or -1. */
+/* The name of a lifetime, from an entry of split. */
+static int loop_life(const LoopPlan *l, int entry) { return LOOP_REGS + l->globals + entry - 1; }
+
+/* What instruction i does to the variables; 0 when the copy cannot do it. */
+static int loop_op(const LoopPlan *l, int i, LoopOp *o) {
+    if (!loop_op_raw(l, i, o)) return 0;
+    for (int s = 0; s < l->nsplits; s++) {
+        for (int k = 0; k < o->n; k++) if (o->r[k] == l->split_reg[s]) o->r[k] = loop_life(l, l->split[s][i]);
+        if (o->w == l->split_reg[s]) o->w = loop_life(l, l->split[s][l->bc->count + 1 + i]);
+    }
+    return 1;
+}
+
+/* Where in at register, global or lifetime r is, or -1. */
 static int loop_place(const LoopPlan *l, int r) {
     int regs = l->bc->local_count;
-    if (r >= LOOP_REGS) return r - LOOP_REGS < l->globals ? regs + r - LOOP_REGS : -1;
+    if (r >= LOOP_REGS) return r - LOOP_REGS < l->globals + l->nlives ? regs + r - LOOP_REGS : -1;
     return r >= 0 && r < regs ? r : -1;
 }
 /* The variable of register or global r, or -1; add makes one. */
@@ -129,7 +148,8 @@ static int loop_var(LoopPlan *l, int r, int add) {
     if (k < 0) return -1;
     if (l->at[k]) return l->at[k] - 1;
     if (!add || l->n == LOOP_VARS) return -1;
-    l->reg[l->n] = r;
+    l->name[l->n] = r;
+    l->reg[l->n] = r >= LOOP_REGS + l->globals ? l->live_reg[r - LOOP_REGS - l->globals] : r;
     l->at[k] = (unsigned char)(l->n + 1);
     return l->n++;
 }
@@ -177,12 +197,136 @@ static int loop_kind(LoopPlan *l, int r, int kind, int *changed) {
     return 1;
 }
 
+/* The registers an instruction may read, r and all in from..to, and the one it
+   always writes before the next instruction, or -1. */
+typedef struct { int w, n, r[3], from, to; } LoopTouch;
+static void loop_touch(const Instruction *p, LoopTouch *t) {
+    *t = (LoopTouch){ .w = -1, .to = -1 };
+    if (jit_simple_rw(p, &t->w, t->r, &t->n)) return;
+    switch (p->op) {
+        case OP_JUMP: case OP_SKIP: case OP_STOP: return;
+        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET:
+            t->n = 1; t->r[0] = p->r0;
+            return;
+        case OP_LOAD_VAR: t->w = p->r0; return;
+        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
+            t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
+            return;
+        case OP_BITNOT: case OP_ITER_START: case OP_GET_PROPERTY:
+        case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
+            t->w = p->r0; t->n = 1; t->r[0] = p->r1;
+            return;
+        case OP_CHECK_TYPE: t->n = 1; t->r[0] = p->r1; return;
+        case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
+            t->n = 3; t->r[0] = p->r0; t->r[1] = p->r1; t->r[2] = p->r2;
+            return;
+        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:   /* the object of a method, the arguments */
+            t->w = p->r0; t->n = 1; t->r[0] = p->r1; t->from = p->r2 - 1; t->to = p->r2 + p->arg;
+            return;
+        case OP_LIST_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + p->arg; return;
+        case OP_DICT_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + 2 * p->arg; return;
+        case OP_SHOW: t->from = p->r0; t->to = p->r0 + p->arg; return;
+        default: t->to = LOOP_REGS - 1; return;   /* not known here: may read them all */
+    }
+}
+
+static int loop_falls(const Instruction *p) { return !loop_jumps(p) && p->op != OP_RETURN; }
+
+static void loop_unsplit(LoopPlan *l) {
+    while (l->nsplits) free(l->split[--l->nsplits]);
+    l->nlives = 0;
+}
+
+static int loop_root(int *part, int i) {
+    while (part[i] != i) i = part[i] = part[part[i]];
+    return i;
+}
+
+/* The compiler uses a register again when its value is not needed any more,
+   often for another kind. This gives each such lifetime of register r a name
+   of its own; 0 when the loop has only one. A lifetime is all instructions
+   that a value written once, or one of several written on the ways there, may
+   reach before it is last read. */
+static int loop_split(LoopPlan *l, int r) {
+    const Bytecode *bc = l->bc;
+    int n = bc->count, first = l->nlives, ok = 0;
+    if (r < 0 || r >= LOOP_REGS || l->nsplits == LOOP_SPLITS) return 0;
+    for (int s = 0; s < l->nsplits; s++) if (l->split_reg[s] == r) return 0;
+    unsigned char *split = calloc((size_t)n + 1, 2), *writes = calloc((size_t)n + 1, 2), *live = writes + n + 1;
+    int *part = malloc(sizeof(int) * ((size_t)n + 1));
+    if (!split || !writes || !part) goto done;
+    for (int changed = 1; changed;) {
+        changed = 0;
+        for (int i = n - 1; i >= 0; i--) {
+            const Instruction *p = &bc->code[i];
+            int to = glow_jump_target(p), now = loop_falls(p) && live[i + 1];
+            LoopTouch t;
+            loop_touch(p, &t);
+            if (t.w == r) { writes[i] = 1; now = 0; }
+            if (r >= t.from && r <= t.to) now = 1;
+            for (int k = 0; k < t.n; k++) if (t.r[k] == r) now = 1;
+            if (to >= 0 && live[to]) now = 1;
+            for (int k = 0; k < bc->exception_count; k++)
+                if (i >= bc->exception_table[k].start_pc && i < bc->exception_table[k].end_pc && live[bc->exception_table[k].handler_pc]) now = 1;
+            if (now != live[i]) { live[i] = (unsigned char)now; changed = 1; }
+        }
+    }
+    for (int i = 0; i <= n; i++) part[i] = i;
+    for (int i = 0; i < n; i++) {
+        const Instruction *p = &bc->code[i];
+        int to = glow_jump_target(p);
+        if (!live[i]) continue;
+        if (loop_falls(p) && live[i + 1] && !writes[i]) part[loop_root(part, i + 1)] = loop_root(part, i);
+        if (to >= 0 && live[to]) part[loop_root(part, to)] = loop_root(part, i);
+        for (int k = 0; k < bc->exception_count; k++) {
+            int h = bc->exception_table[k].handler_pc;
+            if (i >= bc->exception_table[k].start_pc && i < bc->exception_table[k].end_pc && live[h]) part[loop_root(part, h)] = loop_root(part, i);
+        }
+    }
+    for (int i = l->head; i <= l->end + 1; i++) {
+        int root = live[i] ? loop_root(part, i) : 0;
+        if (live[i] && !split[root]) {
+            if (l->nlives == LOOP_LIVES) goto done;
+            l->live_reg[l->nlives++] = r;
+            split[root] = (unsigned char)l->nlives;
+        }
+        if (live[i]) split[i] = split[root];
+        if (i == l->head || !writes[i - 1]) continue;
+        if (!live[i]) {   /* written and never read */
+            if (l->nlives == LOOP_LIVES) goto done;
+            l->live_reg[l->nlives++] = r;
+            split[n + 1 + i - 1] = (unsigned char)l->nlives;
+        } else split[n + 1 + i - 1] = split[i];
+    }
+    ok = l->nlives - first > 1;
+    for (int i = 0; i < n; i++) if (live[i]) split[i] = split[loop_root(part, i)];
+done:
+    if (ok) { l->split_reg[l->nsplits] = r; l->split[l->nsplits++] = split; }
+    else { free(split); l->nlives = first; }
+    free(writes); free(part);
+    return ok;
+}
+
+/* Splits what instruction i reads and writes, or else what a move does, as
+   the wrong kind may have come from there; 0 when nothing is left to split. */
+static int loop_split_at(LoopPlan *l, int i) {
+    LoopOp o;
+    loop_op_raw(l, i, &o);
+    int did = loop_split(l, o.w);
+    for (int k = 0; k < o.n; k++) did |= loop_split(l, o.r[k]);
+    for (int j = l->head; !did && j <= l->end; j++)
+        if (l->run[j - l->head] == LR_FAST && loop_op_raw(l, j, &o) && o.moves) did = loop_split(l, o.w) || loop_split(l, o.r[0]);
+    return did;
+}
+
 /* Finds every variable's kind. An instruction that needs a variable to be
-   two things is left to the ordinary code, and the search starts again. */
+   two things gets its registers split; if that was done already, it is left
+   to the ordinary code. Then the search starts again. */
 static int loop_kinds(LoopPlan *l, unsigned char *leave) {
+    int whole = 0;   /* too many variables when registers are split */
 again:
     if (!loop_reach(l, leave)) return 0;
-    while (l->n) l->at[loop_place(l, l->reg[--l->n])] = 0;
+    while (l->n) l->at[loop_place(l, l->name[--l->n])] = 0;
     memset(l->kind, 0, sizeof(l->kind));
     for (int pass = 0; pass < 3; pass++) {
         /* 0: what the instructions need. 1: what only decides a jump is a
@@ -213,8 +357,9 @@ again:
                 if (ok && pass == 2)
                     for (int v = 0; v < l->n; v++) if (!l->kind[v]) l->kind[v] = LV_ANY;
                 if (!ok) {
-                    if (l->n == LOOP_VARS) return 0;
-                    leave[i - l->head] = 1;
+                    if (l->n == LOOP_VARS && !l->nsplits) return 0;
+                    if (l->n == LOOP_VARS) { loop_unsplit(l); whole = 1; }
+                    else if (whole || !loop_split_at(l, i)) leave[i - l->head] = 1;
                     goto again;
                 }
             }
@@ -224,47 +369,15 @@ again:
 }
 
 /* The variables instruction i of any kind may read and those it always
-   writes before the next one. What this does not know may read them all. */
+   writes before the next one. */
 static void loop_reads(const LoopPlan *l, int i, uint64_t *reads, uint64_t *writes) {
-    const Instruction *p = &l->bc->code[i];
     LoopPlan *m = (LoopPlan *)l;
-    int w, rd[2], nrd, from, to;
-    *reads = *writes = 0;
-    if (jit_simple_rw(p, &w, rd, &nrd)) {
-        for (int k = 0; k < nrd; k++) *reads |= loop_bit(loop_var(m, rd[k], 0));
-        *writes = loop_bit(loop_var(m, w, 0));
-        return;
-    }
-    switch (p->op) {
-        case OP_JUMP: case OP_SKIP: case OP_STOP: return;
-        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET:
-            *reads = loop_bit(loop_var(m, p->r0, 0));
-            return;
-        case OP_LOAD_VAR:
-            *writes = loop_bit(loop_var(m, p->r0, 0));
-            return;
-        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
-            *reads = loop_bit(loop_var(m, p->r1, 0)) | loop_bit(loop_var(m, p->r2, 0));
-            *writes = loop_bit(loop_var(m, p->r0, 0));
-            return;
-        case OP_BITNOT: case OP_ITER_START: case OP_CHECK_TYPE: case OP_GET_PROPERTY:
-            *reads = loop_bit(loop_var(m, p->r1, 0));
-            return;
-        case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
-            *reads = loop_bit(loop_var(m, p->r1, 0));
-            *writes = loop_bit(loop_var(m, p->r0, 0));
-            return;
-        case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
-            *reads = loop_bit(loop_var(m, p->r0, 0)) | loop_bit(loop_var(m, p->r1, 0)) | loop_bit(loop_var(m, p->r2, 0));
-            return;
-        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:
-            *reads = loop_bit(loop_var(m, p->r1, 0)); from = p->r2 - 1; to = p->r2 + p->arg; break;   /* the object of a method, the arguments */
-        case OP_LIST_LITERAL: from = p->r1; to = from + p->arg; break;
-        case OP_DICT_LITERAL: from = p->r1; to = from + 2 * p->arg; break;
-        case OP_SHOW: from = p->r0; to = from + p->arg; break;
-        default: from = 0; to = LOOP_REGS; break;
-    }
-    for (int v = 0; v < l->n; v++) if (l->reg[v] >= from && l->reg[v] <= to) *reads |= loop_bit(v);
+    LoopTouch t;
+    loop_touch(&l->bc->code[i], &t);
+    *writes = loop_bit(loop_var(m, t.w, 0));
+    *reads = 0;
+    for (int k = 0; k < t.n; k++) *reads |= loop_bit(loop_var(m, t.r[k], 0));
+    for (int v = 0; t.to >= t.from && v < l->n; v++) if (l->name[v] >= t.from && l->name[v] <= t.to) *reads |= loop_bit(v);
 }
 
 /* What may still be read, from each instruction of the function on. A global
@@ -287,7 +400,7 @@ static int loop_live(LoopPlan *l) {
         for (int i = bc->count - 1; i >= 0; i--) {
             const Instruction *p = &bc->code[i];
             int to = glow_jump_target(p);
-            uint64_t live = loop_jumps(p) || p->op == OP_RETURN ? 0 : l->live[i + 1];
+            uint64_t live = loop_falls(p) ? l->live[i + 1] : 0;
             live = (live & keeps[i]) | reads[i];
             if (to >= 0 && to <= bc->count) live |= l->live[to];   /* no instruction that jumps has written anything */
             for (int k = 0; k < bc->exception_count; k++)   /* an error continues in the handler */
@@ -297,6 +410,9 @@ static int loop_live(LoopPlan *l) {
         }
     }
     free(reads);
+    for (int s = 0; s < l->nsplits; s++)
+        for (int i = 0; i <= bc->count; i++)
+            if (l->split[s][i]) l->live[i] |= loop_bit(loop_var(l, loop_life(l, l->split[s][i]), 0));
     return 1;
 }
 
@@ -308,7 +424,7 @@ static uint64_t loop_live_after(const LoopPlan *l, int i) {
     return live;
 }
 
-static void loop_free(LoopPlan *l) { free(l->run); free(l->live); free(l->at); }
+static void loop_free(LoopPlan *l) { loop_unsplit(l); free(l->run); free(l->live); free(l->at); }
 
 /* Plans the copy of the loop from head to end; 0 when it gets none. */
 static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end) {
@@ -318,7 +434,7 @@ static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targe
     unsigned char *leave = calloc(n, 1);
     l->run = calloc(n, 1);
     l->live = malloc(sizeof(uint64_t) * (size_t)(bc->count + 1));
-    l->at = calloc((size_t)(bc->local_count + l->globals), 1);
+    l->at = calloc((size_t)(bc->local_count + l->globals + LOOP_LIVES), 1);
     if (!leave || !l->at || !l->run || !l->live || !targets || !loop_kinds(l, leave) || !loop_live(l)) { free(leave); loop_free(l); return 0; }
     free(leave);
     for (int v = 0; v < l->n; v++) if (l->live[head] & loop_bit(v)) l->apart[v] |= l->live[head] & ~loop_bit(v);
