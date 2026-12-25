@@ -21,7 +21,7 @@ project's dependencies and can install the GlowLang toolchain itself.
 | `gdu publish <pkg> <version>` | Write `publish/packages/<pkg>/` for a pull request to the registry; uploads nothing |
 | `gdu cache list`, `gdu cache clean` | Manage the download cache |
 | `gdu install glowlang` | Download the latest GlowLang release and add it to PATH |
-| `gdu run <file>` | Run a GlowLang script |
+| `gdu run <file> [arguments]` | Run a GlowLang script with the `glowlang` next to `gdu`, and exit with its exit code |
 
 ## Files
 

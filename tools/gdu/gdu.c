@@ -15,6 +15,10 @@
 #define mkdir(path, mode) _mkdir(path)
 #define unlink _unlink
 #else
+#ifdef __APPLE__
+#include <limits.h>
+#include <mach-o/dyld.h>
+#endif
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -581,18 +585,21 @@ static int copy_file(const char *src, const char *dst) {
 }
 
 /* Runs curl without a shell, so nothing in url or path can start a command. */
-/* Runs argv[0] from PATH without a shell. Returns 0 when it exits with 0. */
+/* Runs argv[0] without a shell, from PATH when it is a bare name. Returns 0
+   when it exits with 0; on Windows, otherwise its exit code or -1. */
 static int run_tool(char *const argv[]) {
 #ifdef _WIN32
     /* _spawnvp joins the arguments with spaces, so each one is quoted the
        way the C runtime splits a command line back up: a path with a space
        stays one argument. */
-    char *quoted[16];
-    int n = 0, ok;
-    for (; argv[n] && n < 15; n++) {
+    int n = 0, code;
+    while (argv[n]) n++;
+    char **quoted = malloc((n + 1) * sizeof(char *));
+    if (!quoted) return -1;
+    for (n = 0; argv[n]; n++) {
         const char *a = argv[n];
         char *q = malloc(strlen(a) * 2 + 3), *o = q;
-        if (!q) { while (n > 0) free(quoted[--n]); return -1; }
+        if (!q) { while (n > 0) free(quoted[--n]); free(quoted); return -1; }
         *o++ = '"';
         for (const char *c = a; ; c++) {
             size_t slashes = 0;
@@ -612,9 +619,10 @@ static int run_tool(char *const argv[]) {
         quoted[n] = q;
     }
     quoted[n] = NULL;
-    ok = _spawnvp(_P_WAIT, argv[0], (const char *const *)quoted) == 0;
+    code = (int)_spawnvp(_P_WAIT, argv[0], (const char *const *)quoted);
     while (n > 0) free(quoted[--n]);
-    return ok ? 0 : -1;
+    free(quoted);
+    return code;
 #else
     pid_t pid;
     int status;
@@ -1633,6 +1641,42 @@ void cmd_outdated(void) {
     else printf("\n%d packages have updates available.\n", outdated);
 }
 
+/* gdu run <file> [arguments]: "glowlang run" with the same words. */
+static int cmd_run(int argc, char **argv) {
+    if (argc < 3) { printf("Usage: gdu run <file>\n"); return 1; }
+    char exe[MAX_PATH] = "";
+#ifdef _WIN32
+    DWORD n = GetModuleFileNameA(NULL, exe, sizeof(exe));
+    if (n == 0 || n >= sizeof(exe)) exe[0] = '\0';
+    char *slash = strrchr(exe, '\\');
+#else
+    /* From the system, as argv[0] is whatever the caller made it. */
+#ifdef __APPLE__
+    char raw[PATH_MAX], real[PATH_MAX];
+    uint32_t size = sizeof(raw);
+    if (_NSGetExecutablePath(raw, &size) == 0 && realpath(raw, real)) snprintf(exe, sizeof(exe), "%s", real);
+#else
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe));
+    if (n <= 0 || n >= (ssize_t)sizeof(exe)) n = 0;
+    exe[n] = '\0';
+#endif
+    char *slash = strrchr(exe, '/');
+#endif
+    /* glowlang is installed next to gdu; when that place is unknown, PATH has it. */
+    char *name = slash ? slash + 1 : exe;
+    snprintf(name, sizeof(exe) - (name - exe), "glowlang");
+    argv[0] = exe;
+#ifdef _WIN32
+    errno = 0;                      /* the program itself may exit with -1 */
+    int code = run_tool(argv);
+    if (code != -1 || errno == 0) return code;
+#else
+    execvp(exe, argv);
+#endif
+    fprintf(stderr, "Error: could not start %s: %s\n", exe, strerror(errno));
+    return 1;
+}
+
 /* ================================================================
  *  MAIN
  * ================================================================ */
@@ -1658,12 +1702,7 @@ int main(int argc, char **argv) {
     else if (strcmp(cmd, "cache") == 0)                          return cmd_cache(argc, argv);
     else if (strcmp(cmd, "info") == 0)                           cmd_info(argc, argv);
     else if (strcmp(cmd, "outdated") == 0)                       cmd_outdated();
-    else if (strcmp(cmd, "run") == 0) {
-        if (argc < 3) { printf("Usage: gdu run <file>\n"); return 1; }
-        char run_cmd[1024];
-        snprintf(run_cmd, sizeof(run_cmd), "bin/glowlang %s", argv[2]);
-        return system(run_cmd);
-    }
+    else if (strcmp(cmd, "run") == 0)                            return cmd_run(argc, argv);
     else if (strcmp(cmd, "--version") == 0 || strcmp(cmd, "-v") == 0)
         printf("gdu v2.0.0 (GlowLang Package Manager)\n");
     else if (strcmp(cmd, "help") == 0 || strcmp(cmd, "--help") == 0 || strcmp(cmd, "-h") == 0)
