@@ -782,6 +782,7 @@ struct Bytecode {
     /* What this code may reach outside the program, from the module it was
        compiled in (`use "m.glow" with [...]`). NULL: no limit. */
     const struct GlowPerms *perms;
+    uint64_t jit_inputs;         /* what the baseline code was made from (jit_code_inputs) */
 };
 
 /* The permissions of a module loaded with `use "m.glow" with [...]`. The

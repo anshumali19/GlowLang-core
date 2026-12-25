@@ -355,6 +355,49 @@ static int jit_fusable_branch(const Bytecode *bc, int i, const unsigned char *ta
     return j->op == OP_JUMP_IF_TRUE;
 }
 
+/* Both tiers make the same code, unless something it depends on has changed in
+   between: an instruction's kind (the interpreter turns LT into LT_INT), the
+   type of buffer it has seen, a function it calls, a global being declared, or
+   the global that a call or an == looks at. This is all of that in one number. 0 when the tiers always
+   differ: x86-64 calls the function itself another way (x86_direct_cell). */
+static uint64_t jit_code_inputs(const Bytecode *bc) {
+    uint64_t h = 1469598103934665603ULL;
+#define MIX(x) (h = (h ^ (uint64_t)(x)) * 1099511628211ULL, h ^= h >> 29)
+    for (int i = 0; i < bc->count; i++) {
+        const Instruction *p = &bc->code[i];
+        MIX(p->op); MIX(p->type);
+        switch (p->op) {
+            case OP_CALL_SELF_FAST: return 0;
+            case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET: {
+                int next = i + 1 < bc->count ? (int)p[1].op : -1;
+                MIX(global_slot_declared(p->arg));
+                if ((next == OP_CALL_VALUE || next == OP_EQ || next == OP_EQ_INT || next == OP_NEQ) &&
+                    p->arg >= 0 && p->arg < glow_vm->globals.count) MIX(glow_vm->globals.values[p->arg]);
+                break;
+            }
+            case OP_CALL: case OP_TAIL_CALL: {
+                const FuncEntry *t = p->ptr ? func_get((const char *)p->ptr) : NULL;
+                MIX((uintptr_t)t);
+                if (t) { MIX((uintptr_t)t->body); MIX(t->param_count * 4 + (t->rest_param ? 2 : 0) + (t->nested ? 1 : 0)); }
+                break;
+            }
+            default: break;
+        }
+    }
+#undef MIX
+    return h | 1;
+}
+
+/* The optimizing tier takes over the baseline code when compiling again would
+   make the same. */
+static int jit_keep_baseline(Bytecode *bc, FuncEntry *fe) {
+    if (!bc->baseline_jit_code || !bc->jit_inputs || bc->jit_inputs != jit_code_inputs(bc)) return 0;
+    bc->jit_code = bc->baseline_jit_code; bc->jit_size = bc->baseline_jit_size;
+    bc->baseline_jit_code = NULL; bc->baseline_jit_size = 0;
+    if (glow_jit_debug) fprintf(stderr, "[jit] kept: %s\n", fe && fe->name ? fe->name : "script");
+    return 1;
+}
+
 #endif
 
 static void jit_emit_byte(JITBuffer *buf, uint8_t b) {
@@ -2046,6 +2089,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
     (void)current_sig;
     if (!fe) fe = bc->owner;
     if (bc->jit_code || bc->jit_failed) return;
+    if (jit_keep_baseline(bc, fe)) return;
 
     if (jit_tail_calls_rest(bc)) { jit_debug_skipped(bc, fe, "tail call to a ...rest function", OP_TAIL_CALL); bc->jit_failed = 1; return; }
     for (int i = 0; i < bc->count; i++) {
@@ -3054,6 +3098,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
         jit_debug_compiled(bc, fe, "osr", code, buf.size);
     } else {
         bc->baseline_jit_code = code; bc->baseline_jit_size = size; bc->baseline_jit_offsets = offsets; bc->jit_tier = JIT_TIER_BASELINE;
+        bc->jit_inputs = jit_code_inputs(bc);
         if (has_entry && bc == fe->body && !bc->jit_code) bc->direct_entry = code + baseline_direct_at;
         jit_debug_compiled(bc, fe, "baseline", code, buf.size);
     }
@@ -3940,7 +3985,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
     int osr = (mode == A64_OSR);
     if (osr) { if (bc->osr_entries || bc->osr_failed) return; }
     else if (mode == A64_BASELINE) { if (bc->baseline_jit_code || bc->jit_failed) return; }
-    else { if (bc->jit_code || bc->jit_failed) return; }
+    else if (bc->jit_code || bc->jit_failed || jit_keep_baseline(bc, fe)) return;
 
     if (!osr) {
         if (jit_tail_calls_rest(bc)) { jit_debug_skipped(bc, fe, "tail call to a ...rest function", OP_TAIL_CALL); bc->jit_failed = 1; return; }
@@ -4324,6 +4369,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
     } else if (mode == A64_BASELINE) {
         bc->baseline_jit_code = code; bc->baseline_jit_size = size; bc->baseline_jit_offsets = offsets;
         bc->jit_tier = JIT_TIER_BASELINE;
+        bc->jit_inputs = jit_code_inputs(bc);
     } else {
         bc->jit_code = code; bc->jit_size = size;
         free(offsets);

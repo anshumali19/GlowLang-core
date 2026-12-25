@@ -80,7 +80,8 @@ thread's machine stack runs out; both raise a catchable "Maximum recursion depth
 ### JIT
 
 - A function is compiled by the **baseline JIT** after about 5 to 10 calls and by the **optimizing
-  JIT** after 50; loop iterations count too. A function called more than 10 times also gets a version
+  JIT** after 50; loop iterations count too. The second compile is skipped when nothing it depends on
+  has changed (`jit_code_inputs` in `src/jit.c`). A function called more than 10 times also gets a version
   for each combination of argument types it sees, up to 8.
 - **Hot loops** are compiled mid-execution (on-stack replacement) after 1,000 back-edge iterations.
 - Compiled code reads and writes the same VM register file as the interpreter. Anything it cannot
