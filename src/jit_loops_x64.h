@@ -241,6 +241,9 @@ static void lc_list(LoopCode *c, int list) {
     X(b, "\x8b\x50\x24");                   /* mov edx, [rax + 36] (size) */
 }
 
+static void lc_add_size(JITBuffer *b) { x_rr(b, X_ADD, RDX, RCX); }
+static int lc_outside(JITBuffer *b) { x_rr(b, X_CMP, RDX, RCX); return CC_AE; }
+
 /* The list or text v into rax and the index v2 into rcx, once both are known to be good. */
 static void lc_item(LoopCode *c, int list, int index) {
     JITBuffer *b = c->buf;
@@ -248,8 +251,7 @@ static void lc_item(LoopCode *c, int list, int index) {
     if (lc_const(c, index, &k)) lc_imm(b, RCX, k);
     else { lc_int(c, RCX, index); x_shift(b, X_SAR, RCX, 16); }
     lc_list(c, list);
-    x_rr(b, X_CMP, RDX, RCX);
-    lc_fail(c, CC_AE);                      /* also below zero: from the end */
+    lc_aside(c, lc_outside(b), -1, 0);
 }
 
 static void x_mem(JITBuffer *b, int op, int reg, int base, size_t offset) {   /* reg op= [base + offset], or the other way round */

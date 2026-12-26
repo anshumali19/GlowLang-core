@@ -183,6 +183,9 @@ static void lc_list(LoopCode *c, int list) {
     a64_emit(b, a64_ldr_w(2, 0, offsetof(List, size)));
 }
 
+static void lc_add_size(JITBuffer *b) { a64_emit(b, a64_add(1, 1, 2)); }
+static int lc_outside(JITBuffer *b) { a64_emit(b, a64_cmp(1, 2)); return A64_HS; }
+
 /* The list or text v into x0 and the index v2 into x1, once both are known to be good. */
 static void lc_item(LoopCode *c, int list, int index) {
     JITBuffer *b = c->buf;
@@ -190,8 +193,7 @@ static void lc_item(LoopCode *c, int list, int index) {
     if (lc_const(c, index, &k)) lc_imm(b, 1, k);
     else a64_emit(b, a64_asr_imm(1, lc_in(c, 1, index), 16));
     lc_list(c, list);
-    a64_emit(b, a64_cmp(1, 2));
-    lc_fail(c, A64_HS);                           /* also below zero: from the end */
+    lc_aside(c, lc_outside(b), -1, 0);
 }
 
 static void lc_count(JITBuffer *b, int store, int m, int r) {

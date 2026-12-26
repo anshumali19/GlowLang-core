@@ -1,0 +1,10 @@
+read: 160000 8000 29000 300000000000005000
+around: 714510 488410
+written: [0, 0.5, 39996, 39998, 40000]
+texts: [13334, ["a", "b", "b"]] [667, ["a", "bb", "bb"]]
+letters: 10000 500 500
+outside: [15000, 14999, "List index out of range (index -4, length 3)"] [20000, 30002] [1, 0, "List index out of range (index 4, length 3)"]
+written outside: [15000, [14999, 2, 3], "List index out of range (index -4, length 3)"] [15000, [1, 2, 14999], "List index out of range (index 3, length 3)"] [20000, [20000, 2, 14999]]
+shorter: [15001, [15000, 2, 3], "List index out of range (index -4, length 3)"]
+empty: 20000
+stack: [448110099, 259]
