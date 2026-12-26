@@ -1,0 +1,99 @@
+# Shifts by a variable in hot loops
+func bits(n, by):
+    let s = 0
+    let k = 0
+    every i from 1 to n:
+        s = (s + (i << k) + (i >> k) + (-i >> k) + (-i << k) + ((i * 65537) >> k)) % 1000003
+        k = k + 1
+        when k > by:
+            k = 0
+        end
+    end
+    return s
+end
+show "bits:", bits(20000, 20), bits(20000, 46), bits(20000, 70)
+
+func count(limit):
+    let total = 0
+    every n from 0 to limit:
+        every k from 0 to 15:
+            total = total + ((n >> k) & 1)
+        end
+    end
+    return total
+end
+show "count:", count(4095)
+
+func subsets(items, want):
+    let found = 0
+    every mask from 0 to (1 << len(items)) - 1:
+        let sum = 0
+        every k from 0 to len(items) - 1:
+            when (mask & (1 << k)) != 0:
+                sum = sum + items[k]
+            end
+        end
+        when sum == want:
+            found = found + 1
+        end
+    end
+    return found
+end
+show "subsets:", subsets([3, 34, 4, 12, 5, 2, 7, 8, 9, 10, 15, 16], 40)
+
+# Results at the edge of what fits, and shifts too far for the fast code
+func edge(n, x, last):
+    let out = 0
+    let seen = 0
+    every i from 1 to n:
+        let k = 3
+        when i > 12000:
+            k = last
+        end
+        out = x << k
+        seen = x >> k
+    end
+    return [out, seen]
+end
+every k from 44 to 49:
+    show "edge", k, edge(12100, 1, k), edge(12100, -1, k), edge(12100, 3, k), edge(12100, -3, k)
+end
+show "far:", edge(12100, 5, 62), edge(12100, -5, 63), edge(12100, 5, 64), edge(12100, -5, 100)
+show "big:", edge(12100, 140737488355327, 1), edge(12100, -140737488355328, 1), edge(12100, -140737488355328, 0), edge(12100, 140737488355327, 46)
+
+func wrong(n, how):
+    let rounds = 0
+    let s = 0
+    try:
+        every i from 1 to n:
+            rounds = i
+            let k = i % 5
+            when i == 15000:
+                k = how
+            end
+            s = (s ^ (i << k)) >> 1
+        end
+    catch e:
+        return [rounds, s, str(e)]
+    end
+    return [rounds, s]
+end
+show "wrong:", wrong(20000, -1), wrong(20000, "a"), wrong(20000, 1.5), wrong(20000, true), wrong(20000, none)
+func wrong_right(n, how):
+    let rounds = 0
+    let s = 0
+    try:
+        every i from 1 to n:
+            rounds = i
+            let k = i % 5
+            when i == 15000:
+                k = how
+            end
+            s = s ^ (i >> k)
+        end
+    catch e:
+        return [rounds, s, str(e)]
+    end
+    return [rounds, s]
+end
+show "wrong right:", wrong_right(20000, -1), wrong_right(20000, -60), wrong_right(20000, 200)

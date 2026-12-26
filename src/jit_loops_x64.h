@@ -156,6 +156,16 @@ static void lc_with(LoopCode *c, int op, int m, int v) {
     else lc_int(c, RCX, v);
     x_rr(c->buf, op, from, m);
 }
+/* How far v shifts: a constant, or -1 when it is in cl. */
+static int lc_shift(LoopCode *c, int v) {
+    int k;
+    if (lc_const(c, v, &k) && loop_shift(k)) return k;
+    lc_int(c, RCX, v); x_shift(c->buf, X_SAR, RCX, 16);
+    x_rr(c->buf, 0x81, 7, RCX); jit_emit_u32(c->buf, 46);   /* cmp rcx, 46 */
+    lc_fail(c, CC_A);                       /* also below zero */
+    return -1;
+}
+static void x_shift_by(JITBuffer *b, int how, int rm, int n) { if (n < 0) x_rr(b, 0xd3, how, rm); else x_shift(b, how, rm, n); }
 /* rax (shifted) % or // the whole number v, into rax (shifted). */
 static void lc_divide(LoopCode *c, int v, int quotient) {
     JITBuffer *b = c->buf;
@@ -450,17 +460,18 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             lc_set_int(c, live, w);
             return;
         case OP_SHL:
-            k = p[-1].arg;
+            k = lc_shift(c, v[1]);
             lc_int(c, RAX, v[0]);
-            x_shift(b, X_SHL, RAX, k);
-            lc_mov(b, RDX, RAX); x_shift(b, X_SAR, RDX, k);
+            x_shift_by(b, X_SHL, RAX, k);
+            lc_mov(b, RDX, RAX); x_shift_by(b, X_SAR, RDX, k);
             lc_with(c, X_CMP, RDX, v[0]);
             lc_fail(c, CC_NE);              /* bits were lost */
             lc_set_int(c, live, w);
             return;
         case OP_SHR:
+            k = lc_shift(c, v[1]);
             lc_int(c, RAX, v[0]);
-            x_shift(b, X_SAR, RAX, p[-1].arg); x_ri(b, X_AND, RAX, -65536);
+            x_shift_by(b, X_SAR, RAX, k); x_ri(b, X_AND, RAX, -65536);
             lc_set_int(c, live, w);
             return;
         case OP_NEG:
