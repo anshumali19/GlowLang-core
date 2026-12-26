@@ -1,0 +1,192 @@
+# Comparing with none in hot loops
+blueprint Node:
+    action init(self, v, next):
+        self.v = v
+        self.next = next
+    end
+end
+func chain(n):
+    let h = none
+    every i from 1 to n:
+        h = Node(i, h)
+    end
+    return h
+end
+func walk(head):
+    let s = 0
+    let n = head
+    while n != none:
+        s = s + n.v
+        n = n.next
+    end
+    return s
+end
+let long = chain(30000)
+show "walk:", walk(long), walk(none), walk(chain(1))
+
+func count(n, x):
+    let is_none = 0
+    let not_none = 0
+    every i from 1 to n:
+        when x is none:
+            is_none = is_none + 1
+        end
+        when x != none:
+            not_none = not_none + 1
+        end
+    end
+    return [is_none, not_none]
+end
+show "count:", count(20000, none)
+for each x in [0, 1.5, false, true, "", "none", [], [none], {}, long, count, 2 ** 80]:
+    show count(12100, x)
+end
+
+# What is compared changes
+func mixed(n, l):
+    let s = 0
+    every i from 0 to n:
+        when l[i % len(l)] == none:
+            s = s + 1
+        end
+    end
+    return s
+end
+show "mixed:", mixed(20000, [none, 1, "a", none, 2.5, long, false])
+func first(n, l):
+    let found = none
+    let at = 0
+    every i from 0 to n:
+        when found == none and l[i % len(l)] > 7:
+            found = l[i % len(l)]
+            at = i
+        end
+    end
+    return [found, at]
+end
+show "first:", first(20000, [1, 5, 7, 9]), first(20000, [1, 2])
+
+# Moves of objects: swapped, passed on, and changed while a copy is in use
+func passed(n, a, b):
+    let s = 0
+    every i from 1 to n:
+        let t = a
+        a = b
+        b = t
+        let old = a
+        a = b
+        s = (s * 3 + old.v + a.v * 2 + t.v) % 1000003
+        b = old
+        when i % 7 == 0:
+            let u = b
+            b = u.next
+            when b is none:
+                b = u
+            end
+            s = s + u.v
+        end
+    end
+    return [s, a.v, b.v]
+end
+show "passed:", passed(20000, long, long.next)
+func turned(head):
+    let done = none
+    let n = head
+    while n != none:
+        let next = n.next
+        n.next = done
+        done = n
+        n = next
+    end
+    return done
+end
+let back = turned(chain(20000))
+show "turned:", back.v, back.next.v, walk(back)
+func sometimes(count, head):
+    let s = 0
+    let n = head
+    let last = head
+    let far = head.next.next
+    every i from 1 to count:
+        when i % 3 == 0:
+            last = far
+            n = n.next
+        end
+        s = (s * 2 + last.v + n.v) % 1000003
+        when i % 5 == 0:
+            last = head
+            far = n
+        end
+    end
+    return [s, n.v, last.v]
+end
+show "sometimes:", sometimes(20000, long)
+func rows(n, l):
+    let s = 0
+    let row = l[0]
+    every i from 1 to n:
+        let last = row
+        row = l[i % len(l)]
+        s = (s + last[0] * row[1] + len(last)) % 1000003
+    end
+    return s
+end
+show "rows:", rows(20000, [[1, 2], [3, 4, 5], [6, 7]])
+func words(n, l):
+    let same = 0
+    let w = l[0]
+    every i from 1 to n:
+        let last = w
+        w = l[i * i % len(l)]
+        when w == last:
+            same = same + 1
+        end
+    end
+    return [same, w]
+end
+show "words:", words(20000, ["a", "bb", "a", "b", "bb"])
+
+# A chain that ends in something else
+func ends(head):
+    let s = 0
+    let n = head
+    try:
+        while n != none:
+            s = s + n.v
+            n = n.next
+        end
+    catch e:
+        return [s, str(e)]
+    end
+    return s
+end
+let h = Node(0, 5)
+every i from 1 to 15000:
+    h = Node(i, h)
+end
+show "ends:", ends(h)
+
+# none is a global that a program can change
+func checked(n, x):
+    let s = 0
+    every i from 1 to n:
+        when x == none:
+            s = s + 1
+        end
+    end
+    return s
+end
+show "global:", checked(20000, none), checked(20000, 5)
+func changes(n, x):
+    let s = 0
+    every i from 1 to n:
+        when i == 15000:
+            none = x
+        end
+        when x == none:
+            s = s + 1
+        end
+    end
+    return s
+end
+show changes(20000, 5), none, checked(20000, 5), checked(20000, 5.0), checked(20000, 6)

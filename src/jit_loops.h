@@ -60,7 +60,7 @@
 
 /* What the copy knows about a variable. A whole number may be in a CPU
    register, and a number that may have a fraction is; all others stay in R. */
-enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_COUNTER, LV_ANY };   /* LV_ITER: a `for each` over a list, LV_COUNTER: over a range, whose next number is in the CPU register */
+enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_COUNTER, LV_NONE, LV_ANY };   /* LV_ITER: a `for each` over a list, LV_COUNTER: over a range, whose next number is in the CPU register, LV_NONE: the global none, see loop_none_before */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
 /* What is written in for a call or for a number in a module. The copy is right
@@ -274,6 +274,14 @@ static int loop_const_before(const LoopPlan *l, int i, int *c) {
     return 1;
 }
 
+/* Does == or != at i compare with a global that holds none? The copy checks at
+   its start that it still does: `none` is a global like any other. */
+static int loop_none_before(const LoopPlan *l, int i) {
+    const Instruction *p = &l->bc->code[i];
+    if (i <= l->head || i > l->end || l->targets[i] || (p->op != OP_EQ && p->op != OP_NEQ) || p[-1].op != OP_LOAD_VAR || p[-1].r0 != p->r2 || p->r1 == p->r2) return 0;
+    return p[-1].arg >= 0 && p[-1].arg < l->globals && glow_vm->globals.values[p[-1].arg] == value_none();
+}
+
 /* A shift by this much is done in the copy, on whole numbers that are 16 bits up. */
 static int loop_shift(int64_t by) { return by >= 0 && by <= 46; }
 
@@ -359,6 +367,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             if (p->op == OP_LOAD_VAR) { o->w = p->r0; o->r[0] = LOOP_REGS + p->arg; }
             else { o->w = LOOP_REGS + p->arg; o->r[0] = p->r0; }
             if (loop_holds_builtin(l, p->arg)) { o->moves = 0; o->wkind = o->rkind[0] = LV_ANY; }   /* not what else is in that register at other times */
+            if (loop_none_before(l, i + 1)) { o->moves = 0; o->wkind = o->rkind[0] = LV_NONE; }
             return 1;
         case OP_SHL: case OP_SHR:
             if (loop_const_before(l, i, &c) && !loop_shift(c)) return 0;
@@ -377,7 +386,9 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             return 1;
         case OP_EQ: case OP_NEQ:   /* two whole numbers, bools or texts */
             o->w = p->r0; o->wkind = LV_BOOL;
-            o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->equal = 1;
+            o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2;
+            if (loop_none_before(l, i)) o->rkind[1] = LV_NONE;   /* with a value of any kind */
+            else o->equal = 1;
             return 1;
         case OP_LT: case OP_GT: case OP_LTE: case OP_GTE:
         case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
@@ -1238,13 +1249,19 @@ static void lc_do(LoopCode *c, int v) {
     }
     c->late[v].how = LATE_NO;
 }
+/* Is the value of s still there after this instruction? A CPU register gets
+   another variable when s is not live any more; R keeps it until something is
+   written to the same register. */
+static int lc_kept(const LoopCode *c, uint64_t live, int s) {
+    return (live & loop_bit(s)) || (!loop_is_number(c->l->kind[s]) && c->l->kind[s] != LV_COUNTER);
+}
 /* Before variable w (or -1) changes and what is not live any more loses its
    register: does the late moves that still need them. */
 static void lc_settle(LoopCode *c, uint64_t live, int w) {
     for (int v = 0; v < c->l->n; v++) {
         if (c->late[v].how == LATE_NO) continue;
         if (v == w || !(live & loop_bit(v))) c->late[v].how = LATE_NO;
-        else if (c->late[v].how == LATE_COPY && (c->late[v].arg == w || !(live & loop_bit(c->late[v].arg)))) lc_do(c, v);
+        else if (c->late[v].how == LATE_COPY && ((w >= 0 && c->l->reg[c->late[v].arg] == c->l->reg[w]) || !lc_kept(c, live, c->late[v].arg))) lc_do(c, v);
     }
 }
 /* The end of a straight run of code: what the instructions of the copy that
@@ -1281,7 +1298,7 @@ static int lc_callee(LoopCode *c, int k, int step) {
 }
 
 /* The top 16 bits of a value of this kind. */
-static uint32_t lc_tag(int kind) { return kind == LV_INT ? 0x7ff8 : kind == LV_BOOL ? 0x7ffa : kind == LV_TEXT ? 0x7ffb : kind == LV_LIST ? 0x7ffc : 0x7ffe; }
+static uint32_t lc_tag(int kind) { return kind == LV_INT ? 0x7ff8 : kind == LV_BOOL ? 0x7ffa : kind == LV_TEXT ? 0x7ffb : kind == LV_LIST ? 0x7ffc : kind == LV_NONE ? 0x7fff : 0x7ffe; }
 
 /* The result of this instruction, in LC_RESULT: a shifted whole number, or a value as R holds it. */
 static void lc_set_int(LoopCode *c, uint64_t live, int w) {
@@ -1357,7 +1374,7 @@ static int lc_instruction(LoopCode *c, int i) {
             int s = lc_source(c, v[0]);
             if (s == w) { lc_settle(c, live, -1); return 1; }
             if (from.how == LATE_CONST || from.how == LATE_VALUE) { lc_settle(c, live, w); c->late[w] = from; return 1; }
-            if (live & loop_bit(s)) { lc_settle(c, live, w); c->late[w] = (LoopLate){ LATE_COPY, s }; return 1; }
+            if (lc_kept(c, live, s)) { lc_settle(c, live, w); c->late[w] = (LoopLate){ LATE_COPY, s }; return 1; }
             if (l->kind[w] == LV_NUM) {
                 lc_float(c->buf, 0, lc_number(c, 0, s));
                 if (lc_given(c, w)) lc_given_as(c, LC_RESULT, s);
@@ -1394,6 +1411,18 @@ static int lc_instruction(LoopCode *c, int i) {
                 lc_set_number(c, live, w);
                 return 1;
             }   /* fall through */
+        case OP_INDEX: case OP_GET_PROPERTY: {
+            /* n = n.next: straight into n. The next round waits for it, and a
+               store and a load of the register between would double that. */
+            int j = i + 1;
+            const Instruction *q = &l->bc->code[j];
+            if (loop_inside(l, j) && !l->targets[j] && q->op == OP_MOVE && q->r1 == p->r0 && l->run[j - l->head] == LR_FAST &&
+                !loop_is_number(l->kind[w]) && !(loop_live_after(l, j) & loop_bit(w))) {
+                loop_op(l, j, &o);
+                int to = loop_var(l, o.w, 0);
+                if (to != w && l->kind[to] == l->kind[w]) { lc_calculate(c, p, v, to, loop_live_after(l, j)); return 2; }
+            }
+        }   /* fall through */
         default: lc_calculate(c, p, v, w, live); return 1;
     }
 }
@@ -1450,10 +1479,9 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
             i++;
             continue;
         }
-        int op = bc->code[i].op, jumped = loop_jumps(&bc->code[i]) || op == OP_JUMP_IF_FALSE || op == OP_JUMP_IF_TRUE;
-        int did = lc_instruction(&c, i);
-        i += did;
-        if (!jumped && did == 1 && targets[i]) { lc_flush(&c, l.live[i]); lc_nothing_late(&c); }   /* others jump to the next one */
+        i += lc_instruction(&c, i);
+        int op = bc->code[i - 1].op, jumped = loop_jumps(&bc->code[i - 1]) || op == OP_JUMP_IF_FALSE || op == OP_JUMP_IF_TRUE;
+        if (!jumped && targets[i]) { lc_flush(&c, l.live[i]); lc_nothing_late(&c); }   /* others jump to the next one */
     }
     int made = c.nexits, reached = 1;
     for (int k = 0; k < c.nasides; k++) reached &= c.aside[k].a < 0 ? lc_from_end(&c, &c.aside[k]) : lc_large(&c, &c.aside[k]);

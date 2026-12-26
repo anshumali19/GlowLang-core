@@ -282,7 +282,8 @@ static void lc_field(LoopCode *c, int object, const Instruction *p) {
         X(b, "\x81\xfa"); jit_emit_u32(b, lc_tag(LV_OBJECT));   /* cmp edx, tag */
         lc_fail(c, CC_NE);
     }
-    x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
+    lc_imm(b, RDX, 0xffffffffffff);
+    x_rr(b, X_AND, RDX, RAX);   /* one step, not two shifts: a walk along a list waits for it */
     if (!(c->checked & loop_bit(s))) {
         lc_fail(c, CC_E);
         jit_emit_byte(b, 0x80); x_at(b, 7, RAX, offsetof(GCObject, type)); jit_emit_byte(b, OBJ_INSTANCE);   /* cmp byte [rax + type], OBJ_INSTANCE */
@@ -402,6 +403,7 @@ static int lc_compare_texts(LoopCode *c, int op, const int *v) {
 /* The flags for v[0] compared with v[1]; returns the condition for op. */
 static int lc_compare(LoopCode *c, int op, const int *v) {
     int s = lc_source(c, v[0]), left = RAX;
+    if (c->l->kind[v[0]] == LV_BOOL || c->l->kind[v[1]] == LV_NONE) { lc_boxed(c, RAX, v[0]); lc_boxed(c, RCX, v[1]); x_rr(c->buf, X_CMP, RCX, RAX); return lc_condition(op); }
     if (c->l->kind[v[0]] == LV_TEXT) return lc_compare_texts(c, op, v);
     if (c->l->kind[v[0]] == LV_NUM || c->l->kind[v[1]] == LV_NUM) {
         int a = lc_number(c, 0, v[0]);
@@ -409,12 +411,9 @@ static int lc_compare(LoopCode *c, int op, const int *v) {
         lc_fail(c, CC_P);                       /* not a number */
         return x_unsigned(op);
     }
-    if (c->l->kind[v[0]] == LV_BOOL) { lc_boxed(c, RAX, v[0]); lc_boxed(c, RCX, v[1]); x_rr(c->buf, X_CMP, RCX, RAX); }
-    else {
-        if (c->late[v[0]].how != LATE_CONST && c->home[s] >= 0) left = c->home[s];
-        else lc_int(c, RAX, v[0]);
-        lc_with(c, X_CMP, left, v[1]);
-    }
+    if (c->late[v[0]].how != LATE_CONST && c->home[s] >= 0) left = c->home[s];
+    else lc_int(c, RAX, v[0]);
+    lc_with(c, X_CMP, left, v[1]);
     return lc_condition(op);
 }
 
