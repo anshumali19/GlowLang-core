@@ -22,6 +22,12 @@
    too. A calculation puts a whole number there instead: then the register
    tells what the value is.
 
+   A text is read by character as fast as a list when it is ASCII and in one
+   piece (LoopPlan.walked); the way in puts its pieces together. Each
+   character then is one of the shared texts of glow_vm->ascii_chars. Where
+   both texts are such ones (LoopPlan.chars), they are equal when they are the
+   same object.
+
    A global counts as a variable too: nothing but this thread can look at it
    until another thread gets its turn, and the copy writes back before that.
 
@@ -44,7 +50,7 @@
 
 /* What the copy knows about a variable. A whole number may be in a CPU
    register, and a number that may have a fraction is; all others stay in R. */
-enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_LIST, LV_ITER, LV_ANY };   /* LV_ITER: a `for each` over a list */
+enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_ITER, LV_ANY };   /* LV_ITER: a `for each` over a list */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
 typedef struct {
@@ -70,6 +76,7 @@ typedef struct {
     int uses[LOOP_VARS];
     uint64_t written;                   /* variables the copy writes */
     uint64_t given, made;               /* LV_NUM variables that may get a value as it is, and those that may get one the copy calculated */
+    uint64_t walked, chars;             /* LV_TEXT variables whose length or characters are read, and those that only get shared characters */
     uint64_t apart[LOOP_VARS];          /* variables needed at the same time */
     unsigned char *run;                 /* per instruction of the loop, from head */
     unsigned char *at;                  /* per register or global: 1 + its variable, or 0 */
@@ -112,7 +119,7 @@ static int loop_callee(const FuncEntry *fe, unsigned char *runs) {
     return !runs[body->count];
 }
 
-/* What the built-in functions do with numbers, and len with a list. An
+/* What the built-in functions do with numbers and texts, and len with a list or a text. An
    argument of another kind is left to the ordinary code, which makes the call.
    abs adds 0 because it gives a whole number for 2.0, and 0 for -0.0. */
 static Instruction loop_min[] = { {.op = OP_LT, .r0 = 2, .r1 = 1, .r2 = 0}, {.op = OP_JUMP_IF_FALSE, .r0 = 2, .arg = 3}, {.op = OP_RETURN, .r0 = 1}, {.op = OP_RETURN, .r0 = 0} };
@@ -134,7 +141,6 @@ static const Bytecode *loop_builtin(const LoopPlan *l, int i) {
     const Instruction *p = &bc->code[i];
     Value fn = i > l->head && i <= l->end ? jit_builtin_callee(p, i, l->targets) : 0;
     if (!fn) return NULL;
-    for (int a = 0; a < p->arg; a++) if (bc->loop_floats && bc->loop_floats[p->r2 + a] == 2) return NULL;   /* that was a text */
     for (int j = l->head; j <= l->end; j++)
         if ((bc->code[j].op == OP_STORE_VAR || bc->code[j].op == OP_STORE_LET) && bc->code[j].arg == p[-1].arg) return NULL;
     for (size_t k = 0; k < sizeof(loop_builtins) / sizeof(*loop_builtins); k++)
@@ -158,6 +164,51 @@ static int loop_const_before(const LoopPlan *l, int i, int *c) {
     if (i <= l->head || l->targets[i] || p[-1].op != OP_CONST_INT || p[-1].r0 != p->r2 || p->r1 == p->r2) return 0;
     *c = p[-1].arg;
     return 1;
+}
+
+/* The registers an instruction may read, r and all in from..to, and the one it
+   always writes before the next instruction, or -1. */
+typedef struct { int w, n, r[3], from, to; } LoopTouch;
+static void loop_touch(const Instruction *p, LoopTouch *t) {
+    *t = (LoopTouch){ .w = -1, .to = -1 };
+    if (jit_simple_rw(p, &t->w, t->r, &t->n)) return;
+    switch (p->op) {
+        case OP_JUMP: case OP_SKIP: case OP_STOP: return;
+        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET:
+            t->n = 1; t->r[0] = p->r0;
+            return;
+        case OP_LOAD_VAR: t->w = p->r0; return;
+        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
+            t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
+            return;
+        case OP_BITNOT: case OP_LEN: case OP_ITER_START: case OP_GET_PROPERTY:
+        case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
+            t->w = p->r0; t->n = 1; t->r[0] = p->r1;
+            return;
+        case OP_CHECK_TYPE: t->n = 1; t->r[0] = p->r1; return;
+        case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
+            t->n = 3; t->r[0] = p->r0; t->r[1] = p->r1; t->r[2] = p->r2;
+            return;
+        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:   /* the object of a method, the arguments */
+            t->w = p->r0; t->n = 1; t->r[0] = p->r1; t->from = p->r2 - 1; t->to = p->r2 + p->arg;
+            return;
+        case OP_LIST_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + p->arg; return;
+        case OP_DICT_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + 2 * p->arg; return;
+        case OP_SHOW: t->from = p->r0; t->to = p->r0 + p->arg; return;
+        default: t->to = LOOP_REGS - 1; return;   /* not known here: may read them all */
+    }
+}
+
+/* Is the last thing put into register r before instruction i a literal text?
+   Known at once, so "key" + i does not get the function compiled again for a
+   copy that its loop cannot have. */
+static int loop_text_before(const LoopPlan *l, int i, int r) {
+    while (i > l->head && !l->targets[i]) {
+        LoopTouch t;
+        loop_touch(&l->bc->code[--i], &t);
+        if (t.w == r) return l->bc->code[i].op == OP_CONST_STRING;
+    }
+    return 0;
 }
 
 /* `skip` and `stop` are jumps too; -1: a `stop` outside any loop. */
@@ -184,6 +235,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             return l->floats && (IS_INT(number) || GET_TYPE(number) == VAL_FLOAT);
         }
         case OP_CONST_BOOL: o->w = p->r0; o->wkind = LV_BOOL; return 1;
+        case OP_CONST_STRING: o->w = p->r0; o->wkind = LV_TEXT; return 1;
         case OP_MOVE: o->w = p->r0; o->r[0] = p->r1; o->n = 1; o->moves = 1; return 1;
         case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET:
             if (l->calls && loop_builtin(l, i + 1)) return 1;
@@ -199,6 +251,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_DIV:
             if (!l->floats) return 0;   /* fall through */
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
+            if (loop_text_before(l, i, p->r1) || loop_text_before(l, i, p->r2)) return 0;
             o->w = p->r0; o->result = p->op == OP_DIV ? LV_NUM : LV_INT;
             o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->numbers = 1;
             return 1;
@@ -207,7 +260,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             o->w = p->r0; o->wkind = LV_INT;
             o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->rkind[0] = o->rkind[1] = LV_INT;
             return 1;
-        case OP_EQ: case OP_NEQ:   /* two whole numbers or two bools */
+        case OP_EQ: case OP_NEQ:   /* two whole numbers, bools or texts */
             o->w = p->r0; o->wkind = LV_BOOL;
             o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->equal = 1;
             return 1;
@@ -229,7 +282,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             o->n = 1; o->r[0] = p->r0; o->truth = 1;
             return 1;
         case OP_INDEX:
-            if (p->type) return 0;   /* a buffer so far */
+            if (p->type) return 0;   /* a buffer so far; for a text see loop_texts */
             o->w = p->r0; o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->rkind[0] = LV_LIST; o->rkind[1] = LV_INT;
             return 1;
         case OP_STORE_INDEX:
@@ -340,45 +393,17 @@ static int loop_saw_float(const LoopPlan *l, int v) {
     if (r >= LOOP_REGS) return IS_FLOAT_BITS(glow_vm->globals.values[r - LOOP_REGS]);
     return r < l->own_regs && l->bc->loop_floats && l->bc->loop_floats[r] == 1;
 }
+static int loop_saw_text(const LoopPlan *l, int v) {
+    int r = l->reg[v];
+    if (r >= LOOP_REGS) return GET_TYPE(glow_vm->globals.values[r - LOOP_REGS]) == VAL_STRING;
+    return r < l->own_regs && l->bc->loop_floats && l->bc->loop_floats[r] == 2;
+}
 /* Is what variable v has at the start of a round what its register had then? */
 static int loop_at_head(const LoopPlan *l, int v) {
     if (l->name[v] < LOOP_REGS + l->globals) return 1;
     for (int s = 0; s < l->nsplits; s++)
         if (l->split[s][l->head] && loop_life(l, l->split[s][l->head]) == l->name[v]) return 1;
     return 0;
-}
-
-/* The registers an instruction may read, r and all in from..to, and the one it
-   always writes before the next instruction, or -1. */
-typedef struct { int w, n, r[3], from, to; } LoopTouch;
-static void loop_touch(const Instruction *p, LoopTouch *t) {
-    *t = (LoopTouch){ .w = -1, .to = -1 };
-    if (jit_simple_rw(p, &t->w, t->r, &t->n)) return;
-    switch (p->op) {
-        case OP_JUMP: case OP_SKIP: case OP_STOP: return;
-        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET:
-            t->n = 1; t->r[0] = p->r0;
-            return;
-        case OP_LOAD_VAR: t->w = p->r0; return;
-        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
-            t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
-            return;
-        case OP_BITNOT: case OP_LEN: case OP_ITER_START: case OP_GET_PROPERTY:
-        case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
-            t->w = p->r0; t->n = 1; t->r[0] = p->r1;
-            return;
-        case OP_CHECK_TYPE: t->n = 1; t->r[0] = p->r1; return;
-        case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
-            t->n = 3; t->r[0] = p->r0; t->r[1] = p->r1; t->r[2] = p->r2;
-            return;
-        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:   /* the object of a method, the arguments */
-            t->w = p->r0; t->n = 1; t->r[0] = p->r1; t->from = p->r2 - 1; t->to = p->r2 + p->arg;
-            return;
-        case OP_LIST_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + p->arg; return;
-        case OP_DICT_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + 2 * p->arg; return;
-        case OP_SHOW: t->from = p->r0; t->to = p->r0 + p->arg; return;
-        default: t->to = LOOP_REGS - 1; return;   /* not known here: may read them all */
-    }
 }
 
 static int loop_falls(const Instruction *p) { return !loop_jumps(p) && p->op != OP_RETURN; }
@@ -473,6 +498,32 @@ static int loop_split_at(LoopPlan *l, int i) {
     return did;
 }
 
+/* Which of the instructions that take lists or numbers get texts here: those
+   whose variable held one and does not change in the loop, or gets a literal
+   or a character of a text. */
+static void loop_texts(const LoopPlan *l, LoopOp *ops) {
+    int n = l->end - l->head + 1;
+    uint64_t texts = 0, writes = 0, before;
+    for (int i = 0; i < n; i++) if (l->run[i] == LR_FAST && ops[i].w >= 0) writes |= loop_bit(ops[i].w);
+    for (int v = 0; v < l->n; v++) if (!(writes & loop_bit(v)) && loop_saw_text(l, v)) texts |= loop_bit(v);
+    do {
+        before = texts;
+        for (int i = 0; i < n; i++) {
+            LoopOp *o = &ops[i];
+            if (l->run[i] != LR_FAST || !o->n) { if (l->run[i] == LR_FAST && o->wkind == LV_TEXT) texts |= loop_bit(o->w); continue; }
+            int op = l->bc->code[l->head + i].op;
+            if (o->moves && (texts & loop_bit(o->r[0]))) texts |= loop_bit(o->w);
+            else if ((op == OP_INDEX || op == OP_LEN) && (texts & loop_bit(o->r[0]))) {
+                o->rkind[0] = LV_TEXT;
+                if (op == OP_INDEX) { o->wkind = LV_TEXT; texts |= loop_bit(o->w); }
+            }
+            else if ((o->equal || (o->numbers && o->n == 2 && !o->result)) && (texts & (loop_bit(o->r[0]) | loop_bit(o->r[1])))) {
+                o->numbers = 0; o->rkind[0] = o->rkind[1] = LV_TEXT;
+            }
+        }
+    } while (texts != before);
+}
+
 /* Finds every variable's kind. An instruction that needs a variable to be
    two things gets its registers split; if that was done already, it is left
    to the ordinary code. Then the search starts again. When that need was a
@@ -494,6 +545,7 @@ again:
         if (o->w >= 0 && (o->w = loop_var(l, o->w, 1)) < 0) goto conflict;
         for (int k = 0; k < o->n; k++) if ((o->r[k] = loop_var(l, o->r[k], 1)) < 0) goto conflict;
     }
+    loop_texts(l, ops);
     for (int pass = 0; pass < 3; pass++) {
         /* A number is a whole one until something shows it may have a fraction.
            0: what the instructions need. 1: what only decides a jump is a
@@ -537,11 +589,11 @@ again:
                 if (ok && o->equal) {
                     if (pass == 1 && !l->kind[a] && !l->kind[b]) { l->kind[a] = LV_INT; changed = 1; }
                     if (loop_is_number(l->kind[a]) || loop_is_number(l->kind[b])) ok = loop_number(l, a, LV_INT, &changed) && loop_number(l, b, LV_INT, &changed);
-                    else ok = loop_kind(l, a, l->kind[b], &changed) && loop_kind(l, b, l->kind[a], &changed) && l->kind[a] <= LV_BOOL;
+                    else ok = loop_kind(l, a, l->kind[b], &changed) && loop_kind(l, b, l->kind[a], &changed) && l->kind[a] <= LV_TEXT;
                 }
                 if (ok && o->truth) {
                     if (pass == 1 && !l->kind[a]) { l->kind[a] = LV_BOOL; changed = 1; }
-                    ok = l->kind[a] != LV_LIST && l->kind[a] != LV_ITER && l->kind[a] != LV_NUM;
+                    ok = l->kind[a] != LV_TEXT && l->kind[a] != LV_LIST && l->kind[a] != LV_ITER && l->kind[a] != LV_NUM;
                 }
                 if (!ok) goto conflict;
             }
@@ -730,6 +782,12 @@ static int loop_possible(const Bytecode *bc, const unsigned char *targets, int h
     return ok;
 }
 
+/* Is this literal one of the shared characters? */
+static int loop_char(const Instruction *p) {
+    const char *s = (const char *)p->ptr;
+    return s[0] && !(s[0] & 0x80) && !s[1] && jit_const_string(s) == value_char(s, 1);
+}
+
 /* Plans the copy of the loop from head to end, with the small functions it
    calls written in or not; 0 when it gets none. */
 static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end, int widen, int floats) {
@@ -778,6 +836,21 @@ static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targe
         }
         changed = given != l->given || made != l->made;
     }
+    for (int v = 0; v < l->n; v++) if (l->kind[v] == LV_TEXT) l->chars |= loop_bit(v) & ~l->live[head];
+    uint64_t chars, walked;
+    do {
+        chars = l->chars; walked = l->walked;
+        for (int i = head; i <= end; i++) {
+            const Instruction *p = &bc->code[i];
+            LoopOp o;
+            if (l->run[i - head] != LR_FAST) continue;
+            loop_op(l, i, &o);
+            int w = o.w < 0 ? -1 : loop_var(l, o.w, 0), from = o.n ? loop_var(l, o.r[0], 0) : -1, text = from >= 0 && l->kind[from] == LV_TEXT;
+            if (text && (p->op == OP_INDEX || p->op == OP_LEN || (o.moves && (walked & loop_bit(w))))) l->walked |= loop_bit(from);
+            if (w < 0 || l->kind[w] != LV_TEXT) continue;
+            if (o.moves ? !(chars & loop_bit(from)) : p->op == OP_CONST_STRING ? !loop_char(p) : !(p->op == OP_INDEX && text)) l->chars &= ~loop_bit(w);
+        }
+    } while (chars != l->chars || walked != l->walked);
     return 1;
 }
 
@@ -799,8 +872,8 @@ static void loop_assign(const LoopPlan *l, int kind, const int *regs, int count,
 
 /* A move or a constant is not done when it is met: many are only for the next
    instruction, which can use the source itself. */
-enum { LATE_NO, LATE_CONST, LATE_FLOAT, LATE_COPY };
-typedef struct { int how, arg; } LoopLate;   /* the constant, the instruction that has the float, or the variable to copy */
+enum { LATE_NO, LATE_CONST, LATE_VALUE, LATE_COPY };
+typedef struct { int how, arg; } LoopLate;   /* the constant, the instruction that has the float or text, or the variable to copy */
 
 enum { LEAVE_AT, LEAVE_TO, LEAVE_POLL };   /* at instruction i of the ordinary code; to what follows a jump to i; let another thread run, then start again */
 typedef struct { int how, i, miss; LoopLate late[LOOP_VARS]; } LoopExit;
@@ -812,7 +885,7 @@ typedef struct {
     LoopPlan *l;
     int home[LOOP_VARS];     /* the CPU register of each variable, or -1; the floating-point register of an LV_NUM one */
     LoopLate late[LOOP_VARS];
-    uint64_t checked;        /* lists checked before the loop */
+    uint64_t checked;        /* lists and walked texts checked before the loop */
     LoopExit *exits; int nexits;
     LoopPatch *patches; int npatches;
     uint32_t *labels;        /* per instruction, from head */
@@ -878,14 +951,25 @@ static void lc_int(LoopCode *c, int m, int v) {
     lc_unbox(c->buf, m);
 }
 static int lc_given(const LoopCode *c, int v) { return (c->l->given & loop_bit(v)) != 0; }
-/* The number of an OP_CONST_FLOAT: a float, or a whole number that does not fit in 32 bits. */
-static Value lc_float_const(const LoopCode *c, int i) { return *(const Value *)c->l->bc->code[i].ptr; }
+/* The text of an OP_CONST_STRING, or the number of an OP_CONST_FLOAT: a float, or a whole number that does not fit in 32 bits. */
+static Value lc_literal(const LoopCode *c, int i) {
+    const Instruction *p = &c->l->bc->code[i];
+    return p->op == OP_CONST_STRING ? jit_const_string((const char *)p->ptr) : *(const Value *)p->ptr;
+}
+/* Is v a shared character? */
+static int lc_char(const LoopCode *c, int v) { return (c->l->chars & loop_bit(v)) != 0; }
+/* The shared characters, all of them made. */
+static const Value *lc_chars(void) {
+    for (char s[2] = { 1, 0 }; s[0] < 127; s[0]++) value_char(s, 1);
+    value_char("\x7f", 1);
+    return glow_vm->ascii_chars;
+}
 
 /* The floating-point register that has the number v: its own, or x. Costs LC_SPARE. */
 static int lc_number(LoopCode *c, int x, int v) {
     int k, s = lc_source(c, v);
-    if (lc_const(c, v, &k) || c->late[v].how == LATE_FLOAT) {
-        Value number = c->late[v].how == LATE_FLOAT ? lc_float_const(c, k) : value_int(k);
+    if (lc_const(c, v, &k) || c->late[v].how == LATE_VALUE) {
+        Value number = c->late[v].how == LATE_VALUE ? lc_literal(c, k) : value_int(k);
         lc_imm(c->buf, LC_SPARE, (int64_t)(IS_INT(number) ? value_float((double)AS_INT(number)) : number));
         lc_float_bits(c->buf, x, LC_SPARE);
         return x;
@@ -898,7 +982,7 @@ static int lc_number(LoopCode *c, int x, int v) {
 /* v as R holds it, into register m. */
 static void lc_boxed(LoopCode *c, int m, int v) {
     int k, s = lc_source(c, v);
-    if (c->late[v].how == LATE_FLOAT) { lc_imm(c->buf, m, (int64_t)lc_float_const(c, c->late[v].arg)); return; }
+    if (c->late[v].how == LATE_VALUE) { lc_imm(c->buf, m, (int64_t)lc_literal(c, c->late[v].arg)); return; }
     if (lc_const(c, v, &k)) { lc_imm(c->buf, m, (int64_t)(c->l->kind[v] == LV_BOOL ? value_bool(k) : value_int(k))); return; }
     if (c->l->kind[s] == LV_NUM) {
         if (lc_given(c, s)) lc_load(c->buf, m, c->l->reg[s]);
@@ -912,7 +996,7 @@ static void lc_boxed(LoopCode *c, int m, int v) {
 /* What R[w] becomes when w gets the number v, into register m. */
 static void lc_given_as(LoopCode *c, int m, int v) {
     int s = lc_source(c, v);
-    if (c->late[v].how == LATE_CONST || c->late[v].how == LATE_FLOAT) lc_boxed(c, m, v);
+    if (c->late[v].how == LATE_CONST || c->late[v].how == LATE_VALUE) lc_boxed(c, m, v);
     else if (lc_given(c, s)) lc_load(c->buf, m, c->l->reg[s]);
     else lc_imm(c->buf, m, (int64_t)value_int(0));
 }
@@ -959,7 +1043,7 @@ static void lc_callee(LoopCode *c, int k) {
 }
 
 /* The top 16 bits of a value of this kind. */
-static uint32_t lc_tag(int kind) { return kind == LV_INT ? 0x7ff8 : kind == LV_BOOL ? 0x7ffa : kind == LV_LIST ? 0x7ffc : 0x7ffe; }
+static uint32_t lc_tag(int kind) { return kind == LV_INT ? 0x7ff8 : kind == LV_BOOL ? 0x7ffa : kind == LV_TEXT ? 0x7ffb : kind == LV_LIST ? 0x7ffc : 0x7ffe; }
 
 /* The result of this instruction, in LC_RESULT: a shifted whole number, or a value as R holds it. */
 static void lc_set_int(LoopCode *c, uint64_t live, int w) {
@@ -1026,15 +1110,15 @@ static int lc_instruction(LoopCode *c, int i) {
             lc_settle(c, live, w);
             c->late[w] = (LoopLate){ LATE_CONST, p->arg };
             return 1;
-        case OP_CONST_FLOAT:
+        case OP_CONST_FLOAT: case OP_CONST_STRING:
             lc_settle(c, live, w);
-            c->late[w] = (LoopLate){ LATE_FLOAT, i };
+            c->late[w] = (LoopLate){ LATE_VALUE, i };
             return 1;
         case OP_MOVE: case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET: {
             LoopLate from = c->late[v[0]];
             int s = lc_source(c, v[0]);
             if (s == w) { lc_settle(c, live, -1); return 1; }
-            if (from.how == LATE_CONST || from.how == LATE_FLOAT) { lc_settle(c, live, w); c->late[w] = from; return 1; }
+            if (from.how == LATE_CONST || from.how == LATE_VALUE) { lc_settle(c, live, w); c->late[w] = from; return 1; }
             if (live & loop_bit(s)) { lc_settle(c, live, w); c->late[w] = (LoopLate){ LATE_COPY, s }; return 1; }
             if (l->kind[w] == LV_NUM) {
                 lc_float(c->buf, 0, lc_number(c, 0, s));
@@ -1106,7 +1190,7 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
     for (int v = 0; v < l.n; v++) c.home[v] = -1;
     if (!owner->loop_misses) owner->loop_misses = calloc((size_t)owner->count, sizeof(unsigned int));
     c.exits = malloc(sizeof(LoopExit) * (n * 3 + 1));
-    c.patches = malloc(sizeof(LoopPatch) * (n * 8 + LOOP_VARS * 8 + LOOP_CALLS + 1));
+    c.patches = malloc(sizeof(LoopPatch) * (n * 12 + LOOP_VARS * 8 + LOOP_CALLS + 1));
     c.labels = calloc(n, sizeof(uint32_t));
     if (!owner->loop_misses || !c.exits || !c.patches || !c.labels) goto done;
 

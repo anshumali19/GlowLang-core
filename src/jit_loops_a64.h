@@ -140,17 +140,42 @@ static void lc_divide(LoopCode *c, int v, int v2, int quotient) {
     lc_fail(c, A64_NE);                           /* the lowest whole number // -1 */
 }
 
-/* The list in x0, without its tag, and its size in x2. */
+/* The text v without its tag, once it is known to be in one piece. */
+static void lc_flat(LoopCode *c, int m, int v) {
+    JITBuffer *b = c->buf;
+    lc_boxed(c, m, v);
+    a64_emit(b, a64_ubfx(m, m, 0, 48));
+    if (lc_char(c, v) || c->late[v].how == LATE_VALUE) return;
+    a64_emit(b, a64_cmp_imm(m, 0));
+    lc_fail(c, A64_EQ);
+    a64_emit(b, a64_ldrb(9, m, offsetof(GCObject, type)));
+    a64_emit(b, a64_cmp_imm(9, OBJ_STRING));
+    lc_fail(c, A64_NE);
+}
+/* The flags for whether the text in x0, without its tag, is ASCII; its size in x2. */
+static void a64_ascii(JITBuffer *b) {
+    a64_emit(b, a64_ldr_w(2, 0, offsetof(GCString, size)));
+    a64_emit(b, a64_ldr_w(9, 0, offsetof(GCString, nchars1)));
+    a64_emit(b, a64_add_imm(16, 2, 1));
+    a64_emit(b, a64_cmp(9, 16));
+}
+/* The list or text in x0, without its tag, and its size in x2. */
 static void lc_list(LoopCode *c, int list) {
     JITBuffer *b = c->buf;
     int s = lc_source(c, list);
+    if (c->l->kind[list] == LV_TEXT) {
+        int checked = (c->checked & loop_bit(s)) != 0;
+        if (checked) { lc_load(b, 0, c->l->reg[s]); a64_emit(b, a64_ubfx(0, 0, 0, 48)); a64_emit(b, a64_ldr_w(2, 0, offsetof(GCString, size))); }
+        else { lc_flat(c, 0, list); a64_ascii(b); lc_fail(c, A64_NE); }
+        return;
+    }
     lc_load(b, 0, c->l->reg[s]);
     if (!(c->checked & loop_bit(s))) { lc_is(b, 0, LV_LIST); lc_fail(c, A64_NE); }
     a64_emit(b, a64_ubfx(0, 0, 0, 48));
     a64_emit(b, a64_ldr_w(2, 0, offsetof(List, size)));
 }
 
-/* The list v into x0 and the index v2 into x1, once both are known to be good. */
+/* The list or text v into x0 and the index v2 into x1, once both are known to be good. */
 static void lc_item(LoopCode *c, int list, int index) {
     JITBuffer *b = c->buf;
     int k;
@@ -189,8 +214,43 @@ static int lc_truth(LoopCode *c, int v) {
     return A64_NE;
 }
 
+/* shortcut: longer texts are only told apart by their length and first byte,
+   and only single characters are put in order; the ordinary code does the rest. */
+static void lc_compare_texts(LoopCode *c, int op, const int *v) {
+    JITBuffer *b = c->buf;
+    int equal = op == OP_EQ || op == OP_NEQ, chars = lc_char(c, v[0]) && lc_char(c, v[1]);
+    if (equal && chars) { lc_boxed(c, 0, v[0]); lc_boxed(c, 1, v[1]); a64_emit(b, a64_cmp(0, 1)); return; }
+    lc_flat(c, 0, v[0]); lc_flat(c, 1, v[1]);
+    a64_emit(b, a64_cmp(0, 1));
+    uint32_t same = a64_bcond_fwd(b, A64_EQ), length = 0, empty = 0;
+    if (!chars) {
+        a64_emit(b, a64_ldr_w(2, 0, offsetof(GCString, size)));
+        a64_emit(b, a64_ldr_w(9, 1, offsetof(GCString, size)));
+        if (equal) {
+            a64_emit(b, a64_cmp(2, 9));
+            length = a64_bcond_fwd(b, A64_NE);
+            a64_emit(b, a64_cmp_imm(2, 0));
+            empty = a64_bcond_fwd(b, A64_EQ);
+        } else {
+            a64_emit(b, a64_cmp_imm(2, 1)); lc_fail(c, A64_NE);
+            a64_emit(b, a64_cmp_imm(9, 1)); lc_fail(c, A64_NE);
+        }
+    }
+    a64_emit(b, a64_ldrb(0, 0, offsetof(GCString, chars)));
+    a64_emit(b, a64_ldrb(16, 1, offsetof(GCString, chars)));
+    a64_emit(b, a64_cmp(0, 16));
+    if (!chars && equal) {
+        uint32_t differ = a64_bcond_fwd(b, A64_NE);
+        a64_emit(b, a64_cmp_imm(2, 1));
+        lc_fail(c, A64_NE);
+        a64_link_here(b, differ); a64_link_here(b, length); a64_link_here(b, empty);
+    }
+    a64_link_here(b, same);
+}
+
 /* The flags for v[0] compared with v[1]; returns the condition for op. */
 static int lc_compare(LoopCode *c, int op, const int *v) {
+    if (c->l->kind[v[0]] == LV_TEXT) { lc_compare_texts(c, op, v); return lc_condition(op); }
     if (c->l->kind[v[0]] == LV_NUM || c->l->kind[v[1]] == LV_NUM) {
         int a = lc_number(c, 0, v[0]);
         a64_emit(c->buf, a64_fcmp(a, lc_number(c, 1, v[1])));
@@ -272,9 +332,19 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             return;
         case OP_INDEX:
             lc_item(c, v[0], v[1]);
+            if (l->kind[v[0]] == LV_TEXT) {
+                a64_emit(b, a64_add_imm(0, 0, offsetof(GCString, chars)));
+                a64_emit(b, a64_ldrb_reg(1, 0, 1));
+                lc_imm(b, 0, (int64_t)(uintptr_t)lc_chars());
+                a64_emit(b, a64_ldr_elem(0, 0, 1));
+                a64_emit(b, a64_cmp_imm(0, 0));
+                lc_fail(c, A64_EQ);               /* a zero byte is no shared character */
+                lc_set(c, live, w);
+                return;
+            }
             a64_emit(b, a64_ldr(2, 0, offsetof(List, items)));
             a64_emit(b, a64_ldr_elem(0, 2, 1));
-            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL) { lc_is(b, 0, l->kind[w]); lc_fail(c, A64_NE); }
+            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL || l->kind[w] == LV_TEXT) { lc_is(b, 0, l->kind[w]); lc_fail(c, A64_NE); }
             if (l->kind[w] == LV_INT) { lc_unbox(b, 0); lc_set_int(c, live, w); }
             else if (l->kind[w] == LV_NUM) { lc_float_load(c, 0); lc_set_number(c, live, w); }
             else lc_set(c, live, w);
@@ -290,7 +360,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             lc_go(c, A64_HS, p->arg);
             a64_emit(b, a64_ldr(2, 2, offsetof(List, items)));
             a64_emit(b, a64_ldr_elem(2, 2, 1));
-            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL) { lc_is(b, 2, l->kind[w]); lc_fail(c, A64_NE); }
+            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL || l->kind[w] == LV_TEXT) { lc_is(b, 2, l->kind[w]); lc_fail(c, A64_NE); }
             if (l->kind[w] == LV_NUM) {
                 lc_mov(b, 17, 0); lc_mov(b, 0, 2);
                 lc_float_load(c, 0);
@@ -348,8 +418,19 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         a64_emit(b, a64_cmp(0, 2));
         lc_jump(c, A64_NE, NO_COPY, 0);
     }
+    for (int v = 0; v < l->n; v++) {        /* first, as it calls a function */
+        if (!(l->live[l->head] & l->walked & ~l->written & loop_bit(v))) continue;
+        lc_load(b, 0, l->reg[v]);
+        lc_is(b, 0, LV_TEXT);
+        lc_jump(c, A64_NE, NO_COPY, 0);
+        a64_call(b, (const void *)glow_str_flat_ascii);
+        a64_emit(b, a64_cmp_imm(0, 0));
+        lc_jump(c, A64_EQ, NO_COPY, 0);
+        lc_store(b, 0, l->reg[v]);
+        c->checked |= loop_bit(v);
+    }
     for (int v = 0; v < l->n; v++) {
-        if (!(l->live[l->head] & loop_bit(v)) || l->kind[v] == LV_ANY) continue;
+        if (!(l->live[l->head] & ~c->checked & loop_bit(v)) || l->kind[v] == LV_ANY) continue;
         lc_load(b, 0, l->reg[v]);
         if (l->kind[v] == LV_NUM) { lc_float_load(c, c->home[v]); continue; }
         lc_is(b, 0, l->kind[v]);

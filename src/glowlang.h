@@ -1605,6 +1605,7 @@ int64_t glow_str_len(Value v);
 size_t glow_str_byte_offset(Value v, int64_t char_index);
 int64_t glow_str_char_index(Value v, size_t byte_offset);
 int glow_str_is_ascii(Value v);
+Value glow_str_flat_ascii(Value v);
 void glow_str_mark_ascii(Value v);
 Value glow_str_char_at(Value v, int64_t char_index);
 Value value_char(const char *s, size_t len);

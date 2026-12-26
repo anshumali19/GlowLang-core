@@ -907,6 +907,15 @@ int glow_str_is_ascii(Value v) {
     return g->nchars1 == g->size + 1;
 }
 
+/* The text v in one piece and with its characters counted, or 0 when it is not
+   ASCII. Compiled loops ask this before they read its characters. */
+Value glow_str_flat_ascii(Value v) {
+    if (!(v & MASK_PAYLOAD)) return 0;
+    GCString *g = str_flat_object(v);
+    if (!g->nchars1) g->nchars1 = (int)glow_utf8_count(g->chars, (size_t)g->size) + 1;
+    return g->nchars1 == g->size + 1 ? make_value(VAL_STRING, (uint64_t)(uintptr_t)g) : 0;
+}
+
 /* Record that a new flat string is pure ASCII, sparing the count. */
 void glow_str_mark_ascii(Value v) {
     GCObject *o = (GCObject*)(uintptr_t)(v & MASK_PAYLOAD);
