@@ -521,6 +521,25 @@ static int jit_counts_rounds(Bytecode *bc, const JitLoops *loops, const unsigned
     if (some && !bc->loop_rounds) bc->loop_rounds = LOOP_HOT_ROUNDS;
     return some != 0;
 }
+
+static int jit_has_loop(const Bytecode *bc) {
+    for (int k = 0; k < bc->count; k++) {
+        OpCode op = bc->code[k].op;
+        if ((op == OP_JUMP || op == OP_JUMP_IF_FALSE || op == OP_JUMP_IF_TRUE) && bc->code[k].arg <= k) return 1;
+    }
+    return 0;
+}
+
+/* Must the rounds of the function's loops still be counted? Only the code of
+   the function itself can do that, not a version for some types of arguments. */
+static int jit_waits_for_rounds(Bytecode *bc) {
+    if (bc->loops_hot || !jit_has_loop(bc)) return 0;
+    JitLoops loops = jit_find_loops(bc);
+    unsigned char *targets = jit_jump_targets(bc);
+    int waits = jit_counts_rounds(bc, &loops, targets);
+    free(targets); jit_loops_free(&loops);
+    return waits;
+}
 #endif
 
 #if defined(__x86_64__) || defined(_M_X64)
@@ -572,14 +591,6 @@ static void emit_save_cpu_regs(JITBuffer *buf) { (void)buf; }
    them where they are used instead: that is cheaper than the three loads
    on every call to, say, a small recursive function. */
 static THREAD_LOCAL int x86_pins = 0;
-
-static int jit_has_loop(const Bytecode *bc) {
-    for (int k = 0; k < bc->count; k++) {
-        OpCode op = bc->code[k].op;
-        if ((op == OP_JUMP || op == OP_JUMP_IF_FALSE || op == OP_JUMP_IF_TRUE) && bc->code[k].arg <= k) return 1;
-    }
-    return 0;
-}
 
 static void emit_or_rax_int_tag(JITBuffer *buf) {
     if (x86_pins) {
@@ -3304,7 +3315,7 @@ static void propagate_types(Instruction *code, int count, int param_count, TypeS
 }
 
 void jit_compile_specialized(FuncEntry *fe, TypeSignature sig) {
-    if (!fe || !fe->body) return;
+    if (!fe || !fe->body || jit_waits_for_rounds(fe->body)) return;
     Bytecode *sbc = calloc(1, sizeof(Bytecode));
     sbc->count = fe->body->count;
     sbc->code = malloc(sizeof(Instruction) * sbc->count);
@@ -4554,7 +4565,7 @@ void jit_compile_baseline(Bytecode *bc) { jit_compile_baseline_ext(bc, NULL, 0);
 void jit_compile_osr(Bytecode *bc) { a64_compile(bc, NULL, A64_OSR); }
 
 void jit_compile_specialized(FuncEntry *fe, TypeSignature sig) {
-    if (!fe || !fe->body) return;
+    if (!fe || !fe->body || jit_waits_for_rounds(fe->body)) return;
     Bytecode *sbc = calloc(1, sizeof(Bytecode));
     sbc->count = fe->body->count;
     sbc->code = malloc(sizeof(Instruction) * sbc->count);
