@@ -1,0 +1,13 @@
+many dicts: 3702000
+moving: [2, none, 500, none, 1000, none, 1500, none, 2000, none, 2500, ["a", "c", "c500", "c1000", "c1500", "c2000", "c2500", "b"]]
+replaced: 103000
+holds none: 3000
+named like a method: {"int": 2989, "method": 3000}
+error: int has no property 'b'
+error: list has no property 'b'
+mixed: 10000
+module: 3.1416
+module changed: 3
+records: 24504500
+keys: ["host", "port"] 80 true {"host": "h", "port": 80}
+1 2.5 text none

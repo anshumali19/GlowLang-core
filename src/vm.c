@@ -1712,6 +1712,30 @@ static void path_dir(const char *path, char *out, size_t outsz) {
     out[n] = '\0';
 }
 
+/* d.n for a dict, or none. cache[1] of the instruction holds the shared string
+   of the name and the entry number + 1 where it was the key last time. Only
+   that string counts, as it is never freed: another key's address may be used
+   again for another text. So a dict made without it (a module's, or one read
+   from JSON) gets it as its key here. cache[2].val: the name is no dict
+   method, so what is in the entry is the answer even when it is none. */
+static Value dict_get_named(Dict *d, const char *n, Instruction *pc) {
+    if (!pc) return dict_get(d, n);
+    CacheEntry *c = &pc->cache[1];
+    if (c->key == (void*)-1) {
+        Value name = jit_const_string(intern_string(n));
+        pc->cache[2].val = !glow_is_builtin_method_name(n);
+        c->key = (void*)(uintptr_t)(name & MASK_PAYLOAD);
+    }
+    Value k = make_value(VAL_STRING, (uintptr_t)c->key);
+    if (c->val > 0 && c->val <= d->capacity && d->keys[c->val - 1] == k) return d->values[c->val - 1];
+    int e = dict_get_idx_v(d, k);
+    if (e < 0) return value_none();
+    d->keys[e] = k;
+    gc_write_barrier((GCObject*)d, k);
+    if (pc->cache[2].val) c->val = e + 1;
+    return d->values[e];
+}
+
 /* o.n for the interpreter and the JIT alike. Sets *missing when o has no
    such property, which the caller reports as an error (it used to read as
    none, so a typo such as s.length silently gave none). A dict's missing key
@@ -1749,7 +1773,7 @@ Value glow_get_property(Value o, const char *n, Instruction *pc, int *missing) {
         return v;
     }
     if (GET_TYPE(o) == VAL_DICT) {
-        Value v = dict_get(AS_DICT(o), n);
+        Value v = dict_get_named(AS_DICT(o), n, pc);
         if (GET_TYPE(v) != VAL_NONE) return v;
         NativeFuncPtr bfn = glow_builtin_method(o, n);
         if (bfn) return bound_native_method_new(o, bfn);

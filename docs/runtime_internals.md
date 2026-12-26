@@ -252,6 +252,10 @@ Each instance stores its fields in its own dictionary. `OP_GET_PROPERTY` / `OP_S
 the slot index of the last field they found, so repeated access to the same field skips the hash
 lookup. (Classes create `Shape` objects, but instances do not use them for layout.)
 
+`d.name` on a dict, a module such as `math` included, is cached the same way. The first read gives
+the entry the shared string of the name as its key, so later reads only compare addresses. A name
+that is also a method of dicts, such as `keys`, is looked up each time.
+
 Dict keys are hashed with SipHash-1-3 under a random key chosen when the process starts
 (`glow_key_hash` in `src/stdlib.c`). Someone who sends a program data, such as a JSON body,
 cannot pick keys that collide, so building a dict from that data stays linear in its size.
