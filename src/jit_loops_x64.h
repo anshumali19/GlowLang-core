@@ -102,8 +102,12 @@ static uint32_t x_skip(JITBuffer *b, int cc) { jit_emit_byte(b, cc == CC_ALWAYS 
 static void x_land(JITBuffer *b, uint32_t at) { if (b->size < b->capacity) b->code[at] = (uint8_t)(b->size - (at + 1)); }
 /* The flags for whether from has a fraction; m is it without. Costs xmm2. */
 static void x_fraction(JITBuffer *b, int m, int from) { x_sd(b, 0xf2, SD_TO_INT, m, from, 1); x_from_int(b, 2, m); x_sd(b, 0x66, SD_CMP, 2, from, 0); }
-/* m = the exponent of the double with the bits m: from 0x42e on it is 2^47 or more, infinite or not a number. */
-static void x_exponent(JITBuffer *b, int m) { x_rr(b, X_ADD, m, m); x_shift(b, X_SHR, m, 53); x_ri(b, X_CMP, m, 0x42e); }
+static int lc_inexact(JITBuffer *b, int from) { x_fraction(b, RAX, from); return CC_NE; }
+static int lc_exponent(JITBuffer *b, int from, int least) {
+    x_sd(b, 0x66, SD_TO_BITS, from, RAX, 1);
+    x_rr(b, X_ADD, RAX, RAX); x_shift(b, X_SHR, RAX, 53); x_ri(b, X_CMP, RAX, least);
+    return CC_AE;
+}
 static void lc_float_box(JITBuffer *b, int m, int from, int given) {
     uint32_t is = 0;
     if (given) {   /* costs xmm2, as the other registers may be in use */
@@ -113,9 +117,12 @@ static void lc_float_box(JITBuffer *b, int m, int from, int given) {
     }
     x_fraction(b, m, from);
     uint32_t fraction = x_skip(b, CC_NE);
-    x_shift(b, X_SHL, m, 16); lc_box(b, m);
+    x_rr(b, 0x69, m, m); jit_emit_u32(b, 65536);   /* imul m, m, 65536: overflows when it does not fit in 48 bits */
+    uint32_t large = x_skip(b, CC_O);
+    lc_box(b, m);
     uint32_t done = x_skip(b, CC_ALWAYS);
     x_land(b, fraction);
+    x_land(b, large);
     lc_float(b, 2, from);
     if (given) x_land(b, is);
     x_sd(b, 0x66, SD_TO_BITS, 2, m, 1);
@@ -134,13 +141,10 @@ static void lc_float_load(LoopCode *c, int to) {   /* costs rcx and rdx */
     lc_float_bits(b, to, RAX);
     x_land(b, done);
 }
-static void lc_float_do(LoopCode *c, int op, int a, int d) {
-    JITBuffer *b = c->buf;
-    int how = op == OP_DIV ? SD_DIV : op == OP_MATH_SQRT ? SD_SQRT : op == OP_ADD || op == OP_ADD_INT ? SD_ADD : op == OP_SUB || op == OP_SUB_INT ? SD_SUB : SD_MUL;
+static void lc_float_op(JITBuffer *b, int op, int a, int d) {
+    int how = op == OP_DIV ? SD_DIV : op == OP_MATH_SQRT ? SD_SQRT : op == OP_ADD || op == OP_ADD_INT ? SD_ADD : op == OP_SUB || op == OP_SUB_INT || op == OP_NEG ? SD_SUB : SD_MUL;
     lc_float(b, 0, a);
     x_sd(b, 0xf2, how, 0, d, 0);
-    x_sd(b, 0x66, SD_TO_BITS, 0, RAX, 1); x_exponent(b, RAX);
-    lc_fail(c, CC_AE);                          /* also after a division by zero, where the ordinary code raises, and the root of a number below 0 */
 }
 
 /* m op= the shifted whole number v; may use rcx. */

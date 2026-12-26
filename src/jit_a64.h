@@ -110,6 +110,7 @@ static inline uint32_t a64_scvtf_fixed(int dd, int xn, int bits) { return 0x9E42
 static inline uint32_t a64_fmov(int dd, int dn) { return 0x1E604000u | (A64_R(dn) << 5) | A64_R(dd); }
 static inline uint32_t a64_scvtf_s(int sd, int xn) { return 0x9E220000u | (A64_R(xn) << 5) | A64_R(sd); }
 static inline uint32_t a64_fcvtzs(int xd, int dn) { return 0x9E780000u | (A64_R(dn) << 5) | A64_R(xd); }
+static inline uint32_t a64_fcvtzs_fixed(int xd, int dn, int bits) { return 0x9E580000u | ((uint32_t)(64 - bits) << 10) | (A64_R(dn) << 5) | A64_R(xd); }   /* dn * 2^bits */
 static inline uint32_t a64_fadd(int dd, int dn, int dm) { return 0x1E602800u | (A64_R(dm) << 16) | (A64_R(dn) << 5) | A64_R(dd); }
 static inline uint32_t a64_fsub(int dd, int dn, int dm) { return 0x1E603800u | (A64_R(dm) << 16) | (A64_R(dn) << 5) | A64_R(dd); }
 static inline uint32_t a64_fmul(int dd, int dn, int dm) { return 0x1E600800u | (A64_R(dm) << 16) | (A64_R(dn) << 5) | A64_R(dd); }
