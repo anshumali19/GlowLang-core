@@ -1,5 +1,7 @@
 # The second compile of a function is skipped when it would give the same code
 # (jit_code_inputs in src/jit.c), and done when something changed in between.
+# The loop of brief() runs too short for a fast copy, so no version
+# for its types of arguments may be made (jit_waits_for_rounds).
 
 let path = "compile_once_tmp.glow"
 let lines = [
@@ -21,7 +23,17 @@ let lines = [
     "    end",
     "    return n",
     "end",
+    "func brief(n):",
+    "    let k = 0",
+    "    while k < n:",
+    "        k = k + 1",
+    "    end",
+    "    return k",
+    "end",
     "let sum = 0",
+    "every i from 1 to 19:",
+    "    sum = sum + brief(i // 10)",
+    "end",
     "every i from 1 to 8:",
     "    sum = sum + steady(i) + picks(i % 4)",
     "end",
