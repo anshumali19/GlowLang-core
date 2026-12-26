@@ -1,0 +1,146 @@
+# Adding, subtracting and comparing with a constant in compiled functions
+func steps(x):
+    return [x + 1, x - 1, x + 32767, x - 32767, x + 32768, x - 32768, x + -32768, x - -32768, x + -32769]
+end
+func tests(x):
+    return [x < 2, x > 2, x <= 2, x >= 2, x == 2, x != 2, x < -32768, x == -32768, x > 32767, x == 32767, x < 32768]
+end
+func branch(x):
+    when x < 2:
+        return "below"
+    end
+    when x == 2:
+        return "two"
+    end
+    when x >= 32767:
+        return "large"
+    end
+    return "above"
+end
+func hot(f, x):
+    repeat 3000 times:
+        f(x)
+    end
+    return f(x)
+end
+let top = 2 ** 47
+for each x in [0, 1, 2, 3, -1, -32768, -32769, 32766, 32767, 32768, top - 1, 0 - top, top - 32767, 32768 - top, top, 2 ** 53, 2 ** 70, 1.5, 2.0, -0.5, 1.0e300]:
+    show x, hot(steps, x)
+    show hot(tests, x), hot(branch, x)
+end
+for each x in ["a", none, true, [1]]:
+    for each f in [steps, tests, branch]:
+        try:
+            show hot(f, x)
+        catch e:
+            show type(x), e
+        end
+    end
+end
+
+# A constant or another value, by the way taken
+func either(x, flag):
+    let k = 5
+    when flag:
+        k = x
+    end
+    return [x - k, x < k, x + (k ?? 1)]
+end
+let s = 0
+every i from 1 to 5000:
+    let r = either(i, i % 2 == 0)
+    s = s + r[0] + r[2]
+end
+show s, either(9, true), either(9, false)
+
+# Locals start as none, whatever their number
+func three(n):
+    when n > 5000:
+        let a = 1
+        let b = 2
+    end
+    return [a, b]
+end
+func many(n):
+    when n > 5000:
+        let a = 1
+        let b = 2
+        let c = 3
+        let d = 4
+        let e = 5
+        let f = 6
+        let g = 7
+    end
+    return [a, b, c, d, e, f, g, n]
+end
+every i from 1 to 4000:
+    three(i)
+    many(i)
+end
+show three(1), many(1), many(5001)
+
+# The last local too, where the call before left a value
+func fill(n):
+    let a = [n, n, n, n, n, n, n, n, n, n, n, n]
+    return a
+end
+func four(flag):
+    when flag:
+        let a = 1
+        let b = 2
+        let c = 3
+        let d = 4
+    end
+    return d
+end
+func five(flag):
+    when flag:
+        let a = 1
+        let b = 2
+        let c = 3
+        let d = 4
+        let e = 5
+    end
+    return e
+end
+func six(flag):
+    when flag:
+        let a = 1
+        let b = 2
+        let c = 3
+        let d = 4
+        let e = 5
+        let f = 6
+    end
+    return f
+end
+func seven(flag):
+    when flag:
+        let a = 1
+        let b = 2
+        let c = 3
+        let d = 4
+        let e = 5
+        let f = 6
+        let g = 7
+    end
+    return g
+end
+func leftovers(rounds):
+    let old = 0
+    every i from 1 to rounds:
+        fill(i)
+        old = old + (four(false) ?? 0)
+        fill(i)
+        old = old + (five(false) ?? 0)
+        fill(i)
+        old = old + (six(false) ?? 0)
+        fill(i)
+        old = old + (seven(false) ?? 0)
+    end
+    return old
+end
+every i from 1 to 60:
+    leftovers(i)
+end
+show leftovers(100), four(true), five(true), six(true), seven(true)
