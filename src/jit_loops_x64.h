@@ -51,6 +51,9 @@ static void lc_word(JITBuffer *b, int to, const void *at) {
     lc_imm(b, to, (int64_t)(uintptr_t)at);
     jit_emit_byte(b, (uint8_t)(0x48 | (to >> 3) << 2 | to >> 3)); jit_emit_byte(b, 0x8b); x_at(b, to, to, 0);
 }
+static void lc_follow(JITBuffer *b, int m, int offset) {   /* m = [m + offset] */
+    jit_emit_byte(b, (uint8_t)(0x48 | (m >> 3) << 2 | m >> 3)); jit_emit_byte(b, 0x8b); x_at(b, m, m, offset);
+}
 static void x_bytes(JITBuffer *b, const char *s, int n) { for (int k = 0; k < n; k++) jit_emit_byte(b, (uint8_t)s[k]); }
 #define X(b, s) x_bytes(b, s, (int)sizeof(s) - 1)
 
@@ -80,7 +83,7 @@ static void lc_unbox(JITBuffer *b, int m) { x_shift(b, X_SHL, m, 16); }
 #endif
 static const int loop_float_homes[] = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 
-enum { SD_MOV = 0x28, SD_CMP = 0x2e, SD_FROM_INT = 0x2a, SD_TO_INT = 0x2c, SD_XOR = 0x57, SD_MUL = 0x59, SD_ADD = 0x58, SD_SUB = 0x5c, SD_DIV = 0x5e, SD_FROM_BITS = 0x6e, SD_TO_BITS = 0x7e };
+enum { SD_MOV = 0x28, SD_CMP = 0x2e, SD_FROM_INT = 0x2a, SD_TO_INT = 0x2c, SD_SQRT = 0x51, SD_XOR = 0x57, SD_MUL = 0x59, SD_ADD = 0x58, SD_SUB = 0x5c, SD_DIV = 0x5e, SD_FROM_BITS = 0x6e, SD_TO_BITS = 0x7e };
 static void x_sd(JITBuffer *b, int prefix, int op, int reg, int rm, int wide) {
     int rex = wide << 3 | (reg >> 3) << 2 | rm >> 3;
     if (prefix) jit_emit_byte(b, (uint8_t)prefix);
@@ -132,11 +135,11 @@ static void lc_float_load(LoopCode *c, int to) {   /* costs rcx and rdx */
 }
 static void lc_float_do(LoopCode *c, int op, int a, int d) {
     JITBuffer *b = c->buf;
-    int how = op == OP_DIV ? SD_DIV : op == OP_ADD || op == OP_ADD_INT ? SD_ADD : op == OP_SUB || op == OP_SUB_INT ? SD_SUB : SD_MUL;
+    int how = op == OP_DIV ? SD_DIV : op == OP_MATH_SQRT ? SD_SQRT : op == OP_ADD || op == OP_ADD_INT ? SD_ADD : op == OP_SUB || op == OP_SUB_INT ? SD_SUB : SD_MUL;
     lc_float(b, 0, a);
     x_sd(b, 0xf2, how, 0, d, 0);
     x_sd(b, 0x66, SD_TO_BITS, 0, RAX, 1); x_exponent(b, RAX);
-    lc_fail(c, CC_AE);                          /* also after a division by zero, where the ordinary code raises */
+    lc_fail(c, CC_AE);                          /* also after a division by zero, where the ordinary code raises, and the root of a number below 0 */
 }
 
 /* m op= the shifted whole number v; may use rcx. */
@@ -610,9 +613,10 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     X(b, "\x83\x38"); jit_emit_byte(b, LOOP_MAX_MISSES);   /* cmp dword [rax], LOOP_MAX_MISSES */
     lc_jump(c, CC_AE, NO_COPY, 0);
     for (int k = 0; k < l->ncalls; k++) {   /* is the function still the one written in? */
-        lc_callee(c, k);
-        x_rr(b, X_CMP, RAX, RDX);
-        lc_jump(c, CC_NE, NO_COPY, 0);
+        for (int step = 0; lc_callee(c, k, step); step++) {
+            x_rr(b, X_CMP, RAX, RDX);
+            lc_jump(c, CC_NE, NO_COPY, 0);
+        }
     }
     for (int v = 0; v < l->n; v++) {        /* first, as it calls a function */
         if (!(l->live[l->head] & l->walked & ~l->written & loop_bit(v))) continue;

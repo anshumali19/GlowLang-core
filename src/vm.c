@@ -1713,11 +1713,9 @@ static void path_dir(const char *path, char *out, size_t outsz) {
 }
 
 /* d.n for a dict, or none. cache[1] of the instruction holds the shared string
-   of the name and the entry number + 1 where it was the key last time. Only
-   that string counts, as it is never freed: another key's address may be used
-   again for another text. So a dict made without it (a module's, or one read
-   from JSON) gets it as its key here. cache[2].val: the name is no dict
-   method, so what is in the entry is the answer even when it is none. */
+   of the name and the entry number + 1 where it was the key last time (see
+   dict_get_idx_shared). cache[2].val: the name is no dict method, so what is in
+   the entry is the answer even when it is none. */
 static Value dict_get_named(Dict *d, const char *n, Instruction *pc) {
     if (!pc) return dict_get(d, n);
     CacheEntry *c = &pc->cache[1];
@@ -1728,10 +1726,8 @@ static Value dict_get_named(Dict *d, const char *n, Instruction *pc) {
     }
     Value k = make_value(VAL_STRING, (uintptr_t)c->key);
     if (c->val > 0 && c->val <= d->capacity && d->keys[c->val - 1] == k) return d->values[c->val - 1];
-    int e = dict_get_idx_v(d, k);
+    int e = dict_get_idx_shared(d, k);
     if (e < 0) return value_none();
-    d->keys[e] = k;
-    gc_write_barrier((GCObject*)d, k);
     if (pc->cache[2].val) c->val = e + 1;
     return d->values[e];
 }

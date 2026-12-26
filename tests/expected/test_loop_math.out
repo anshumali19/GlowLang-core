@@ -1,0 +1,33 @@
+roots: [109571.69050340926, 55]
+roots of a list: [2, 1.5, 0, 0, 1e+150, 2.2227587494850775e-162, 33554432]
+odd: -1 nan
+odd: -2.5 nan
+odd: 0 0
+odd: inf inf
+odd: nan nan
+odd: 10000000000000000000000000000000000000000 1e+20
+odd: true 1
+odd: none 0
+odd: 9 0
+odd: [4] 0
+others: [-1751, 1751, 0, 500750.25, -250.125, 250.125]
+nested: 7337.509459
+chosen: 112620.471887
+same module: 120000 120000
+changed inside: 18004
+changed before: 24000
+changed back: 12000
+another built-in: 48000
+error: dict has no method 'sqrt'
+removed and back: 12000
+own module: 21000
+names swapped: 79743.41649025152
+error: dict has no method 'low'
+error: int has no method 'root'
+other places: 21000
+first again: 21000
+before it grows: 150000
+after it grew: 75000
+many: 15341571.0106
+digits: 752643.1205
+type: 0 dict

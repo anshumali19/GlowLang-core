@@ -114,6 +114,7 @@ static inline uint32_t a64_fadd(int dd, int dn, int dm) { return 0x1E602800u | (
 static inline uint32_t a64_fsub(int dd, int dn, int dm) { return 0x1E603800u | (A64_R(dm) << 16) | (A64_R(dn) << 5) | A64_R(dd); }
 static inline uint32_t a64_fmul(int dd, int dn, int dm) { return 0x1E600800u | (A64_R(dm) << 16) | (A64_R(dn) << 5) | A64_R(dd); }
 static inline uint32_t a64_fdiv(int dd, int dn, int dm) { return 0x1E601800u | (A64_R(dm) << 16) | (A64_R(dn) << 5) | A64_R(dd); }
+static inline uint32_t a64_fsqrt(int dd, int dn) { return 0x1E61C000u | (A64_R(dn) << 5) | A64_R(dd); }
 static inline uint32_t a64_fcmp(int dn, int dm) { return 0x1E602000u | (A64_R(dm) << 16) | (A64_R(dn) << 5); }
 static inline uint32_t a64_fcmp_zero(int dn) { return 0x1E602008u | (A64_R(dn) << 5); }
 static inline uint32_t a64_fcvt_d_s(int dd, int sn) { return 0x1E22C000u | (A64_R(sn) << 5) | A64_R(dd); }

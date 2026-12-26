@@ -1,0 +1,220 @@
+# math.sqrt, floor, ceil, round, abs, min and max called through the module
+# inside hot loops, where they are done without a call. They must give what
+# the call gives, also when a number, the module or the loop is unusual.
+use json
+
+func roots(n):
+    let total = 0.0
+    let whole = 0
+    every i from 0 to n:
+        let r = math.sqrt(i)
+        total = total + r
+        when type(r) == "int":
+            whole = whole + 1
+        end
+    end
+    return [total, whole]
+end
+show "roots:", roots(3000)
+
+func on_list(xs, rounds):
+    let last = []
+    every k from 1 to rounds:
+        last = []
+        for each x in xs:
+            last.push(math.sqrt(x))
+        end
+    end
+    return last
+end
+show "roots of a list:", on_list([4, 2.25, 0, 0.0, 1e300, 5e-324, 281474976710656 * 4], 400)
+
+# A number below 0, an infinite one, not a number, a very large whole number
+# and values that are no numbers, after the loop is fast.
+func one_odd(odd, n):
+    let xs = [1, 4.0, 9, 16.0]
+    let r = 0.0
+    every i from 1 to n:
+        let x = xs[i % 4]
+        when i == n:
+            x = odd
+        end
+        r = math.sqrt(x)
+    end
+    return r
+end
+let inf = 1e300 * 1e300
+for each odd in [-1, -2.5, 0 - 0.0, inf, inf - inf, 10 ** 40, true, none, "9", [4]]:
+    try:
+        show "odd:", odd, one_odd(odd, 3000)
+    catch e:
+        show "error:", e
+    end
+end
+
+func others(n):
+    let a = 0
+    let b = 0
+    let c = 0
+    let d = 0.0
+    let lo = 0.5
+    let hi = 0.5
+    every i from 0 - n to n:
+        let x = i / 8
+        a = a + math.floor(x)
+        b = b + math.ceil(x)
+        c = c + math.round(x)
+        d = d + math.abs(x)
+        lo = math.min(lo, x)
+        hi = math.max(x, hi)
+    end
+    return [a, b, c, d, lo, hi]
+end
+show "others:", others(2001)
+
+# Calls inside calls, and arguments that are worked out first.
+func nested(n):
+    let total = 0.0
+    let i = 0
+    while i < n:
+        total = total + math.sqrt(math.max(i, 10) + math.sqrt(i * i)) / math.sqrt(math.floor(i / 3) + 1)
+        i = i + 1
+    end
+    return total
+end
+show "nested:", round(nested(3000), 6)
+
+# A jump between the module and the call.
+func chosen(n):
+    let total = 0.0
+    let none_here = none
+    every i from 1 to n:
+        total = total + math.sqrt((none_here ?? i) + 1) + math.max(i > 5 and 1 or 0, 0)
+    end
+    return total
+end
+show "chosen:", round(chosen(3000), 6)
+
+# Another function in the module: before a call of the loop's function, and
+# while the loop runs.
+func half(x):
+    return x / 2
+end
+func sum_roots(n):
+    let total = 0.0
+    every i from 1 to n:
+        total = total + math.sqrt(16)
+    end
+    return total
+end
+func change_inside(n, change_at):
+    let total = 0.0
+    every i from 1 to n:
+        when i == change_at:
+            math.sqrt = half
+        end
+        total = total + math.sqrt(16)
+    end
+    return total
+end
+let old_sqrt = math.sqrt
+show "same module:", sum_roots(30000), change_inside(30000, 0)
+show "changed inside:", change_inside(3000, 1500)
+show "changed before:", sum_roots(3000)
+math.sqrt = old_sqrt
+show "changed back:", sum_roots(3000)
+math.sqrt = math.floor
+show "another built-in:", sum_roots(3000)
+math.sqrt = old_sqrt
+math.remove("sqrt")
+try:
+    show sum_roots(10)
+catch e:
+    show "error:", e
+end
+math["sqrt"] = old_sqrt
+show "removed and back:", sum_roots(3000)
+
+# The global holds another module, or the same function under another name.
+let calc = {"root": math.sqrt, "low": math.floor}
+func with_calc(n):
+    let total = 0.0
+    every i from 1 to n:
+        total = total + calc.root(25) + calc.low(2.5)
+    end
+    return total
+end
+show "own module:", with_calc(3000)
+let kept = calc
+calc = {"low": math.sqrt, "root": math.floor}
+show "names swapped:", with_calc(3000)
+calc = {"root": half}
+try:
+    show with_calc(3000)
+catch e:
+    show "error:", e
+end
+calc = 5
+try:
+    show with_calc(3000)
+catch e:
+    show "error:", e
+end
+calc = json.parse("{\"a\": 1, \"b\": 2}")
+calc.low = math.floor
+calc.root = math.sqrt
+show "other places:", with_calc(3000)
+calc = kept
+show "first again:", with_calc(3000)
+
+# The key moves when a removed entry is dropped as the module grows. Another
+# name of the same function then is where it was.
+func grows(n):
+    let total = 0.0
+    every i from 1 to n:
+        total = total + calc.root(25)
+    end
+    return total
+end
+calc = {"gone": 1, "root": math.sqrt, "same": math.sqrt}
+show "before it grows:", grows(30000)
+calc.remove("gone")
+every i from 1 to 40:
+    calc["k" + str(i)] = i
+end
+calc.root = math.ceil
+show "after it grew:", grows(3000)
+
+# More functions than a loop takes in, and one it does not know.
+func many(n):
+    let t = 0.0
+    every i from 1 to n:
+        t = t + math.sqrt(i) + math.floor(i / 2) + math.ceil(i / 2) + math.round(i / 3) + math.abs(0 - i)
+        t = t + math.min(i, 3) + math.max(i, 3) + math.sqrt(i + 1) + math.sqrt(i + 2) + math.floor(math.sin(i) * 100)
+    end
+    return t
+end
+show "many:", round(many(3000), 4)
+
+# round with digits, and calls with too many or too few arguments.
+func rounds(n):
+    let t = 0.0
+    every i from 1 to n:
+        t = t + math.round(i / 7, 2) + math.sqrt(i, 5)
+    end
+    return t
+end
+show "digits:", round(rounds(3000), 4)
+
+# Every value has a type(), whatever the module has under that name.
+func types(n):
+    let roots = 0
+    every i from 1 to n:
+        when math.type(4) == 2:
+            roots = roots + 1
+        end
+    end
+    return roots
+end
+math.type = math.sqrt
+show "type:", types(30000), math.type(4)
