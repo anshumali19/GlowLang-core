@@ -597,7 +597,7 @@ typedef enum {
     OP_MATH_ROUND,
     OP_MATH_FLOOR,
     OP_MATH_CEIL,
-    OP_MATH_SQRT,
+    OP_MATH_SQRT,   /* r0 = the square root of the number r1; only in the fast copies of loops (jit_loops.h) */
     OP_STR_UPPER,
     OP_STR_LOWER,
     OP_STR_TRIM,
@@ -1451,6 +1451,7 @@ void dict_set_h(Dict *d, const char *key, size_t len, uint32_t h, Value val);
 void dict_set_v(Dict *d, Value key, Value val);
 int dict_get_idx_h(Dict *d, const char *key, size_t len, uint32_t h);
 int dict_get_idx_v(Dict *d, Value key);
+int dict_get_idx_shared(Dict *d, Value name);
 int dict_remove_h(Dict *d, const char *key, size_t len, uint32_t h, Value *out);
 uint32_t glow_string_key_hash(Value s);
 Value dict_get(Dict *d, const char *key);
@@ -1591,6 +1592,7 @@ void glow_prof_enter(struct FuncEntry *fe, int depth);
 void glow_prof_leave(struct FuncEntry *fe, int depth);
 Value native_len(int argc, Value *args);
 Value native_int(int argc, Value *args);
+Value math_sqrt(int argc, Value *args);
 Value math_floor(int argc, Value *args);
 Value math_ceil(int argc, Value *args);
 Value math_round(int argc, Value *args);

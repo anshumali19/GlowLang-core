@@ -24,6 +24,7 @@ static void a64_slot(JITBuffer *b, int store, int reg, int r) {   /* costs x17, 
 static void lc_load(JITBuffer *b, int to, int r) { a64_slot(b, 0, to, r); }
 static void lc_store(JITBuffer *b, int from, int r) { a64_slot(b, 1, from, r); }
 static void lc_word(JITBuffer *b, int to, const void *at) { a64_mov_imm(b, to, (uintptr_t)at); a64_emit(b, a64_ldr(to, to, 0)); }
+static void lc_follow(JITBuffer *b, int m, int offset) { a64_emit(b, a64_ldr(m, m, (uint32_t)offset)); }   /* m = [m + offset] */
 static void lc_box(JITBuffer *b, int m) { a64_emit(b, a64_lsr_imm(m, m, 16)); a64_emit(b, a64_movk(m, 0x7FF8, 3)); }
 static void lc_unbox(JITBuffer *b, int m) { a64_emit(b, a64_lsl_imm(m, m, 16)); }
 
@@ -105,9 +106,9 @@ static void lc_float_load(LoopCode *c, int to) {
 }
 static void lc_float_do(LoopCode *c, int op, int a, int d) {
     JITBuffer *b = c->buf;
-    a64_emit(b, op == OP_DIV ? a64_fdiv(0, a, d) : op == OP_ADD || op == OP_ADD_INT ? a64_fadd(0, a, d) : op == OP_SUB || op == OP_SUB_INT ? a64_fsub(0, a, d) : a64_fmul(0, a, d));
+    a64_emit(b, op == OP_MATH_SQRT ? a64_fsqrt(0, d) : op == OP_DIV ? a64_fdiv(0, a, d) : op == OP_ADD || op == OP_ADD_INT ? a64_fadd(0, a, d) : op == OP_SUB || op == OP_SUB_INT ? a64_fsub(0, a, d) : a64_fmul(0, a, d));
     a64_emit(b, a64_fmov_x_d(0, 0)); a64_exponent(b, 0);
-    lc_fail(c, A64_HS);                           /* also after a division by zero, where the ordinary code raises */
+    lc_fail(c, A64_HS);                           /* also after a division by zero, where the ordinary code raises, and the root of a number below 0 */
 }
 
 /* x0 = v % or // v2, shifted. */
@@ -503,9 +504,10 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     a64_emit(b, a64_cmp_imm(0, LOOP_MAX_MISSES));
     lc_jump(c, A64_HS, NO_COPY, 0);
     for (int k = 0; k < l->ncalls; k++) {   /* is the function still the one written in? */
-        lc_callee(c, k);
-        a64_emit(b, a64_cmp(0, 2));
-        lc_jump(c, A64_NE, NO_COPY, 0);
+        for (int step = 0; lc_callee(c, k, step); step++) {
+            a64_emit(b, a64_cmp(0, 2));
+            lc_jump(c, A64_NE, NO_COPY, 0);
+        }
     }
     for (int v = 0; v < l->n; v++) {        /* first, as it calls a function */
         if (!(l->live[l->head] & l->walked & ~l->written & loop_bit(v))) continue;

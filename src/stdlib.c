@@ -1677,6 +1677,15 @@ int dict_get_idx_v(Dict *d, Value key) {
     return e;
 }
 
+/* The entry number of name, a shared string, or -1. The dict then has that very
+   string as its key, so a later look can compare addresses: a shared string is
+   never freed, while the address of another may be used again. */
+int dict_get_idx_shared(Dict *d, Value name) {
+    int e = dict_get_idx_v(d, name);
+    if (e >= 0 && d->keys[e] != name) { d->keys[e] = name; gc_write_barrier((GCObject*)d, name); }
+    return e;
+}
+
 /* Remove key; returns 1 and its value in *out if it was there. */
 int dict_remove_h(Dict *d, const char *key, size_t len, uint32_t h, Value *out) {
     if (!d || d->capacity == 0) return 0;
@@ -2739,7 +2748,7 @@ static Value os_system(int argc, Value *args) {
 
 static Value math_sin(int argc, Value *args) { return argc > 0 ? value_from_double(sin(val_to_double(args[0]))) : value_none(); }
 static Value math_cos(int argc, Value *args) { return argc > 0 ? value_from_double(cos(val_to_double(args[0]))) : value_none(); }
-static Value math_sqrt(int argc, Value *args) { return argc > 0 ? value_from_double(sqrt(val_to_double(args[0]))) : value_none(); }
+Value math_sqrt(int argc, Value *args) { return argc > 0 ? value_from_double(sqrt(val_to_double(args[0]))) : value_none(); }
 static Value math_pow(int argc, Value *args) { return argc > 1 ? value_from_double(pow(val_to_double(args[0]), val_to_double(args[1]))) : value_none(); }
 /* floor/ceil/round go through value_from_double: casting a large result to
    int64 (math.floor(1e20)) was undefined behaviour. */

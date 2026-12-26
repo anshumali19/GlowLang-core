@@ -108,13 +108,13 @@ class Gen:
             (4, lambda: f"{r.choice(['down', 'steps', 'even', 'three'])}({e()} % 30, {e()})"),
             (3, lambda: f"typed({e()}, {self.expr('float', 2)})"),
             (6, lambda: f"len({r.choice(['s', 'c', 'xs', 'ts', 'd'])})"),
-            (6, lambda: f"{r.choice(['min', 'max'])}({e()}, {e()})"),
-            (3, lambda: f"abs({e()})"),
+            (6, lambda: f"{r.choice(['min', 'max', 'math.min', 'math.max'])}({e()}, {e()})"),
+            (3, lambda: f"{r.choice(['abs', 'math.abs'])}({e()})"),
             (5, lambda: f'(d[{self.expr("text", d)}] ?? {r.choice(INTS)})'),
             (5, lambda: f'(d.{r.choice("abc")} ?? {r.choice(INTS)})'),
             (4, lambda: f"b[{self.index()}]"),
             (3, lambda: f"int({self.expr('float', 2)} % 1000)"),
-            (6, lambda: f"{r.choice(['int', 'floor', 'ceil', 'round'])}({self.expr(r.choice(['float', 'float', 'int']), d)})"),
+            (6, lambda: f"{r.choice(['int', 'floor', 'ceil', 'round', 'math.floor', 'math.ceil', 'math.round'])}({self.expr(r.choice(['float', 'float', 'int']), d)})"),
             (8, lambda: f"{r.choice(['h0', 'h1'])}({e()}, {e()})"),
             (6, lambda: f"{self.obj()}.{r.choice(['get', 'add'])}({e()})"))
 
@@ -127,8 +127,9 @@ class Gen:
             (10, lambda: f"({self.expr('float', d)} * {r.choice(['0.5', '-1', '1.25'])})"),
             (8, lambda: f"({e()} / {r.choice(['2', '3.0', '0.5', '7', self.atom('float')])})"),
             (4, lambda: f"(-{e()})"),
-            (6, lambda: f"{r.choice(['min', 'max'])}({e()}, {e()})"),
-            (3, lambda: f"abs({e()})"),
+            (6, lambda: f"{r.choice(['min', 'max', 'math.min', 'math.max'])}({e()}, {e()})"),
+            (3, lambda: f"{r.choice(['abs', 'math.abs'])}({e()})"),
+            (6, lambda: f"math.sqrt({e()})"),
             (6, lambda: f"h2({e()}, {e()})"))
 
     def text(self, d):
@@ -187,6 +188,7 @@ class Gen:
             f"{dict(zip(KINDS, ['xs', 'ys', 'ts', 'gs']))[kind]}[{self.index()}] = {e}",
             f"d[{self.expr('text', 2)}] = {self.whole(2)}",
             f'd.remove("{r.choice("abc")}")',
+            f"math.sqrt = {'SQRT' if r.random() < 0.9 else r.choice(['math.floor', 'bump'])}",
             f"b[{self.index()}] = {self.expr('int', 2)} % 1000",
             f"q = {r.choice(['p', 'os[' + self.index() + ']', 'q.o'])}",
             f"l = {r.choice(['ts', 's', 'ts', 'xs', self.expr('text', 2)])}",
@@ -376,7 +378,7 @@ class Gen:
         r = self.r
         self.put(0, "use json", "let INF = 1e300 * 1e300", "let NAN = INF - INF", 'let ZERO = json.parse("\\"a\\\\u0000b\\"")', 'let ROPE = ""',
                  "repeat 300 times:", '    ROPE = ROPE + "ab z"', "end", "let GN = 1", 'let GT = "a"',
-                 "func bump(v):", "    return v + 1", "end",
+                 "func bump(v):", "    return v + 1", "end", "let SQRT = math.sqrt",
                  "func same(u, v):", "    return u == v", "end")
         for name, kind in (("h0", "int"), ("h1", "int"), ("h2", "float"), ("h3", "text")):
             self.small(name, kind)
