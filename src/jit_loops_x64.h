@@ -51,8 +51,9 @@ static void lc_word(JITBuffer *b, int to, const void *at) {
     lc_imm(b, to, (int64_t)(uintptr_t)at);
     jit_emit_byte(b, (uint8_t)(0x48 | (to >> 3) << 2 | to >> 3)); jit_emit_byte(b, 0x8b); x_at(b, to, to, 0);
 }
-static void lc_follow(JITBuffer *b, int m, int offset) {   /* m = [m + offset] */
-    jit_emit_byte(b, (uint8_t)(0x48 | (m >> 3) << 2 | m >> 3)); jit_emit_byte(b, 0x8b); x_at(b, m, m, offset);
+static void lc_half(JITBuffer *b, int to, const void *at) {
+    lc_imm(b, to, (int64_t)(uintptr_t)at);
+    jit_emit_byte(b, (uint8_t)(0x40 | (to >> 3) << 2 | to >> 3)); jit_emit_byte(b, 0x8b); x_at(b, to, to, 0);
 }
 static void x_bytes(JITBuffer *b, const char *s, int n) { for (int k = 0; k < n; k++) jit_emit_byte(b, (uint8_t)s[k]); }
 #define X(b, s) x_bytes(b, s, (int)sizeof(s) - 1)

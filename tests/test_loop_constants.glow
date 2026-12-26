@@ -1,0 +1,188 @@
+# Numbers and bools of a module or dict in hot loops: math.pi, config.step
+
+func circles(n):
+    let s = 0.5
+    let i = 0
+    while i < n:
+        s = s + math.sqrt(i / math.pi) * math.e
+        i = i + 1
+    end
+    return s
+end
+show "pi and e:", circles(30000)
+
+func area(r):
+    return math.pi * r * r
+end
+func areas(n):
+    let s = 0.0
+    for each i in range(n):
+        s = s + area(i)
+    end
+    return s
+end
+show "in a small function:", areas(30000)
+
+let config = {"step": 2, "on": true, "big": 5000000000, "half": 0.5, "name": "x"}
+func steps(n):
+    let s = 0
+    for each i in range(n):
+        when config.on:
+            s = s + config.step + config.big
+        end
+    end
+    return s
+end
+func halves(n):
+    let s = 0.0
+    for each i in range(n):
+        s = s + config.half
+    end
+    return s
+end
+show "config:", steps(30000), halves(30000)
+config.step = 3
+show "another number:", steps(1000)
+config.on = false
+show "off:", steps(1000)
+config.on = true
+config.half = 2
+show "a whole number:", halves(1000)
+config.half = 0.25
+show "a fraction again:", halves(1000)
+config.half = "x"
+show "a text:", halves(2)
+
+# Changed by the loop itself, through another name of the dict, and by a call
+let same = config
+config.half = 0.5
+func changed_inside(n, at):
+    let s = 0.0
+    every i from 1 to n:
+        when i == at:
+            same["half"] = 4
+        end
+        s = s + config.half
+    end
+    return s
+end
+show "changed inside:", changed_inside(30000, 0), changed_inside(1000, 501), changed_inside(1000, 0)
+
+# The dict grows, gets smaller, or is another one
+config.half = 0.5
+show "a half again:", halves(1000)
+config = {"half": 4}
+show "another dict:", halves(1000), same.half
+config = same
+config.remove("step")
+every i from 1 to 100:
+    config["k{i}"] = i
+end
+config.half = 1
+show "after it grew:", halves(1000)
+config.remove("half")
+try:
+    show "removed:", halves(10)
+catch e:
+    show "removed"
+end
+config = {"half": 7}
+show "one more:", halves(1000)
+
+func fresh(n, d):
+    config = d
+    return halves(n)
+end
+let total = 0
+every i from 1 to 300:
+    total = total + fresh(200, {"a": 1, "half": i})
+    total = total + fresh(200, {"half": i})
+end
+show "many dicts:", total
+config = [1, 2]
+try:
+    show "a list:", halves(10)
+catch e:
+    show "a list has no half"
+end
+
+# Its place goes to another name with the same number
+let small = {"rate": 0.5, "b": 1, "c": 1, "other": 0.5}
+func rates(n):
+    let s = 0.0
+    for each i in range(n):
+        s = s + small.rate
+    end
+    return s
+end
+show "rate:", rates(30000)
+small.remove("rate")
+small.remove("b")
+small.remove("c")
+small.rate = 0.25
+show "moved:", rates(1000), small
+small = {"a": 1, "b": 2, "rate": 0.75}
+func more_rates(n):
+    let s = 0.0
+    for each i in range(n):
+        s = s + small.rate
+    end
+    return s
+end
+show "small:", more_rates(30000)
+small.c = 3
+small.d = 4
+small.e = 5
+small.rate = 2
+show "outgrown:", more_rates(1000)
+
+# A text where the loop does not use it as a number
+let marks = {"mark": "a", "n": 1}
+func count_marks(n):
+    let s = 0
+    for each i in range(n):
+        when marks.mark == "a":
+            s = s + marks.n
+        end
+    end
+    return s
+end
+show "marks:", count_marks(30000)
+marks.mark = "b"
+show "other marks:", count_marks(1000)
+
+# The loop puts another dict in the global
+func swaps(n, a, b):
+    let s = 0
+    every i from 1 to n:
+        config = a
+        when i % 2 == 0:
+            config = b
+        end
+        s = s + config.half
+    end
+    return s
+end
+show "swapped:", swaps(30000, {"half": 1}, {"half": 2})
+
+# More of them than a copy keeps track of
+let many = {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7, "h": 8, "i": 9, "j": 10}
+func sums(n):
+    let s = 0
+    for each k in range(n):
+        s = s + many.a + many.b + many.c + many.d + many.e + many.f + many.g + many.h + many.i + many.j
+    end
+    return s
+end
+show "ten names:", sums(30000)
+
+# A name that is a method of dicts too
+let sizes = {"length": 5, "count": 9}
+func names(n):
+    let s = 0
+    for each i in range(n):
+        s = s + sizes.length + sizes.count
+    end
+    return s
+end
+show "method names:", names(30000)

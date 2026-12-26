@@ -40,7 +40,8 @@
    (loop_widen). Nothing it does can be seen from outside, so when something
    in it cannot be done, the ordinary code makes the call from its start. The
    built-in min, max, abs, len, int, floor, ceil and round are such functions too (loop_builtins),
-   and math.sqrt; those in a module are called as math.floor(x) as well.
+   and math.sqrt; those in a module are called as math.floor(x) as well. A
+   number in a module, such as math.pi, is a constant in the copy.
 
    This part finds out what the copy needs to know; jit_loops_x64.h and
    jit_loops_a64.h emit it. */
@@ -60,16 +61,19 @@
 enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_COUNTER, LV_ANY };   /* LV_ITER: a `for each` over a list, LV_COUNTER: over a range, whose next number is in the CPU register */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
-/* What is written in for a call. The copy is right while fe still has that body
-   or, without fe (a built-in), global still holds fn or the dict that has fn. */
+/* What is written in for a call or for a number in a module. The copy is right
+   while fe still has that body or, without fe, global still holds value or the
+   dict that has it. The program may drop that dict, so another may be at its
+   address: all that is read of it is checked, and first how much room it has. */
 typedef struct {
     const FuncEntry *fe;
-    const Bytecode *body;
+    const Bytecode *body;               /* NULL for a number */
     int load, global;                   /* the instruction that loads the global, and its slot */
-    Value fn;
-    Dict *dict;                         /* the module, or NULL: fn is its entry number entry, */
-    int entry;
-    Value name;                         /* and this the key of that */
+    Value value;                        /* the built-in or the number */
+    Dict *dict;                         /* the module, or NULL */
+    const Value *keys;                  /* its own, with the values behind them, */
+    int room, entry;                    /* for how many, and where name and value are */
+    Value name;
 } LoopCallee;
 
 typedef struct {
@@ -158,49 +162,90 @@ static const struct { Value (*func)(int argc, Value *args); int argc; Bytecode b
     { math_sqrt, 1, LOOP_BODY(loop_sqrt, 2) },
 };
 
+/* Fills in c for what the module that instruction load loads from a global has under this name; 0 when that is nothing. */
+static int loop_entry(const LoopPlan *l, const Instruction *load, const char *name, LoopCallee *c) {
+    if (load->arg < 0 || load->arg >= l->globals || !name) return 0;
+    Value module = glow_vm->globals.values[load->arg];
+    if (GET_TYPE(module) != VAL_DICT) return 0;
+    c->global = load->arg;
+    c->dict = AS_DICT(module);
+    c->name = jit_const_string(intern_string(name));
+    c->entry = dict_get_idx_shared(c->dict, c->name);
+    if (c->entry < 0) return 0;
+    c->keys = c->dict->keys; c->room = c->dict->capacity;
+    c->value = c->dict->values[c->entry];
+    return 1;
+}
+
+/* Does the loop itself put something else in the global? */
+static int loop_stores(const LoopPlan *l, int global) {
+    for (int j = l->head; j <= l->end; j++) {
+        const Instruction *p = &l->bc->code[j];
+        if ((p->op == OP_STORE_VAR || p->op == OP_STORE_LET) && p->arg == global) return 1;
+    }
+    return 0;
+}
+
+/* Do instruction i of bc, a function or one written in, and the next read a number or bool of a module: math.pi? */
+static int loop_constant(const LoopPlan *l, const Bytecode *bc, int i, LoopCallee *c) {
+    const Instruction *p = &bc->code[i];
+    *c = (LoopCallee){ .load = i };
+    if (p->op != OP_LOAD_VAR || i + 1 >= bc->count || p[1].op != OP_GET_PROPERTY || p[1].r1 != p->r0) return 0;
+    if (!loop_entry(l, p, (const char *)p[1].ptr, c) || loop_stores(l, c->global)) return 0;
+    if (!IS_INT(c->value) && GET_TYPE(c->value) != VAL_FLOAT && GET_TYPE(c->value) != VAL_BOOL) return 0;
+    if (bc == l->bc) return !l->targets[i + 1];
+    for (int j = 0; j < i; j++) if (glow_jump_target(&bc->code[j]) == i + 1) return 0;   /* one written in jumps only forward */
+    return 1;
+}
+
+/* The instruction that puts the number c into register r. */
+static Instruction loop_put_constant(LoopPlan *l, const LoopCallee *c, int r) {
+    int k = 0;
+    while (k < l->ncalls && !(l->callee[k].dict == c->dict && l->callee[k].name == c->name && l->callee[k].global == c->global)) k++;
+    if (k == l->ncalls) l->callee[l->ncalls++] = *c;
+    Instruction q = { .op = OP_CONST_FLOAT, .r0 = (unsigned short)r, .ptr = (intptr_t)&l->callee[k].value };
+    if (GET_TYPE(c->value) == VAL_BOOL) { q.op = OP_CONST_BOOL; q.arg = AS_BOOL(c->value); }
+    else if (IS_INT(c->value) && AS_INT(c->value) == (int32_t)AS_INT(c->value)) { q.op = OP_CONST_INT; q.arg = (int)AS_INT(c->value); }
+    return q;
+}
+
 /* The function that instruction i calls when it is one of a module in a global:
    math.floor(x). The module was loaded before the arguments. Fills in c, or
    returns 0. */
-static Value loop_member(const LoopPlan *l, int i, LoopCallee *c) {
+static int loop_member(const LoopPlan *l, int i, LoopCallee *c) {
     const Instruction *p = &l->bc->code[i];
     int j = i;
     do if (j == l->head || l->targets[j]) return 0; while (!jit_may_write(&l->bc->code[--j], p->r1));
     const Instruction *load = &l->bc->code[j];
-    if (load->op != OP_LOAD_VAR || load->r0 != p->r1 || load->arg < 0 || load->arg >= l->globals) return 0;
-    Value module = glow_vm->globals.values[load->arg];
-    const char *name = (const char *)p->ptr;
-    if (GET_TYPE(module) != VAL_DICT || !name || strcmp(name, "type") == 0) return 0;   /* every value has a type() */
-    c->dict = AS_DICT(module);
-    c->name = jit_const_string(intern_string(name));
-    c->entry = dict_get_idx_shared(c->dict, c->name);
-    if (c->entry < 0 || c->entry >= 1024) return 0;
+    if (load->op != OP_LOAD_VAR || load->r0 != p->r1 || !loop_entry(l, load, (const char *)p->ptr, c)) return 0;
+    if (strcmp((const char *)p->ptr, "type") == 0) return 0;   /* every value has a type() */
     c->load = j;
-    Value fn = c->dict->values[c->entry];
-    return GET_TYPE(fn) == VAL_OBJECT && (fn & MASK_PAYLOAD) && GET_OBJ_TYPE(fn) == OBJ_NATIVE_FUNC ? fn : 0;
+    return GET_TYPE(c->value) == VAL_OBJECT && (c->value & MASK_PAYLOAD) && GET_OBJ_TYPE(c->value) == OBJ_NATIVE_FUNC;
 }
 
 /* The body of the built-in function that instruction i calls, when that can be
    written into the copy, or NULL. An instruction before loads the function or
    its module; nothing in the loop may put another there. */
 static const Bytecode *loop_builtin(const LoopPlan *l, int i, LoopCallee *c) {
-    const Bytecode *bc = l->bc;
-    const Instruction *p = &bc->code[i];
+    const Instruction *p = &l->bc->code[i];
     *c = (LoopCallee){ .load = i - 1 };
     if (i <= l->head || i > l->end) return NULL;
-    c->fn = p->op == OP_CALL_METHOD ? loop_member(l, i, c) : jit_builtin_callee(p, i, l->targets);
-    if (!c->fn) return NULL;
-    c->global = bc->code[c->load].arg;
-    for (int j = l->head; j <= l->end; j++)
-        if ((bc->code[j].op == OP_STORE_VAR || bc->code[j].op == OP_STORE_LET) && bc->code[j].arg == c->global) return NULL;
+    if (p->op != OP_CALL_METHOD) {
+        c->value = jit_builtin_callee(p, i, l->targets);
+        if (!c->value) return NULL;
+        c->global = p[-1].arg;
+    } else if (!loop_member(l, i, c)) return NULL;
+    if (loop_stores(l, c->global)) return NULL;
     for (size_t k = 0; k < sizeof(loop_builtins) / sizeof(*loop_builtins); k++)
-        if (AS_NATIVE_FUNC(c->fn)->func == loop_builtins[k].func && p->arg == loop_builtins[k].argc) return c->body = &loop_builtins[k].body;
+        if (AS_NATIVE_FUNC(c->value)->func == loop_builtins[k].func && p->arg == loop_builtins[k].argc) return c->body = &loop_builtins[k].body;
     return NULL;
 }
 
-/* Does instruction i load the function or the module of a call that can be written in? */
+/* Does instruction i load the function or the module of a call that can be written in, or of a number? */
 static int loop_loads_builtin(const LoopPlan *l, int i) {
     int r = l->bc->code[i].r0;
     LoopCallee c;
+    if (loop_constant(l, l->bc, i, &c)) return 1;
     for (int j = i + 1; j <= l->end && !l->targets[j]; j++) {
         const Instruction *p = &l->bc->code[j];
         if ((p->op == OP_CALL_VALUE || p->op == OP_CALL_METHOD) && p->r1 == r) return loop_builtin(l, j, &c) && c.load == i;
@@ -275,7 +320,7 @@ static int loop_text_before(const LoopPlan *l, int i, int r) {
 /* `skip` and `stop` are jumps too; -1: a `stop` outside any loop. */
 static int loop_jumps(const Instruction *p) { return p->op == OP_JUMP || ((p->op == OP_SKIP || p->op == OP_STOP) && p->arg >= 0); }
 
-/* Is global slot known to hold a built-in function, as the copy checks at its start? */
+/* Is global slot known to hold a built-in function or a module, as the copy checks at its start? */
 static int loop_holds_builtin(const LoopPlan *l, int slot) {
     for (int k = 0; k < l->ncalls; k++) if (!l->callee[k].fe && l->callee[k].global == slot) return 1;
     return 0;
@@ -778,7 +823,10 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
     LoopCallee callee;
     size_t room = (size_t)bc->count + 1;
     int found = 0, k = 0, *pos;
-    for (int i = head; i <= end; i++) if (loop_small(l, i, runs, &callee)) { found = 1; room += LOOP_CALLEE * 2 + 16; }
+    for (int i = head; i <= end; i++) {
+        if (loop_small(l, i, runs, &callee)) { found = 1; room += LOOP_CALLEE * 2 + 16; }
+        else if (loop_constant(l, bc, i, &callee)) found = 1;
+    }
     if (!found) return 0;
     Bytecode *w = &l->wide;
     *w = *bc;
@@ -796,15 +844,21 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
             if (p->op == OP_LOAD_VAR && i < end && p[1].op == OP_CALL_VALUE) { if ((body = loop_small(l, i + 1, runs, &callee))) call++; }
             else if (p->op == OP_CALL || p->op == OP_CALL_METHOD) body = loop_small(l, i, runs, &callee);
         }
+        if (!body && i >= head && i < end && l->ncalls < LOOP_CALLS && loop_constant(l, bc, i, &callee)) {
+            pos[i] = pos[i + 1] = k;
+            PUT(i, k, *p);
+            PUT(i, k - 1, loop_put_constant(l, &callee, p[1].r0));
+            i++;
+            continue;
+        }
         pos[i] = pos[call] = k;
         if (!body || w->local_count + 17 + body->local_count - bc->local_count > LOOP_CALL_REGS) { PUT(i, k, *p); continue; }
-        int first = k, base = w->local_count + (l->ncalls ? 0 : 16), at[LOOP_CALLEE], last = 0, body_at;
+        int first = k, base = w->local_count + (w->local_count == bc->local_count ? 16 : 0), at[LOOP_CALLEE], last = 0, body_at;
         w->local_count = base + body->local_count + 1;   /* one more for the module */
         l->callee[l->ncalls++] = callee;
-        if (!callee.fe) {   /* the copy compares with these addresses */
-            gc_register_constant_root(callee.fn);
+        if (!callee.fe) {   /* the copy compares with its address */
+            gc_register_constant_root(callee.value);
             if (callee.dict) {
-                gc_register_constant_root(value_dict(callee.dict));
                 /* The ordinary code may make the call and needs the module where it was loaded. */
                 PUT(i, first, (Instruction){ .op = OP_MOVE, .r0 = (unsigned short)(base + body->local_count), .r1 = p->r1 });
             } else PUT(i, first, *p);
@@ -824,6 +878,7 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
                 continue;
             }
             q.r0 += base; q.r1 += base; q.r2 += base;
+            if (j && runs[j - 1] && l->ncalls < LOOP_CALLS && loop_constant(l, body, j - 1, &callee)) q = loop_put_constant(l, &callee, q.r0);
             PUT(i, first, q);
         }
         for (int j = body_at; j < k; j++) {
@@ -983,7 +1038,7 @@ static void lc_imm(JITBuffer *b, int reg, int64_t v);
 static void lc_load(JITBuffer *b, int to, int r);      /* from r of LoopPlan.reg */
 static void lc_store(JITBuffer *b, int from, int r);
 static void lc_word(JITBuffer *b, int to, const void *at);   /* the 8 bytes at this address */
-static void lc_follow(JITBuffer *b, int m, int offset);   /* m = [m + offset] */
+static void lc_half(JITBuffer *b, int to, const void *at);   /* the 4 bytes */
 static void lc_box(JITBuffer *b, int m);               /* a shifted whole number to how R holds it */
 static void lc_unbox(JITBuffer *b, int m);
 static void lc_float(JITBuffer *b, int to, int from);              /* a move between floating-point registers; 0 to 2 are for calculations */
@@ -1153,18 +1208,21 @@ static uint64_t lc_live_inside(const LoopCode *c, int i) {
     return live;
 }
 
-/* What was written in for call k is right when LC_RESULT and LC_SPARE are the
-   same after each step; 0 when there are no more. In a module, the entry is
-   looked at once the global is known to hold that dict, which never shrinks. */
+/* What was written in for call or number k is right when LC_RESULT and LC_SPARE
+   are the same after each step; 0 when there are no more. */
 static int lc_callee(LoopCode *c, int k, int step) {
     const LoopCallee *f = &c->l->callee[k];
-    if (step > (f->dict ? 2 : 0)) return 0;
-    if (step) {
-        lc_word(c->buf, LC_RESULT, step == 1 ? &f->dict->keys : &f->dict->values);
-        lc_follow(c->buf, LC_RESULT, f->entry * 8);
-    } else if (f->fe) lc_word(c->buf, LC_RESULT, &f->fe->body);
-    else lc_load(c->buf, LC_RESULT, LOOP_REGS + f->global);
-    lc_imm(c->buf, LC_SPARE, step == 1 ? (int64_t)f->name : step == 0 && f->dict ? (int64_t)value_dict(f->dict) : f->fe ? (int64_t)(uintptr_t)f->body : (int64_t)f->fn);
+    const void *at;
+    int64_t is;
+    if (step > (f->dict ? 4 : 0)) return 0;
+    if (f->fe) { at = &f->fe->body; is = (int64_t)(uintptr_t)f->body; }
+    else if (!step) { at = NULL; is = f->dict ? (int64_t)value_dict(f->dict) : (int64_t)f->value; }
+    else if (step == 1) { lc_half(c->buf, LC_RESULT, &f->dict->capacity); lc_imm(c->buf, LC_SPARE, f->room); return 1; }
+    else if (step == 2) { at = &f->dict->keys; is = (int64_t)(uintptr_t)f->keys; }
+    else if (step == 3) { at = &f->keys[f->entry]; is = (int64_t)f->name; }
+    else { at = &f->keys[f->room + f->entry]; is = (int64_t)f->value; }
+    if (at) lc_word(c->buf, LC_RESULT, at); else lc_load(c->buf, LC_RESULT, LOOP_REGS + f->global);
+    lc_imm(c->buf, LC_SPARE, is);
     return 1;
 }
 
@@ -1317,7 +1375,7 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
     for (int v = 0; v < l.n; v++) c.home[v] = -1;
     if (!owner->loop_misses) owner->loop_misses = calloc((size_t)owner->count, sizeof(unsigned int));
     c.exits = malloc(sizeof(LoopExit) * (n * 3 + 1));
-    c.patches = malloc(sizeof(LoopPatch) * (n * 12 + LOOP_VARS * 8 + LOOP_FIELDS * 5 + LOOP_CALLS * 3 + 1));
+    c.patches = malloc(sizeof(LoopPatch) * (n * 12 + LOOP_VARS * 8 + LOOP_FIELDS * 5 + LOOP_CALLS * 5 + 1));
     c.labels = calloc(n, sizeof(uint32_t));
     if (!owner->loop_misses || !c.exits || !c.patches || !c.labels) goto done;
 
