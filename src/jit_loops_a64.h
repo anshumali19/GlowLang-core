@@ -66,6 +66,11 @@ static const int loop_float_homes[] = { 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 2
 static void lc_float(JITBuffer *b, int to, int from) { if (to != from) a64_emit(b, a64_fmov(to, from)); }
 static void lc_float_bits(JITBuffer *b, int to, int from) { a64_emit(b, a64_fmov_d_x(to, from)); }
 static void lc_float_int(JITBuffer *b, int to, int from) { a64_emit(b, a64_scvtf_fixed(to, from, 16)); }
+/* fcvtzs, fcvtms, fcvtps or fcvtas: m = from as a whole number, how a LoopWhole. */
+static uint32_t a64_fcvt_whole(int m, int from, int how) {
+    static const uint32_t ops[] = { 0x9E780000u, 0x9E700000u, 0x9E680000u, 0x9E640000u };
+    return ops[how] | (uint32_t)from << 5 | (uint32_t)m;
+}
 /* The flags for whether from has a fraction; m is it without. Costs d2. */
 static void a64_fraction(JITBuffer *b, int m, int from) {
     a64_emit(b, a64_fcvtzs(m, from)); a64_emit(b, a64_scvtf(2, m)); a64_emit(b, a64_fcmp(2, from));
@@ -359,6 +364,18 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             return;
         case OP_BITNOT:
             a64_emit(b, a64_eor_ones(0, lc_in(c, 0, v[0]), 16, 48));
+            lc_set_int(c, live, w);
+            return;
+        case OP_WHOLE:
+            if (l->kind[v[0]] == LV_NUM) {
+                int from = lc_number(c, 0, v[0]);
+                a64_emit(b, a64_fcvt_whole(2, from, p->arg));
+                a64_emit(b, a64_fcmp(from, from));
+                lc_fail(c, A64_VS);                   /* not a number */
+                a64_emit(b, a64_lsl_imm(0, 2, 16));
+                a64_emit(b, a64_cmp_asr(2, 0, 16));
+                lc_fail(c, A64_NE);                   /* too large or infinite */
+            } else lc_int(c, 0, v[0]);
             lc_set_int(c, live, w);
             return;
         case OP_NOT:
