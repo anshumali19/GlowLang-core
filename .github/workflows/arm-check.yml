@@ -1,0 +1,20 @@
+name: arm-check
+on:
+  push:
+    branches: [ tmp-arm ]
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [ 1000000000, 2000000000, 3000000000 ]
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get -o Acquire::Retries=2 update && sudo apt-get -o Acquire::Retries=2 install -y flex bison libfl-dev libsqlite3-dev libssl-dev gcc
+      - run: make -j4 && for t in test_loop_checks test_loop_rounding test_loop_builtins; do bin/glowlang run tests/$t.glow | diff - tests/expected/$t.out || exit 1; done
+      - run: make bin/glowlang_ubsan && python3 tools/fuzz/jit.py --seed ${{ matrix.seed }} --seconds 900
+      - if: failure()
+        run: head -c 6000 fuzz-jit-*.glow
