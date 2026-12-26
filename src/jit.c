@@ -689,23 +689,27 @@ _Static_assert(JIT_STATE_SLOT + 16 * JIT_LOOP_SLOTS <= 128, "a slot's displaceme
 
 /* The part of the prologue that saves registers and makes the frame; every
    entry into a function's code builds this same frame, so one epilogue
-   serves them all. */
+   serves them all. Only code with loops uses rbx, r14 and r15 (x86_pins);
+   without them their room stays, so every slot keeps its place. */
+#define X86_UNSAVED (x86_pins ? 0 : 24)
 static void emit_frame_push(JITBuffer *buf) {
     jit_emit_byte(buf, 0x55); // push rbp
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xe5); // mov rbp, rsp
-    jit_emit_byte(buf, 0x53); // push rbx
+    if (x86_pins) jit_emit_byte(buf, 0x53); // push rbx
 #ifdef GLOW_JIT_WIN64
     jit_emit_byte(buf, 0x56); // push rsi
     jit_emit_byte(buf, 0x57); // push rdi
 #endif
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x54); // push r12
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x55); // push r13
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x56); // push r14
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x57); // push r15
+    if (x86_pins) {
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x56); // push r14
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x57); // push r15
+    }
 #ifdef GLOW_JIT_WIN64
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xec); jit_emit_byte(buf, (uint8_t)(0x38 + 16 * x86_loop_slots)); // sub rsp, 56 (32 shadow space + two argument slots + the state slot, reserved once) and the loop slots
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xec); jit_emit_byte(buf, (uint8_t)(0x38 + 16 * x86_loop_slots + X86_UNSAVED)); // sub rsp, 56 (32 shadow space + two argument slots + the state slot, reserved once) and the loop slots
 #else
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xec); jit_emit_byte(buf, (uint8_t)(0x08 + 16 * x86_loop_slots)); // sub rsp, 8 (keep 16-byte aligned; the state slot) and the loop slots
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xec); jit_emit_byte(buf, (uint8_t)(0x08 + 16 * x86_loop_slots + X86_UNSAVED)); // sub rsp, 8 (keep 16-byte aligned; the state slot) and the loop slots
 #endif
 }
 
@@ -770,19 +774,21 @@ static void emit_zero_registers(JITBuffer *buf, int start, int end) {
 static void emit_pop_frame(JITBuffer *buf) {
     emit_load_cpu_regs(buf);
 #ifdef GLOW_JIT_WIN64
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xc4); jit_emit_byte(buf, (uint8_t)(0x38 + 16 * x86_loop_slots)); // add rsp, 56 + the loop slots
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xc4); jit_emit_byte(buf, (uint8_t)(0x38 + 16 * x86_loop_slots + X86_UNSAVED)); // add rsp, 56 + the loop slots
 #else
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xc4); jit_emit_byte(buf, (uint8_t)(0x08 + 16 * x86_loop_slots)); // add rsp, 8 + the loop slots
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xc4); jit_emit_byte(buf, (uint8_t)(0x08 + 16 * x86_loop_slots + X86_UNSAVED)); // add rsp, 8 + the loop slots
 #endif
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5f); // pop r15
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5e); // pop r14
+    if (x86_pins) {
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5f); // pop r15
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5e); // pop r14
+    }
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5d); // pop r13
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5c); // pop r12
 #ifdef GLOW_JIT_WIN64
     jit_emit_byte(buf, 0x5f); // pop rdi
     jit_emit_byte(buf, 0x5e); // pop rsi
 #endif
-    jit_emit_byte(buf, 0x5b); // pop rbx
+    if (x86_pins) jit_emit_byte(buf, 0x5b); // pop rbx
     jit_emit_byte(buf, 0x5d); // pop rbp
 }
 
