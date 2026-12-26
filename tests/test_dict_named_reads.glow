@@ -1,0 +1,182 @@
+# d.name remembers where the name was in the dict. These reads must give the
+# same answers when the dict, its size, its order or the entry changes.
+use json
+let pairs = {"a": 1, "b": 2.5, "c": "text"}
+
+func read(d):
+    return d.b
+end
+
+# One place in the program, many kinds of dict.
+func many(n):
+    let small = {"b": 1}
+    let last = {"x": 0, "y": 0, "a": 0, "b": 2}
+    let parsed = json.parse("{\"q\": 1, \"b\": 3}")
+    let big = {}
+    every i from 1 to 100:
+        big["k" + str(i)] = i
+    end
+    big["b"] = 4
+    let total = 0
+    every i from 1 to n:
+        total = total + read(small) * 1000 + read(last) * 100 + read(parsed) * 10 + read(big)
+    end
+    return total
+end
+show "many dicts:", many(3000)
+
+# The entry is removed, comes back elsewhere, and the dict grows.
+func moving(n):
+    let d = {"a": 1, "b": 2, "c": 3}
+    let seen = []
+    every i from 1 to n:
+        let v = d.b
+        when i % 500 == 0:
+            seen.push(v)
+            d.remove("b")
+            seen.push(d.b)
+            d["c" + str(i)] = i
+            d["b"] = i
+        end
+    end
+    seen.push(d.b)
+    seen.push(d.keys())
+    return seen
+end
+show "moving:", moving(2500)
+
+# Another key takes the entry the name had.
+func replaced(n):
+    let first = {"b": 1, "z": 9}
+    let second = {"z": 9, "b": 2}
+    let none_there = {"z": 7}
+    let total = 0
+    every i from 1 to n:
+        let d = first
+        when i % 3 == 1:
+            d = second
+        eif i % 3 == 2:
+            d = none_there
+        end
+        total = total + (d.b ?? 100)
+    end
+    return total
+end
+show "replaced:", replaced(3000)
+
+# An entry that holds none, and one named like a method of dicts.
+func empty_entry(n):
+    let d = {"b": none, "x": 1}
+    let count = 0
+    every i from 1 to n:
+        when d.b == none:
+            count = count + 1
+        end
+    end
+    return count
+end
+show "holds none:", empty_entry(3000)
+
+func method_name(n):
+    let d = {"keys": 5, "x": 1}
+    let kinds = {}
+    every i from 1 to n:
+        when i == n - 10:
+            d["keys"] = none
+        end
+        kinds[type(d.keys)] = i
+    end
+    return kinds
+end
+show "named like a method:", method_name(3000)
+
+# Dicts, objects and other values at one place.
+blueprint Thing:
+    action init(b):
+        self.b = b
+    end
+end
+func mixed(n):
+    let things = [{"b": 1}, Thing(2), {"a": 0, "b": 3}, Thing(4)]
+    let total = 0
+    every i from 0 to n - 1:
+        total = total + read(things[i % 4])
+    end
+    try:
+        read(5)
+    catch e:
+        show "error:", e
+    end
+    try:
+        read([1])
+    catch e:
+        show "error:", e
+    end
+    return total
+end
+show "mixed:", mixed(4000)
+
+# Modules are dicts too, and their entries can be changed.
+func circle(n):
+    let total = 0.0
+    every i from 1 to n:
+        total = total + math.pi
+    end
+    return total / n
+end
+show "module:", round(circle(3000), 4)
+let old_pi = math.pi
+math.pi = 3
+show "module changed:", round(circle(3000), 4)
+math.pi = old_pi
+
+# Dicts read from JSON that come and go: keys of dead dicts are not mistaken
+# for this one.
+func records(n):
+    let total = 0
+    every i from 1 to n:
+        let r = json.parse("{\"id" + str(i % 7) + "\": 1, \"b\": " + str(i) + "}")
+        total = total + r.b
+        when r.id3 != none:
+            total = total + 1
+        end
+    end
+    return total
+end
+show "records:", records(7000)
+
+# The keys keep their text and their order.
+let config = json.parse("{\"host\": \"h\", \"port\": 80}")
+every i from 1 to 100:
+    config.port
+end
+show "keys:", config.keys(), config["port"], "port" in config, json.stringify(config)
+show pairs.a, pairs.b, pairs.c, pairs.d
+
+# A smaller dict without the name, whose values hold its text just past the
+# keys, after a bigger dict that had the name there.
+func past_the_end(n, at):
+    let big = {}
+    every i from 1 to at:
+        big["k" + str(i)] = i
+    end
+    big["b"] = 7
+    let little = {"x": "b", "y": "b", "z": "b"}
+    let total = 0
+    every i from 1 to n:
+        total = total + read_either(big, little, i)
+    end
+    return total
+end
+func read_either(big, little, i):
+    let d = big
+    when i % 10 == 0:
+        d = little
+    end
+    return d.b ?? 0
+end
+let sums = []
+every at from 0 to 12:
+    sums.push(past_the_end(400, at))
+end
+show "past the end:", sums

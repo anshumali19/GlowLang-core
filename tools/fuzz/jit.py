@@ -111,6 +111,7 @@ class Gen:
             (6, lambda: f"{r.choice(['min', 'max'])}({e()}, {e()})"),
             (3, lambda: f"abs({e()})"),
             (5, lambda: f'(d[{self.expr("text", d)}] ?? {r.choice(INTS)})'),
+            (5, lambda: f'(d.{r.choice("abc")} ?? {r.choice(INTS)})'),
             (4, lambda: f"b[{self.index()}]"),
             (3, lambda: f"int({self.expr('float', 2)} % 1000)"),
             (6, lambda: f"{r.choice(['int', 'floor', 'ceil', 'round'])}({self.expr(r.choice(['float', 'float', 'int']), d)})"),
@@ -185,6 +186,7 @@ class Gen:
             f"{self.obj()}.{self.field[kind]} = {e}",
             f"{dict(zip(KINDS, ['xs', 'ys', 'ts', 'gs']))[kind]}[{self.index()}] = {e}",
             f"d[{self.expr('text', 2)}] = {self.whole(2)}",
+            f'd.remove("{r.choice("abc")}")',
             f"b[{self.index()}] = {self.expr('int', 2)} % 1000",
             f"q = {r.choice(['p', 'os[' + self.index() + ']', 'q.o'])}",
             f"l = {r.choice(['ts', 's', 'ts', 'xs', self.expr('text', 2)])}",
@@ -364,7 +366,7 @@ class Gen:
             self.names["text"].append("GT"), self.sets["text"].append("GT")
         self.put(0, f"func f{k}(n, x, s, g, xs, ys, ts, gs, zs, os):")
         self.put(1, "let m = 0", "let y = 0.5", 'let c = "a"', "let p = os[0]", "let q = os[1]", "let l = ts",
-                 'let d = {"a": 1, "b": 2}', 'let b = buffer.zeros(6, "int32")')
+                 r.choice(['let d = {"a": 1, "b": 2}', 'let d = json.parse("{\\"b\\": 1, \\"a\\": 2}")']), 'let b = buffer.zeros(6, "int32")')
         for _ in range(r.randint(1, 2)):
             self.loop(1, 0)
         self.put(1, "return [n, m, x, y, c, g, type(n), type(x), type(c), d, b.to_list(), p.all(), q.all()]")

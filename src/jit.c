@@ -404,6 +404,7 @@ static uint64_t jit_code_inputs(const Bytecode *bc) {
                 if (t) { MIX((uintptr_t)t->body); MIX(t->param_count * 4 + (t->rest_param ? 2 : 0) + (t->nested ? 1 : 0)); }
                 break;
             }
+            case OP_GET_PROPERTY: MIX(p->cache[1].val > 0); break;
             case OP_CALL_METHOD: {
                 const FuncEntry *t = jit_method_target(p);
                 if (t) { MIX((uintptr_t)p->cache[0].key); MIX((uintptr_t)t->body); }
@@ -808,7 +809,7 @@ static size_t jit_buffer_size(const Bytecode *bc, const JitLoops *l) {
     size_t sz = (size_t)bc->count * 320 + 16384;
     /* An index operation has a path for lists, one for buffers and one for a
        buffer of the loop, which is looked at before it. */
-    for (int k = 0; k < bc->count; k++) if (bc->code[k].op == OP_INDEX || bc->code[k].op == OP_STORE_INDEX) sz += 640;
+    for (int k = 0; k < bc->count; k++) if (bc->code[k].op == OP_INDEX || bc->code[k].op == OP_STORE_INDEX) sz += 640; else if (bc->code[k].op == OP_GET_PROPERTY) sz += 192;   /* one for objects and one for dicts */
     for (int k = 0; l->end && k < bc->count; k++) if (l->end[k]) sz += LOOP_COPY_ROOM((size_t)(l->end[k] - k + 1));
     return (sz + 65535) & ~(size_t)65535;
 }
@@ -2156,15 +2157,37 @@ static void emit_jit_int_cmp(JITBuffer *buf, int op, int r0, int r1, int r2, uin
    means it is that field (keys are unique), so the check needs no class
    or layout of its own. A miss, a non-instance, or a field holding a bound
    method (which glow_get_property may rebind) goes to the helper.
+   Where a dict has been, it is looked at first: cache[1] has the entry of
+   that name (see dict_get_named).
    Uses rax, rcx, rdx, r10, r11. */
 static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig_pc, int i) {
     JumpList slow = {0};
+    uint32_t dict_done = 0;
     emit_mov_rax_reg(buf, pc->r1);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                          // mov rdx, rax
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
+    emit_mov_r11_imm64(buf, MASK_PAYLOAD);
+    if (orig_pc->cache[1].val > 0) {
+        jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xfd); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7FFD (dict)
+        uint32_t other = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);                             // jne other
+        jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x21); jit_emit_byte(buf, 0xd8);                          // and rax, r11
+        emit_mov_r10_imm64(buf, (uintptr_t)&orig_pc->cache[1]);
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x8a); emit_disp32(buf, offsetof(CacheEntry, val)); // mov rcx, [r10+val]
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xe9); jit_emit_byte(buf, 0x01); // sub rcx, 1
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x90); emit_disp32(buf, offsetof(Dict, capacity)); // movsxd rdx, dword [rax+capacity]
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xd1);                          // cmp rcx, rdx
+        emit_jcc_to(buf, 0x83, &slow);                                                                          // jae: past the end
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x90); emit_disp32(buf, offsetof(Dict, keys)); // mov rdx, [rax+keys]
+        emit_mov_r10_imm64(buf, make_value(VAL_STRING, (uintptr_t)orig_pc->cache[1].key));
+        jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0x14); jit_emit_byte(buf, 0xca); // cmp [rdx+rcx*8], r10
+        emit_jcc_to(buf, 0x85, &slow);
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x90); emit_disp32(buf, offsetof(Dict, values)); // mov rdx, [rax+values]
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0xca); // mov rax, [rdx+rcx*8]
+        dict_done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
+        *(uint32_t*)(buf->code + other + 2) = (uint32_t)(buf->size - (other + 6));
+    }
     jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xfe); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7FFE (object)
     emit_jcc_to(buf, 0x85, &slow);
-    emit_mov_r11_imm64(buf, MASK_PAYLOAD);
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x21); jit_emit_byte(buf, 0xd8);                          // and rax, r11
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x85); jit_emit_byte(buf, 0xc0);                          // test rax, rax
     emit_jcc_to(buf, 0x84, &slow);
@@ -2212,6 +2235,7 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
     emit_call_rax(buf);
     emit_deopt_check(buf, i);
     *(uint32_t*)(buf->code + jmp_store + 1) = (uint32_t)(buf->size - (jmp_store + 5));
+    if (dict_done) *(uint32_t*)(buf->code + dict_done + 1) = (uint32_t)(buf->size - (dict_done + 5));
     emit_mov_reg_rax(buf, pc->r0);
 }
 
@@ -3950,8 +3974,31 @@ static void a64_index(A64 *a, Instruction *pc, int loop_slot, A64Jumps *helper, 
    x0 and x9-x15. */
 static void a64_get_property(A64 *a, Instruction *pc, Instruction *orig_pc, int i) {
     A64Jumps slow = {0};
+    uint32_t dict_done = 0;
     a64_load_reg(a, 0, pc->r1);
     a64_emit(a, a64_lsr_imm(9, 0, 48));
+    if (orig_pc->cache[1].val > 0) {   /* a dict has been here */
+        a64_emit(a, a64_movz_w(10, 0x7FFD));
+        a64_emit(a, a64_cmp(9, 10));
+        uint32_t other = a64_bcond_fwd(a, A64_NE);
+        a64_emit(a, a64_ubfx(13, 0, 0, 48));
+        a64_mov_imm(a, 12, (uintptr_t)&orig_pc->cache[1]);
+        a64_emit(a, a64_ldr(11, 12, (uint32_t)offsetof(CacheEntry, val)));
+        a64_emit(a, a64_sub_imm(11, 11, 1));
+        a64_emit(a, a64_ldr_w(10, 13, (uint32_t)offsetof(Dict, capacity)));
+        a64_emit(a, a64_cmp(11, 10));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_HS));          /* past the end */
+        a64_emit(a, a64_lsl_imm(14, 11, 3));
+        a64_emit(a, a64_ldr(10, 13, (uint32_t)offsetof(Dict, keys)));
+        a64_emit(a, a64_ldr_reg(10, 10, 14));
+        a64_mov_imm(a, 15, make_value(VAL_STRING, (uintptr_t)orig_pc->cache[1].key));
+        a64_emit(a, a64_cmp(10, 15));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));          /* another key */
+        a64_emit(a, a64_ldr(10, 13, (uint32_t)offsetof(Dict, values)));
+        a64_emit(a, a64_ldr_reg(0, 10, 14));
+        dict_done = a64_b_fwd(a);
+        a64_link_here(a, other);
+    }
     a64_emit(a, a64_movz_w(10, 0x7FFE));
     a64_emit(a, a64_cmp(9, 10));
     a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));              /* not an object */
@@ -4002,6 +4049,7 @@ static void a64_get_property(A64 *a, Instruction *pc, Instruction *orig_pc, int 
     a64_call(a, (const void*)jit_get_property_helper);
     a64_deopt_check(a, i);
     a64_link_here(a, done);
+    if (dict_done) a64_link_here(a, dict_done);
     a64_store_reg(a, 0, pc->r0);
 }
 
