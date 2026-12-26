@@ -42,7 +42,7 @@
    (loop_widen). Nothing it does can be seen from outside, so when something
    in it cannot be done, the ordinary code makes the call from its start. The
    built-in min, max, abs, len, int, floor, ceil and round are such functions too (loop_builtins),
-   and math.sqrt; those in a module are called as math.floor(x) as well. A
+   and math.sqrt, float, ord and chr; those in a module are called as math.floor(x) as well. A
    number in a module, such as math.pi, is a constant in the copy.
 
    This part finds out what the copy needs to know; jit_loops_x64.h and
@@ -150,18 +150,19 @@ static Instruction loop_min[] = { {.op = OP_LT, .r0 = 2, .r1 = 1, .r2 = 0}, {.op
 static Instruction loop_max[] = { {.op = OP_GT, .r0 = 2, .r1 = 1, .r2 = 0}, {.op = OP_JUMP_IF_FALSE, .r0 = 2, .arg = 3}, {.op = OP_RETURN, .r0 = 1}, {.op = OP_RETURN, .r0 = 0} };
 static Instruction loop_abs[] = { {.op = OP_CONST_INT, .r0 = 1, .arg = 0}, {.op = OP_LT, .r0 = 2, .r1 = 0, .r2 = 1}, {.op = OP_JUMP_IF_FALSE, .r0 = 2, .arg = 5},
                                   {.op = OP_SUB, .r0 = 3, .r1 = 1, .r2 = 0}, {.op = OP_RETURN, .r0 = 3}, {.op = OP_ADD, .r0 = 3, .r1 = 0, .r2 = 1}, {.op = OP_RETURN, .r0 = 3} };
-static Instruction loop_len[] = { {.op = OP_LEN, .r0 = 1, .r1 = 0}, {.op = OP_RETURN, .r0 = 1} };
 enum LoopWhole { WHOLE_INT, WHOLE_FLOOR, WHOLE_CEIL, WHOLE_ROUND };   /* toward zero, down, up, the nearest (halves away from zero) */
 #define LOOP_WHOLE(how) { {.op = OP_WHOLE, .r0 = 1, .r1 = 0, .arg = how}, {.op = OP_RETURN, .r0 = 1} }
 static Instruction loop_int[] = LOOP_WHOLE(WHOLE_INT), loop_floor[] = LOOP_WHOLE(WHOLE_FLOOR), loop_ceil[] = LOOP_WHOLE(WHOLE_CEIL), loop_round[] = LOOP_WHOLE(WHOLE_ROUND);
-static Instruction loop_sqrt[] = { {.op = OP_MATH_SQRT, .r0 = 1, .r1 = 0}, {.op = OP_RETURN, .r0 = 1} };
+#define LOOP_ONE(does) { {.op = does, .r0 = 1, .r1 = 0}, {.op = OP_RETURN, .r0 = 1} }
+static Instruction loop_len[] = LOOP_ONE(OP_LEN), loop_sqrt[] = LOOP_ONE(OP_MATH_SQRT), loop_float[] = LOOP_ONE(OP_TO_FLOAT), loop_ord[] = LOOP_ONE(OP_ORD), loop_chr[] = LOOP_ONE(OP_CHR);
 #define LOOP_BODY(code_, regs) { .code = code_, .count = sizeof(code_) / sizeof(*code_), .local_count = regs }
 static const struct { Value (*func)(int argc, Value *args); int argc; Bytecode body; } loop_builtins[] = {
     { core_min, 2, LOOP_BODY(loop_min, 3) }, { core_max, 2, LOOP_BODY(loop_max, 3) },
     { core_abs, 1, LOOP_BODY(loop_abs, 4) }, { native_len, 1, LOOP_BODY(loop_len, 2) },
     { native_int, 1, LOOP_BODY(loop_int, 2) }, { math_floor, 1, LOOP_BODY(loop_floor, 2) },
     { math_ceil, 1, LOOP_BODY(loop_ceil, 2) }, { math_round, 1, LOOP_BODY(loop_round, 2) },
-    { math_sqrt, 1, LOOP_BODY(loop_sqrt, 2) },
+    { math_sqrt, 1, LOOP_BODY(loop_sqrt, 2) }, { core_float, 1, LOOP_BODY(loop_float, 2) },
+    { core_ord, 1, LOOP_BODY(loop_ord, 2) }, { core_chr, 1, LOOP_BODY(loop_chr, 2) },
 };
 
 /* Fills in c for what the module that instruction load loads from a global has under this name; 0 when that is nothing. */
@@ -399,6 +400,15 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_MATH_SQRT:
             o->w = p->r0; o->result = LV_NUM; o->n = 1; o->r[0] = p->r1; o->numbers = 1;
             return l->floats;
+        case OP_TO_FLOAT:   /* not a result: 2.0 stays a float */
+            o->w = p->r0; o->wkind = LV_NUM; o->n = 1; o->r[0] = p->r1; o->numbers = 1;
+            return l->floats;
+        case OP_ORD:
+            o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_TEXT;
+            return 1;
+        case OP_CHR:
+            o->w = p->r0; o->wkind = LV_TEXT; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_INT;
+            return 1;
         case OP_LEN:
             o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_LIST;
             return 1;
@@ -615,12 +625,14 @@ static void loop_texts(const LoopPlan *l, LoopOp *ops) {
         before = texts;
         for (int i = 0; i < n; i++) {
             LoopOp *o = &ops[i];
-            if (l->run[i] != LR_FAST || !o->n) { if (l->run[i] == LR_FAST && o->wkind == LV_TEXT) texts |= loop_bit(o->w); continue; }
+            if (l->run[i] != LR_FAST) continue;
+            if (o->wkind == LV_TEXT) texts |= loop_bit(o->w);
+            if (!o->n) continue;
             int op = l->bc->code[l->head + i].op;
             if (o->moves && (texts & loop_bit(o->r[0]))) texts |= loop_bit(o->w);
             else if ((op == OP_INDEX || op == OP_LEN) && (texts & loop_bit(o->r[0]))) {
                 o->rkind[0] = LV_TEXT;
-                if (op == OP_INDEX) { o->wkind = LV_TEXT; texts |= loop_bit(o->w); }
+                if (op == OP_INDEX) o->wkind = LV_TEXT;
             }
             else if ((o->equal || (o->numbers && o->n == 2 && !o->result)) && (texts & (loop_bit(o->r[0]) | loop_bit(o->r[1])))) {
                 o->numbers = 0; o->rkind[0] = o->rkind[1] = LV_TEXT;
@@ -966,7 +978,7 @@ static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targe
             int w = o.w < 0 ? -1 : loop_var(l, o.w, 0), from = o.n ? loop_var(l, o.r[0], 0) : -1, text = from >= 0 && l->kind[from] == LV_TEXT;
             if (text && (p->op == OP_INDEX || p->op == OP_LEN || (o.moves && (walked & loop_bit(w))))) l->walked |= loop_bit(from);
             if (w < 0 || l->kind[w] != LV_TEXT) continue;
-            if (o.moves ? !(chars & loop_bit(from)) : p->op == OP_CONST_STRING ? !loop_char(p) : !(p->op == OP_INDEX && text)) l->chars &= ~loop_bit(w);
+            if (o.moves ? !(chars & loop_bit(from)) : p->op == OP_CONST_STRING ? !loop_char(p) : !(p->op == OP_CHR || (p->op == OP_INDEX && text))) l->chars &= ~loop_bit(w);
         }
     } while (chars != l->chars || walked != l->walked);
     return 1;
@@ -1030,6 +1042,8 @@ static void lc_unbox(JITBuffer *b, int m);
 static void lc_float(JITBuffer *b, int to, int from);              /* a move between floating-point registers; 0 to 2 are for calculations */
 static void lc_float_bits(JITBuffer *b, int to, int from);         /* the double whose bits are in the CPU register from */
 static void lc_float_int(JITBuffer *b, int to, int from);          /* the double equal to a shifted whole number; changes from */
+static void lc_bits(JITBuffer *b, int to, int from);   /* the number in floating-point register from, as a float in R */
+static void lc_fail_minus_zero(LoopCode *c);           /* fails when LC_RESULT holds the bits of -0.0 */
 static void lc_float_box(JITBuffer *b, int m, int from, int given);   /* m = what R holds for a number the copy calculated; given: unless m is a float, then that is it. Costs 2 */
 static void lc_float_load(LoopCode *c, int to);                    /* the number LC_RESULT, as R holds it; fails for any other value */
 static void lc_add_size(JITBuffer *b);                            /* the place += the size */
@@ -1368,6 +1382,13 @@ static int lc_instruction(LoopCode *c, int i) {
             lc_set(c, live, w);
             return 1;
         }
+        case OP_TO_FLOAT:
+            lc_float(c->buf, 0, lc_number(c, 0, v[0]));
+            lc_bits(c->buf, LC_RESULT, 0);
+            /* What the copy calculated as -0.0 is the whole number 0, but a float that was -0.0 stays that. */
+            if (l->kind[v[0]] == LV_NUM) lc_fail_minus_zero(c);
+            lc_set_number(c, live, w);
+            return 1;
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT: case OP_DIV: case OP_NEG: case OP_MATH_SQRT:
             if (p->op == OP_DIV || p->op == OP_MATH_SQRT || l->kind[v[0]] == LV_NUM || (o.n == 2 && l->kind[v[1]] == LV_NUM)) {
                 int a = 0;

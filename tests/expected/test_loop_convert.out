@@ -1,0 +1,33 @@
+225007500
+[30000, "float", 30000, "float"] [30001, "float", 60002, "int"]
+0 float 1 true
+140737488355327 float 140737488355328 true
+1 float 2 true
+2.5 float 3.5 false
+-3 float -2 true
+2 float 3 true
+0 float 1 true
+0 float 1 true
+[0, 8]
+7 float 8 true
+1 float 2 true
+2.5 float 3.5 false
+1e+300 float 1e+300 true
+1.152921504606847e+18 float 1152921504606846977 true
+7 float 8 true
+[7, 6]
+0 0 0 -1.5
+[[14998.5, "float"], [29998, "float"], [14999.5, "float"], [30000, "float"]]
+2740072 1029045097 3600120
+[66120097, 97] [3090108, 108]
+[2308, "w"]
+[29786, "("] [29746, ""] [29747, "\x01"] [29735, ""] [29736, ""]
+jjorzodqj
+29999 an empty string has no character code
+29999 chr(): not a Unicode code point
+29999 chr(): not a Unicode code point
+29999 ord() needs a string
+29999 Cannot convert "x" to a number
+2910000
+60000
+2910000

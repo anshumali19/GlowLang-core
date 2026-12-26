@@ -356,7 +356,7 @@ static Value core_random_seed(int argc, Value *args) {
 
 /* chr(code): the character with that Unicode code point, as UTF-8 text
    (chr(27) is the escape character terminals use for colors). */
-static Value core_chr(int argc, Value *args) {
+Value core_chr(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_INT) return raise("chr() needs a whole number");
     int64_t c = AS_INT(args[0]);
     if (c < 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) return raise("chr(): not a Unicode code point");
@@ -370,7 +370,7 @@ static Value core_chr(int argc, Value *args) {
 }
 
 /* ord(text): the code point of the first character of text (UTF-8). */
-static Value core_ord(int argc, Value *args) {
+Value core_ord(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return raise("ord() needs a string");
     const unsigned char *s = (const unsigned char*)AS_STRING(args[0]);
     if (rope_length(args[0]) == 0) return raise("an empty string has no character code");
@@ -384,7 +384,7 @@ static Value core_ord(int argc, Value *args) {
     return value_int(c);
 }
 
-static Value core_float(int argc, Value *args) {
+Value core_float(int argc, Value *args) {
     if (argc < 1) return value_float(0.0);
     Value v = args[0];
     if (is_num(v)) return value_float(val_to_double(v));

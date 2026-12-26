@@ -669,8 +669,11 @@ typedef enum {
     OP_C_BODY,      /* return the result of C body ptr (a GlowCBody) on the
                        r1 parameters, whose GlowTypes are 2 bits each in arg (0 for a buffer),
                        as GlowType r2; carry on when it declines */
-    OP_WHOLE        /* r0 = the number r1 as a whole one, arg a LoopWhole; only in the fast
-                       copies of loops (jit_loops.h) */
+    OP_WHOLE,       /* r0 = the number r1 as a whole one, arg a LoopWhole; this and the next
+                       only in the fast copies of loops (jit_loops.h) */
+    OP_TO_FLOAT,    /* r0 = the number r1 as a float */
+    OP_ORD,         /* r0 = the code of the text r1, one ASCII character */
+    OP_CHR          /* r0 = the ASCII character with code r1 */
 } OpCode;
 
 /* The types a parameter or return value can be declared with (`n: int`,
@@ -1597,6 +1600,9 @@ Value math_floor(int argc, Value *args);
 Value math_ceil(int argc, Value *args);
 Value math_round(int argc, Value *args);
 Value core_abs(int argc, Value *args);
+Value core_float(int argc, Value *args);
+Value core_ord(int argc, Value *args);
+Value core_chr(int argc, Value *args);
 Value core_min(int argc, Value *args);
 Value core_max(int argc, Value *args);
 Value list_pop(List *l);

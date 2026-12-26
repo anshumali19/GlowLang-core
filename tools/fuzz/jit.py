@@ -116,6 +116,7 @@ class Gen:
             (4, lambda: f"b[{self.index()}]"),
             (3, lambda: f"int({self.expr('float', 2)} % 1000)"),
             (6, lambda: f"{r.choice(['int', 'floor', 'ceil', 'round', 'math.floor', 'math.ceil', 'math.round'])}({self.expr(r.choice(['float', 'float', 'int']), d)})"),
+            (6, lambda: f"ord({self.expr('text', d)})"),
             (8, lambda: f"{r.choice(['h0', 'h1'])}({e()}, {e()})"),
             (6, lambda: f"{self.obj()}.{r.choice(['get', 'add'])}({e()})"))
 
@@ -131,6 +132,7 @@ class Gen:
             (6, lambda: f"{r.choice(['min', 'max', 'math.min', 'math.max'])}({e()}, {e()})"),
             (3, lambda: f"{r.choice(['abs', 'math.abs'])}({e()})"),
             (6, lambda: f"math.sqrt({e()})"),
+            (6, lambda: f"float({e()})"),
             (4, lambda: r.choice(["math.pi", "math.e", "D.f", "D.n"])),
             (2, lambda: f"({e()} * {r.choice(['1e15', '94906267.0', '4.5e15', '1.5e18', '1e19'])})"),
             (6, lambda: f"h2({e()}, {e()})"))
@@ -144,6 +146,7 @@ class Gen:
             (8, lambda: f"({e()} + {e()})[{r.choice(['0:4', '1:3', '-3:'])}]"),
             (6, lambda: f"str({self.expr(r.choice(KINDS), 2)})"),
             (5, lambda: f"{e()}.{r.choice(['upper', 'trim'])}()"),
+            (6, lambda: f"chr({self.expr('int', d)} % {r.choice(['128', '90', '300'])})"),
             (8, lambda: f"h3({e()}, {e()})"))
 
     def bool(self, d):
