@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <math.h>
 #include <stdbool.h>
 #ifndef _WIN32
 #include <sys/mman.h>
@@ -2392,6 +2393,16 @@ static int compile_expr(Node *n, int target_reg) {
             break;
         }
         case NODE_NEG: {
+            if (n->left->type == NODE_INT_LIT || n->left->type == NODE_FLOAT_LIT) {
+                Node lit = *n->left;
+                /* Not -2.0: negating gives the whole number -2. */
+                int whole = GET_TYPE(lit.value) == VAL_INT;
+                if (whole || (GET_TYPE(lit.value) == VAL_FLOAT && AS_FLOAT(lit.value) != floor(AS_FLOAT(lit.value)))) {
+                    lit.value = whole ? value_int(-AS_INT(lit.value)) : value_float(-AS_FLOAT(lit.value));
+                    compile_expr(&lit, reg);
+                    break;
+                }
+            }
             int src = compile_expr(n->left, -1);
             bc_emit_reg(compiling_bc, OP_NEG, reg, src, 0);
             break;
