@@ -593,7 +593,7 @@ again:
                 }
                 if (ok && o->truth) {
                     if (pass == 1 && !l->kind[a]) { l->kind[a] = LV_BOOL; changed = 1; }
-                    ok = l->kind[a] != LV_TEXT && l->kind[a] != LV_LIST && l->kind[a] != LV_ITER && l->kind[a] != LV_NUM;
+                    ok = !l->kind[a] || l->kind[a] == LV_INT || l->kind[a] == LV_BOOL;
                 }
                 if (!ok) goto conflict;
             }
