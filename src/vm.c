@@ -2222,7 +2222,7 @@ Value jit_dict_literal(Value *regs, int n) {
 void jit_append(Value list, Value v) { if (GET_TYPE(list) == VAL_LIST) list_push(AS_LIST(list), v); }
 
 Value jit_iter_start(Value coll) {
-    if (GET_TYPE(coll) == VAL_OBJECT && (coll & MASK_PAYLOAD) && GET_OBJ_TYPE(coll) == OBJ_SQLITE_ITER) return coll;
+    if (GET_TYPE(coll) == VAL_OBJECT && (coll & MASK_PAYLOAD) && (GET_OBJ_TYPE(coll) == OBJ_COUNTER || GET_OBJ_TYPE(coll) == OBJ_SQLITE_ITER)) return coll;
     Iterator *it = gc_alloc(sizeof(Iterator), OBJ_ITERATOR);
     it->iterable = coll;
     it->index = 0;
@@ -2268,6 +2268,12 @@ Value jit_iter_next(Value vit) {
                 return value_char(s + start, next - start);
             }
         }
+    } else if (obj->type == OBJ_COUNTER) {
+        Counter *c = (Counter*)obj;
+        int64_t now = c->next;
+        if (now == c->stop) return JIT_ITER_DONE;
+        c->next += c->step;
+        return value_int(now >> 16);
     } else if (obj->type == OBJ_SQLITE_ITER) {
         SQLiteIter *it = (SQLiteIter*)obj;
         if (!it->done) {
@@ -4826,7 +4832,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         pc++; goto l_DISPATCH;
     l_OP_ITER_START: {
         Value coll = R(pc->r1);
-        if (GET_TYPE(coll) == VAL_OBJECT && (coll & MASK_PAYLOAD) && GET_OBJ_TYPE(coll) == OBJ_SQLITE_ITER) {
+        if (GET_TYPE(coll) == VAL_OBJECT && (coll & MASK_PAYLOAD) && (GET_OBJ_TYPE(coll) == OBJ_COUNTER || GET_OBJ_TYPE(coll) == OBJ_SQLITE_ITER)) {
             R(pc->r0) = coll;
         } else {
             Iterator *it = gc_alloc(sizeof(Iterator), OBJ_ITERATOR);

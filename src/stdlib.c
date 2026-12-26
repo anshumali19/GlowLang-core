@@ -2678,19 +2678,25 @@ static Value native_glow_slice_set(int argc, Value *args) {
     return value_none();
 }
 
-static Value native_range(int argc, Value *args) {
+/* How many numbers range(args) has, from *first by *by; -1 after raising an error. */
+static int64_t range_count(int argc, Value *args, int64_t *first, int64_t *by) {
     int64_t start = 0, stop = 0, step = 1;
-    if (argc < 1 || argc > 3) return range_fail("range() takes 1 to 3 whole numbers: range(stop), range(start, stop) or range(start, stop, step)");
+    if (argc < 1 || argc > 3) { range_fail("range() takes 1 to 3 whole numbers: range(stop), range(start, stop) or range(start, stop, step)"); return -1; }
     for (int i = 0; i < argc; i++) {
         int64_t x;
-        if (!range_arg(args[i], &x)) return range_fail("range() needs whole numbers");
+        if (!range_arg(args[i], &x)) { range_fail("range() needs whole numbers"); return -1; }
         if (argc == 1) stop = x;
         else if (i == 0) start = x; else if (i == 1) stop = x; else step = x;
     }
-    if (step == 0) return range_fail("range() step must not be 0");
-    int64_t count = 0;
-    if (step > 0 && stop > start) count = (stop - start + step - 1) / step;
-    else if (step < 0 && stop < start) count = (start - stop + (-step) - 1) / (-step);
+    if (step == 0) { range_fail("range() step must not be 0"); return -1; }
+    *first = start; *by = step;
+    if (step > 0 && stop > start) return (stop - start + step - 1) / step;
+    if (step < 0 && stop < start) return (start - stop + (-step) - 1) / (-step);
+    return 0;
+}
+static Value native_range(int argc, Value *args) {
+    int64_t start, step, count = range_count(argc, args, &start, &step);
+    if (count < 0) return value_none();
     if (count > 100000000) return range_fail("range() would make more than 100 million numbers");
     List *l = list_new((int)(count > 0 ? count : 1));
     Value result = value_list(l);
@@ -8179,6 +8185,23 @@ static Value glow_call_placed(Value f, FuncEntry *fe, Value *buf, int n, int npo
     }
     return r;
 }
+/* __glow_range(f, ...): what `for each i in f(...)` walks when f is called
+   range in the program. If it is the built-in one, the numbers are counted
+   and no list of them is made. */
+static Value native_glow_range(int argc, Value *args) {
+    if (argc < 1) return value_none();
+    if (!is_obj_type(args[0], OBJ_NATIVE_FUNC) || AS_NATIVE_FUNC(args[0])->func != native_range) {
+        Value r = glow_call_value(args[0], argc - 1, args + 1);
+        return IS_DEOPT(r) ? glow_call_fail("Attempted to call a non-callable value") : r;
+    }
+    int64_t start, step, count = range_count(argc - 1, args + 1, &start, &step);
+    if (count < 0) return value_none();
+    int64_t stop = start + count * step, most = (int64_t)1 << 47;
+    if (start < -most || start >= most || step < -most || step >= most || stop < -most || stop >= most) return native_range(argc - 1, args + 1);
+    Counter *c = gc_alloc(sizeof(Counter), OBJ_COUNTER);
+    c->next = start * 65536; c->stop = stop * 65536; c->step = step * 65536;
+    return make_value(VAL_OBJECT, (uintptr_t)c);
+}
 /* A call with very many ...spread or name = value arguments:
    __glow_call(f, positional, [names], [values]) (see call_node in
    glowlang.y; __glow_callv below is the usual form). */
@@ -8806,6 +8829,7 @@ void std_init(void) {
     var_set("__glow_whenever_wait", native_func_new("__glow_whenever_wait", native_whenever_wait));
     var_set("__glow_enum", native_func_new("__glow_enum", native_glow_enum));
     var_set("range", native_func_new("range", native_range));
+    var_set("__glow_range", native_func_new("__glow_range", native_glow_range));
     var_set("__glow_slice", native_func_new("__glow_slice", native_glow_slice));
     var_set("__glow_slice_set", native_func_new("__glow_slice_set", native_glow_slice_set));
     var_set("__glow_params", native_func_new("__glow_params", native_glow_params));

@@ -186,6 +186,11 @@ static void lc_item(LoopCode *c, int list, int index) {
     lc_fail(c, A64_HS);                           /* also below zero: from the end */
 }
 
+static void lc_count(JITBuffer *b, int store, int m, int r) {
+    lc_load(b, 0, r); a64_emit(b, a64_ubfx(0, 0, 0, 48));
+    a64_emit(b, store ? a64_str(m, 0, offsetof(Counter, next)) : a64_ldr(m, 0, offsetof(Counter, next)));
+}
+
 static void lc_field(LoopCode *c, int object, const Instruction *p) {
     JITBuffer *b = c->buf;
     int s = lc_source(c, object), at = (int)(p->cache[0].val - 1);
@@ -405,6 +410,20 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
         case OP_ITER_NEXT:
             lc_load(b, 0, l->reg[lc_source(c, v[0])]);
             a64_emit(b, a64_ubfx(0, 0, 0, 48));
+            if (p->type) {
+                int home = c->home[lc_source(c, v[0])], next = home < 0 ? 1 : home;
+                if (home < 0) a64_emit(b, a64_ldr(next, 0, offsetof(Counter, next)));
+                a64_emit(b, a64_ldr(2, 0, offsetof(Counter, stop)));
+                a64_emit(b, a64_cmp(next, 2));
+                lc_go(c, A64_EQ, p->arg);
+                a64_emit(b, a64_ldr(2, 0, offsetof(Counter, step)));
+                lc_mov(b, 9, next);
+                a64_emit(b, a64_add(next, next, 2));
+                if (home < 0) a64_emit(b, a64_str(next, 0, offsetof(Counter, next)));
+                lc_mov(b, 0, 9);
+                lc_set_int(c, live, w);
+                return;
+            }
             a64_emit(b, a64_ldr(1, 0, offsetof(Iterator, index)));
             a64_emit(b, a64_ldr(2, 0, offsetof(Iterator, iterable)));
             a64_emit(b, a64_ubfx(2, 2, 0, 48));
@@ -488,13 +507,14 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         if (l->kind[v] == LV_NUM) { lc_float_load(c, c->home[v]); continue; }
         lc_is(b, 0, l->kind[v]);
         lc_jump(c, A64_NE, NO_COPY, 0);
-        if (l->kind[v] == LV_ITER) {
+        if (l->kind[v] == LV_ITER || l->kind[v] == LV_COUNTER) {
             a64_emit(b, a64_ubfx(0, 0, 0, 48));
             a64_emit(b, a64_cmp_imm(0, 0));
             lc_jump(c, A64_EQ, NO_COPY, 0);      /* an object that is none */
             a64_emit(b, a64_ldrb(1, 0, offsetof(GCObject, type)));
-            a64_emit(b, a64_cmp_imm(1, OBJ_ITERATOR));
+            a64_emit(b, a64_cmp_imm(1, l->kind[v] == LV_ITER ? OBJ_ITERATOR : OBJ_COUNTER));
             lc_jump(c, A64_NE, NO_COPY, 0);
+            if (l->kind[v] == LV_COUNTER) continue;
             a64_emit(b, a64_ldr(0, 0, offsetof(Iterator, iterable)));
             lc_is(b, 0, LV_LIST);
             lc_jump(c, A64_NE, NO_COPY, 0);
@@ -503,7 +523,8 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     }
     lc_enter_fields(c);
     for (int v = 0; v < l->n; v++) {
-        if (!(l->live[l->head] & loop_bit(v)) || l->kind[v] != LV_INT || c->home[v] < 0) continue;
+        if (!(l->live[l->head] & loop_bit(v)) || (l->kind[v] != LV_INT && l->kind[v] != LV_COUNTER) || c->home[v] < 0) continue;
+        if (l->kind[v] == LV_COUNTER) { lc_count(b, 0, c->home[v], l->reg[v]); continue; }
         lc_load(b, c->home[v], l->reg[v]);
         lc_unbox(b, c->home[v]);
     }

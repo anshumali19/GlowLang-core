@@ -1686,7 +1686,7 @@ Every name below exists in the runtime (checked against `<module>.keys()`).
 | `class_name(x)` | The class of an object (`"Dog"`), a class's own name, or `type(x)` for other values |
 | `is_a(x, C)` | Whether `x` was made from class `C` or one that extends it (`C` may be a class or its name) |
 | `int(x)`, `float(x)`, `str(x)` / `string(x)`, `bool(x)` | Conversions; `int("42")`, `int("ff", 16)` parse text and raise on anything that is not a whole number |
-| `range(n)`, `range(start, stop)`, `range(start, stop, step)` | Whole numbers from start (default 0) up to, not including, stop: `range(0, 10, 3)` is `[0, 3, 6, 9]`, `range(5, 0, -1)` is `[5, 4, 3, 2, 1]` |
+| `range(n)`, `range(start, stop)`, `range(start, stop, step)` | Whole numbers from start (default 0) up to, not including, stop: `range(0, 10, 3)` is `[0, 3, 6, 9]`, `range(5, 0, -1)` is `[5, 4, 3, 2, 1]`. A list has at most 100 million numbers; `for each i in range(...)` counts instead of making the list, and has no such limit |
 | `enumerate(items, start)` | `[[0, first], [1, second], ...]` (counting from `start`, default 0) |
 | `zip(a, b, ...)` | `[[a0, b0], [a1, b1], ...]`, as long as the shortest list |
 | `format(value, spec)` | Text for a value: `format(3.14159, ".2f")` is `"3.14"`. Spec: `[[fill]align][sign][0][width][,][.precision][type]` with align `<` `>` `^` `=`, sign `+` or space, type `d` `f` `e` `g` `%` `x` `X` `o` `b` `s` |

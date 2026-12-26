@@ -532,6 +532,7 @@ static void analyze_escapes(Bytecode *bc) {
     free(escapes);
 }
 
+static int compile_walked(Node *coll, unsigned char *counts);
 static int compile_expr(Node *n, int target_reg);
 
 #if 0
@@ -1584,7 +1585,8 @@ static void compile_stmt(Node *n) {
             break;
         }
         case NODE_FOR_EACH: {
-            int coll_reg = compile_expr(n->left, -1);
+            unsigned char counts;
+            int coll_reg = compile_walked(n->left, &counts);
 
             // 1. Ensure loop variable is local and get its register
             if (compiling_func && get_local_reg(n->name) == -1) {
@@ -1620,6 +1622,7 @@ static void compile_stmt(Node *n) {
             int val_reg = var_reg != -1 && !name_type(n->name) ? var_reg : next_free_reg++;
             int val2_reg = !n->second_name ? 0 : var2_reg != -1 && !name_type(n->second_name) ? var2_reg : next_free_reg++;
             int jf_idx = bc_emit_reg(compiling_bc, n->second_name ? OP_ITER_NEXT2 : OP_ITER_NEXT, val_reg, iter_reg, val2_reg);
+            compiling_bc->code[jf_idx].type = counts;
 
             if (val_reg != var_reg) emit_store_name(n->name, val_reg, OP_STORE_VAR);
             if (n->second_name && val2_reg != var2_reg) emit_store_name(n->second_name, val2_reg, OP_STORE_VAR);
@@ -2178,6 +2181,21 @@ static void compile_stmt(Node *n) {
     }
 }
 
+/* Compiles the collection of a for-each loop. A call of range goes through
+   __glow_range, which gives something that counts instead of a list: the loop
+   is all that ever sees it. *counts is set for the OP_ITER_NEXT of the loop. */
+static int compile_walked(Node *coll, unsigned char *counts) {
+    int n = coll->call_arg_count;
+    *counts = coll->type == NODE_CALL_EXPR && coll->left->type == NODE_VAR && strcmp(coll->left->name, "range") == 0 && n >= 1 && n <= 3;
+    if (!*counts) return compile_expr(coll, -1);
+    Node **args = arena_alloc(sizeof(Node*) * (size_t)(n + 1));
+    args[0] = coll->left;
+    memcpy(args + 1, coll->call_args, sizeof(Node*) * (size_t)n);
+    Node *call = newCallExprNode(newVarNode(intern_string("__glow_range")), args, n + 1);
+    call->line = coll->line;
+    return compile_expr(call, -1);
+}
+
 static int compile_expr(Node *n, int target_reg) {
     if (!n) {
         return -1;
@@ -2647,7 +2665,8 @@ static int compile_expr(Node *n, int target_reg) {
             int start_reg = next_free_reg;
 
             // 1. Compile the collection/iterable first (e.g. n->left)
-            int coll_reg = compile_expr(n->left, -1);
+            unsigned char counts;
+            int coll_reg = compile_walked(n->left, &counts);
 
             // 2. Allocate the destination list literal register (which is `reg`)
             int idx_list = bc_emit(compiling_bc, OP_LIST_LITERAL, 0, 0);
@@ -2671,6 +2690,7 @@ static int compile_expr(Node *n, int target_reg) {
 
             // 6. Emit iterator next
             int jf_idx = bc_emit_reg(compiling_bc, OP_ITER_NEXT, val_reg, iter_reg, 0);
+            compiling_bc->code[jf_idx].type = counts;
 
             // 7. Store in the variable if it is global or typed
             if (val_reg != var_reg) emit_store_name(n->comp_var, val_reg, OP_STORE_VAR);

@@ -281,8 +281,8 @@ A buffer is one block of `float32`, `float16`, `int32`, `int8` or `uint8` number
 A slice is a view of the same memory. `fs.mmap_buffer` makes a buffer of a file without reading it first.
 
 ### Ranges
-`every i from a to b` counts without building a list. `range(n)` builds a list of `n` integers, also in
-`for each i in range(n)`.
+`every i from a to b` and `for each i in range(n)` count without building a list. Anywhere else, `range(n)`
+builds a list of `n` integers.
 
 ---
 

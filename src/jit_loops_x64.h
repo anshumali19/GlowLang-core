@@ -243,6 +243,15 @@ static void lc_item(LoopCode *c, int list, int index) {
     lc_fail(c, CC_AE);                      /* also below zero: from the end */
 }
 
+static void x_mem(JITBuffer *b, int op, int reg, int base, size_t offset) {   /* reg op= [base + offset], or the other way round */
+    jit_emit_byte(b, (uint8_t)(0x48 | (reg >> 3) << 2 | base >> 3)); jit_emit_byte(b, (uint8_t)op);
+    x_at(b, reg, base, (int32_t)offset);
+}
+static void lc_count(JITBuffer *b, int store, int m, int r) {
+    lc_load(b, RAX, r); x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
+    x_mem(b, store ? 0x89 : 0x8b, m, RAX, offsetof(Counter, next));   /* mov */
+}
+
 static void lc_field(LoopCode *c, int object, const Instruction *p) {
     JITBuffer *b = c->buf;
     int s = lc_source(c, object), at = (int)(p->cache[0].val - 1);
@@ -488,6 +497,18 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
         case OP_ITER_NEXT:
             lc_load(b, RAX, l->reg[lc_source(c, v[0])]);
             x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
+            if (p->type) {
+                int home = c->home[lc_source(c, v[0])], next = home < 0 ? RCX : home;
+                if (home < 0) x_mem(b, 0x8b, next, RAX, offsetof(Counter, next));    /* mov next, [rax + next] */
+                x_mem(b, 0x3b, next, RAX, offsetof(Counter, stop));                  /* cmp next, [rax + stop] */
+                lc_go(c, CC_E, p->arg);
+                lc_mov(b, RDX, next);
+                x_mem(b, 0x03, next, RAX, offsetof(Counter, step));                  /* add next, [rax + step] */
+                if (home < 0) x_mem(b, 0x89, next, RAX, offsetof(Counter, next));    /* mov [rax + next], next */
+                lc_mov(b, RAX, RDX);
+                lc_set_int(c, live, w);
+                return;
+            }
             X(b, "\x48\x8b"); x_at(b, RCX, RAX, offsetof(Iterator, index));      /* mov rcx, [rax + index] */
             X(b, "\x48\x8b"); x_at(b, RDX, RAX, offsetof(Iterator, iterable));   /* mov rdx, [rax + iterable] */
             x_shift(b, X_SHL, RDX, 16); x_shift(b, X_SHR, RDX, 16);
@@ -586,12 +607,13 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         x_shift(b, X_SHR, RAX, 48);
         jit_emit_byte(b, 0x3d); jit_emit_u32(b, lc_tag(l->kind[v]));   /* cmp eax, tag */
         lc_jump(c, CC_NE, NO_COPY, 0);
-        if (l->kind[v] == LV_ITER) {
+        if (l->kind[v] == LV_ITER || l->kind[v] == LV_COUNTER) {
             lc_load(b, RAX, l->reg[v]);
             x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
             lc_jump(c, CC_E, NO_COPY, 0);      /* an object that is none */
-            X(b, "\x80\xb8"); jit_emit_u32(b, offsetof(GCObject, type)); jit_emit_byte(b, OBJ_ITERATOR);   /* cmp byte [rax + type], OBJ_ITERATOR */
+            X(b, "\x80\xb8"); jit_emit_u32(b, offsetof(GCObject, type)); jit_emit_byte(b, l->kind[v] == LV_ITER ? OBJ_ITERATOR : OBJ_COUNTER);   /* cmp byte [rax + type], ... */
             lc_jump(c, CC_NE, NO_COPY, 0);
+            if (l->kind[v] == LV_COUNTER) continue;
             X(b, "\x48\x8b"); x_at(b, RAX, RAX, offsetof(Iterator, iterable));                            /* mov rax, [rax + iterable] */
             x_shift(b, X_SHR, RAX, 48);
             jit_emit_byte(b, 0x3d); jit_emit_u32(b, lc_tag(LV_LIST));
@@ -601,7 +623,8 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     }
     lc_enter_fields(c);
     for (int v = 0; v < l->n; v++) {
-        if (!(l->live[l->head] & loop_bit(v)) || l->kind[v] != LV_INT || c->home[v] < 0) continue;
+        if (!(l->live[l->head] & loop_bit(v)) || (l->kind[v] != LV_INT && l->kind[v] != LV_COUNTER) || c->home[v] < 0) continue;
+        if (l->kind[v] == LV_COUNTER) { lc_count(b, 0, c->home[v], l->reg[v]); continue; }
         lc_load(b, c->home[v], l->reg[v]);
         x_shift(b, X_SHL, c->home[v], 16);
     }

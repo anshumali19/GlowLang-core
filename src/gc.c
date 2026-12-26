@@ -723,7 +723,7 @@ static void gc_trace_object(GCObject *obj) {
             gc_mark_dict_keys(d);
             break;
         }
-        case OBJ_SQLITE_ITER: break;
+        case OBJ_COUNTER: case OBJ_SQLITE_ITER: break;
         case OBJ_SQLITE_HANDLE: break;
         case OBJ_LOCK: case OBJ_TCP: break;
         case OBJ_BIGINT: break;
