@@ -16,15 +16,17 @@
 **GlowLang** is a general-purpose programming language with a syntax close to Python and English
 (`show`, `when` / `otherwise`, `every`, `blueprint`), written in C. Programs run on a register
 bytecode virtual machine with JIT compilers for x86-64 and ARM64 and a generational garbage
-collector, and on the benchmarks below they finish 1.7× to 13.4× faster than CPython and, where
+collector, and on the benchmarks below they finish 1.6× to 12.8× faster than CPython and, where
 both were measured, use less CPU energy than CPython.
 It ships with what scripts, tools and web services need: an HTTP server and client, PostgreSQL and
 SQLite, WebSockets, JSON, TOML, YAML, JWT / OAuth logins, single-file packaging (`glowlang package`)
 and its own package manager, `gdu`.
 
-The current version is **1.17.2** ([what's new](docs/release_notes_1.17.2.md): much faster loops and
-method calls, `glowlang check` finds undefined names, and fixes for a security hole in `gdu` on
-Windows and one in limited modules). 1.17.1 ([what's new](docs/release_notes_1.17.1.md)) brought
+The current version is **1.17.3** ([what's new](docs/release_notes_1.17.3.md): loops over `range`,
+with rounding, `math` and linked objects are faster). 1.17.2
+([what's new](docs/release_notes_1.17.2.md)) made loops and method calls much faster, taught
+`glowlang check` to find undefined names, and fixed a security hole in `gdu` on Windows and one in
+limited modules. 1.17.1 ([what's new](docs/release_notes_1.17.1.md)) brought
 GlowLang's own words such as `give back`, `loop when` and `choose`. In 1.17.0
 ([what's new](docs/release_notes_1.17.0.md)) workers on several cores learned to read and write one
 shared buffer without copying it. 1.16.0 ([what's new](docs/release_notes_1.16.0.md)) brought
@@ -102,13 +104,15 @@ and names that nothing defines without running anything, and `gdu install <packa
 
 | Command | What it does |
 |---|---|
+| `glowlang check app.glow` | Finds syntax errors and names that nothing defines, without running anything |
 | `glowlang new myapi` | A working web API: sign-up, login, a database and tests (`--cli` for a command-line tool) |
 | `glowlang watch app.glow` | Runs it, and again each time you save a `.glow` file |
 | `glowlang test` | Runs the `test_` functions in every `test_*.glow` file ([guide](docs/testing_your_code.md)) |
 | `glowlang fmt` | Re-indents every `.glow` file the same way (`--check` for CI) |
 | `glowlang package app.glow` | One executable to copy anywhere; `--target linux-x64` and friends build for another system |
 | `glowlang build --c app.glow` | The same executable, with its typed functions on numbers and buffers compiled to C ([how](docs/language_reference.md#compiling-typed-functions-to-c)) |
-| `glowlang profile app.glow` | Runs it, then lists the lines that ran most and the time each function took |
+| `glowlang profile app.glow` | Runs it, then lists the lines that ran most and the time each function took; `--energy` shows the energy the CPU used instead ([where it works](docs/profiler_guide.md)) |
+| `glowlang run --allow net:api.example.com app.glow` | Runs it with only the permissions you list ([how](docs/module_permissions.md)) |
 
 ## 🏗️ The language at a glance
 
@@ -255,29 +259,29 @@ PostgreSQL is built in too: see [postgres.md](docs/postgres.md).
 GlowLang against ten other languages on the same seven programs, measured with
 [`benchmarks/run-benchmarks.sh`](benchmarks/run-benchmarks.sh): whole-process wall time
 (startup included), median of 15 runs, and every language must print the same answer as GlowLang.
-C, Go and Rust are compiled first, and the build is not timed. GlowLang 1.17.2 on Linux (WSL 2),
+C, Go and Rust are compiled first, and the build is not timed. GlowLang 1.17.3 on Linux (WSL 2),
 Intel Core i7-14650HX.
 
-| Benchmark | GlowLang 1.17.2 | CPython 3.14 | Node.js 22 | PyPy 3.11 | Lua 5.4 | LuaJIT 2.1 | Ruby 3.3 | PHP 8.5 | Go 1.26 | Rust 1.93 | C (gcc -O2) |
+| Benchmark | GlowLang 1.17.3 | CPython 3.14 | Node.js 22 | PyPy 3.11 | Lua 5.4 | LuaJIT 2.1 | Ruby 3.3 | PHP 8.5 | Go 1.26 | Rust 1.93 | C (gcc -O2) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Fibonacci (sum fib 0..29) | 28 ms | 84 ms | 69 ms | 50 ms | 54 ms | 12 ms | 101 ms | 44 ms | 8 ms | 5 ms | 4 ms |
-| Loop (1M additions) | 4 ms | 59 ms | 63 ms | 19 ms | 8 ms | 3 ms | 50 ms | 11 ms | 3 ms | 3 ms | 3 ms |
-| Ackermann(3, 8) | 33 ms | 140 ms | 78 ms | 66 ms | 33 ms | 8 ms | 86 ms | 43 ms | 14 ms | 11 ms | 4 ms |
-| N-Queens (N=10, objects) | 13 ms | 61 ms | 65 ms | 51 ms | 42 ms | 11 ms | 125 ms | 33 ms | 6 ms | 5 ms | 5 ms |
-| Dijkstra (1000 nodes) | 17 ms | 119 ms | 81 ms | 38 ms | 42 ms | 13 ms | 147 ms | 51 ms | 9 ms | 6 ms | 5 ms |
-| Lists + dict (1M push, 200k keys) | 41 ms | 184 ms | 146 ms | 102 ms | 154 ms | 50 ms | 205 ms | 42 ms | 50 ms | 44 ms | 34 ms |
-| Strings (200k concat + split) | 28 ms | 46 ms | 94 ms | 38 ms | 99 ms | 58 ms | 101 ms | 21 ms | 24 ms | 16 ms | 15 ms |
+| Fibonacci (sum fib 0..29) | 27 ms | 84 ms | 70 ms | 48 ms | 54 ms | 12 ms | 99 ms | 43 ms | 8 ms | 5 ms | 4 ms |
+| Loop (1M additions) | 5 ms | 58 ms | 63 ms | 21 ms | 8 ms | 3 ms | 51 ms | 12 ms | 3 ms | 3 ms | 3 ms |
+| Ackermann(3, 8) | 35 ms | 138 ms | 81 ms | 70 ms | 34 ms | 8 ms | 85 ms | 42 ms | 14 ms | 11 ms | 4 ms |
+| N-Queens (N=10, objects) | 13 ms | 60 ms | 69 ms | 50 ms | 41 ms | 11 ms | 122 ms | 32 ms | 6 ms | 5 ms | 5 ms |
+| Dijkstra (1000 nodes) | 18 ms | 118 ms | 80 ms | 39 ms | 42 ms | 14 ms | 145 ms | 51 ms | 8 ms | 6 ms | 5 ms |
+| Lists + dict (1M push, 200k keys) | 42 ms | 184 ms | 147 ms | 100 ms | 149 ms | 49 ms | 204 ms | 43 ms | 48 ms | 44 ms | 34 ms |
+| Strings (200k concat + split) | 29 ms | 47 ms | 92 ms | 37 ms | 100 ms | 57 ms | 104 ms | 21 ms | 25 ms | 16 ms | 15 ms |
 
 In short:
 
-- GlowLang finished first against CPython (1.7× to 13.4×), Node.js (2.4× to 14.3×), Ruby
-  (2.6× to 11.3×) and PyPy (1.4× to 4.3×) on all seven programs. Most of Node.js's time here is
-  its 60 ms start-up.
-- Lua 5.4 was slower on six (1.7× to 3.8×) and even on Ackermann.
+- GlowLang finished first against CPython (1.6× to 12.8×), Node.js (2.3× to 13.8×), Ruby
+  (2.4× to 11.1×) and PyPy (1.3× to 4.5×) on all seven programs. Most of Node.js's time here is
+  its 63 ms start-up.
+- Lua 5.4 was slower on six (1.7× to 3.5×) and even on Ackermann.
 - PHP was faster on Strings (1.4×) and even on Lists + dict; GlowLang was faster on the
   other five.
 - LuaJIT, Go, Rust and C were faster on nearly everything, by 1.1× to about 8×. GlowLang beat
-  LuaJIT on Strings (2.1×) and Lists + dict (1.2×), and Go on Lists + dict (1.2×), where Rust was
+  LuaJIT on Strings (2.0×) and Lists + dict (1.2×), and Go on Lists + dict (1.1×), where Rust was
   within 10% of it.
 
 The report with each language's ratios and the machine details is
@@ -325,6 +329,7 @@ difference; that has not been done or measured yet.
 
 ### Energy
 
+1.17.3 has not been measured on Windows yet, so this section and the Windows table above show 1.17.2.
 CPU energy for one pass of each program's work, GlowLang 1.17.2 (Store), Python 3.13.15 and
 Node.js 24.21 on the same Windows PC, from [`benchmarks/run-benchmarks.ps1`](benchmarks/run-benchmarks.ps1). It
 reads the CPU package's RAPL energy counter and takes off the idle draw read around each batch.
@@ -333,21 +338,24 @@ many passes.
 
 | Benchmark | GlowLang 1.17.2 | CPython 3.13 | Python uses | Node.js 24 | Node.js uses |
 |---|---:|---:|---:|---:|---:|
-| Fibonacci (sum fib 0..29) | 0.65 J | unsteady | - | 0.22 J | 0.34× |
-| Loop (1M additions) | unsteady | 1.89 J | - | 0.01 J | - |
-| Ackermann(3, 8) | unsteady | 4.09 J | - | 0.31 J | - |
+| Fibonacci (sum fib 0..29) ¹ | 0.65 J | 3.01 J | 4.62× | 0.23 J | 0.35× |
+| Loop (1M additions) ² | 0.013 J | 1.89 J | about 150× | 0.01 J | - |
+| Ackermann(3, 8) ¹ | 0.72 J | 4.15 J | 5.80× | 0.32 J | 0.45× |
 | N-Queens (N=10, objects) | 0.22 J | 1.95 J | 8.90× | 0.08 J | 0.38× |
 | Dijkstra (1000 nodes) | 0.28 J | 4.48 J | 16.11× | 0.10 J | 0.35× |
 | Lists + dict (1M push, 200k keys) | 0.88 J | 5.58 J | 6.33× | 1.16 J | 1.32× |
 | Strings (200k concat + split) | 0.50 J | 1.38 J | 2.76× | 0.17 J | 0.34× |
 
-Python used more energy than GlowLang on every row with two steady readings. Node.js's JIT used
-less than GlowLang on all of them except Lists + dict. N-Queens and Dijkstra take less than half
-of what they took with 1.17.1 (0.51 J and 0.61 J). For the gaps, a second run the same night read
-3.01 J for Python on Fibonacci and 0.72 J for GlowLang on Ackermann. GlowLang's Loop was unsteady in
-both runs; four batches of that program alone read 0.012 to 0.013 J (0.07 J with 1.17.1).
+¹ From a second run the same night: Python's Fibonacci or GlowLang's Ackermann was unsteady in the
+first. ² GlowLang's Loop was unsteady in both runs, so it was measured alone: four batches read 0.012
+to 0.013 J. Node.js's reading is too small to give a ratio.
 
-"Unsteady" means other programs changed the PC's draw too much during that reading. The report
+Python used more energy than GlowLang on all seven programs. Node.js's JIT used less than GlowLang
+on five and more on Lists + dict. N-Queens and Dijkstra take less than half of what they took with
+1.17.1 (0.51 J and 0.61 J), and Loop about a fifth (0.07 J).
+
+"Unsteady" means two readings of the same program differed by more than 15%, or the PC's idle draw
+changed too much around them, so that number is not used. The report
 is [benchmarks/RESULTS-energy-windows.md](benchmarks/RESULTS-energy-windows.md). Repeated runs on
 this laptop agree within about 27%, so read the ratios as rough.
 
@@ -360,15 +368,16 @@ How the standard modules compare with their Python counterparts is in
 | Category | What exists today |
 |----------|-------------------|
 | **Syntax** | `show`, `when` / `eif` / `otherwise`, `every`, `for each key, value in`, `is in`, `loop when`, `blueprint`, `action` / `func`, `give back`, `choose` / `option`, `enum`, `attempt` / `catch` / `always`, `using` blocks, generators (`hand out`, `hand out from`, `next`), decorators (`@cache`), unpacking (`let a, b = b, a`), named arguments, `...rest` / `**opts` and `...spread` / `**dict`, `??` and `?.`, list / dict / set comprehensions |
-| **Runtime** | Register bytecode VM; JIT compilers for x86-64 (Windows and System V) and ARM64 (Apple silicon, ARM Linux) with on-stack replacement for hot loops; generational, non-moving garbage collector |
+| **Runtime** | Register bytecode VM; JIT compilers for x86-64 (Windows and System V) and ARM64 (Apple silicon, ARM Linux) with on-stack replacement for hot loops, which keep their variables in CPU registers; generational, non-moving garbage collector |
 | **Numbers** | Integers of any size (never overflow), floats, exact `**`, Python-style `//` and `%`, bitwise `& \| ^ ~ << >>`, literals like `0xff`, `0b1010` and `1_000` |
 | **Collections** | Lists, dicts and sets compared by contents; slices with steps; `sort`, `map`, `filter`, `reduce`, `in_order`, `backwards`, `numbered`, `pair_up`, `min`, `max`, `sum`; a heap, a deque and counting (`collections`); a size-limited cache with expiry (`lru`) |
 | **Web** | HTTP server and HTTPS client (`http.request`: certificate checks, redirects, timeouts), the GlowWeb framework, WebSocket client and server (RFC 6455); URLs (`url`), Mustache templates (`template`), Markdown to HTML (`markdown`), JSON Schema checks (`schema`) |
 | **Databases** | SQLite built in; a PostgreSQL client with TLS, SCRAM logins, parameterized queries and transactions; Redis |
 | **Security** | SHA-256, HMAC, BLAKE3, random tokens; JWT signing and checking (HS / RS / ES); OAuth 2.0 and OpenID Connect sign-in with Google, Microsoft and GitHub presets; [module permissions](docs/module_permissions.md): `use "m.glow" with ["read:data/", "net:api.example.com"]` limits what a module can reach |
+| **Other languages** | C functions through `ffi`; Python and JavaScript packages through [`bridge`](docs/bridge_guide.md), which needs Python or Node.js installed |
 | **Services** | Clients for Razorpay, WhatsApp Cloud API, SMS through Twilio and Google Sheets |
-| **Data** | Flat numeric arrays (`tensor`, with AVX2 + FMA on x86-64); small pure-GlowLang modules on lists for matrices (`glownum`), tables (`glowframe`), classic ML (`glowlearn`), autograd (`glowgrad`) and text (`glowtext`) |
-| **Concurrency** | `spawn` on OS threads with a global interpreter lock; `parallel.map` and `parallel.Pool` on workers (threads with an interpreter and heap each) for every core; channels, tasks and timers in `lib/async.glow` |
+| **Data** | Typed buffers of 1, 2 or 4 bytes per number, shared between workers or read straight from a file (`buffer`, `fs.mmap_buffer`); flat numeric arrays (`tensor`, with AVX2 + FMA on x86-64); small pure-GlowLang modules on lists for matrices (`glownum`), tables (`glowframe`), classic ML (`glowlearn`), autograd (`glowgrad`) and text (`glowtext`) |
+| **Concurrency** | `spawn` on OS threads with a global interpreter lock; `parallel.map` and `parallel.Pool` on workers (threads with an interpreter and heap each) for every core; `parallel.fill` for several workers on one shared buffer; channels, tasks and timers in `lib/async.glow` |
 | **Text** | Unicode strings (lengths and slices count characters), f-strings, regular expressions, JSON, CSV with quoted cells, TOML, YAML and INI config files, line diffs in `diff -u` form (`diff`), wrapping and shortening (`textwrap`) |
 | **Tooling** | `check`, `trace`, `debug`, `profile` and `package` subcommands; a language server (errors, completion, hover, go-to-definition); the `gdu` package manager; C/C++ embedding (`src/glowlang_embed.h`) |
 | **Apps** | Log lines with levels and fields, as text or JSON (`log`); settings from `.env` files (`dotenv`); semantic versions and npm-style ranges (`semver`); cron schedules and their next run (`cron`); calls retried with growing waits (`retry`); sizes, durations and URL slugs as people write them (`humanize`) |
@@ -383,22 +392,22 @@ How the standard modules compare with their Python counterparts is in
 - [Apps, websites and softwares made in GlowLang](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/README.md): the GlowLang Playground Studio, GlowCRM, inventory web app, churn API, GlowBot and mini-compiler
 - [Tools you can ship as one file](APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/tools/README.md): a log summarizer, CSV cleaner, folder backup, API checker and bulk renamer, each a single executable with `glowlang package`
 - [Language Reference](docs/language_reference.md): every statement, operator and built-in
-- [Release notes 1.17.2](docs/release_notes_1.17.2.md) (and [1.17.1](docs/release_notes_1.17.1.md), [1.17.0](docs/release_notes_1.17.0.md), [1.16.10](docs/release_notes_1.16.10.md), [1.16.9](docs/release_notes_1.16.9.md), [1.16.8](docs/release_notes_1.16.8.md), [1.16.7](docs/release_notes_1.16.7.md), [1.16.6](docs/release_notes_1.16.6.md), [1.16.5](docs/release_notes_1.16.5.md), [1.16.4](docs/release_notes_1.16.4.md), [1.16.3](docs/release_notes_1.16.3.md), [1.16.2](docs/release_notes_1.16.2.md), [1.16.1](docs/release_notes_1.16.1.md), [1.16.0](docs/release_notes_1.16.0.md), [1.15.0](docs/release_notes_1.15.0.md), [1.14.0](docs/release_notes_1.14.0.md), [1.13.0](docs/release_notes_1.13.0.md), [1.12.0](docs/release_notes_1.12.0.md), [1.11.0](docs/release_notes_1.11.0.md), [1.10.0](docs/release_notes_1.10.0.md), [1.9.0](docs/release_notes_1.9.0.md), [1.8.0](docs/release_notes_1.8.0.md))
+- [Release notes 1.17.3](docs/release_notes_1.17.3.md) (and [1.17.2](docs/release_notes_1.17.2.md), [1.17.1](docs/release_notes_1.17.1.md), [1.17.0](docs/release_notes_1.17.0.md), [1.16.10](docs/release_notes_1.16.10.md), [1.16.9](docs/release_notes_1.16.9.md), [1.16.8](docs/release_notes_1.16.8.md), [1.16.7](docs/release_notes_1.16.7.md), [1.16.6](docs/release_notes_1.16.6.md), [1.16.5](docs/release_notes_1.16.5.md), [1.16.4](docs/release_notes_1.16.4.md), [1.16.3](docs/release_notes_1.16.3.md), [1.16.2](docs/release_notes_1.16.2.md), [1.16.1](docs/release_notes_1.16.1.md), [1.16.0](docs/release_notes_1.16.0.md), [1.15.0](docs/release_notes_1.15.0.md), [1.14.0](docs/release_notes_1.14.0.md), [1.13.0](docs/release_notes_1.13.0.md), [1.12.0](docs/release_notes_1.12.0.md), [1.11.0](docs/release_notes_1.11.0.md), [1.10.0](docs/release_notes_1.10.0.md), [1.9.0](docs/release_notes_1.9.0.md), [1.8.0](docs/release_notes_1.8.0.md), [1.7.0](docs/release_notes_1.7.0.md))
 
 **Building things**
 - Web: [web guide](docs/web_guide.md), [GlowWeb tutorial](docs/glowweb_tutorial.md), [WebSockets](docs/websocket.md)
-- Data: [PostgreSQL](docs/postgres.md), [tensors](docs/tensor_guide.md), [data and ML modules](docs/ai_libraries.md)
+- Data: [PostgreSQL](docs/postgres.md), [tensors](docs/tensor_guide.md), [data and ML modules](docs/ai_libraries.md), [which one to use for machine learning](docs/ai_ml_guide.md), [a small neural network](docs/glowai_tutorial.md)
 - Logins and services: [JWT and OAuth](docs/jwt_oauth.md), [Razorpay, WhatsApp, SMS, Google Sheets](docs/services.md)
-- Programs and scripts: [concurrency](docs/concurrency_guide.md), [async](docs/async_guide.md), [processes](docs/process_guide.md), [shell scripting](docs/shell_scripting.md), [FFI](docs/ffi_guide.md), [embedding in C/C++](docs/embedding_guide.md)
+- Programs and scripts: [concurrency](docs/concurrency_guide.md), [async](docs/async_guide.md), [processes](docs/process_guide.md), [shell scripting](docs/shell_scripting.md), [FFI](docs/ffi_guide.md), [Python and JavaScript](docs/bridge_guide.md), [embedding in C/C++](docs/embedding_guide.md)
 - Packages: [writing a package](docs/package_authoring.md), [the ecosystem](docs/ecosystem_guide.md)
 - Standard modules (CSV, TOML, YAML, `.env`, templates, Markdown, JSON Schema, URLs, logging, caches, diffs, ...): [the reference](docs/language_reference.md#18-standard-library), and their speed against Python in [benchmarks/libs](benchmarks/libs/README.md)
 
 **Running and shipping**
 - [Testing your code with `glowlang test`](docs/testing_your_code.md), [debugger](docs/debugger_guide.md), [profiler](docs/profiler_guide.md), [optimization](docs/optimization_guide.md)
-- [Deployment](docs/deployment_guide.md), [production deployment](docs/production_deployment.md), [CI/CD](docs/cicd_setup.md)
+- [Deployment](docs/deployment_guide.md), [production deployment](docs/production_deployment.md), [CI/CD](docs/cicd_setup.md), [WebAssembly](docs/wasm_deployment.md) (experimental)
 
 **Inside GlowLang**
-- [Architecture](ARCHITECTURE.md), [runtime internals](docs/runtime_internals.md) (VM, JIT, GC), [fuzzing](docs/fuzzing.md)
+- [Architecture](ARCHITECTURE.md), [runtime internals](docs/runtime_internals.md) (VM, JIT, GC), [testing GlowLang itself](docs/integration_testing.md), [fuzzing](docs/fuzzing.md)
 
 More guides and tutorials: [GlowLang-docs](https://github.com/anshumali19/GlowLang-docs).
 Complete example programs: [GlowLang-examples](https://github.com/anshumali19/GlowLang-examples).
@@ -414,7 +423,7 @@ under [Install](#-install).
 `glowlang run file.glow`. With no file, `glowlang` opens an interactive REPL.
 
 **Is GlowLang faster than Python?**
-On the benchmarks above it finishes 1.7× to 13.4× sooner than CPython 3.14, startup included. It
+On the benchmarks above it finishes 1.6× to 12.8× sooner than CPython 3.14, startup included. It
 is not as fast as compiled languages like C, Go or Rust.
 
 **Is GlowLang like Python?**
@@ -503,6 +512,7 @@ GlowLang/
 │   ├── opt.c               # Bytecode optimizer
 │   ├── vm.c                # Virtual machine, threads, GIL
 │   ├── jit.c               # JIT compiler (x86-64 and ARM64)
+│   ├── jit_loops*.h        # Its fast copies of hot loops
 │   ├── gc.c                # Generational garbage collector
 │   ├── stdlib.c            # Native standard library
 │   ├── regex.c             # Regular expressions
@@ -513,14 +523,15 @@ GlowLang/
 ├── book/                   # "Programming in GlowLang" official book & reader
 ├── APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/ # Showcase apps, webapps, tools and Playground Studio
 ├── editors/                # Editor integrations
-├── tools/                  # gdu, debugger, profiler, inspector
+├── tools/                  # gdu, debugger, profiler, inspector, fuzzers
 ├── docs/                   # Documentation
 └── Makefile / CMakeLists.txt
 ```
 
 ```
 Source (.glow) → Lexer → Parser → AST → Compiler → register bytecode → Optimizer
-    → Interpreter ⇄ JIT (functions after 5 calls, loops after 1000 iterations)
+    → Interpreter ⇄ JIT (functions after 5 calls, loops after 1000 iterations,
+                   fast copies of loops after 10,000)
     → generational GC
 ```
 
