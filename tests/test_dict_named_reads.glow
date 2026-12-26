@@ -152,3 +152,31 @@ every i from 1 to 100:
 end
 show "keys:", config.keys(), config["port"], "port" in config, json.stringify(config)
 show pairs.a, pairs.b, pairs.c, pairs.d
+
+# A smaller dict without the name, whose values hold its text just past the
+# keys, after a bigger dict that had the name there.
+func past_the_end(n, at):
+    let big = {}
+    every i from 1 to at:
+        big["k" + str(i)] = i
+    end
+    big["b"] = 7
+    let little = {"x": "b", "y": "b", "z": "b"}
+    let total = 0
+    every i from 1 to n:
+        total = total + read_either(big, little, i)
+    end
+    return total
+end
+func read_either(big, little, i):
+    let d = big
+    when i % 10 == 0:
+        d = little
+    end
+    return d.b ?? 0
+end
+let sums = []
+every at from 0 to 12:
+    sums.push(past_the_end(400, at))
+end
+show "past the end:", sums
