@@ -103,6 +103,35 @@ write only in a temporary folder, connect only to 127.0.0.1 and start no
 process. CI runs it on every push. Its first runs found five crashes, now
 fixed.
 
+## Compiled against interpreted: `make fuzz-jit`
+
+`tools/fuzz/jit.py` writes random programs and runs each one compiled and
+with the interpreter only. The output must be the same. Their loops mix whole
+numbers, numbers with a fraction, texts, bools, `none`, lists, dicts, buffers,
+objects, methods and small functions. Each function is first called with the
+usual kinds of values, so that the JIT compiles it for these, and then with
+surprises: another kind, a number at the limit, a joined text, an object of
+another class.
+
+```bash
+make fuzz-jit                   # one minute
+make fuzz-jit JIT_SECONDS=3600  # longer
+python3 tools/fuzz/jit.py --glow bin/glowlang_ubsan --seed 1234 --count 1  # one program again
+```
+
+The build under test reports memory errors and undefined behaviour, and makes
+the fast copy of a loop at once instead of after 10,000 rounds. A third of the
+programs also run under GC stress with the heap checked at each collection. A
+program whose outputs differ fails the run and is saved as
+`fuzz-jit-SEED.glow`, without the lines that are not needed to show the
+difference. CI runs it for 2 minutes on every push.
+
+To see how much it notices, it was run on older versions with known bugs and
+on builds with one check of the x86-64 fast loops removed. It found the wrong
+method that 1.17.0 could call, and 18 of the 28 removed checks, some only
+after thousands of programs. `tests/` covers 7 of the other 10, and the last 3 are
+backups of other checks.
+
 ## Differential fuzzer: `tools/fuzz/difffuzz.py`
 
 The C harnesses look for crashes and memory errors. Many of GlowLang's

@@ -83,6 +83,9 @@ jobs:
       - name: Call every built-in with odd arguments
         run: make fuzz-builtins
 
+      - name: Compare compiled and interpreted runs of random programs for 2 minutes
+        run: make fuzz-jit JIT_SECONDS=120
+
       - name: Keep the inputs that crashed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -91,6 +94,7 @@ jobs:
           path: |
             crash-*
             fuzz-formats-*.txt
+            fuzz-jit-*.glow
           if-no-files-found: ignore
 
       - name: Run C embedding test

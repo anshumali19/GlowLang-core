@@ -172,18 +172,27 @@ FORMAT_SECONDS ?= 120
 fuzz-formats: $(GLOWLANG_BIN)
 	./$(GLOWLANG_BIN) tools/fuzz/formats.glow $(FORMAT_SECONDS)
 
-# Every built-in function and method with odd arguments, on a build that
-# reports memory errors and undefined behaviour. The seed is printed; give it
-# again (BUILTINS_SEED=...) to repeat a run.
-BUILTINS_SEED ?= $(shell date +%s)
-fuzz-builtins: $(DEPS)
+# Reports memory errors and undefined behaviour, and makes the fast copy of a
+# loop at once instead of after 10,000 rounds.
+$(BIN_DIR)/glowlang_ubsan: $(DEPS)
 	mkdir -p $(BIN_DIR)
 	$(generate)
-	$(CC) $(ALL_SRC) -o $(BIN_DIR)/glowlang_ubsan $(CFLAGS_ASAN) -fsanitize=undefined -fno-sanitize=alignment $(LDFLAGS)
+	$(CC) $(ALL_SRC) -o $@ $(CFLAGS_ASAN) -DLOOP_HOT_ROUNDS=1 -fsanitize=undefined -fno-sanitize=alignment $(LDFLAGS)
 	$(clean-generated)
+
+# Random programs, compiled and interpreted, for JIT_SECONDS. One whose output
+# differs is saved as fuzz-jit-SEED.glow and fails the run.
+JIT_SECONDS ?= 60
+fuzz-jit: $(BIN_DIR)/glowlang_ubsan
+	python3 tools/fuzz/jit.py --glow $(BIN_DIR)/glowlang_ubsan --seconds $(JIT_SECONDS)
+
+# Every built-in function and method with odd arguments. The seed is printed;
+# give it again (BUILTINS_SEED=...) to repeat a run.
+BUILTINS_SEED ?= $(shell date +%s)
+fuzz-builtins: $(BIN_DIR)/glowlang_ubsan
 	python3 tools/fuzz/builtins.py --glow $(BIN_DIR)/glowlang_ubsan --seed $(BUILTINS_SEED)
 
-fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins
+fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins fuzz-jit
 	@echo "All fuzzers completed successfully."
 
 # Standalone tools
@@ -250,4 +259,4 @@ wasm: $(DEPS)
 	emcc $(filter-out $(SRC_DIR)/ffi.c,$(ALL_SRC)) -o $(BIN_DIR)/glowlang.js $(WASM_FLAGS)
 	$(clean-generated)
 
-.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins fuzz-all tools verify clean wasm
+.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins fuzz-jit fuzz-all tools verify clean wasm

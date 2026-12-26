@@ -109,6 +109,7 @@ fuzz-corpus/
 fuzz-*.log
 crash-*
 fuzz-formats-*.txt
+fuzz-jit-*.glow
 timeout-*
 oom-*
 
