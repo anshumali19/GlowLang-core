@@ -158,6 +158,7 @@ class Gen:
             (15, lambda: self.atom("bool")),
             (6, lambda: f"({r.choice(['c', 'p.c', self.element('text')])} {r.choice(['==', '!=', '<', '>='])} {r.choice(TEXTS[1:8])})"),
             (6, lambda: f"({any_kind()} {r.choice(['==', '!='])} {any_kind()})"),
+            (6, lambda: f"({r.choice([any_kind(), any_kind(), 'q', 'p.o'])} {r.choice(['==', '!='])} none)"),
             (6, lambda: f"same({any_kind()}, {any_kind()})"),
             (8, lambda: f"(not {self.condition(d)})"),
             (12, lambda: f"({c()} {r.choice(['and', 'or'])} {c()})"),
@@ -196,7 +197,7 @@ class Gen:
             f"b[{self.index()}] = {self.expr('int', 2)} % 1000",
             f"q = {r.choice(['p', 'os[' + self.index() + ']', 'q.o'])}",
             f"l = {r.choice(['ts', 's', 'ts', 'xs', self.expr('text', 2)])}",
-            f"{self.obj()}.o = {r.choice(['p', 'q'])}",
+            f"{self.obj()}.o = {r.choice(['p', 'q', 'p', 'q', 'none'])}",
             f"{self.obj()}.put({self.whole(2)})"]))
 
     def when(self, ind, depth):

@@ -301,13 +301,13 @@ static void lc_compare_texts(LoopCode *c, int op, const int *v) {
 
 /* The flags for v[0] compared with v[1]; returns the condition for op. */
 static int lc_compare(LoopCode *c, int op, const int *v) {
-    if (c->l->kind[v[0]] == LV_TEXT) { lc_compare_texts(c, op, v); return lc_condition(op); }
-    if (c->l->kind[v[0]] == LV_NUM || c->l->kind[v[1]] == LV_NUM) {
+    if (c->l->kind[v[0]] == LV_BOOL || c->l->kind[v[1]] == LV_NONE) { lc_boxed(c, 0, v[0]); lc_boxed(c, 1, v[1]); a64_emit(c->buf, a64_cmp(0, 1)); }
+    else if (c->l->kind[v[0]] == LV_TEXT) lc_compare_texts(c, op, v);
+    else if (c->l->kind[v[0]] == LV_NUM || c->l->kind[v[1]] == LV_NUM) {
         int a = lc_number(c, 0, v[0]);
         a64_emit(c->buf, a64_fcmp(a, lc_number(c, 1, v[1])));
         lc_fail(c, A64_VS);                       /* not a number */
     }
-    else if (c->l->kind[v[0]] == LV_BOOL) { lc_boxed(c, 0, v[0]); lc_boxed(c, 1, v[1]); a64_emit(c->buf, a64_cmp(0, 1)); }
     else lc_sum(c, A64_XZR, 1, v[0], v[1]);
     return lc_condition(op);
 }
