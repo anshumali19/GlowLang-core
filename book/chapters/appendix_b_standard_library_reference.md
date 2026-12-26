@@ -26,7 +26,7 @@ This is a selection of commands and APIs. See the [language reference](../../doc
 | `glowlang package <src.glow> [-o out] [--target <t>]` | Bundle script + imports onto runtime (`linux-x64`, `macos-arm64`, `macos-x64`, `windows-x64`) |
 | `glowlang new <name> [--cli]` | Scaffold a web/SQLite app or `--cli` project |
 | `glowlang --lsp` | Start JSON-RPC 2.0 Language Server over stdin/stdout |
-| `glowlang --version` / `--help` | Print version (`GlowLang 1.17.1`) or CLI help |
+| `glowlang --version` / `--help` | Print version (`GlowLang 1.17.2`) or CLI help |
 
 ### `gdu` Package Manager
 
