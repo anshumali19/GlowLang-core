@@ -4,9 +4,10 @@
    As on x86-64, a whole number in a CPU register is shifted left by 16, so
    that sums overflow the register exactly when they leave the 48-bit range,
    and comparisons need no change. x0, x1, x2, x9, x16 and x17 are for
-   calculations, x15 holds the address of the count of waiting threads, and
-   x19 is R, as in the rest of the compiled code. The ordinary code keeps
-   nothing in the other registers, so nothing needs restoring. */
+   calculations, x15 holds the address of the count of waiting threads, x30 is
+   0 once the copy has done a round, and x19 is R, as in the rest of the
+   compiled code. The ordinary code keeps nothing in the other registers, so
+   nothing needs restoring. */
 
 static const int loop_homes[] = { 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14 };
 
@@ -237,8 +238,8 @@ static void lc_take(LoopCode *c, uint64_t live, int w) {
 /* Back to the start on condition cc; another thread may be waiting to run. */
 static void lc_round(LoopCode *c, int cc) {
     uint32_t skip = cc == CC_ALWAYS ? 0 : a64_bcond_fwd(c->buf, cc ^ 1);
-    a64_emit(c->buf, a64_ldr_w(9, 15, 0));
-    a64_emit(c->buf, a64_cmp_imm(9, 0));
+    a64_emit(c->buf, a64_ldr_w(30, 15, 0));
+    a64_emit(c->buf, a64_cmp_imm(30, 0));
     lc_jump(c, A64_NE, lc_exit(c, LEAVE_POLL, c->l->head, 0), 0);
     lc_jump(c, CC_ALWAYS, -1, c->l->head);
     if (cc != CC_ALWAYS) a64_link_here(c->buf, skip);
@@ -549,8 +550,15 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         lc_unbox(b, c->home[v]);
     }
     a64_mov_imm(b, 15, (uintptr_t)&glow_vm->gil.waiters);
+    a64_mov_imm(b, 30, 1);
     return 1;
 }
+
+static int lc_left(JITBuffer *b, const unsigned int *misses) {
+    a64_mov_imm(b, 0, (uintptr_t)(misses + 1)); a64_emit(b, a64_ldr_w(1, 0, 0)); a64_emit(b, a64_cmp_imm(1, 0));
+    return A64_NE;
+}
+static void lc_not_left(JITBuffer *b) { a64_emit(b, a64_str_w(31, 0, 0)); }
 
 /* Before the copy is left, once R has what the program still reads. */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses) {
@@ -558,8 +566,11 @@ static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misse
     if (e->miss) {
         a64_mov_imm(b, 0, (uintptr_t)misses);
         a64_emit(b, a64_ldr_w(1, 0, 0));
+        a64_emit(b, a64_cmp_imm(30, 0));
+        a64_emit(b, a64_csel(1, 31, 1, A64_EQ));
         a64_emit(b, a64_add_imm(1, 1, 1));
         a64_emit(b, a64_str_w(1, 0, 0));
+        a64_emit(b, a64_str_w(1, 0, 4));   /* not 0 */
     }
     if (e->how == LEAVE_POLL) a64_call(b, (const void *)glow_gil_yield);
 }

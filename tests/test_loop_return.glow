@@ -1,0 +1,174 @@
+# A hot loop that now and then does something its fast copy cannot do goes back
+# to the copy in the next round: with what the round in between changed
+use json
+
+func now_and_then(n, step):
+    let s = 0.5
+    let seen = []
+    every i from 1 to n:
+        s = s + i * 1.5
+        when i % step == 0:
+            seen.push(str(i))
+        end
+    end
+    return [s, len(seen), seen[len(seen) - 1]]
+end
+show "now and then:", now_and_then(40000, 20000), now_and_then(20000, 1000), now_and_then(20000, 7), now_and_then(20000, 2), now_and_then(20000, 1)
+
+# A variable that is something else after the round in between
+func changes(n, values):
+    let x = 1
+    let s = 0
+    let got = []
+    every i from 1 to n:
+        when i % 5000 == 0:
+            x = values[i / 5000 - 1]
+            got.push(str(s))
+        end
+        when type(x) == "int" or type(x) == "float":
+            s = s + x
+        otherwise:
+            s = s + 1
+        end
+    end
+    got.push(str(s))
+    return got
+end
+show "changes:", changes(30000, [2, 0.5, "text", none, 3, 1])
+show "changes:", changes(30000, [9007199254740993, 1, 0.25, [1], 140737488355327, -1])
+
+func lists(n):
+    let l = [1, 2, 3, 4]
+    let s = 0
+    every i from 0 to n:
+        when i % 3001 == 3000:
+            l = [i, 0.5, 2]
+            l.push(7)
+        end
+        when i % 7001 == 7000:
+            l[1] = "12"
+        end
+        s = s + int(l[i % 4])
+        l[2] = i % 10
+    end
+    return [s, l]
+end
+show "lists:", lists(40000)
+
+# The loop's function, module number and object are others after such a round
+func one(x):
+    return x + 1
+end
+func two(x):
+    return x + 2
+end
+let step = one
+let rates = {"tax": 0.5}
+blueprint Box:
+    action init(self, v):
+        self.v = v
+    end
+end
+blueprint Wide:
+    action init(self, v):
+        self.a = "a"
+        self.w = 100
+        self.v = v
+    end
+end
+func replaced(n):
+    let b = Box(1)
+    let s = 0
+    every i from 1 to n:
+        when i % 10000 == 0:
+            rates["tax"] = rates["tax"] + 0.25
+            rates["more" + str(i)] = i
+            b = Box(i)
+            s = json.parse(str(s))
+        end
+        s = s + rates.tax + b.v
+        b.v = b.v + 1
+    end
+    return [s, b.v, rates.tax]
+end
+show "replaced:", replaced(45000)
+func layouts(n):
+    let b = Box(1)
+    let s = 0
+    every i from 1 to n:
+        when i % 9001 == 0:
+            b = Wide(2)
+            s = s + len(str(i))
+        end
+        s = s + b.v
+    end
+    return s
+end
+show "layouts:", layouts(30000)
+
+func big(n):
+    let s = 1
+    let rounds = 0
+    every i from 1 to n:
+        s = s * 3
+        when s > 1000000000000000000000:
+            s = 1
+            rounds = rounds + 1
+        end
+    end
+    return [s, rounds]
+end
+show "big:", big(30000)
+
+# An error in such a round, and a loop inside a loop
+func fails(n):
+    let s = 0
+    try:
+        every i from 1 to n:
+            s = s + 1
+            when i % 9000 == 0:
+                s = s + 10 / (27000 - i)
+            end
+        end
+    catch e:
+        return [s, str(e)]
+    end
+    return s
+end
+show "fails:", fails(30000)
+
+func inner(n):
+    let total = 0
+    every j from 1 to n:
+        let s = 0
+        every i from 1 to 50:
+            s = s + i * j
+            when i == 1 or i == j:
+                s = s + len(str(i))
+            end
+        end
+        total = total + s
+    end
+    return total
+end
+show "inside:", inner(1000)
+
+func words(n, t):
+    let count = 0
+    every i from 0 to n:
+        when t[i % len(t)] == "a":
+            count = count + 1
+        end
+        when i % 6000 == 5999:
+            t = t + "xaé"
+        end
+        when i == 20000:
+            t = ["a", "b", "a"]
+        end
+        when i == 23000:
+            t = "abacus"
+        end
+    end
+    return [count, len(t)]
+end
+show "texts:", words(30000, "banana")

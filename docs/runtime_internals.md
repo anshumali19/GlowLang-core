@@ -115,7 +115,8 @@ functions called as `math.floor(x)` are written in too, and so is `math.sqrt`; a
 module or dict in a global, such as `math.pi`, is a constant in the copy. It reads the characters of an ASCII
 text and compares short texts, and reads and writes the fields an object already has. Where the copy meets
 something it cannot do (another
-text, an overflow, an error), the ordinary code goes on from the same instruction.
+text, an overflow, an error), the ordinary code goes on from the same instruction, and the next round starts in
+the copy again. A loop that has to leave the copy in its first round 64 times in a row stays in the ordinary code.
 
 ### Call Frames
 A call pushes a frame with the bytecode and instruction to return to, the closure, the first register
