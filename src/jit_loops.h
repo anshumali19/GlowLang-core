@@ -1056,6 +1056,7 @@ enum { EXPONENT_EXACT = 0x434, EXPONENT_ALL = 0x7ff };   /* of a double that is 
 static int lc_exponent(JITBuffer *b, int from, int least);        /* the condition for from's exponent being at least that */
 static int lc_inexact(JITBuffer *b, int from);                    /* the condition for from having a fraction or being 2^63 or more */
 static int lc_left(JITBuffer *b, const unsigned int *misses);     /* the condition for the copy having just been left in the middle */
+static void lc_not_left(JITBuffer *b);                            /* after that: notes that it is entered again */
 static uint32_t lc_hop(JITBuffer *b, int cc);
 static int lc_patch(JITBuffer *b, uint32_t at, uint32_t to);   /* 0: too far */
 static void lc_round(LoopCode *c, int cc);
@@ -1437,8 +1438,11 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
     for (int k = 0; k < c.nlarge; k++) reached &= lc_large(&c, &c.large[k]);
     uint32_t *at = malloc(sizeof(uint32_t) * (size_t)(made + 1));
     for (int k = 0; at && k < made; k++) { at[k] = b->size; lc_leave(&c, &c.exits[k], entry, misses, jumps, njumps); }
+    uint32_t back = b->size;
+    lc_not_left(b);
+    reached &= lc_patch(b, lc_hop(b, CC_ALWAYS), entry);
     uint32_t again = b->size;
-    reached &= lc_patch(b, lc_hop(b, lc_left(b, misses)), entry);
+    reached &= lc_patch(b, lc_hop(b, lc_left(b, misses)), back);
     for (int k = 0; at && k < c.npatches; k++) {
         LoopPatch *q = &c.patches[k];
         reached &= lc_patch(b, q->pos, q->exit == NO_COPY ? (uint32_t)b->size : q->exit >= 0 ? at[q->exit] : c.labels[q->label - head]);

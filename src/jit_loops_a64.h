@@ -502,7 +502,6 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     loop_assign(l, LV_NUM, loop_float_homes, sizeof(loop_float_homes) / sizeof(*loop_float_homes), c->home);
     for (int v = 0; v < l->n; v++) if (l->kind[v] == LV_NUM && c->home[v] < 0) return 0;
     a64_mov_imm(b, 0, (uintptr_t)misses);
-    a64_emit(b, a64_str_w(31, 0, 4));
     a64_emit(b, a64_ldr_w(0, 0, 0));
     a64_emit(b, a64_cmp_imm(0, LOOP_MAX_MISSES));
     lc_jump(c, A64_HS, NO_COPY, 0);
@@ -555,7 +554,11 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     return 1;
 }
 
-static int lc_left(JITBuffer *b, const unsigned int *misses) { lc_half(b, 0, misses + 1); a64_emit(b, a64_cmp_imm(0, 0)); return A64_NE; }
+static int lc_left(JITBuffer *b, const unsigned int *misses) {
+    a64_mov_imm(b, 0, (uintptr_t)(misses + 1)); a64_emit(b, a64_ldr_w(1, 0, 0)); a64_emit(b, a64_cmp_imm(1, 0));
+    return A64_NE;
+}
+static void lc_not_left(JITBuffer *b) { a64_emit(b, a64_str_w(31, 0, 0)); }
 
 /* Before the copy is left, once R has what the program still reads. */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses) {

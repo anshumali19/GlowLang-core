@@ -4,9 +4,9 @@
    A whole number in a CPU register is shifted left by 16, so that its 48 bits
    are the top ones: sums and products then overflow the register exactly when
    they leave the 48-bit range, and comparisons need no change. rax, rcx and
-   rdx are for calculations, r12 is R and r15 the whole number tag, as in the
-   rest of the compiled code. r13, which that needs too, is 0 until the copy
-   has done a round. */
+   rdx are for calculations, r12 is R, r13 where the interpreter resumes and
+   r15 the whole number tag, as in the rest of the compiled code. One more
+   (x_mark) is 0 until the copy has done a round. */
 
 enum { RAX, RCX, RDX, RBX };
 #ifdef GLOW_JIT_WIN64
@@ -303,12 +303,26 @@ static void lc_take(LoopCode *c, uint64_t live, int w) {
     else lc_set(c, live, w);
 }
 
+/* The register for that: one that no variable has, or rax, which cannot tell.
+   shortcut: then every exit counts for LOOP_MAX_MISSES; saving another register slows down short loops. */
+static int x_mark(const LoopCode *c) {
+    for (int k = 5; k >= 0; k--) {
+        int v = 0;
+        while (v < c->l->n && (c->home[v] != loop_homes[k] || c->l->kind[v] == LV_NUM)) v++;
+        if (v == c->l->n) return loop_homes[k];
+    }
+    return RAX;
+}
+
 /* Back to the start on condition cc; another thread may be waiting to run. */
 static void lc_round(LoopCode *c, int cc) {
     uint32_t skip = c->buf->size;
     if (cc != CC_ALWAYS) { jit_emit_byte(c->buf, (uint8_t)((cc ^ 1) - 0x10)); jit_emit_byte(c->buf, 0); }   /* j!cc over it */
-    X(c->buf, "\x49\xbd"); jit_emit_u64(c->buf, (uintptr_t)&glow_vm->gil.waiters);   /* mov r13, ... */
-    X(c->buf, "\x41\x83\x7d\x00\x00");      /* cmp dword [r13], 0 */
+    int mark = x_mark(c);
+    jit_emit_byte(c->buf, (uint8_t)(0x48 | mark >> 3)); jit_emit_byte(c->buf, (uint8_t)(0xb8 | (mark & 7)));   /* mov mark, ... */
+    jit_emit_u64(c->buf, (uintptr_t)&glow_vm->gil.waiters);
+    jit_emit_byte(c->buf, (uint8_t)(0x40 | mark >> 3)); jit_emit_byte(c->buf, 0x83);                          /* cmp dword [mark], 0 */
+    jit_emit_byte(c->buf, (uint8_t)(0x78 | (mark & 7))); X(c->buf, "\0\0");
     lc_jump(c, CC_NE, lc_exit(c, LEAVE_POLL, c->l->head, 0), 0);
     lc_jump(c, CC_ALWAYS, -1, c->l->head);
     if (cc != CC_ALWAYS && c->buf->size < c->buf->capacity) c->buf->code[skip + 1] = (uint8_t)(c->buf->size - (skip + 2));
@@ -616,7 +630,6 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     loop_assign(l, LV_NUM, loop_float_homes, sizeof(loop_float_homes) / sizeof(*loop_float_homes), c->home);
     for (int v = 0; v < l->n; v++) if (l->kind[v] == LV_NUM && c->home[v] < 0) return 0;
     emit_mov_rax_imm64(b, (uintptr_t)misses);
-    X(b, "\xc7\x40\x04\0\0\0\0");               /* mov dword [rax + 4], 0 */
     X(b, "\x83\x38"); jit_emit_byte(b, LOOP_MAX_MISSES);   /* cmp dword [rax], LOOP_MAX_MISSES */
     lc_jump(c, CC_AE, NO_COPY, 0);
     for (int k = 0; k < l->ncalls; k++) {   /* is the function still the one written in? */
@@ -666,7 +679,7 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         lc_load(b, c->home[v], l->reg[v]);
         x_shift(b, X_SHL, c->home[v], 16);
     }
-    X(b, "\x41\x55\x45\x31\xed");           /* push r13; xor r13d, r13d */
+    if (x_mark(c) != RAX) x_rr(b, X_XOR, x_mark(c), x_mark(c));
     int keep = x_kept(c);
     if (keep) { x_ri(b, X_SUB, 4, keep * 16); x_keep(b, 0x11, keep); }   /* sub rsp */
     for (int v = 0; v < l->n; v++) {
@@ -677,7 +690,11 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
     return 1;
 }
 
-static int lc_left(JITBuffer *b, const unsigned int *misses) { lc_half(b, RAX, misses + 1); x_rr(b, X_TEST, RAX, RAX); return CC_NE; }
+static int lc_left(JITBuffer *b, const unsigned int *misses) {
+    emit_mov_rax_imm64(b, (uintptr_t)(misses + 1)); X(b, "\x83\x38\x00");   /* cmp dword [rax], 0 */
+    return CC_NE;
+}
+static void lc_not_left(JITBuffer *b) { X(b, "\xc7\x00\0\0\0\0"); }          /* mov dword [rax], 0 */
 
 /* Before the copy is left, once R has what the program still reads. */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses) {
@@ -687,11 +704,12 @@ static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misse
     int keep = x_kept(c);
     if (keep) { x_keep(c->buf, 0x10, keep); x_ri(c->buf, X_ADD, 4, keep * 16); }
     if (e->miss) {
+        int mark = x_mark(c);
         emit_mov_rax_imm64(c->buf, (uintptr_t)misses);
-        X(c->buf, "\x31\xc9\x4d\x85\xed\x75\x02\x8b\x08");   /* xor ecx, ecx; test r13, r13; jne over the next; mov ecx, [rax] */
+        if (mark != RAX) { X(c->buf, "\x31\xc9"); x_rr(c->buf, X_TEST, mark, mark); X(c->buf, "\x75\x02"); }   /* xor ecx, ecx; jne over the next */
+        X(c->buf, "\x8b\x08");                  /* mov ecx, [rax] */
         X(c->buf, "\xff\xc1\x89\x08");          /* inc ecx; mov [rax], ecx */
         X(c->buf, "\xc7\x40\x04\1\0\0\0");      /* mov dword [rax + 4], 1 */
     }
-    X(c->buf, "\x41\x5d");                    /* pop r13 */
     if (e->how == LEAVE_POLL) { emit_mov_rax_imm64(c->buf, (uintptr_t)glow_gil_yield); emit_call_rax(c->buf); }
 }
