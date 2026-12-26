@@ -1017,7 +1017,7 @@ typedef struct { int how, i, miss; LoopLate late[LOOP_VARS]; } LoopExit;
 typedef struct { uint32_t pos; int exit, label; } LoopPatch;   /* exit -1: to the instruction label; NO_COPY: to the ordinary code after the copy */
 #define NO_COPY -2
 
-typedef struct { uint32_t from, back; int a, d, exit; } LoopLarge;   /* see lc_float_do */
+typedef struct { uint32_t from, back; int a, d, exit; } LoopAside;   /* see lc_large and, where a is -1, lc_from_end */
 
 typedef struct {
     JITBuffer *buf;
@@ -1028,7 +1028,7 @@ typedef struct {
     struct { int v; CacheEntry at; } fields[LOOP_FIELDS]; int nfields;   /* and fields: of the object v, the key and the place */
     LoopExit *exits; int nexits;
     LoopPatch *patches; int npatches;
-    LoopLarge *large; int nlarge;
+    LoopAside *aside; int nasides;
     uint32_t *labels;        /* per instruction, from head */
     int fail;                /* the exit for a failed check of this instruction, or -1 */
     int i;                   /* the instruction, or -1: on the way in */
@@ -1051,6 +1051,9 @@ static void lc_float_bits(JITBuffer *b, int to, int from);         /* the double
 static void lc_float_int(JITBuffer *b, int to, int from);          /* the double equal to a shifted whole number; changes from */
 static void lc_float_box(JITBuffer *b, int m, int from, int given);   /* m = what R holds for a number the copy calculated; given: unless m is a float, then that is it. Costs 2 */
 static void lc_float_load(LoopCode *c, int to);                    /* the number LC_RESULT, as R holds it; fails for any other value */
+static void lc_add_size(JITBuffer *b);                            /* the place += the size */
+static int lc_outside(JITBuffer *b);                              /* the condition for the place being below 0, or the size or more */
+static void lc_aside(LoopCode *c, int cc, int a, int d);
 static void lc_float_op(JITBuffer *b, int op, int a, int d);      /* 0 = a op d */
 enum { EXPONENT_EXACT = 0x434, EXPONENT_ALL = 0x7ff };   /* of a double that is 2^53, or infinite or not a number */
 static int lc_exponent(JITBuffer *b, int from, int least);        /* the condition for from's exponent being at least that */
@@ -1090,6 +1093,24 @@ static void lc_fail(LoopCode *c, int cc) {
     lc_jump(c, cc, c->fail, 0);
 }
 
+/* On condition cc, goes on behind the copy, which comes back here or leaves. */
+static void lc_aside(LoopCode *c, int cc, int a, int d) {
+    if (c->fail < 0) c->fail = lc_exit(c, LEAVE_AT, c->l->start ? c->l->start[c->i] : c->i, 1);
+    LoopAside *g = &c->aside[c->nasides++];
+    *g = (LoopAside){ .from = lc_hop(c->buf, cc), .a = a, .d = d, .exit = c->fail };
+    g->back = c->buf->size;
+}
+
+/* The place in a list or text that lc_item has in a register, next to the
+   size, was outside: one below 0 counts from the end. */
+static int lc_from_end(LoopCode *c, const LoopAside *g) {
+    int ok = lc_patch(c->buf, g->from, c->buf->size);
+    lc_add_size(c->buf);
+    ok &= lc_patch(c->buf, lc_hop(c->buf, lc_outside(c->buf) ^ 1), g->back);
+    lc_jump(c, CC_ALWAYS, g->exit, 0);
+    return ok;
+}
+
 /* Floating-point register 0 = a op d, unless the ordinary code has to do it: a
    division by zero, the root of a number below 0, and a sum or product of whole
    numbers that is 2^53 or more, which it calculates exactly. Whether a large
@@ -1099,12 +1120,9 @@ static void lc_float_do(LoopCode *c, int op, int a, int d) {
     lc_float_op(c->buf, op, a, d);
     int cc = lc_exponent(c->buf, 0, rounds ? EXPONENT_ALL : EXPONENT_EXACT);
     if (rounds) { lc_fail(c, cc); return; }
-    if (c->fail < 0) c->fail = lc_exit(c, LEAVE_AT, c->l->start ? c->l->start[c->i] : c->i, 1);
-    LoopLarge *g = &c->large[c->nlarge++];
-    *g = (LoopLarge){ .from = lc_hop(c->buf, cc), .a = a, .d = d, .exit = c->fail };
-    g->back = c->buf->size;
+    lc_aside(c, cc, a, d);
 }
-static int lc_large(LoopCode *c, const LoopLarge *g) {
+static int lc_large(LoopCode *c, const LoopAside *g) {
     int ok = lc_patch(c->buf, g->from, c->buf->size);
     lc_jump(c, lc_exponent(c->buf, 0, EXPONENT_ALL), g->exit, 0);
     if (g->a) ok &= lc_patch(c->buf, lc_hop(c->buf, lc_inexact(c->buf, g->a)), g->back);   /* 0 has the result now */
@@ -1410,8 +1428,8 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
     c.exits = malloc(sizeof(LoopExit) * (n * 3 + 1));
     c.patches = malloc(sizeof(LoopPatch) * (n * 14 + LOOP_VARS * 8 + LOOP_FIELDS * 5 + LOOP_CALLS * 5 + 1));
     c.labels = calloc(n, sizeof(uint32_t));
-    c.large = malloc(sizeof(LoopLarge) * (n + 1));
-    if (!owner->loop_misses || !c.exits || !c.patches || !c.labels || !c.large) goto done;
+    c.aside = malloc(sizeof(LoopAside) * (n + 1));
+    if (!owner->loop_misses || !c.exits || !c.patches || !c.labels || !c.aside) goto done;
 
     unsigned int *misses = &owner->loop_misses[at_head * 2];
     uint32_t entry = b->size, filled = loops->fill_at[at_head];
@@ -1435,7 +1453,7 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
         if (!jumped && did == 1 && targets[i]) { lc_flush(&c, l.live[i]); lc_nothing_late(&c); }   /* others jump to the next one */
     }
     int made = c.nexits, reached = 1;
-    for (int k = 0; k < c.nlarge; k++) reached &= lc_large(&c, &c.large[k]);
+    for (int k = 0; k < c.nasides; k++) reached &= c.aside[k].a < 0 ? lc_from_end(&c, &c.aside[k]) : lc_large(&c, &c.aside[k]);
     uint32_t *at = malloc(sizeof(uint32_t) * (size_t)(made + 1));
     for (int k = 0; at && k < made; k++) { at[k] = b->size; lc_leave(&c, &c.exits[k], entry, misses, jumps, njumps); }
     uint32_t back = b->size;
@@ -1452,7 +1470,7 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
     else loops->again[at_head] = again;
     free(at);
 done:
-    free(c.exits); free(c.patches); free(c.labels); free(c.large);
+    free(c.exits); free(c.patches); free(c.labels); free(c.aside);
     loop_free(&l);
     return ok;
 }
