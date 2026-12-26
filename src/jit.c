@@ -355,6 +355,15 @@ static int jit_bits_right(const Bytecode *bc, int i) {
     return v == value_none() || (v & ~(Value)1) == value_bool(0);
 }
 
+/* The constant on the right of instruction i, when it always is the whole
+   number loaded just before and fits in an instruction shifted up 16 bits;
+   else NULL. */
+static const Instruction *jit_small_right(const Bytecode *bc, int i, const unsigned char *targets) {
+    const Instruction *p = &bc->code[i];
+    if (!targets || i < 1 || targets[i] || p[-1].op != OP_CONST_INT || p[-1].r0 != p->r2 || p->r1 == p->r2) return NULL;
+    return p[-1].arg >= -32768 && p[-1].arg <= 32767 ? p - 1 : NULL;
+}
+
 /* Instruction i compares into pc->r0; can it fuse with the jump after it?
    Returns the jump's sense (0: jump if false, 1: jump if true) or -1. */
 static int jit_fusable_branch(const Bytecode *bc, int i, const unsigned char *targets) {
@@ -712,7 +721,15 @@ static void emit_zero_registers(JITBuffer *buf, int start, int end) {
        51 and 111 locals ran faster with plain stores (40%, 34%, 6%), one
        of 211 locals slower. */
     if (end - start <= 128) {
-        for (int i = start; i < end; i++) emit_mov_reg_rax(buf, i);
+        int i = start;
+        if (end - start >= 4) {   /* two at a time */
+            jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x6e); jit_emit_byte(buf, 0xc0); // movq xmm0, rax
+            jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x6c); jit_emit_byte(buf, 0xc0); // punpcklqdq xmm0, xmm0
+            for (; i + 1 < end; i += 2) {
+                jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x11); jit_emit_byte(buf, 0x84); jit_emit_byte(buf, 0x24); jit_emit_u32(buf, (uint32_t)(i * 8)); // movups [r12 + i*8], xmm0
+            }
+        }
+        for (; i < end; i++) emit_mov_reg_rax(buf, i);
         return;
     }
     /* lea rdi, [r12 + start*8]; mov ecx, end-start; rep stosq. rdi and rcx
@@ -1426,14 +1443,16 @@ static void emit_box_int_rax(JITBuffer *buf) {
 }
 
 /* Load the boxed R[r1], R[r2] into rax, rcx and check both are inline
-   ints, without unboxing them; anything else jumps to `slow`. */
-static void emit_int_tags_check(JITBuffer *buf, int r1, int r2, uint32_t *jne_a, uint32_t *jne_b) {
+   ints, without unboxing them; anything else jumps to `slow`. A constant on
+   the right (see jit_small_right) is not loaded. */
+static void emit_int_tags_check(JITBuffer *buf, int r1, int r2, const Instruction *small_int, uint32_t *jne_a, uint32_t *jne_b) {
     emit_mov_rax_reg(buf, r1);
-    emit_mov_rcx_reg(buf, r2);
+    if (!small_int) emit_mov_rcx_reg(buf, r2);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2); // mov rdx, rax
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
     jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7FF8
     *jne_a = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);
+    if (small_int) { *jne_b = *jne_a; return; }
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xca); // mov rdx, rcx
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
     jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7FF8
@@ -1778,18 +1797,21 @@ static void emit_float_binop(JITBuffer *buf, int op, int r1, int r2, JumpList *f
 // Inline integer add/sub; promotes to a double (exact for the whole 48-bit
 // range) when the result leaves the signed 48-bit range. Other operands try
 // inline float arithmetic, then fall back to slow_fn (a jit_int_* helper).
-static void emit_jit_int_arith(JITBuffer *buf, int is_sub, int r0, int r1, int r2, uintptr_t slow_fn, int i) {
+static void emit_jit_int_arith(JITBuffer *buf, int is_sub, int r0, int r1, int r2, const Instruction *small_int, uintptr_t slow_fn, int i) {
     uint32_t jne_a, jne_b;
     /* Add the payloads shifted to the top of the register: (a<<16)+(b<<16)
        overflows 64 bits exactly when a+b leaves the 48-bit range, so the
        overflow flag is the range check, and shifting back gives the new
        payload, ready for the tag. */
-    emit_int_tags_check(buf, r1, r2, &jne_a, &jne_b);
+    emit_int_tags_check(buf, r1, r2, small_int, &jne_a, &jne_b);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10); // shl rax, 16
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
-    if (is_sub) {
+    if (small_int) {
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, is_sub ? 0x2d : 0x05); jit_emit_u32(buf, (uint32_t)small_int->arg << 16); // sub / add rax, small << 16
+    } else if (is_sub) {
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x29); jit_emit_byte(buf, 0xc8); // sub rax, rcx
     } else {
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x01); jit_emit_byte(buf, 0xc8); // add rax, rcx
     }
     uint32_t jo_over = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x80); jit_emit_u32(buf, 0); // jo promote
@@ -1836,7 +1858,7 @@ static void emit_jit_int_mul(JITBuffer *buf, int r0, int r1, int r2, int i) {
     uint32_t jne_a, jne_b;
     /* (a<<16) * b overflows 64 bits exactly when a*b leaves the 48-bit
        range; shifting back gives the new payload. */
-    emit_int_tags_check(buf, r1, r2, &jne_a, &jne_b);
+    emit_int_tags_check(buf, r1, r2, NULL, &jne_a, &jne_b);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10); // shl rax, 16
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xf9); jit_emit_byte(buf, 0x10); // sar rcx, 16
@@ -2029,14 +2051,18 @@ static void emit_jump_if(JITBuffer *buf, int reg, int is_bool, int sense, int ta
 // following conditional jump (see jit_fusable_branch): it jumps to `target`
 // when the comparison is true (sense 1) or false (sense 0), and produces no
 // boolean at all.
-static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, uintptr_t slow_fn, int i,
+static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, const Instruction *small_int, uintptr_t slow_fn, int i,
                                 int bits, int sense, int target, JitJump *jumps, int *njumps) {
     uint32_t jne_a, jne_b;
     /* Shifted payloads keep their signed order, so they compare as they are. */
-    emit_int_tags_check(buf, r1, r2, &jne_a, &jne_b);
+    emit_int_tags_check(buf, r1, r2, small_int, &jne_a, &jne_b);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10); // shl rax, 16
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xc8); // cmp rax, rcx
+    if (small_int) {
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x3d); jit_emit_u32(buf, (uint32_t)small_int->arg << 16); // cmp rax, small << 16
+    } else {
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xc8); // cmp rax, rcx
+    }
     /* setcc / jcc condition codes for "true": l, g, le, ge, e */
     int neq = op == OP_NEQ, eq = op == OP_EQ_INT || neq;
     unsigned char cc_true = op == OP_LT_INT ? 0x0c : op == OP_GT_INT ? 0x0f : op == OP_LTE_INT ? 0x0e :
@@ -2141,16 +2167,16 @@ static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, 
 #define EMIT_CMP_MAYBE_FUSED(cmp_op) do { \
         int sense_ = jit_fusable_branch(bc, i, targets), bits_ = jit_bits_right(bc, i); \
         if (sense_ >= 0) { \
-            emit_jit_int_cmp_ex(&buf, (cmp_op), pc->r0, pc->r1, pc->r2, cmp_fn, i, bits_, sense_, bc->code[i + 1].arg, jumps, &jump_count); \
+            emit_jit_int_cmp_ex(&buf, (cmp_op), pc->r0, pc->r1, pc->r2, jit_small_right(bc, i, targets), cmp_fn, i, bits_, sense_, bc->code[i + 1].arg, jumps, &jump_count); \
             i++; \
             offsets[i] = buf.size; \
         } else { \
-            emit_jit_int_cmp(&buf, (cmp_op), pc->r0, pc->r1, pc->r2, cmp_fn, i, bits_); \
+            emit_jit_int_cmp(&buf, (cmp_op), pc->r0, pc->r1, pc->r2, jit_small_right(bc, i, targets), cmp_fn, i, bits_); \
         } \
     } while (0)
 
-static void emit_jit_int_cmp(JITBuffer *buf, int op, int r0, int r1, int r2, uintptr_t slow_fn, int i, int bits) {
-    emit_jit_int_cmp_ex(buf, op, r0, r1, r2, slow_fn, i, bits, -1, 0, NULL, NULL);
+static void emit_jit_int_cmp(JITBuffer *buf, int op, int r0, int r1, int r2, const Instruction *small_int, uintptr_t slow_fn, int i, int bits) {
+    emit_jit_int_cmp_ex(buf, op, r0, r1, r2, small_int, slow_fn, i, bits, -1, 0, NULL, NULL);
 }
 
 /* R[r0] = R[r1].name. Fast path in machine code for an instance whose
@@ -2381,7 +2407,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 /* Integer fast paths with the interpreter's own helpers as the
                    slow path, so every type combination behaves identically. */
                 if (pc->op == OP_ADD || pc->op == OP_SUB) {
-                    emit_jit_int_arith(&buf, (pc->op == OP_SUB ? 1 : 0), pc->r0, pc->r1, pc->r2, (pc->op == OP_SUB ? (uintptr_t)jit_int_sub : (uintptr_t)jit_int_add), i);
+                    emit_jit_int_arith(&buf, (pc->op == OP_SUB ? 1 : 0), pc->r0, pc->r1, pc->r2, jit_small_right(bc, i, targets), (pc->op == OP_SUB ? (uintptr_t)jit_int_sub : (uintptr_t)jit_int_add), i);
                 } else if (pc->op == OP_MUL) {
                     emit_jit_int_mul(&buf, pc->r0, pc->r1, pc->r2, i);
                 } else {
@@ -2574,11 +2600,11 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 break;
             }
             case OP_ADD_INT: {
-                emit_jit_int_arith(&buf, 0, pc->r0, pc->r1, pc->r2, (uintptr_t)jit_int_add, i);
+                emit_jit_int_arith(&buf, 0, pc->r0, pc->r1, pc->r2, jit_small_right(bc, i, targets), (uintptr_t)jit_int_add, i);
                 break;
             }
             case OP_SUB_INT: {
-                emit_jit_int_arith(&buf, 1, pc->r0, pc->r1, pc->r2, (uintptr_t)jit_int_sub, i);
+                emit_jit_int_arith(&buf, 1, pc->r0, pc->r1, pc->r2, jit_small_right(bc, i, targets), (uintptr_t)jit_int_sub, i);
                 break;
             }
             case OP_MUL_INT: {
@@ -2902,7 +2928,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 /* Integer fast paths with the interpreter's own helpers as the
                    slow path, so every type combination behaves identically. */
                 if (pc->op == OP_ADD || pc->op == OP_SUB) {
-                    emit_jit_int_arith(&buf, (pc->op == OP_SUB ? 1 : 0), pc->r0, pc->r1, pc->r2, (pc->op == OP_SUB ? (uintptr_t)jit_int_sub : (uintptr_t)jit_int_add), i);
+                    emit_jit_int_arith(&buf, (pc->op == OP_SUB ? 1 : 0), pc->r0, pc->r1, pc->r2, jit_small_right(bc, i, targets), (pc->op == OP_SUB ? (uintptr_t)jit_int_sub : (uintptr_t)jit_int_add), i);
                 } else if (pc->op == OP_MUL) {
                     emit_jit_int_mul(&buf, pc->r0, pc->r1, pc->r2, i);
                 } else {
@@ -3096,11 +3122,11 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 break;
             }
             case OP_ADD_INT: {
-                emit_jit_int_arith(&buf, 0, pc->r0, pc->r1, pc->r2, (uintptr_t)jit_int_add, i);
+                emit_jit_int_arith(&buf, 0, pc->r0, pc->r1, pc->r2, jit_small_right(bc, i, targets), (uintptr_t)jit_int_add, i);
                 break;
             }
             case OP_SUB_INT: {
-                emit_jit_int_arith(&buf, 1, pc->r0, pc->r1, pc->r2, (uintptr_t)jit_int_sub, i);
+                emit_jit_int_arith(&buf, 1, pc->r0, pc->r1, pc->r2, jit_small_right(bc, i, targets), (uintptr_t)jit_int_sub, i);
                 break;
             }
             case OP_MUL_INT: {

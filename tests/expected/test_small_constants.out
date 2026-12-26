@@ -1,0 +1,57 @@
+0 [1, -1, 32767, -32767, 32768, -32768, -32768, 32768, -32769]
+[true, false, true, false, false, true, false, false, false, false, true] below
+1 [2, 0, 32768, -32766, 32769, -32767, -32767, 32769, -32768]
+[true, false, true, false, false, true, false, false, false, false, true] below
+2 [3, 1, 32769, -32765, 32770, -32766, -32766, 32770, -32767]
+[false, false, true, true, true, false, false, false, false, false, true] two
+3 [4, 2, 32770, -32764, 32771, -32765, -32765, 32771, -32766]
+[false, true, false, true, false, true, false, false, false, false, true] above
+-1 [0, -2, 32766, -32768, 32767, -32769, -32769, 32767, -32770]
+[true, false, true, false, false, true, false, false, false, false, true] below
+-32768 [-32767, -32769, -1, -65535, 0, -65536, -65536, 0, -65537]
+[true, false, true, false, false, true, false, true, false, false, true] below
+-32769 [-32768, -32770, -2, -65536, -1, -65537, -65537, -1, -65538]
+[true, false, true, false, false, true, true, false, false, false, true] below
+32766 [32767, 32765, 65533, -1, 65534, -2, -2, 65534, -3]
+[false, true, false, true, false, true, false, false, false, false, true] above
+32767 [32768, 32766, 65534, 0, 65535, -1, -1, 65535, -2]
+[false, true, false, true, false, true, false, false, false, true, true] large
+32768 [32769, 32767, 65535, 1, 65536, 0, 0, 65536, -1]
+[false, true, false, true, false, true, false, false, true, false, false] large
+140737488355327 [140737488355328, 140737488355326, 140737488388094, 140737488322560, 140737488388095, 140737488322559, 140737488322559, 140737488388095, 140737488322558]
+[false, true, false, true, false, true, false, false, true, false, false] large
+-140737488355328 [-140737488355327, -140737488355329, -140737488322561, -140737488388095, -140737488322560, -140737488388096, -140737488388096, -140737488322560, -140737488388097]
+[true, false, true, false, false, true, true, false, false, false, true] below
+140737488322561 [140737488322562, 140737488322560, 140737488355328, 140737488289794, 140737488355329, 140737488289793, 140737488289793, 140737488355329, 140737488289792]
+[false, true, false, true, false, true, false, false, true, false, false] large
+-140737488322560 [-140737488322559, -140737488322561, -140737488289793, -140737488355327, -140737488289792, -140737488355328, -140737488355328, -140737488289792, -140737488355329]
+[true, false, true, false, false, true, true, false, false, false, true] below
+140737488355328 [140737488355329, 140737488355327, 140737488388095, 140737488322561, 140737488388096, 140737488322560, 140737488322560, 140737488388096, 140737488322559]
+[false, true, false, true, false, true, false, false, true, false, false] large
+9007199254740992 [9007199254740993, 9007199254740991, 9007199254773759, 9007199254708225, 9007199254773760, 9007199254708224, 9007199254708224, 9007199254773760, 9007199254708223]
+[false, true, false, true, false, true, false, false, true, false, false] large
+1180591620717411303424 [1180591620717411303425, 1180591620717411303423, 1180591620717411336191, 1180591620717411270657, 1180591620717411336192, 1180591620717411270656, 1180591620717411270656, 1180591620717411336192, 1180591620717411270655]
+[false, true, false, true, false, true, false, false, true, false, false] large
+1.5 [2.5, 0.5, 32768.5, -32765.5, 32769.5, -32766.5, -32766.5, 32769.5, -32767.5]
+[true, false, true, false, false, true, false, false, false, false, true] below
+2 [3, 1, 32769, -32765, 32770, -32766, -32766, 32770, -32767]
+[false, false, true, true, true, false, false, false, false, false, true] two
+-0.5 [0.5, -1.5, 32766.5, -32767.5, 32767.5, -32768.5, -32768.5, 32767.5, -32769.5]
+[true, false, true, false, false, true, false, false, false, false, true] below
+1e+300 [1e+300, 1e+300, 1e+300, 1e+300, 1e+300, 1e+300, 1e+300, 1e+300, 1e+300]
+[false, true, false, true, false, true, false, false, true, false, false] large
+string Cannot apply '-' to string and int
+string Cannot compare string and int with '<'
+string Cannot compare string and int with '<'
+none Cannot apply '+' to none and int
+none Cannot compare none and int with '<'
+none Cannot compare none and int with '<'
+bool Cannot apply '+' to bool and int
+[true, false, true, false, false, true, false, false, false, false, true]
+below
+list Cannot apply '+' to list and int
+list Cannot compare list and int with '<'
+list Cannot compare list and int with '<'
+25005000 [0, false, 18] [4, false, 14]
+[none, none] [none, none, none, none, none, none, none, 1] [1, 2, 3, 4, 5, 6, 7, 5001]
+0 4 5 6 7
