@@ -246,6 +246,7 @@ typedef struct {
     unsigned char *slot;      /* per instruction: 1 + the slot it can use, or 0 */
     uint32_t *fill_at;        /* per instruction: the code that fills the slots before it, or 0 */
     int *end;                 /* per instruction: the last one of the innermost loop that starts there, or 0 */
+    uint32_t *again;          /* per instruction: where the ordinary code of a loop with a fast copy starts a next round, or 0 */
 } JitLoops;
 
 /* Can instruction p, run by compiled code, change register r? Yes for any
@@ -280,15 +281,15 @@ static int jit_moved_from(const Bytecode *bc, const unsigned char *targets, int 
     return reg;
 }
 
-static void jit_loops_free(JitLoops *l) { free(l->fills); free(l->slot); free(l->fill_at); free(l->end); }
+static void jit_loops_free(JitLoops *l) { free(l->fills); free(l->slot); free(l->fill_at); free(l->end); free(l->again); }
 
 static JitLoops jit_find_loops(const Bytecode *bc) {
     JitLoops l = {0};
     size_t n = (size_t)bc->count + 1;
     int *last = calloc(n, sizeof(int));   /* per instruction: the last jump back to it, or 0 */
     unsigned char *targets = jit_jump_targets(bc);
-    l.fills = calloc(n, sizeof(*l.fills)); l.slot = calloc(n, 1); l.fill_at = calloc(n, sizeof(uint32_t)); l.end = calloc(n, sizeof(int));
-    if (!last || !targets || !l.fills || !l.slot || !l.fill_at || !l.end) { free(last); free(targets); jit_loops_free(&l); return (JitLoops){0}; }
+    l.fills = calloc(n, sizeof(*l.fills)); l.slot = calloc(n, 1); l.fill_at = calloc(n, sizeof(uint32_t)); l.end = calloc(n, sizeof(int)); l.again = calloc(n, sizeof(uint32_t));
+    if (!last || !targets || !l.fills || !l.slot || !l.fill_at || !l.end || !l.again) { free(last); free(targets); jit_loops_free(&l); return (JitLoops){0}; }
     for (int k = 1; k < bc->count; k++) {
         int to = glow_jump_target(&bc->code[k]);
         if (to >= 0 && to <= k) last[to] = k;
@@ -322,9 +323,11 @@ static JitLoops jit_find_loops(const Bytecode *bc) {
 }
 
 /* Where a jump at code offset from to instruction i goes: into a loop through
-   the code that fills its slots, back to its start past that code. */
+   the code that fills its slots, back to its start past that code, or into
+   its fast copy when it has just left that. */
 static uint32_t jit_jump_to(const JitLoops *l, const uint32_t *offsets, int i, uint32_t from) {
-    return l->fill_at && l->fill_at[i] && from < offsets[i] ? l->fill_at[i] : offsets[i];
+    if (!l->fill_at || !l->fill_at[i]) return offsets[i];
+    return from < offsets[i] ? l->fill_at[i] : l->again[i] ? l->again[i] : offsets[i];
 }
 
 /* Does the conditional jump at i test what the instruction before it made,

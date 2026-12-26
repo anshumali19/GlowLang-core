@@ -11,7 +11,8 @@
    the 48-bit range, a list item that is not a whole number, a call. All
    checks of an instruction come before it changes anything, so the copy then
    writes the variables the program still needs back to R and jumps to that
-   same instruction in the ordinary code. The ordinary code does not change.
+   same instruction in the ordinary code, which finishes the round and starts
+   the next one in the copy again.
 
    A number that may have a fraction (LV_NUM) is in a floating-point register,
    as the double equal to it. A program can tell a whole number from a float
@@ -55,7 +56,7 @@
 #define LOOP_SPLITS 32        /* registers with more than one lifetime, and those lifetimes */
 #define LOOP_LIVES 255
 #define LOOP_FIELDS 16        /* fields checked before the loop */
-#define LOOP_MAX_MISSES 64    /* shortcut: after leaving the copy in the middle this often, a loop stays in the ordinary code for good */
+#define LOOP_MAX_MISSES 64    /* shortcut: after leaving the copy in its first round this often in a row, a loop stays in the ordinary code for good */
 
 /* What the copy knows about a variable. A whole number may be in a CPU
    register, and a number that may have a fraction is; all others stay in R. */
@@ -1054,6 +1055,7 @@ static void lc_float_op(JITBuffer *b, int op, int a, int d);      /* 0 = a op d 
 enum { EXPONENT_EXACT = 0x434, EXPONENT_ALL = 0x7ff };   /* of a double that is 2^53, or infinite or not a number */
 static int lc_exponent(JITBuffer *b, int from, int least);        /* the condition for from's exponent being at least that */
 static int lc_inexact(JITBuffer *b, int from);                    /* the condition for from having a fraction or being 2^63 or more */
+static int lc_left(JITBuffer *b, const unsigned int *misses);     /* the condition for the copy having just been left in the middle */
 static uint32_t lc_hop(JITBuffer *b, int cc);
 static int lc_patch(JITBuffer *b, uint32_t at, uint32_t to);   /* 0: too far */
 static void lc_round(LoopCode *c, int cc);
@@ -1403,16 +1405,17 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
     bc = l.bc; targets = l.targets;
     LoopCode c = { .buf = b, .l = &l, .i = -1 };
     for (int v = 0; v < l.n; v++) c.home[v] = -1;
-    if (!owner->loop_misses) owner->loop_misses = calloc((size_t)owner->count, sizeof(unsigned int));
+    if (!owner->loop_misses) owner->loop_misses = calloc((size_t)owner->count * 2, sizeof(unsigned int));
     c.exits = malloc(sizeof(LoopExit) * (n * 3 + 1));
     c.patches = malloc(sizeof(LoopPatch) * (n * 14 + LOOP_VARS * 8 + LOOP_FIELDS * 5 + LOOP_CALLS * 5 + 1));
     c.labels = calloc(n, sizeof(uint32_t));
     c.large = malloc(sizeof(LoopLarge) * (n + 1));
     if (!owner->loop_misses || !c.exits || !c.patches || !c.labels || !c.large) goto done;
 
+    unsigned int *misses = &owner->loop_misses[at_head * 2];
     uint32_t entry = b->size, filled = loops->fill_at[at_head];
     int first_jump = *njumps;
-    if (!lc_enter(&c, &owner->loop_misses[at_head])) goto done;
+    if (!lc_enter(&c, misses)) goto done;
     if (!loops->fill_at[at_head]) loops->fill_at[at_head] = entry;
 
     for (int i = head; i <= l.end;) {
@@ -1433,13 +1436,16 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
     int made = c.nexits, reached = 1;
     for (int k = 0; k < c.nlarge; k++) reached &= lc_large(&c, &c.large[k]);
     uint32_t *at = malloc(sizeof(uint32_t) * (size_t)(made + 1));
-    for (int k = 0; at && k < made; k++) { at[k] = b->size; lc_leave(&c, &c.exits[k], entry, &owner->loop_misses[at_head], jumps, njumps); }
+    for (int k = 0; at && k < made; k++) { at[k] = b->size; lc_leave(&c, &c.exits[k], entry, misses, jumps, njumps); }
+    uint32_t again = b->size;
+    reached &= lc_patch(b, lc_hop(b, lc_left(b, misses)), entry);
     for (int k = 0; at && k < c.npatches; k++) {
         LoopPatch *q = &c.patches[k];
         reached &= lc_patch(b, q->pos, q->exit == NO_COPY ? (uint32_t)b->size : q->exit >= 0 ? at[q->exit] : c.labels[q->label - head]);
     }
     ok = at && reached && b->size - entry <= room;
     if (!ok) { b->size = entry; loops->fill_at[at_head] = filled; *njumps = first_jump; }
+    else loops->again[at_head] = again;
     free(at);
 done:
     free(c.exits); free(c.patches); free(c.labels); free(c.large);

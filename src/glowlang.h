@@ -797,7 +797,7 @@ struct Bytecode {
        compiled in (`use "m.glow" with [...]`). NULL: no limit. */
     const struct GlowPerms *perms;
     uint64_t jit_inputs;         /* what the baseline code was made from (jit_code_inputs) */
-    unsigned int *loop_misses;   /* per loop head: how often its fast copy gave up (jit_loops.h) */
+    unsigned int *loop_misses;   /* two per loop head: how often in a row its fast copy gave up in its first round, and whether it was just left (jit_loops.h) */
     unsigned char *loop_floats;  /* per register: it held a float when loops_hot was set */
     int loops_hot;               /* its loops have run long enough to get fast copies (jit_loops_hot) */
     int loop_rounds;             /* how many rounds are left until then */
