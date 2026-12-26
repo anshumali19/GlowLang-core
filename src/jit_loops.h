@@ -274,6 +274,9 @@ static int loop_const_before(const LoopPlan *l, int i, int *c) {
     return 1;
 }
 
+/* A shift by this much is done in the copy, on whole numbers that are 16 bits up. */
+static int loop_shift(int64_t by) { return by >= 0 && by <= 46; }
+
 /* The registers an instruction may read, r and all in from..to, and the one it
    always writes before the next instruction, or -1. */
 typedef struct { int w, n, r[3], from, to; } LoopTouch;
@@ -358,7 +361,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             if (loop_holds_builtin(l, p->arg)) { o->moves = 0; o->wkind = o->rkind[0] = LV_ANY; }   /* not what else is in that register at other times */
             return 1;
         case OP_SHL: case OP_SHR:
-            if (!loop_const_before(l, i, &c) || c < 0 || c > 46) return 0;
+            if (loop_const_before(l, i, &c) && !loop_shift(c)) return 0;
             goto two_ints;
         case OP_DIV:
             if (!l->floats) return 0;   /* fall through */

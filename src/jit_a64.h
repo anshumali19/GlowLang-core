@@ -40,6 +40,8 @@ static inline uint32_t a64_cmp_asr(int rn, int rm, int sh) { return 0xEB800000u 
 static inline uint32_t a64_and(int rd, int rn, int rm) { return 0x8A000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_orr(int rd, int rn, int rm) { return 0xAA000000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_mul(int rd, int rn, int rm) { return 0x9B007C00u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
+static inline uint32_t a64_lslv(int rd, int rn, int rm) { return 0x9AC02000u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }   /* rn << rm */
+static inline uint32_t a64_asrv(int rd, int rn, int rm) { return 0x9AC02800u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 static inline uint32_t a64_sdiv(int rd, int rn, int rm) { return 0x9AC00C00u | (A64_R(rm) << 16) | (A64_R(rn) << 5) | A64_R(rd); }
 /* msub xd, xn, xm, xa: xd = xa - xn * xm */
 static inline uint32_t a64_msub(int rd, int rn, int rm, int ra) { return 0x9B008000u | (A64_R(rm) << 16) | (A64_R(ra) << 10) | (A64_R(rn) << 5) | A64_R(rd); }

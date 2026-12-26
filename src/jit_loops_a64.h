@@ -318,6 +318,16 @@ static void lc_bool(JITBuffer *b, int cc) {
     a64_emit(b, a64_movk(0, (uint16_t)lc_tag(LV_BOOL), 3));
 }
 
+/* How far v shifts: a constant, or -1 when it is in x2. */
+static int lc_shift(LoopCode *c, int v) {
+    int k;
+    if (lc_const(c, v, &k) && loop_shift(k)) return k;
+    a64_emit(c->buf, a64_asr_imm(2, lc_in(c, 2, v), 16));
+    a64_emit(c->buf, a64_cmp_imm(2, 46));
+    lc_fail(c, A64_HI);                           /* also below zero */
+    return -1;
+}
+
 /* The instruction p that reads the variables v and writes w. */
 static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint64_t live) {
     LoopPlan *l = c->l;
@@ -350,15 +360,17 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             lc_set_int(c, live, w);
             return;
         case OP_SHL:
-            k = p[-1].arg;
+            k = lc_shift(c, v[1]);
             a = lc_in(c, 1, v[0]);
-            a64_emit(b, a64_lsl_imm(0, a, k));
-            a64_emit(b, a64_cmp_asr(a, 0, k));
+            if (k < 0) { a64_emit(b, a64_lslv(0, a, 2)); a64_emit(b, a64_asrv(9, 0, 2)); a64_emit(b, a64_cmp(a, 9)); }
+            else { a64_emit(b, a64_lsl_imm(0, a, k)); a64_emit(b, a64_cmp_asr(a, 0, k)); }
             lc_fail(c, A64_NE);                   /* bits were lost */
             lc_set_int(c, live, w);
             return;
         case OP_SHR:
-            a64_emit(b, a64_asr_imm(0, lc_in(c, 0, v[0]), p[-1].arg));
+            k = lc_shift(c, v[1]);
+            a = lc_in(c, 0, v[0]);
+            a64_emit(b, k < 0 ? a64_asrv(0, a, 2) : a64_asr_imm(0, a, k));
             a64_emit(b, a64_and_ones(0, 0, 16, 48));
             lc_set_int(c, live, w);
             return;

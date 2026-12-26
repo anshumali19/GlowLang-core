@@ -103,7 +103,7 @@ class Gen:
             (6, lambda: f"({e()} * {r.choice(['2', '3', '-1', '7'])})"),
             (10, lambda: f"({e()} {r.choice(['%', '//'])} {r.choice(['2', '3', '7', '8', '-3', '-1', '64', '1000003', f'({e()} % 5 + 1)'])})"),
             (6, lambda: f"({e()} {r.choice('&|^')} {e()})"),
-            (3, lambda: f"({e()} {r.choice(['<<', '>>'])} {r.choice(['1', '3', '16'])})"),
+            (3, lambda: f"({e()} {r.choice(['<<', '>>'])} {r.choice(['1', '3', '16', f'({e()} % 9)', f'({e()} & 63)'])})"),
             (3, lambda: f"(-{e()})"),
             (3, lambda: f"(~{e()})"),
             (4, lambda: f"{r.choice(['down', 'steps', 'even', 'three'])}({e()} % 30, {e()})"),
