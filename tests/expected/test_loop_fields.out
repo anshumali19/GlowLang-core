@@ -1,0 +1,43 @@
+0 40003 -39996
+160000 40000
+40 40010
+error Other has no property or method 'n'
+160000
+error Cannot apply '-' to string and int
+0
+error cannot read property 'x' of none
+error int has no property 'x'
+0 140737488375326 -20001
+79999 39999 39997 39998
+160000 39999 10
+error cannot read property 'x' of none
+0 3
+2525000
+error int has no property 'x'
+[20001, 20099]
+[20001, 20099]
+[none, none, true]
+[true, true, true]
+[59999, "item 59999"] 0
+[20001.5, 2, "float", "int"]
+[5, 2.5, "int", "float"]
+[5000, "f"]
+[0, "f"]
+[40000, 75001, 4]
+[40000, 75001, 4]
+439990
+80000
+200
+200
+error int has no property 'x'
+error class has no property 'x'
+error function has no property 'x'
+error list has no property 'x'
+error float has no property 'x'
+100 200
+400000 400000
+1000 2000
+100 100
+5
+error Few has no property or method 'e'
+0

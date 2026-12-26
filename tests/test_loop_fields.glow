@@ -1,0 +1,326 @@
+# Loops that read and write the fields of objects (see src/jit_loops.h). Each
+# function runs long enough for the fast copy of its loop.
+blueprint Point:
+    action init(x, y):
+        self.x = x
+        self.y = y
+        self.n = 0
+        self.next = none
+    end
+    action walk(rounds):
+        let i = 0
+        while i < rounds:
+            self.x = self.x + 1
+            self.y = self.y - self.x % 3
+            i = i + 1
+        end
+        return self.n
+    end
+end
+
+# The same names at other places.
+blueprint Other:
+    action init(x, y):
+        self.next = none
+        self.y = y
+        self.x = x
+    end
+end
+
+func sum(p, rounds):
+    let s = 0
+    let i = 0
+    while i < rounds:
+        s = s + p.x * 2 - p.y
+        p.n = p.n + 1
+        i = i + 1
+    end
+    return s
+end
+
+func over(ps, rounds):
+    let s = 0
+    let i = 0
+    while i < rounds:
+        let p = ps[i % len(ps)]
+        s = s + p.x
+        p.y = i
+        i = i + 1
+    end
+    return s
+end
+
+# From object to object, until there is none.
+func chain(first, laps):
+    let n = 0
+    let t = 0
+    while t < laps:
+        let p = first
+        while p != none:
+            n = n + p.x
+            p = p.next
+        end
+        t = t + 1
+    end
+    return n
+end
+
+# The object is another one from the middle of the loop on.
+func swap(a, b, rounds):
+    let p = a
+    let i = 0
+    while i < rounds:
+        p.x = p.x + 1
+        when i == 20000:
+            p = b
+        end
+        i = i + 1
+    end
+    return [a.x, b.x]
+end
+
+# Values of any kind, put into an old object.
+func keep(p, xs, rounds):
+    let i = 0
+    while i < rounds:
+        p.next = xs[i % len(xs)]
+        p.y = p.next
+        p.n = i > 5
+        i = i + 1
+    end
+    return [p.next, p.y, p.n]
+end
+
+# Young objects that only an old one has must stay.
+func young(p, rounds):
+    let i = 0
+    let last = none
+    while i < rounds:
+        last = [i, "item " + i]
+        p.next = last
+        last = none
+        i = i + 1
+    end
+    return p.next
+end
+
+func halves(p, rounds):
+    let i = 0
+    while i < rounds:
+        p.x = p.x + 0.5
+        p.y = p.y * 1.0
+        i = i + 1
+    end
+    return [p.x, p.y, type(p.x), type(p.y)]
+end
+
+func texts(p, t):
+    let i = 0
+    while i < len(t):
+        when t[i] == p.y:
+            p.n = p.n + 1
+        end
+        p.next = t[i]
+        i = i + 1
+    end
+    return [p.n, p.next]
+end
+
+func attempt(f, a, b):
+    try:
+        show f(a, b)
+    catch e:
+        show "error", e
+    end
+end
+
+let big = Point(3, 4)
+show big.walk(40000), big.x, big.y
+
+let p = Point(5, 6)
+show sum(p, 40000), p.n
+show sum(p, 10), p.n
+attempt(sum, Other(1, 2), 100)
+attempt(sum, Point(2.5, 1), 40000)
+attempt(sum, Point("a", 1), 100)
+attempt(sum, {"x": 1, "y": 2, "n": 3}, 100)
+attempt(sum, none, 100)
+attempt(sum, 7, 100)
+let edge = Point(140737488355326, 0)
+show edge.walk(20000), edge.x, edge.y
+
+let ps = [Point(1, 0), Point(2, 0), Point(3, 0)]
+show over(ps, 40000), ps[0].y, ps[1].y, ps[2].y
+ps.add(Other(10, 0))
+show over(ps, 40000), ps[3].y, ps[3].x
+ps.add(none)
+attempt(over, ps, 100)
+show ps[0].y, ps[3].y
+
+let first = none
+every i from 1 to 100:
+    let q = Point(i, 0)
+    q.next = first
+    first = q
+end
+show chain(first, 500)
+first.next.next = 5
+attempt(chain, first, 2)
+
+show swap(Point(0, 0), Point(100, 0), 40000)
+show swap(Point(0, 0), Other(100, 0), 40000)
+
+let old = Point(0, 0)
+show keep(old, [1, "two", 3.5, none, true, [4]], 40000)
+show keep(old, [1, "two", 3.5, none, true, [4]], 40001)
+show young(old, 60000), old.x
+
+show halves(Point(1, 2), 40001)
+show halves(Point(1.5, 2.5), 7)
+let t = ""
+every i from 1 to 5000:
+    t = t + "ab cd ef"
+end
+show texts(Point(0, "c"), t)
+show texts(Point(0, 5), t)
+
+# A field that is added during the loop.
+func grow(p, rounds):
+    let i = 0
+    while i < rounds:
+        when i == 15000:
+            p.late = 1
+            p.later = 2
+            p.last = 3
+            p.end_of_all = 4
+        end
+        p.x = p.x + 1
+        when i >= 15000:
+            p.late = p.late + p.last
+        end
+        i = i + 1
+    end
+    return [p.x, p.late, p.end_of_all]
+end
+show grow(Point(0, 0), 40000)
+show grow(Point(0, 0), 40000)
+
+# x and y the other way round.
+blueprint Turned:
+    action init(x, y):
+        self.y = y
+        self.x = x
+    end
+end
+func difference(p, q, rounds):
+    let s = 0
+    let i = 0
+    while i < rounds:
+        s = s + p.x - q.x
+        i = i + 1
+    end
+    return s
+end
+show over([Point(1, 0), Point(2, 0), Turned(30, 0)], 40000)
+show difference(Point(7, 1), Point(5, 1), 40000)
+show difference(Point(7, 1), Turned(5, 1), 100)
+show difference(Turned(7, 1), Point(5, 1), 100)
+
+# What is no object with fields.
+attempt(over, [Point(1, 0), 7], 100)
+attempt(over, [Point(1, 0), Point], 100)
+attempt(over, [Point(1, 0), sum], 100)
+attempt(over, [Point(1, 0), [1]], 100)
+attempt(over, [Point(1, 0), 2.5], 100)
+
+# Each line has only seen one of the classes.
+func either(p, first, rounds):
+    let s = 0
+    let i = 0
+    while i < rounds:
+        when first:
+            s = s + p.x
+        otherwise:
+            s = s + p.x
+        end
+        i = i + 1
+    end
+    return s
+end
+func both(p, first, rounds):
+    let s = 0
+    let i = 0
+    while i < rounds:
+        when first:
+            s = s + p.x
+        otherwise:
+            s = s + p.y
+        end
+        i = i + 1
+    end
+    return s
+end
+show either(Turned(1, 2), false, 100), both(Turned(1, 2), false, 100)
+show either(Point(10, 20), true, 40000), both(Point(10, 20), true, 40000)
+show either(Point(10, 20), false, 100), both(Point(10, 20), false, 100)
+show either(Turned(1, 2), true, 100), both(Turned(1, 2), true, 100)
+
+# A place past the end of a smaller object, whose values are the field's name.
+blueprint Many:
+    action init():
+        self.a = 1
+        self.b = 1
+        self.c = 1
+        self.d = 1
+        self.e = 5
+    end
+end
+blueprint Few:
+    action init():
+        self.a = "e"
+        self.b = "e"
+        self.c = "e"
+    end
+end
+func fifth(xs, rounds):
+    let s = 0
+    let i = 0
+    while i < rounds:
+        let p = xs[i % len(xs)]
+        s = p.e
+        i = i + 1
+    end
+    return s
+end
+show fifth([Many()], 40000)
+attempt(fifth, [Many(), Few()], 100)
+
+# A new list that only an old object has left.
+func hold(p, xs, rounds):
+    let i = 0
+    while i < rounds:
+        p.next = xs[i % len(xs)]
+        i = i + 1
+    end
+end
+let holder = Point(0, 0)
+hold(holder, [[0, "item 0"]], 40000)
+func put(p, k):
+    hold(p, [[k, "item " + k]], 5)
+end
+func litter():
+    let junk = []
+    every i from 1 to 300:
+        junk.add([i, "junk " + i])
+    end
+    return len(junk)
+end
+let lost = 0
+every k from 1 to 300:
+    put(holder, k)
+    litter()
+    when holder.next[0] != k or holder.next[1] != "item " + k:
+        lost = lost + 1
+    end
+end
+show lost

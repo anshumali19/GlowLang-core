@@ -28,6 +28,11 @@
    both texts are such ones (LoopPlan.chars), they are equal when they are the
    same object.
 
+   A field of an object is read and written at the place where the ordinary
+   code found it last (Instruction.cache). That it is there is checked before
+   the loop for an object that stays the same (lc_enter_fields), else each
+   time. An object never loses a field or moves one.
+
    A global counts as a variable too: nothing but this thread can look at it
    until another thread gets its turn, and the copy writes back before that.
 
@@ -46,11 +51,12 @@
 #define LOOP_CALL_REGS 256    /* and the registers of all of them: they lie above the frame, where the stack always has 512 left */
 #define LOOP_SPLITS 32        /* registers with more than one lifetime, and those lifetimes */
 #define LOOP_LIVES 255
+#define LOOP_FIELDS 16        /* fields checked before the loop */
 #define LOOP_MAX_MISSES 64    /* shortcut: after leaving the copy in the middle this often, a loop stays in the ordinary code for good */
 
 /* What the copy knows about a variable. A whole number may be in a CPU
    register, and a number that may have a fraction is; all others stay in R. */
-enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_ITER, LV_ANY };   /* LV_ITER: a `for each` over a list */
+enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_ANY };   /* LV_ITER: a `for each` over a list */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
 typedef struct {
@@ -110,7 +116,7 @@ static int loop_callee(const FuncEntry *fe, unsigned char *runs) {
             case OP_MOD: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
             case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
             case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
-            case OP_NEG: case OP_BITNOT: case OP_NOT: case OP_INDEX:
+            case OP_NEG: case OP_BITNOT: case OP_NOT: case OP_INDEX: case OP_GET_PROPERTY:
                 break;
             default: return 0;
         }
@@ -220,6 +226,9 @@ static int loop_holds_builtin(const LoopPlan *l, int slot) {
     return 0;
 }
 
+/* Is it known where the field of instruction p is? While only looking, it may become known later. */
+static int loop_field(const LoopPlan *l, const Instruction *p) { return l->calls || (p->cache[0].val > 0 && p->cache[0].val <= 1024); }
+
 static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
     const Instruction *p = &l->bc->code[i];
     int c;
@@ -289,6 +298,12 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             if (p->type) return 0;
             o->n = 3; o->r[0] = p->r0; o->r[1] = p->r1; o->r[2] = p->r2; o->rkind[0] = LV_LIST; o->rkind[1] = LV_INT;
             return 1;
+        case OP_GET_PROPERTY:
+            o->w = p->r0; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_OBJECT;
+            return loop_field(l, p);
+        case OP_SET_PROPERTY:
+            o->n = 2; o->r[0] = p->r0; o->r[1] = p->r1; o->rkind[0] = LV_OBJECT;
+            return loop_field(l, p);
         case OP_ITER_NEXT:
             if (p->arg >= l->head && p->arg <= l->end) return 0;   /* its end is the loop's */
             o->w = p->r0; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_ITER;
@@ -578,7 +593,7 @@ again:
                         if (!(needs & loop_bit(v))) { l->kind[v] = LV_NUM; changed = 1; }
                         else if (!whole && loop_split(l, l->reg[v])) { split = 1; goto conflict; }
                     }
-                } else if (ok && o->w >= 0 && !o->wkind && !o->moves) {   /* read from a list */
+                } else if (ok && o->w >= 0 && !o->wkind && !o->moves) {   /* read from a list or an object */
                     reads |= loop_bit(o->w);
                     ok = l->kind[o->w] != LV_ITER;   /* the check for it is only at the start */
                     if (l->kind[o->w] == LV_INT && loop_saw_float(l, o->w)) { l->kind[o->w] = LV_NUM; changed = 1; }
@@ -885,7 +900,8 @@ typedef struct {
     LoopPlan *l;
     int home[LOOP_VARS];     /* the CPU register of each variable, or -1; the floating-point register of an LV_NUM one */
     LoopLate late[LOOP_VARS];
-    uint64_t checked;        /* lists and walked texts checked before the loop */
+    uint64_t checked;        /* lists, objects and walked texts checked before the loop */
+    struct { int v; CacheEntry at; } fields[LOOP_FIELDS]; int nfields;   /* and fields: of the object v, the key and the place */
     LoopExit *exits; int nexits;
     LoopPatch *patches; int npatches;
     uint32_t *labels;        /* per instruction, from head */
@@ -917,6 +933,7 @@ static int lc_truth(LoopCode *c, int v);
 static int lc_compare(LoopCode *c, int op, const int *v);
 static void lc_bool(JITBuffer *b, int cc);
 static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint64_t live);
+static void lc_field(LoopCode *c, int object, const Instruction *p);   /* the values of object's fields into LC_SPARE, once it is known to have p's */
 static int lc_enter(LoopCode *c, const unsigned int *misses);   /* 0: too few floating-point registers */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses);
 
@@ -939,6 +956,41 @@ static void lc_fail(LoopCode *c, int cc) {
     if (c->i < 0) { lc_jump(c, cc, NO_COPY, 0); return; }
     if (c->fail < 0) c->fail = lc_exit(c, LEAVE_AT, c->l->start ? c->l->start[c->i] : c->i, 1);
     lc_jump(c, cc, c->fail, 0);
+}
+
+/* Was the field of instruction p checked before the loop, for the object v? */
+static int lc_field_checked(const LoopCode *c, int v, const Instruction *p) {
+    for (int k = 0; k < c->nfields; k++)
+        if (c->fields[k].v == v && c->fields[k].at.key == p->cache[0].key && c->fields[k].at.val == p->cache[0].val) return 1;
+    return 0;
+}
+/* The variable that has the object of instruction i and stays the same in the loop, or -1. */
+static int loop_same_object(LoopPlan *l, int i) {
+    LoopOp o;
+    loop_op(l, i, &o);
+    int v = loop_var(l, o.r[0], 0);
+    while (l->written & loop_bit(v)) {   /* a copy of one, made just before? */
+        do {
+            if (i == l->head || l->targets[i] || l->run[--i - l->head] != LR_FAST) return -1;
+            loop_op(l, i, &o);
+        } while (o.w < 0 || loop_var(l, o.w, 0) != v);
+        if (!o.moves) return -1;
+        v = loop_var(l, o.r[0], 0);
+    }
+    return v;
+}
+static void lc_enter_fields(LoopCode *c) {
+    LoopPlan *l = c->l;
+    for (int i = l->head; i <= l->end; i++) {
+        const Instruction *p = &l->bc->code[i];
+        if (l->run[i - l->head] != LR_FAST || (p->op != OP_GET_PROPERTY && p->op != OP_SET_PROPERTY)) continue;
+        int v = loop_same_object(l, i);
+        if (v < 0 || c->nfields == LOOP_FIELDS || lc_field_checked(c, v, p)) continue;
+        lc_field(c, v, p);
+        c->checked |= loop_bit(v);
+        c->fields[c->nfields].v = v;
+        c->fields[c->nfields++].at = p->cache[0];
+    }
 }
 
 /* The whole number v, shifted, into register m. */
@@ -1190,7 +1242,7 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
     for (int v = 0; v < l.n; v++) c.home[v] = -1;
     if (!owner->loop_misses) owner->loop_misses = calloc((size_t)owner->count, sizeof(unsigned int));
     c.exits = malloc(sizeof(LoopExit) * (n * 3 + 1));
-    c.patches = malloc(sizeof(LoopPatch) * (n * 12 + LOOP_VARS * 8 + LOOP_CALLS + 1));
+    c.patches = malloc(sizeof(LoopPatch) * (n * 12 + LOOP_VARS * 8 + LOOP_FIELDS * 5 + LOOP_CALLS + 1));
     c.labels = calloc(n, sizeof(uint32_t));
     if (!owner->loop_misses || !c.exits || !c.patches || !c.labels) goto done;
 
