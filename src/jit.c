@@ -286,6 +286,21 @@ static const Instruction *jit_small_right(const Bytecode *bc, int i, const unsig
     return p[-1].arg >= -32768 && p[-1].arg <= 32767 ? p - 1 : NULL;
 }
 
+/* Is the constant loaded at i read by nothing but instruction i + 1, which
+   has it inside its own code (jit_small_right) and loads it first where it
+   needs the register after all? */
+static int jit_const_unstored(const Bytecode *bc, int i, const unsigned char *targets) {
+    if (i + 1 >= bc->count || !jit_small_right(bc, i + 1, targets)) return 0;
+    const Instruction *p = &bc->code[i + 1];
+    switch (p->op) {
+        case OP_ADD: case OP_SUB: case OP_ADD_INT: case OP_SUB_INT:
+        case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
+        case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
+            return p->r0 == p->r2 || bc_reg_dead_from(bc, i + 2, p->r2);
+        default: return 0;
+    }
+}
+
 /* Instruction i compares into pc->r0; can it fuse with the jump after it?
    Returns the jump's sense (0: jump if false, 1: jump if true) or -1. */
 static int jit_fusable_branch(const Bytecode *bc, int i, const unsigned char *targets) {
@@ -1387,6 +1402,11 @@ static void emit_int_tags_check(JITBuffer *buf, int r1, int r2, const Instructio
     *jne_b = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);
 }
 
+static void emit_store_int(JITBuffer *buf, const Instruction *constant) {
+    emit_mov_rax_imm64(buf, value_int(constant->arg));
+    emit_mov_reg_rax(buf, constant->r0);
+}
+
 /* Move the boxed operands R[r1], R[r2] into the first two argument
    registers and call a two-argument runtime helper. Leaves the result in rax. */
 static void emit_call_binop_helper(JITBuffer *buf, int r1, int r2, uintptr_t fn) {
@@ -1748,6 +1768,7 @@ static void emit_jit_int_arith(JITBuffer *buf, int is_sub, int r0, int r1, int r
     uint32_t jmp_done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
     /* Past 48 bits: the exact sum as a double (exact for the whole range). */
     uint32_t promote_pos = buf->size;
+    if (small_int) emit_store_int(buf, small_int);
     emit_mov_rax_reg(buf, r1);
     emit_mov_rcx_reg(buf, r2);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10); // shl rax, 16
@@ -1763,6 +1784,7 @@ static void emit_jit_int_arith(JITBuffer *buf, int is_sub, int r0, int r1, int r
     jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x7e); jit_emit_byte(buf, 0xc0); // movq rax, xmm0
     uint32_t jmp_done2 = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
     uint32_t slow_pos = buf->size;
+    if (small_int) emit_store_int(buf, small_int);
     JumpList helper = {0};
     emit_float_binop(buf, is_sub ? OP_SUB : OP_ADD, r1, r2, &helper);
     uint32_t jmp_done3 = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
@@ -2008,6 +2030,7 @@ static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, 
        exactly, so this matches value_cmp. NaN is unordered, which makes
        every comparison false, as in the interpreter. Anything else (big
        ints, bools, strings, ...) goes to the helper. */
+    if (small_int) emit_store_int(buf, small_int);
     JumpList helper = {0};
     emit_load_number_xmm(buf, r1, 0, 0, &helper);
     emit_load_number_xmm(buf, r2, 1, 0, &helper);
@@ -2287,7 +2310,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
         Instruction *pc = &bc->code[i];
         Instruction *orig_pc = (fe && fe->body) ? &fe->body->code[i] : pc;
         switch (pc->op) {
-            case OP_CONST_INT: emit_mov_rax_imm64(&buf, value_int(pc->arg)); emit_mov_reg_rax(&buf, pc->r0); break;
+            case OP_CONST_INT: if (!jit_const_unstored(bc, i, targets)) emit_store_int(&buf, pc); break;
             case OP_CONST_FLOAT: emit_mov_rax_imm64(&buf, *(uint64_t*)pc->ptr); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_CONST_BOOL: emit_mov_rax_imm64(&buf, value_bool(pc->arg)); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_LOAD_VAR: {
@@ -2808,7 +2831,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
         Instruction *pc = &bc->code[i];
         Instruction *orig_pc = (fe && fe->body) ? &fe->body->code[i] : pc;
         switch (pc->op) {
-            case OP_CONST_INT: emit_mov_rax_imm64(&buf, value_int(pc->arg)); emit_mov_reg_rax(&buf, pc->r0); break;
+            case OP_CONST_INT: if (!jit_const_unstored(bc, i, targets)) emit_store_int(&buf, pc); break;
             case OP_CONST_FLOAT: emit_mov_rax_imm64(&buf, *(uint64_t*)pc->ptr); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_CONST_BOOL: emit_mov_rax_imm64(&buf, value_bool(pc->arg)); emit_mov_reg_rax(&buf, pc->r0); break;
             case OP_LOAD_VAR: {
