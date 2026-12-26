@@ -1,0 +1,94 @@
+# Values that a fast loop must notice, because its code for the usual ones
+# would give a wrong answer.
+let ROUNDS = 1000
+
+# Adds up what 100 calls give: the first are compiled for the usual values.
+func total(f, usual, other):
+    let sum = 0
+    every k from 1 to 100:
+        f(usual, [usual[0]])
+    end
+    every k from 1 to 100:
+        sum = sum + f(other[0], other[1])
+    end
+    return sum
+end
+
+# A character that is not the byte at that place, in a text that changes every round.
+func third(words, more):
+    let found = 0
+    let i = 0
+    let word = words[0]
+    while i < ROUNDS:
+        when i % 5 == 4:
+            word = "abxd"
+        otherwise:
+            word = more[i % len(more)]
+        end
+        when word[2] == "c":
+            found = found + 1
+        end
+        i = i + 1
+    end
+    return found
+end
+show "characters", total(third, ["abcd", "abxd"], [["abcd"], ["éacd", "abcd", "éaxc", "abxd"]])
+
+# Equal texts that are two copies, and others that only start the same.
+func same(text, others):
+    let equal = 0
+    let i = 0
+    while i < ROUNDS:
+        when text == others[i % len(others)]:
+            equal = equal + 1
+        end
+        i = i + 1
+    end
+    return equal
+end
+every k from 1 to 100:
+    same("a", ["a", "b"])
+end
+show "texts", total(same, "a", ["ab1", ["ab" + str(1), "ab" + str(2), "ab1", "a"]])
+
+# New texts written into a list the collector has seen already, from the last
+# place to the first: it must look at all of them.
+func fill(kept, texts, rounds):
+    let last = len(kept) - 1
+    let i = 0
+    let text = "none"
+    while i < rounds:
+        text = texts[i % len(texts)]
+        kept[last - i % len(kept)] = text
+        when i == 100000:
+            text = "last"
+        end
+        i = i + 1
+    end
+end
+func garbage():
+    let all = []
+    every i from 1 to 40000:
+        all.append("garbage" + str(i))
+    end
+    return len(all)
+end
+let kept = [""] * 50
+every k from 1 to 100:
+    fill([""] * 50, ["a", "b"], ROUNDS)
+end
+garbage()
+let wrong = 0
+every round from 1 to 5:
+    when round % 2 == 0:   # the collector will start at the last place, unless told
+        kept[49] = "new" + str(round)
+    end
+    fill(kept, ["text" + str(i) for each i in range(50)], 50)
+    garbage()
+    every i from 0 to 49:
+        when kept[49 - i] != "text" + str(i):
+            wrong = wrong + 1
+        end
+    end
+end
+show "wrong texts", wrong
