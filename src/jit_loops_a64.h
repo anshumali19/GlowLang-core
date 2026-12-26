@@ -24,7 +24,7 @@ static void a64_slot(JITBuffer *b, int store, int reg, int r) {   /* costs x17, 
 static void lc_load(JITBuffer *b, int to, int r) { a64_slot(b, 0, to, r); }
 static void lc_store(JITBuffer *b, int from, int r) { a64_slot(b, 1, from, r); }
 static void lc_word(JITBuffer *b, int to, const void *at) { a64_mov_imm(b, to, (uintptr_t)at); a64_emit(b, a64_ldr(to, to, 0)); }
-static void lc_follow(JITBuffer *b, int m, int offset) { a64_emit(b, a64_ldr(m, m, (uint32_t)offset)); }   /* m = [m + offset] */
+static void lc_half(JITBuffer *b, int to, const void *at) { a64_mov_imm(b, to, (uintptr_t)at); a64_emit(b, a64_ldr_w(to, to, 0)); }
 static void lc_box(JITBuffer *b, int m) { a64_emit(b, a64_lsr_imm(m, m, 16)); a64_emit(b, a64_movk(m, 0x7FF8, 3)); }
 static void lc_unbox(JITBuffer *b, int m) { a64_emit(b, a64_lsl_imm(m, m, 16)); }
 
