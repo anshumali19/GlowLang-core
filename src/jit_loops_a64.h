@@ -72,9 +72,13 @@ static uint32_t a64_fcvt_whole(int m, int from, int how) {
     static const uint32_t ops[] = { 0x9E780000u, 0x9E700000u, 0x9E680000u, 0x9E640000u };
     return ops[how] | (uint32_t)from << 5 | (uint32_t)m;
 }
-/* The flags for whether from has a fraction; m is it without. Costs d2. */
-static void a64_fraction(JITBuffer *b, int m, int from) {
-    a64_emit(b, a64_fcvtzs(m, from)); a64_emit(b, a64_scvtf(2, m)); a64_emit(b, a64_fcmp(2, from));
+static int lc_inexact(JITBuffer *b, int from) {   /* costs d2 */
+    a64_emit(b, a64_fcvtzs(16, from)); a64_emit(b, a64_scvtf(2, 16)); a64_emit(b, a64_fcmp(2, from));
+    return A64_NE;
+}
+static int lc_exponent(JITBuffer *b, int from, int least) {
+    a64_emit(b, a64_fmov_x_d(9, from)); a64_emit(b, a64_ubfx(9, 9, 52, 11)); a64_emit(b, a64_cmp_imm(9, (uint32_t)least));
+    return A64_HS;
 }
 static void lc_float_box(JITBuffer *b, int m, int from, int given) {
     uint32_t is = 0;
@@ -84,14 +88,14 @@ static void lc_float_box(JITBuffer *b, int m, int from, int given) {
         is = a64_here(b);
         a64_emit(b, a64_cbnz(16, 0));
     }
-    a64_fraction(b, 16, from);
+    /* Shifted, so that it stops at the ends of the 48 bits and is not equal beyond them. */
+    a64_emit(b, a64_fcvtzs_fixed(16, from, 16)); a64_emit(b, a64_asr_imm(16, 16, 16));
+    a64_emit(b, a64_scvtf(2, 16)); a64_emit(b, a64_fcmp(2, from));
     a64_emit(b, a64_fmov_x_d(m, from));
     a64_emit(b, a64_movk(16, 0x7FF8, 3));
     a64_emit(b, a64_csel(m, 16, m, A64_EQ));
     if (given) a64_link_here(b, is);
 }
-/* The flags for the exponent of the double with the bits m: from 0x42e on it is 2^47 or more, infinite or not a number. */
-static void a64_exponent(JITBuffer *b, int m) { a64_emit(b, a64_ubfx(9, m, 52, 11)); a64_emit(b, a64_cmp_imm(9, 0x42e)); }
 static void lc_float_load(LoopCode *c, int to) {
     JITBuffer *b = c->buf;
     lc_is(b, 0, LV_INT);
@@ -104,11 +108,8 @@ static void lc_float_load(LoopCode *c, int to) {
     lc_float_bits(b, to, 0);
     a64_link_here(b, done);
 }
-static void lc_float_do(LoopCode *c, int op, int a, int d) {
-    JITBuffer *b = c->buf;
-    a64_emit(b, op == OP_MATH_SQRT ? a64_fsqrt(0, d) : op == OP_DIV ? a64_fdiv(0, a, d) : op == OP_ADD || op == OP_ADD_INT ? a64_fadd(0, a, d) : op == OP_SUB || op == OP_SUB_INT ? a64_fsub(0, a, d) : a64_fmul(0, a, d));
-    a64_emit(b, a64_fmov_x_d(0, 0)); a64_exponent(b, 0);
-    lc_fail(c, A64_HS);                           /* also after a division by zero, where the ordinary code raises, and the root of a number below 0 */
+static void lc_float_op(JITBuffer *b, int op, int a, int d) {
+    a64_emit(b, op == OP_MATH_SQRT ? a64_fsqrt(0, d) : op == OP_DIV ? a64_fdiv(0, a, d) : op == OP_ADD || op == OP_ADD_INT ? a64_fadd(0, a, d) : op == OP_SUB || op == OP_SUB_INT || op == OP_NEG ? a64_fsub(0, a, d) : a64_fmul(0, a, d));
 }
 
 /* x0 = v % or // v2, shifted. */

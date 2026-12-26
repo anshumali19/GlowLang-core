@@ -1,0 +1,119 @@
+# Large numbers in hot loops: past 2^47 a whole number is held as a float, and
+# past 2^53 exact whole numbers become big integers
+
+use json
+
+func sum_of(n, s, x):
+    every i from 1 to n:
+        s = s + x
+    end
+    return s
+end
+show "floats:", sum_of(30000, 1.0e13 + 0.5, 1.5e9), sum_of(1000, 1.0e18, 1.5), sum_of(1000, 1.0e300, 1.0e298)
+show "past 2^47:", sum_of(1000, 140737488355000.5, 1.5), sum_of(1000, 140737488355000, 1), sum_of(1000, 0 - 140737488355000, -1)
+show "past 2^53:", sum_of(1000, 9007199254740000, 1), sum_of(1000, 9007199254740000, 3), sum_of(1000, 0 - 9007199254740000, -3)
+show "whole floats:", sum_of(1000, 9007199254740000.0, 2.0), sum_of(1000, 2.0e15, 1.0e15), sum_of(1000, 9.0e18, 1.0e16)
+show "with fractions:", sum_of(1000, 9007199254740000.0, 2.5), sum_of(1000, 0.5, 9.0e15), sum_of(4000, 1.0e18, 4.0e15)
+
+let inf = 1.0e300 * 1.0e300
+let no_number = sum_of(1000, inf, 0 - inf)
+show "infinite:", sum_of(1000, inf, 1.5), sum_of(1000, inf, 0 - inf), sum_of(1000, 1.7e308, 1.0e307), type(no_number), no_number == no_number, no_number + 1, json.stringify([no_number])
+
+func types_of(n, s, x):
+    let kinds = {}
+    every i from 1 to n:
+        s = s + x
+        kinds[type(s)] = s
+    end
+    return kinds
+end
+show types_of(100, 140737488355300, 1), types_of(100, 9007199254740950, 1), types_of(100, 9007199254740950.0, 1.5)
+
+func differences(n, s, x):
+    let last = 0
+    every i from 1 to n:
+        last = x - s
+        s = s - x
+    end
+    return [s, last]
+end
+show "minus:", differences(30000, 0.5, 1.0e12), differences(1000, 0.5, 9.0e15), differences(1000, 0, 9000000000000000), differences(1000, -9.0e15, 1.0)
+
+func products(n, x, y):
+    let p = 0.5
+    every i from 1 to n:
+        p = x * y
+    end
+    return [p, type(p)]
+end
+show "times:", products(30000, 1.5, 2.5), products(1000, 1.5e8, 2.5e8), products(1000, 100000000, 100000000), products(1000, 100000001, 100000001)
+show products(1000, 94906265, 94906265), products(1000, 94906266, 94906266), products(1000, 94906267, 94906267), products(1000, 134217728, 67108864)
+show products(1000, 1.5, 1.0e16), products(1000, 1.0e16, 1.5), products(1000, 2, 1.0e16), products(1000, 1.0e200, 3), products(1000, 1.0e200, 1.0e200), products(1000, 3, 1.0e200)
+show products(1000, 0.5, 281474976710656), products(1000, -0.5, 281474976710656), products(1000, 0.5, 281474976710654), products(1000, -0.5, 281474976710658)
+
+func grow(n, x, by):
+    every i from 1 to n:
+        x = x * by
+    end
+    return x
+end
+show "grow:", grow(30000, 1.5, 1.001), grow(200, 3, 2), grow(200, 3.5, 2), grow(100, 1.0e300, 10), grow(100, -1.5e300, 10.5)
+
+func quotients(n, x, y):
+    let q = 0.5
+    every i from 1 to n:
+        q = x / y
+    end
+    return [q, type(q)]
+end
+show "divided:", quotients(30000, 1, 3), quotients(1000, 9.0e15, 0.5), quotients(1000, 140737488355328, 1), quotients(1000, 140737488355327, 1)
+show quotients(1000, -140737488355328, 1), quotients(1000, -140737488355329, 1), quotients(1000, 1.0e300, 1.0e-300), quotients(1000, 9000000000000000, 0.25)
+
+func negated(n, x):
+    let y = 0.5
+    every i from 1 to n:
+        y = -x
+    end
+    return [y, type(y)]
+end
+show "negated:", negated(30000, 1.5), negated(1000, 1.0e18), negated(1000, -140737488355328), negated(1000, 140737488355328), negated(1000, 9007199254740993)
+
+func roots(n, x):
+    let y = 0.5
+    every i from 1 to n:
+        y = math.sqrt(x)
+    end
+    return [y, type(y)]
+end
+show "roots:", roots(30000, 2), roots(1000, 1.0e30), roots(1000, 1.0e32), roots(1000, 1.0e300), roots(1000, 9000000000000000)
+
+# Written into a list, into an object, and compared
+blueprint Box:
+    action init(self):
+        self.v = 0.5
+    end
+end
+func stored(n, x, by):
+    let l = [0.5, 0.5]
+    let b = Box()
+    let larger = 0
+    every i from 1 to n:
+        x = x * by
+        l[i % 2] = x
+        b.v = x
+        when x > 1.0e15:
+            larger = larger + 1
+        end
+    end
+    return [l, b.v, type(l[0]), type(b.v), larger]
+end
+show "stored:", stored(30000, 1.5, 1.001), stored(100, 1.5, 2), stored(52, 1.0, 2.0), stored(47, 1.5, 2.0), stored(47, -1.0, 2.0), stored(48, -1.0, 2.0)
+
+func rounded(n, x):
+    let y = 0
+    every i from 1 to n:
+        y = floor(x * 2.5) + round(x * 0.5)
+    end
+    return y
+end
+show "rounded:", rounded(30000, 1.5), rounded(1000, 1.0e14), rounded(1000, 1.0e17), rounded(1000, 5.0e13)
