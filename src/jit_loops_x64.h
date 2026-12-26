@@ -449,6 +449,33 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             X(b, "\x48\xf7\xd0"); x_ri(b, X_AND, RAX, -65536);   /* not rax */
             lc_set_int(c, live, w);
             return;
+        case OP_WHOLE:
+            if (l->kind[v[0]] == LV_NUM) {
+                int from = lc_number(c, 0, v[0]);
+                x_sd(b, 0xf2, SD_TO_INT, RDX, from, 1);       /* toward zero */
+                lc_mov(b, RAX, RDX); x_shift(b, X_SHL, RAX, 16);
+                lc_mov(b, RCX, RAX); x_shift(b, X_SAR, RCX, 16);
+                x_rr(b, X_CMP, RCX, RDX);
+                lc_fail(c, CC_NE);              /* too large, infinite or not a number */
+                if (p->arg != WHOLE_INT) {
+                    x_from_int(b, 1, RDX);
+                    lc_float(b, 0, from);
+                    x_sd(b, 0xf2, SD_SUB, 0, 1, 0);           /* xmm0 = the fraction, exactly */
+                    if (p->arg == WHOLE_ROUND) {
+                        x_sd(b, 0xf2, SD_ADD, 0, 0, 0);
+                        x_sd(b, 0xf2, SD_TO_INT, RCX, 0, 1);  /* rcx = twice that toward zero: -1, 0 or 1 */
+                    } else {
+                        x_sd(b, 0, SD_XOR, 1, 1, 0);
+                        if (p->arg == WHOLE_FLOOR) x_sd(b, 0x66, SD_CMP, 0, 1, 0); else x_sd(b, 0x66, SD_CMP, 1, 0, 0);
+                        X(b, "\x48\x19\xc9");                 /* sbb rcx, rcx: -1 when it is below 0, or above 0 for ceil */
+                    }
+                    x_shift(b, X_SHL, RCX, 16);
+                    x_rr(b, p->arg == WHOLE_CEIL ? X_SUB : X_ADD, RCX, RAX);
+                    lc_fail(c, CC_O);
+                }
+            } else lc_int(c, RAX, v[0]);
+            lc_set_int(c, live, w);
+            return;
         case OP_NOT:
             if (l->kind[v[0]] == LV_BOOL) { lc_boxed(c, RAX, v[0]); X(b, "\x48\x83\xf0\x01"); }   /* xor rax, 1 */
             else {

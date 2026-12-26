@@ -2743,12 +2743,12 @@ static Value math_sqrt(int argc, Value *args) { return argc > 0 ? value_from_dou
 static Value math_pow(int argc, Value *args) { return argc > 1 ? value_from_double(pow(val_to_double(args[0]), val_to_double(args[1]))) : value_none(); }
 /* floor/ceil/round go through value_from_double: casting a large result to
    int64 (math.floor(1e20)) was undefined behaviour. */
-static Value math_floor(int argc, Value *args) { return argc > 0 ? value_from_double(floor(val_to_double(args[0]))) : value_none(); }
-static Value math_ceil(int argc, Value *args)  { return argc > 0 ? value_from_double(ceil(val_to_double(args[0])))  : value_none(); }
+Value math_floor(int argc, Value *args) { return argc > 0 ? value_from_double(floor(val_to_double(args[0]))) : value_none(); }
+Value math_ceil(int argc, Value *args)  { return argc > 0 ? value_from_double(ceil(val_to_double(args[0])))  : value_none(); }
 /* round(x) -> the nearest whole number (halves away from zero);
    round(x, digits) -> x rounded to that many decimal places (negative
    digits round to tens, hundreds ...). */
-static Value math_round(int argc, Value *args) {
+Value math_round(int argc, Value *args) {
     if (argc < 1) return value_none();
     double x = val_to_double(args[0]);
     if (argc < 2 || GET_TYPE(args[1]) == VAL_NONE) return value_from_double(round(x));
@@ -2983,7 +2983,7 @@ static Value int_error(const char *s, int base, int too_large) {
 /* int(x) and int(text, base). Strings are parsed (they used to all give 0):
    optional spaces and sign, then digits in the base (10 unless given; base
    16 also takes a 0x prefix). Floats are truncated toward zero. */
-static Value native_int(int argc, Value *args) {
+Value native_int(int argc, Value *args) {
     if (argc < 1) return value_int(0);
     Value v = args[0];
     if (GET_TYPE(v) == VAL_INT || (GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && is_bigint(v))) return v;

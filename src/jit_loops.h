@@ -39,7 +39,7 @@
    A call of a small function that only calculates is written into the copy
    (loop_widen). Nothing it does can be seen from outside, so when something
    in it cannot be done, the ordinary code makes the call from its start. The
-   built-in min, max, abs and len are such functions too (loop_builtins).
+   built-in min, max, abs, len, int, floor, ceil and round are such functions too (loop_builtins).
 
    This part finds out what the copy needs to know; jit_loops_x64.h and
    jit_loops_a64.h emit it. */
@@ -133,10 +133,15 @@ static Instruction loop_max[] = { {.op = OP_GT, .r0 = 2, .r1 = 1, .r2 = 0}, {.op
 static Instruction loop_abs[] = { {.op = OP_CONST_INT, .r0 = 1, .arg = 0}, {.op = OP_LT, .r0 = 2, .r1 = 0, .r2 = 1}, {.op = OP_JUMP_IF_FALSE, .r0 = 2, .arg = 5},
                                   {.op = OP_SUB, .r0 = 3, .r1 = 1, .r2 = 0}, {.op = OP_RETURN, .r0 = 3}, {.op = OP_ADD, .r0 = 3, .r1 = 0, .r2 = 1}, {.op = OP_RETURN, .r0 = 3} };
 static Instruction loop_len[] = { {.op = OP_LEN, .r0 = 1, .r1 = 0}, {.op = OP_RETURN, .r0 = 1} };
+enum LoopWhole { WHOLE_INT, WHOLE_FLOOR, WHOLE_CEIL, WHOLE_ROUND };   /* toward zero, down, up, the nearest (halves away from zero) */
+#define LOOP_WHOLE(how) { {.op = OP_WHOLE, .r0 = 1, .r1 = 0, .arg = how}, {.op = OP_RETURN, .r0 = 1} }
+static Instruction loop_int[] = LOOP_WHOLE(WHOLE_INT), loop_floor[] = LOOP_WHOLE(WHOLE_FLOOR), loop_ceil[] = LOOP_WHOLE(WHOLE_CEIL), loop_round[] = LOOP_WHOLE(WHOLE_ROUND);
 #define LOOP_BODY(code_, regs) { .code = code_, .count = sizeof(code_) / sizeof(*code_), .local_count = regs }
 static const struct { Value (*func)(int argc, Value *args); int argc; Bytecode body; } loop_builtins[] = {
     { core_min, 2, LOOP_BODY(loop_min, 3) }, { core_max, 2, LOOP_BODY(loop_max, 3) },
     { core_abs, 1, LOOP_BODY(loop_abs, 4) }, { native_len, 1, LOOP_BODY(loop_len, 2) },
+    { native_int, 1, LOOP_BODY(loop_int, 2) }, { math_floor, 1, LOOP_BODY(loop_floor, 2) },
+    { math_ceil, 1, LOOP_BODY(loop_ceil, 2) }, { math_round, 1, LOOP_BODY(loop_round, 2) },
 };
 
 /* The body of the built-in function that instruction i calls, when that can be
@@ -187,7 +192,7 @@ static void loop_touch(const Instruction *p, LoopTouch *t) {
         case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
             t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
             return;
-        case OP_BITNOT: case OP_LEN: case OP_ITER_START: case OP_GET_PROPERTY:
+        case OP_BITNOT: case OP_LEN: case OP_WHOLE: case OP_ITER_START: case OP_GET_PROPERTY:
         case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
             t->w = p->r0; t->n = 1; t->r[0] = p->r1;
             return;
@@ -308,6 +313,9 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             if (p->arg >= l->head && p->arg <= l->end) return 0;   /* its end is the loop's */
             o->w = p->r0; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_ITER;
             if (p->type) { o->rkind[0] = LV_COUNTER; o->wkind = LV_INT; }
+            return 1;
+        case OP_WHOLE:
+            o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->numbers = 1;
             return 1;
         case OP_LEN:
             o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_LIST;
@@ -552,7 +560,7 @@ static int loop_kinds(LoopPlan *l, unsigned char *leave) {
 again:
     if (!loop_reach(l, leave)) goto end;
     memset(l->kind, 0, sizeof(l->kind));
-    uint64_t needs = 0, reads = 0;   /* variables that must be whole numbers; those that get items of a list */
+    uint64_t needs = 0, reads = 0, rounds = 0;   /* variables that must be whole numbers; those that get items of a list; those made whole, which may have a fraction */
     split = 0;
     for (i = l->head; i <= l->end; i++) {
         LoopOp *o = &ops[i - l->head];
@@ -580,6 +588,7 @@ again:
                 for (int k = 0; k < o->n; k++) if (o->rkind[k] == LV_INT || (o->w >= 0 && (o->moves || o->result) && (needs & loop_bit(o->w)))) {
                     if (!(needs & loop_bit(o->r[k]))) { needs |= loop_bit(o->r[k]); changed = 1; }
                 }
+                if (l->floats && (l->bc->code[i].op == OP_WHOLE || (o->moves && (rounds & loop_bit(o->w)))) && !(rounds & loop_bit(a))) { rounds |= loop_bit(a); changed = 1; }
                 if (ok && o->numbers) {
                     int kind = o->result;
                     for (int k = 0; ok && k < o->n; k++) {
@@ -597,7 +606,7 @@ again:
                 } else if (ok && o->w >= 0 && !o->wkind && !o->moves) {   /* read from a list or an object */
                     reads |= loop_bit(o->w);
                     ok = l->kind[o->w] != LV_ITER && l->kind[o->w] != LV_COUNTER;   /* the check for it is only at the start */
-                    if (l->kind[o->w] == LV_INT && loop_saw_float(l, o->w)) { l->kind[o->w] = LV_NUM; changed = 1; }
+                    if (l->kind[o->w] == LV_INT && (loop_saw_float(l, o->w) || (rounds & ~needs & loop_bit(o->w)))) { l->kind[o->w] = LV_NUM; changed = 1; }
                 }
                 if (ok && o->moves && (loop_is_number(l->kind[a]) || loop_is_number(l->kind[o->w])))
                     ok = loop_number(l, a, LV_INT, &changed) && loop_number(l, o->w, l->kind[a], &changed);

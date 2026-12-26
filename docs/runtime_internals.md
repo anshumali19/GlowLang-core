@@ -110,7 +110,7 @@ mid-execution (on-stack replacement) after 1,000 back-edge iterations.
 Compiled code counts the rounds of its inner loops over numbers, bools, texts, lists and object fields. After
 10,000 rounds the function is compiled again, and each such loop gets a fast copy that keeps its variables in
 CPU registers and contains the small functions it calls, also the
-built-in `min`, `max` and `abs` of numbers and `len` of a list or text. It reads the characters of an ASCII
+built-in `min`, `max`, `abs`, `int`, `floor`, `ceil` and `round` of a number and `len` of a list or text. It reads the characters of an ASCII
 text and compares short texts, and reads and writes the fields an object already has. Where the copy meets
 something it cannot do (another
 text, an overflow, an error), the ordinary code goes on from the same instruction.
