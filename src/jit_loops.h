@@ -56,7 +56,7 @@
 
 /* What the copy knows about a variable. A whole number may be in a CPU
    register, and a number that may have a fraction is; all others stay in R. */
-enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_ANY };   /* LV_ITER: a `for each` over a list */
+enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_COUNTER, LV_ANY };   /* LV_ITER: a `for each` over a list, LV_COUNTER: over a range, whose next number is in the CPU register */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
 typedef struct {
@@ -307,6 +307,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_ITER_NEXT:
             if (p->arg >= l->head && p->arg <= l->end) return 0;   /* its end is the loop's */
             o->w = p->r0; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_ITER;
+            if (p->type) { o->rkind[0] = LV_COUNTER; o->wkind = LV_INT; }
             return 1;
         case OP_LEN:
             o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_LIST;
@@ -595,7 +596,7 @@ again:
                     }
                 } else if (ok && o->w >= 0 && !o->wkind && !o->moves) {   /* read from a list or an object */
                     reads |= loop_bit(o->w);
-                    ok = l->kind[o->w] != LV_ITER;   /* the check for it is only at the start */
+                    ok = l->kind[o->w] != LV_ITER && l->kind[o->w] != LV_COUNTER;   /* the check for it is only at the start */
                     if (l->kind[o->w] == LV_INT && loop_saw_float(l, o->w)) { l->kind[o->w] = LV_NUM; changed = 1; }
                 }
                 if (ok && o->moves && (loop_is_number(l->kind[a]) || loop_is_number(l->kind[o->w])))
@@ -873,7 +874,7 @@ static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targe
    first; variables never needed at the same time share one. The others keep -1. */
 static void loop_assign(const LoopPlan *l, int kind, const int *regs, int count, int *home) {
     uint64_t left = 0, in[LOOP_VARS] = {0};
-    for (int v = 0; v < l->n; v++) if (l->kind[v] == kind) left |= loop_bit(v);
+    for (int v = 0; v < l->n; v++) if (l->kind[v] == kind || (kind == LV_INT && l->kind[v] == LV_COUNTER)) left |= loop_bit(v);
     while (left) {
         int best = -1, h = 0;
         for (int v = 0; v < l->n; v++) if ((left & loop_bit(v)) && (best < 0 || l->uses[v] > l->uses[best])) best = v;
@@ -933,6 +934,7 @@ static int lc_truth(LoopCode *c, int v);
 static int lc_compare(LoopCode *c, int op, const int *v);
 static void lc_bool(JITBuffer *b, int cc);
 static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint64_t live);
+static void lc_count(JITBuffer *b, int store, int m, int r);   /* the next number of the Counter in R[r]: into register m, or from there */
 static void lc_field(LoopCode *c, int object, const Instruction *p);   /* the values of object's fields into LC_SPARE, once it is known to have p's */
 static int lc_enter(LoopCode *c, const unsigned int *misses);   /* 0: too few floating-point registers */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses);
@@ -1217,6 +1219,7 @@ static void lc_leave(LoopCode *c, const LoopExit *e, uint32_t entry, const unsig
     LoopPlan *l = c->l;
     memcpy(c->late, e->late, sizeof(LoopLate) * (size_t)l->n);
     for (int v = 0; v < l->n; v++) {
+        if (l->kind[v] == LV_COUNTER && c->home[v] >= 0 && (l->live[e->i] & loop_bit(v))) lc_count(c->buf, 1, c->home[v], l->reg[v]);
         if (!(l->live[e->i] & l->written & loop_bit(v))) continue;
         if (c->late[v].how == LATE_NO && !(l->made & loop_bit(v)) && (l->kind[v] != LV_INT || c->home[v] < 0)) continue;
         lc_boxed(c, LC_RESULT, v);

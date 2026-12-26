@@ -128,6 +128,7 @@ typedef enum {
     OBJ_LOCK,
     OBJ_TCP,
     OBJ_BUFFER,
+    OBJ_COUNTER,
     OBJ_TYPE_COUNT   /* not a type: one past the last, for range checks */
 } ObjType;
 
@@ -271,6 +272,14 @@ typedef struct {
     Value iterable;
     int64_t index;
 } Iterator;
+
+/* What `for each i in range(...)` steps instead of a list of the numbers
+   (native_glow_range). They are shifted left by 16, as compiled loops hold
+   whole numbers; the loop is over when next is stop. */
+typedef struct {
+    GCObject obj;
+    int64_t next, stop, step;
+} Counter;
 
 /* What calling a function that contains `yield` returns. The function's body
    runs in the interpreter a piece at a time (glow_gen_resume): each `yield`
@@ -698,7 +707,7 @@ struct Instruction {
     unsigned char cache_next;
     long exec_count;
     unsigned short r0, r1, r2;
-    unsigned char type; // 0=Unknown, 1=Int, 2=Float, 3=String, 4=Bool
+    unsigned char type; // 0=Unknown, 1=Int, 2=Float, 3=String, 4=Bool; OP_ITER_NEXT: 1 = may step a Counter
     unsigned char is_stack_alloc;
     unsigned char is_method;
     int line;
