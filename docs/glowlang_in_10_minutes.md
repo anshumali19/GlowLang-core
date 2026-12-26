@@ -110,7 +110,7 @@ let count: int = 0
 `action` and `can` mean the same as `func`. Hot functions are compiled to
 machine code automatically, with nothing for you to switch on: on the
 [benchmarks in the README](../README.md#-performance) GlowLang finishes 1.7x to
-8.7x sooner than CPython 3.14.
+13.4x sooner than CPython 3.14.
 
 ## 6. Classes
 
