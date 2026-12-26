@@ -243,6 +243,48 @@ static void lc_item(LoopCode *c, int list, int index) {
     lc_fail(c, CC_AE);                      /* also below zero: from the end */
 }
 
+static void lc_field(LoopCode *c, int object, const Instruction *p) {
+    JITBuffer *b = c->buf;
+    int s = lc_source(c, object), at = (int)(p->cache[0].val - 1);
+    lc_load(b, RAX, c->l->reg[s]);
+    if (!(c->checked & loop_bit(s))) {
+        lc_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
+        X(b, "\x81\xfa"); jit_emit_u32(b, lc_tag(LV_OBJECT));   /* cmp edx, tag */
+        lc_fail(c, CC_NE);
+    }
+    x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
+    if (!(c->checked & loop_bit(s))) {
+        lc_fail(c, CC_E);
+        jit_emit_byte(b, 0x80); x_at(b, 7, RAX, offsetof(GCObject, type)); jit_emit_byte(b, OBJ_INSTANCE);   /* cmp byte [rax + type], OBJ_INSTANCE */
+        lc_fail(c, CC_NE);
+    }
+    X(b, "\x48\x8b"); x_at(b, RDX, RAX, offsetof(Instance, properties));      /* mov rdx, [rax + properties] */
+    if (!lc_field_checked(c, s, p)) {
+        jit_emit_byte(b, 0x81); x_at(b, 7, RDX, offsetof(Dict, capacity)); jit_emit_u32(b, (uint32_t)at);   /* cmp dword [rdx + capacity], at */
+        lc_fail(c, CC_LE);
+        X(b, "\x48\x8b"); x_at(b, RDX, RDX, offsetof(Dict, keys));            /* mov rdx, [rdx + keys] */
+        lc_imm(b, RCX, (int64_t)make_value(VAL_STRING, (uintptr_t)p->cache[0].key));
+        X(b, "\x48\x39"); x_at(b, RCX, RDX, at * 8);                          /* cmp [rdx + at*8], rcx */
+        lc_fail(c, CC_NE);
+        X(b, "\x48\x8b"); x_at(b, RDX, RAX, offsetof(Instance, properties));
+    }
+    X(b, "\x48\x8b"); x_at(b, RDX, RDX, offsetof(Dict, values));              /* mov rdx, [rdx + values] */
+}
+
+/* The value in RAX, of a list or an object, becomes w, once it is of its kind. */
+static void lc_take(LoopCode *c, uint64_t live, int w) {
+    JITBuffer *b = c->buf;
+    int kind = c->l->kind[w];
+    if (kind == LV_INT || kind == LV_BOOL || kind == LV_TEXT) {
+        lc_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
+        X(b, "\x81\xfa"); jit_emit_u32(b, lc_tag(kind));   /* cmp edx, tag */
+        lc_fail(c, CC_NE);
+    }
+    if (kind == LV_INT) { x_shift(b, X_SHL, RAX, 16); lc_set_int(c, live, w); }
+    else if (kind == LV_NUM) { lc_float_load(c, 0); lc_set_number(c, live, w); }
+    else lc_set(c, live, w);
+}
+
 /* Back to the start on condition cc; another thread may be waiting to run. */
 static void lc_round(LoopCode *c, int cc) {
     uint32_t skip = c->buf->size;
@@ -423,14 +465,25 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
                 return;
             }
             X(b, "\x48\x8b\x50\x30\x48\x8b\x04\xca");   /* mov rdx, [rax + 48] (items); mov rax, [rdx + rcx*8] */
-            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL || l->kind[w] == LV_TEXT) {
-                lc_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
-                X(b, "\x81\xfa"); jit_emit_u32(b, lc_tag(l->kind[w]));   /* cmp edx, tag */
-                lc_fail(c, CC_NE);
+            lc_take(c, live, w);
+            return;
+        case OP_GET_PROPERTY:
+            lc_field(c, v[0], p);
+            X(b, "\x48\x8b"); x_at(b, RAX, RDX, (int)(p->cache[0].val - 1) * 8);   /* mov rax, [rdx + at*8] */
+            lc_take(c, live, w);
+            return;
+        case OP_SET_PROPERTY:
+            lc_field(c, v[0], p);
+            if (!loop_is_number(l->kind[v[1]]) && l->kind[v[1]] != LV_BOOL) {   /* the write barrier, as below */
+                jit_emit_byte(b, 0x80); x_at(b, 7, RAX, offsetof(GCObject, generation)); jit_emit_byte(b, 0);          /* cmp byte [rax + generation], 0 */
+                uint32_t young = x_skip(b, CC_E);
+                jit_emit_byte(b, 0x80); x_at(b, 7, RAX, offsetof(GCObject, in_remembered_set)); jit_emit_byte(b, 0);   /* cmp byte [rax + in_remembered_set], 0 */
+                lc_fail(c, CC_E);
+                x_land(b, young);
             }
-            if (l->kind[w] == LV_INT) { x_shift(b, X_SHL, RAX, 16); lc_set_int(c, live, w); }
-            else if (l->kind[w] == LV_NUM) { lc_float_load(c, 0); lc_set_number(c, live, w); }
-            else lc_set(c, live, w);
+            lc_boxed(c, RAX, v[1]);
+            X(b, "\x48\x89"); x_at(b, RAX, RDX, (int)(p->cache[0].val - 1) * 8);   /* mov [rdx + at*8], rax */
+            lc_settle(c, live, -1);
             return;
         case OP_ITER_NEXT:
             lc_load(b, RAX, l->reg[lc_source(c, v[0])]);
@@ -546,6 +599,7 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         }
         if (l->kind[v] == LV_LIST && !(l->written & loop_bit(v))) c->checked |= loop_bit(v);
     }
+    lc_enter_fields(c);
     for (int v = 0; v < l->n; v++) {
         if (!(l->live[l->head] & loop_bit(v)) || l->kind[v] != LV_INT || c->home[v] < 0) continue;
         lc_load(b, c->home[v], l->reg[v]);

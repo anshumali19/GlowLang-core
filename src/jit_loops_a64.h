@@ -186,6 +186,42 @@ static void lc_item(LoopCode *c, int list, int index) {
     lc_fail(c, A64_HS);                           /* also below zero: from the end */
 }
 
+static void lc_field(LoopCode *c, int object, const Instruction *p) {
+    JITBuffer *b = c->buf;
+    int s = lc_source(c, object), at = (int)(p->cache[0].val - 1);
+    lc_load(b, 0, c->l->reg[s]);
+    if (!(c->checked & loop_bit(s))) { lc_is(b, 0, LV_OBJECT); lc_fail(c, A64_NE); }
+    a64_emit(b, a64_ubfx(0, 0, 0, 48));
+    if (!(c->checked & loop_bit(s))) {
+        a64_emit(b, a64_cmp_imm(0, 0));
+        lc_fail(c, A64_EQ);
+        a64_emit(b, a64_ldrb(9, 0, offsetof(GCObject, type)));
+        a64_emit(b, a64_cmp_imm(9, OBJ_INSTANCE));
+        lc_fail(c, A64_NE);
+    }
+    a64_emit(b, a64_ldr(2, 0, offsetof(Instance, properties)));
+    if (!lc_field_checked(c, s, p)) {
+        a64_emit(b, a64_ldr_w(9, 2, offsetof(Dict, capacity)));
+        a64_emit(b, a64_cmp_imm(9, (uint32_t)at));
+        lc_fail(c, A64_LE);
+        a64_emit(b, a64_ldr(9, 2, offsetof(Dict, keys)));
+        a64_emit(b, a64_ldr(9, 9, (uint32_t)at * 8));
+        lc_imm(b, 1, (int64_t)make_value(VAL_STRING, (uintptr_t)p->cache[0].key));
+        a64_emit(b, a64_cmp(9, 1));
+        lc_fail(c, A64_NE);
+    }
+    a64_emit(b, a64_ldr(2, 2, offsetof(Dict, values)));
+}
+
+/* The value in x0, of a list or an object, becomes w, once it is of its kind. */
+static void lc_take(LoopCode *c, uint64_t live, int w) {
+    int kind = c->l->kind[w];
+    if (kind == LV_INT || kind == LV_BOOL || kind == LV_TEXT) { lc_is(c->buf, 0, kind); lc_fail(c, A64_NE); }
+    if (kind == LV_INT) { lc_unbox(c->buf, 0); lc_set_int(c, live, w); }
+    else if (kind == LV_NUM) { lc_float_load(c, 0); lc_set_number(c, live, w); }
+    else lc_set(c, live, w);
+}
+
 /* Back to the start on condition cc; another thread may be waiting to run. */
 static void lc_round(LoopCode *c, int cc) {
     uint32_t skip = cc == CC_ALWAYS ? 0 : a64_bcond_fwd(c->buf, cc ^ 1);
@@ -344,10 +380,27 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             }
             a64_emit(b, a64_ldr(2, 0, offsetof(List, items)));
             a64_emit(b, a64_ldr_elem(0, 2, 1));
-            if (l->kind[w] == LV_INT || l->kind[w] == LV_BOOL || l->kind[w] == LV_TEXT) { lc_is(b, 0, l->kind[w]); lc_fail(c, A64_NE); }
-            if (l->kind[w] == LV_INT) { lc_unbox(b, 0); lc_set_int(c, live, w); }
-            else if (l->kind[w] == LV_NUM) { lc_float_load(c, 0); lc_set_number(c, live, w); }
-            else lc_set(c, live, w);
+            lc_take(c, live, w);
+            return;
+        case OP_GET_PROPERTY:
+            lc_field(c, v[0], p);
+            a64_emit(b, a64_ldr(0, 2, (uint32_t)(p->cache[0].val - 1) * 8));
+            lc_take(c, live, w);
+            return;
+        case OP_SET_PROPERTY:
+            lc_field(c, v[0], p);
+            if (!loop_is_number(l->kind[v[1]]) && l->kind[v[1]] != LV_BOOL) {   /* the write barrier, as below */
+                a64_emit(b, a64_ldrb(1, 0, offsetof(GCObject, generation)));
+                uint32_t young = a64_here(b);
+                a64_emit(b, a64_cbz(1, 0));
+                a64_emit(b, a64_ldrb(1, 0, offsetof(GCObject, in_remembered_set)));
+                a64_emit(b, a64_cmp_imm(1, 0));
+                lc_fail(c, A64_EQ);
+                a64_link_here(b, young);
+            }
+            lc_boxed(c, 0, v[1]);
+            a64_emit(b, a64_str(0, 2, (uint32_t)(p->cache[0].val - 1) * 8));
+            lc_settle(c, live, -1);
             return;
         case OP_ITER_NEXT:
             lc_load(b, 0, l->reg[lc_source(c, v[0])]);
@@ -448,6 +501,7 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         }
         if (l->kind[v] == LV_LIST && !(l->written & loop_bit(v))) c->checked |= loop_bit(v);
     }
+    lc_enter_fields(c);
     for (int v = 0; v < l->n; v++) {
         if (!(l->live[l->head] & loop_bit(v)) || l->kind[v] != LV_INT || c->home[v] < 0) continue;
         lc_load(b, c->home[v], l->reg[v]);
