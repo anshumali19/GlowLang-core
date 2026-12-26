@@ -33,3 +33,12 @@ Energy:
 | Strings (200k concat + split) | 0.50 J | 1.38 J | 2.76x | 0.17 J | 0.34x |
 
 A value above 1 means GlowLang finished faster (or used less energy). A program must print the same output as GlowLang for its ratio to count.
+
+The unsteady readings, measured again the same night on the same machine. The first two rows come from a second full run:
+
+| Benchmark | GlowLang | Python | Python energy / GlowLang energy | Node.js | Node.js energy / GlowLang energy |
+|---|---:|---:|---:|---:|---:|
+| Fibonacci (sum fib 0..29) | 0.65 J | 3.01 J | 4.62x | 0.23 J | 0.35x |
+| Ackermann(3, 8) | 0.72 J | 4.15 J | 5.80x | 0.32 J | 0.45x |
+
+GlowLang's Loop was unsteady in that run too, so it was run alone: four batches of 10 seconds with 4096 passes in each run read 0.0129, 0.0123, 0.0126 and 0.0121 J for one pass.
