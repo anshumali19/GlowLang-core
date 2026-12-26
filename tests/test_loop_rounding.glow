@@ -1,0 +1,123 @@
+# int, floor, ceil and round in hot loops give the same as outside them.
+let N = 30000
+func whole(x, n):
+    let a = none
+    let b = none
+    let c = none
+    let d = none
+    every i from 1 to n:
+        a = int(x)
+        b = floor(x)
+        c = ceil(x)
+        d = round(x)
+    end
+    return [a, b, c, d]
+end
+let xs = [0.0, 0.5, 1.5, 2.5, -0.5, -1.5, -2.5, 0.3, -0.3, 7, -7, 1000000.25, -1000000.75]
+# The numbers next to a half, the ends of the range of plain whole numbers, and what is beyond.
+xs = xs + [0.49999999999999994, -0.49999999999999994, 0.5000000000000001, 5.0e-324, -5.0e-324]
+xs = xs + [140737488355327.0, 140737488355326.5, 140737488355327.5, 140737488355327.25, -140737488355328.0, -140737488355327.5, -140737488355328.5, 140737488355328.0]
+xs = xs + [4503599627370497.5, 9.3e18, 1.0e20, -1.0e20, 1.7e308, 2 ** 60, -(2 ** 60)]
+for each x in xs:
+    # Warm with a plain number, so that the loop has its fast copy when x comes.
+    whole(0.25, N)
+    let r = whole(x, 3)
+    show x, r, [type(v) for each v in r], whole(x, N) == r
+end
+
+# Infinity and what is not a number: int refuses them, the others give them back.
+func one(f, x, n):
+    let r = none
+    every i from 1 to n:
+        when f == 0:
+            r = int(x)
+        eif f == 1:
+            r = floor(x)
+        eif f == 2:
+            r = ceil(x)
+        otherwise:
+            r = round(x)
+        end
+    end
+    return r
+end
+for each x in [math.inf, -math.inf, math.inf - math.inf]:
+    every f from 0 to 3:
+        one(f, 0.75, N)
+        try:
+            show f, one(f, x, N)
+        catch e:
+            show f, e
+        end
+    end
+end
+
+# Items of a list, of every kind int takes, and one it does not.
+func items(xs, n):
+    let s = 0
+    for each i in range(n):
+        s = s + int(xs[i % len(xs)]) - round(xs[i % len(xs)])
+    end
+    return s
+end
+func texts(xs, n):
+    let s = 0
+    for each i in range(n):
+        s = s + int(xs[i % len(xs)])
+    end
+    return s
+end
+show items([0.5, 1.5, 2.25, 3.75], N), items([1, 2, 3], N), items([1, 2.5, -2.5], N)
+show texts(["12", 1.9, true, -1.9], N), texts([2.5, 7], N)
+try:
+    show texts([2.5, none], N)
+catch e:
+    show e
+end
+
+# The whole number as an index, and rounded numbers that are also counted with.
+func buckets(xs, n):
+    let counts = [0, 0, 0, 0, 0]
+    let far = 0
+    for each i in range(n):
+        let x = xs[i % len(xs)]
+        counts[floor(x)] = counts[floor(x)] + 1
+        far = far + (x - floor(x))
+    end
+    return [counts, far]
+end
+show buckets([0.5, 1.25, 4.75, 3.0], N)
+func half_way(n):
+    let s = 0
+    let low = 0
+    while low < n:
+        let mid = floor((low + n) / 2)
+        s = s + mid
+        low = low + 1
+    end
+    return s
+end
+show half_way(N)
+func with_digits(n):
+    let s = 0
+    every i from 1 to n:
+        s = s + round(i / 7, 2) + int("11", 2) + round(i / 3)
+    end
+    return round(s, 3)
+end
+show with_digits(N)
+
+# A name that no longer means the built-in function, in a loop that is already fast.
+func named(n):
+    let s = 0
+    every i from 1 to n:
+        s = s + floor(i / 2)
+    end
+    return s
+end
+show named(N), named(N)
+let builtin = floor
+floor = lambda(x): 1
+show named(N)
+floor = builtin
+show named(N)

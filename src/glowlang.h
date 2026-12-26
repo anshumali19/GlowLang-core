@@ -666,9 +666,11 @@ typedef enum {
     OP_CHECK_TYPE,  /* r0 = r1 when it has type arg (a GlowType), else raise;
                        ptr is the interned name of what was checked ("fib: n"
                        in "fib: n must be int, not string") */
-    OP_C_BODY       /* return the result of C body ptr (a GlowCBody) on the
+    OP_C_BODY,      /* return the result of C body ptr (a GlowCBody) on the
                        r1 parameters, whose GlowTypes are 2 bits each in arg (0 for a buffer),
                        as GlowType r2; carry on when it declines */
+    OP_WHOLE        /* r0 = the number r1 as a whole one, arg a LoopWhole; only in the fast
+                       copies of loops (jit_loops.h) */
 } OpCode;
 
 /* The types a parameter or return value can be declared with (`n: int`,
@@ -1588,6 +1590,10 @@ int glow_energy_report(void);
 void glow_prof_enter(struct FuncEntry *fe, int depth);
 void glow_prof_leave(struct FuncEntry *fe, int depth);
 Value native_len(int argc, Value *args);
+Value native_int(int argc, Value *args);
+Value math_floor(int argc, Value *args);
+Value math_ceil(int argc, Value *args);
+Value math_round(int argc, Value *args);
 Value core_abs(int argc, Value *args);
 Value core_min(int argc, Value *args);
 Value core_max(int argc, Value *args);

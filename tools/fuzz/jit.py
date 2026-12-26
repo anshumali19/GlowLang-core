@@ -113,6 +113,7 @@ class Gen:
             (5, lambda: f'(d[{self.expr("text", d)}] ?? {r.choice(INTS)})'),
             (4, lambda: f"b[{self.index()}]"),
             (3, lambda: f"int({self.expr('float', 2)} % 1000)"),
+            (6, lambda: f"{r.choice(['int', 'floor', 'ceil', 'round'])}({self.expr(r.choice(['float', 'float', 'int']), d)})"),
             (8, lambda: f"{r.choice(['h0', 'h1'])}({e()}, {e()})"),
             (6, lambda: f"{self.obj()}.{r.choice(['get', 'add'])}({e()})"))
 
