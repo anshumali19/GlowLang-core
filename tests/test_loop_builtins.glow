@@ -163,3 +163,18 @@ max = lambda(a, b):
     return 0 - 1
 end
 show later(N)
+
+# A condition of any kind, in a register that held a built-in before.
+func true_ones(xs, ys):
+    let n = 0
+    let i = 0
+    while i < N:
+        let y = ys[i % len(ys)]
+        when xs[i % 4]:
+            n = n + 1
+        end
+        i = i + 1
+    end
+    return n
+end
+show true_ones([2.5, "a", 0, none], [1, 2]), true_ones([0.5, 1.5, [], 1], [1, 2]), true_ones([1, 0, true, false], [1, 2])
