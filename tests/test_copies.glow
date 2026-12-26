@@ -1,0 +1,169 @@
+# Operands are read from where they were copied from, unless that changed first.
+# Every function runs often enough to be compiled.
+func swap(a, b):
+    a, b = b, a
+    return [a, b]
+end
+
+func rotate(a, b, c):
+    a, b, c = b, c, a
+    return a * 100 + b * 10 + c
+end
+
+func shift(xs, i):
+    xs[i], xs[i + 1] = xs[i + 1], xs[i]
+    return xs
+end
+
+# A type turns the copy into a float, not the variable it came from
+func typed(n):
+    let x: float = n
+    let y = n
+    return [type(x), type(y), x / 2]
+end
+
+func shadow(i):
+    let out = [i * 2 for each i in [5, 6]]
+    return [i + len(out), out]
+end
+
+func add(a, b):
+    return a + b
+end
+func calls(n):
+    return n - add(n, 1) * n + add(n - 1, n)
+end
+
+func captured(n):
+    let f = lambda(x):
+        return x + n
+    end
+    let before = f(1)
+    n = n + 10
+    return [before, f(1), n - f(2)]
+end
+
+func handler(xs, i):
+    let at = i
+    try:
+        at = at + 1
+        return xs[at] - 1
+    catch e:
+        return [at, i]
+    end
+end
+
+# Code before a try and inside it gets shorter; the catch still starts at its first line
+func guarded(xs, i):
+    let a = i
+    let b = a - 1
+    let c = a * b + a
+    let seen = "before"
+    try:
+        seen = "inside"
+        let d = c
+        c = d + a - b
+        c = c + xs[a]
+        seen = "past"
+    catch e:
+        let g = a
+        c = g * 1000 + c
+    end
+    c = c + xs[0]
+    return [seen, a, b, c]
+end
+
+func outside(xs, i):
+    let a = i
+    let got = 0
+    try:
+        let d = a
+        got = (d - a) * (a - d) + d + a + xs[0]
+    catch e:
+        got = -1
+    end
+    return xs[a] + got
+end
+
+# Read by the closure alone, once its other reader reads n
+func kept(n):
+    let m = n
+    let more = m + 1
+    let f = lambda():
+        return m
+    end
+    n = 0
+    return [f(), more, n]
+end
+
+func either(a, b):
+    let c = a ?? b
+    let d = a and b
+    let e = a or b
+    return [c, d, e, not a, -b, a == b, b in [a, b]]
+end
+
+func count_up(n):
+    let i = 0
+    while i < n:
+        yield i * i
+        i = i + 1
+    end
+end
+func squares(n):
+    let s = 0
+    for each v in count_up(n):
+        s = s + v
+    end
+    return s
+end
+
+func sort(xs):
+    let n = len(xs)
+    every i from 0 to n - 2:
+        every j from 0 to n - i - 2:
+            when xs[j] > xs[j + 1]:
+                let t = xs[j]
+                xs[j] = xs[j + 1]
+                xs[j + 1] = t
+            end
+        end
+    end
+    return xs
+end
+
+blueprint Point:
+    action init(self, x, y):
+        self.x = x
+        self.y = y
+    end
+    action turn(self):
+        let x = self.x
+        self.x = -self.y
+        self.y = x
+        return self
+    end
+end
+
+func show_twice(n):
+    let m = n
+    n = n + 1
+    return [m, n, [m, n], {"m": m, "n": n}]
+end
+
+let last = none
+every k from 1 to 40:
+    let p = Point(k, 2)
+    last = [swap(k, 1), rotate(1, 2, 3), shift([k, 2, 3], 1), typed(k), shadow(k), calls(k), captured(k),
+        handler([1, 2, 3], 1), handler([1, 2, 3], 2), handler([1, 2, 3], -9), either(none, 3), either(k, 2),
+        guarded([1, 2, 3], 1), guarded([1, 2, 3], 7), outside([1, 2, 3], 2), kept(k),
+        squares(5), sort([5, k, 3, 9, 1]), p.turn().turn().x, p.y, show_twice(k)]
+end
+for each row in last:
+    show row
+end
+try:
+    outside([1, 2, 3], 5)
+catch e:
+    show "not caught inside"
+end

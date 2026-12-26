@@ -218,7 +218,7 @@ static Instruction loop_put_constant(LoopPlan *l, const LoopCallee *c, int r) {
 static int loop_member(const LoopPlan *l, int i, LoopCallee *c) {
     const Instruction *p = &l->bc->code[i];
     int j = i;
-    do if (j == l->head || l->targets[j]) return 0; while (!jit_may_write(&l->bc->code[--j], p->r1));
+    do if (j == l->head || l->targets[j]) return 0; while (!op_may_write(&l->bc->code[--j], p->r1));
     const Instruction *load = &l->bc->code[j];
     if (load->op != OP_LOAD_VAR || load->r0 != p->r1 || !loop_entry(l, load, (const char *)p->ptr, c)) return 0;
     if (strcmp((const char *)p->ptr, "type") == 0) return 0;   /* every value has a type() */
@@ -252,7 +252,7 @@ static int loop_loads_builtin(const LoopPlan *l, int i) {
     for (int j = i + 1; j <= l->end && !l->targets[j]; j++) {
         const Instruction *p = &l->bc->code[j];
         if ((p->op == OP_CALL_VALUE || p->op == OP_CALL_METHOD) && p->r1 == r) return loop_builtin(l, j, &c) && c.load == i;
-        if (jit_may_write(p, r)) return 0;
+        if (op_may_write(p, r)) return 0;
     }
     return 0;
 }
@@ -291,8 +291,8 @@ static int loop_shift(int64_t by) { return by >= 0 && by <= 46; }
    copy that its loop cannot have. */
 static int loop_text_before(const LoopPlan *l, int i, int r) {
     while (i > l->head && !l->targets[i]) {
-        JitTouch t;
-        jit_touch(&l->bc->code[--i], &t);
+        OpTouch t;
+        op_touch(&l->bc->code[--i], &t);
         if (t.w == r) return l->bc->code[i].op == OP_CONST_STRING;
     }
     return 0;
@@ -544,7 +544,7 @@ static int loop_split(LoopPlan *l, int r) {
     if (r < 0 || r >= LOOP_REGS || l->nsplits == LOOP_SPLITS) return 0;
     for (int s = 0; s < l->nsplits; s++) if (l->split_reg[s] == r) return 0;
     int written = 0;   /* if not in the loop, all of it reads the one value from before */
-    for (int i = l->head; i <= l->end && !written; i++) { JitTouch t; jit_touch(&bc->code[i], &t); written = t.w == r; }
+    for (int i = l->head; i <= l->end && !written; i++) { OpTouch t; op_touch(&bc->code[i], &t); written = t.w == r; }
     if (!written) return 0;
     unsigned char *split = calloc((size_t)n + 1, 2), *writes = calloc((size_t)n + 1, 2), *live = writes + n + 1;
     int *part = malloc(sizeof(int) * ((size_t)n + 1));
@@ -554,8 +554,8 @@ static int loop_split(LoopPlan *l, int r) {
         for (int i = n - 1; i >= 0; i--) {
             const Instruction *p = &bc->code[i];
             int to = glow_jump_target(p), now = loop_falls(p) && live[i + 1];
-            JitTouch t;
-            jit_touch(p, &t);
+            OpTouch t;
+            op_touch(p, &t);
             if (t.w == r) { writes[i] = 1; now = 0; }
             if (r >= t.from && r <= t.to) now = 1;
             for (int k = 0; k < t.n; k++) if (t.r[k] == r) now = 1;
@@ -745,8 +745,8 @@ end:
    writes before the next one. */
 static void loop_reads(const LoopPlan *l, int i, uint64_t *reads, uint64_t *writes) {
     LoopPlan *m = (LoopPlan *)l;
-    JitTouch t;
-    jit_touch(&l->bc->code[i], &t);
+    OpTouch t;
+    op_touch(&l->bc->code[i], &t);
     *writes = loop_bit(loop_var(m, t.w, 0));
     *reads = 0;
     for (int k = 0; k < t.n; k++) *reads |= loop_bit(loop_var(m, t.r[k], 0));

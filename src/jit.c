@@ -1,4 +1,5 @@
 #include "jit.h"
+#include "opt.h"
 #ifndef _WIN32
 #include <sys/mman.h>
 #else
@@ -123,91 +124,6 @@ static void jit_debug_skipped(Bytecode *bc, FuncEntry *fe, const char *why, int 
    boolean is dead after it, the pair compiles to cmp + jcc, without making
    the boolean at all. */
 
-/* For the few simple instructions the scan below understands: the register
-   it writes (or -1) and the ones it reads. Returns 0 for any other op. */
-static int jit_simple_rw(const Instruction *p, int *w, int rd[2], int *nrd) {
-    *w = -1; *nrd = 0;
-    switch (p->op) {
-        case OP_CONST_INT: case OP_CONST_FLOAT: case OP_CONST_BOOL: case OP_CONST_STRING:
-            *w = p->r0; return 1;
-        case OP_MOVE: case OP_NEG: case OP_NOT:
-            *w = p->r0; rd[0] = p->r1; *nrd = 1; return 1;
-        case OP_LOAD_LOCAL:
-            *w = p->r0; rd[0] = p->arg; *nrd = 1; return 1;
-        case OP_STORE_LOCAL:
-            *w = p->arg; rd[0] = p->r0; *nrd = 1; return 1;
-        case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD: case OP_POW:
-        case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
-        case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
-        case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
-            *w = p->r0; rd[0] = p->r1; rd[1] = p->r2; *nrd = 2; return 1;
-        case OP_NOP:
-            return 1;
-        default:
-            return 0;
-    }
-}
-
-/* The registers an instruction may read, r and all in from..to, and the one it
-   always writes before the next instruction, or -1. */
-typedef struct { int w, n, r[3], from, to; } JitTouch;
-static void jit_touch(const Instruction *p, JitTouch *t) {
-    *t = (JitTouch){ .w = -1, .to = -1 };
-    if (jit_simple_rw(p, &t->w, t->r, &t->n)) return;
-    switch (p->op) {
-        case OP_JUMP: case OP_SKIP: case OP_STOP: return;
-        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET:
-            t->n = 1; t->r[0] = p->r0;
-            return;
-        case OP_LOAD_VAR: t->w = p->r0; return;
-        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
-            t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
-            return;
-        case OP_BITNOT: case OP_LEN: case OP_WHOLE: case OP_MATH_SQRT: case OP_TO_FLOAT: case OP_ORD: case OP_CHR: case OP_ITER_START: case OP_GET_PROPERTY:
-        case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
-            t->w = p->r0; t->n = 1; t->r[0] = p->r1;
-            return;
-        case OP_CHECK_TYPE: t->n = 1; t->r[0] = p->r1; return;
-        case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
-            t->n = 3; t->r[0] = p->r0; t->r[1] = p->r1; t->r[2] = p->r2;
-            return;
-        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:   /* the object of a method, the arguments */
-            t->w = p->r0; t->n = 1; t->r[0] = p->r1; t->from = p->r2 - 1; t->to = p->r2 + p->arg;
-            return;
-        case OP_LIST_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + p->arg; return;
-        case OP_DICT_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + 2 * p->arg; return;
-        case OP_SHOW: t->from = p->r0; t->to = p->r0 + p->arg; return;
-        default: t->to = 65535; return;   /* not known here: may read them all; an instruction names a register in 16 bits */
-    }
-}
-
-/* Is register x overwritten before anything can read it, on every path
-   from instruction k, also through the handlers of errors? Running out of
-   budget counts as a read. */
-static int jit_reg_dead_walk(const Bytecode *bc, int k, int x, int *budget) {
-    while (k >= 0 && k < bc->count) {
-        if (--*budget < 0) return 0;
-        const Instruction *p = &bc->code[k];
-        JitTouch t;
-        jit_touch(p, &t);
-        for (int j = 0; j < t.n; j++) if (t.r[j] == x) return 0;
-        if (x >= t.from && x <= t.to) return 0;
-        for (int e = 0; e < bc->exception_count; e++)
-            if (k >= bc->exception_table[e].start_pc && k < bc->exception_table[e].end_pc && !jit_reg_dead_walk(bc, bc->exception_table[e].handler_pc, x, budget)) return 0;
-        if (p->op == OP_RETURN) return 1;
-        int to = glow_jump_target(p);
-        if (p->op == OP_JUMP || p->op == OP_SKIP || p->op == OP_STOP) { k = to; continue; }
-        if (to >= 0 && !jit_reg_dead_walk(bc, to, x, budget)) return 0;   /* no instruction that jumps has written anything */
-        if (t.w == x) return 1;
-        k++;
-    }
-    return 0;
-}
-static int jit_reg_dead_from(const Bytecode *bc, int from, int x) {
-    int budget = 48;
-    return jit_reg_dead_walk(bc, from, x, &budget);
-}
-
 /* Instructions some jump can land on (instruction 0 counts: a tail call
    jumps back to the start). The caller frees the array. */
 /* Does instruction i index with a string literal loaded by the instruction
@@ -277,34 +193,12 @@ typedef struct {
     uint32_t *again;          /* per instruction: where the ordinary code of a loop with a fast copy starts a next round, or 0 */
 } JitLoops;
 
-/* Can instruction p, run by compiled code, change register r? Yes for any
-   instruction this does not know. A call may use the registers from its
-   arguments on, and a method call the one before them. */
-static int jit_may_write(const Instruction *p, int r) {
-    int w, rd[2], nrd;
-    if (jit_simple_rw(p, &w, rd, &nrd)) return w == r;
-    switch (p->op) {
-        case OP_JUMP: case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_SKIP: case OP_STOP:
-        case OP_STORE_VAR: case OP_STORE_LET: case OP_STORE_INDEX: case OP_SET_PROPERTY: case OP_SHOW: case OP_APPEND:
-        case OP_RETURN: case OP_THROW: case OP_CHECK_UNPACK:
-            return 0;
-        case OP_LOAD_VAR: case OP_INDEX: case OP_SLICE: case OP_IN: case OP_GET_PROPERTY: case OP_CHECK_TYPE:
-        case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
-        case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
-            return p->r0 == r;
-        case OP_ITER_NEXT2: return p->r0 == r || p->r2 == r;
-        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:
-            return p->r0 == r || r >= p->r2 - 1;
-        default: return 1;
-    }
-}
-
 /* The register whose value instruction i finds in reg: the one a move in the
    same straight run of code copied there, or reg. */
 static int jit_moved_from(const Bytecode *bc, const unsigned char *targets, int i, int reg) {
     while (i > 0 && !targets[i]) {
         const Instruction *p = &bc->code[--i];
-        if (jit_may_write(p, reg)) return p->op == OP_MOVE ? p->r1 : p->op == OP_LOAD_LOCAL ? p->arg : reg;
+        if (op_may_write(p, reg)) return p->op == OP_MOVE ? p->r1 : p->op == OP_LOAD_LOCAL ? p->arg : reg;
     }
     return reg;
 }
@@ -337,7 +231,7 @@ static JitLoops jit_find_loops(const Bytecode *bc) {
             while (f < l.nfills && (l.fills[f].reg != reg || 1 + l.fills[f].type != p->type)) f++;
             if (f == l.nfills) {
                 for (int k = 0; k < 4 && f - first < JIT_LOOP_SLOTS; k++) known |= p->type == 1 + jit_dtypes[k];
-                for (int k = head; known && k <= end; k++) known = !jit_may_write(&bc->code[k], reg);
+                for (int k = head; known && k <= end; k++) known = !op_may_write(&bc->code[k], reg);
                 if (!known) continue;
                 l.fills[l.nfills++] = (JitLoopBuffer){ head, reg, f - first, 0, p->type - 1 };
             }
@@ -400,7 +294,7 @@ static int jit_fusable_branch(const Bytecode *bc, int i, const unsigned char *ta
     if (j->op != OP_JUMP_IF_FALSE && j->op != OP_JUMP_IF_TRUE) return -1;
     if (j->r0 != c->r0 || targets[i + 1]) return -1;
     if (j->arg <= i + 1 || j->arg > bc->count) return -1;   /* forward jumps only (no GIL poll) */
-    if (!jit_reg_dead_from(bc, i + 2, c->r0) || !jit_reg_dead_from(bc, j->arg, c->r0)) return -1;
+    if (!bc_reg_dead_from(bc, i + 2, c->r0) || !bc_reg_dead_from(bc, j->arg, c->r0)) return -1;
     return j->op == OP_JUMP_IF_TRUE;
 }
 
