@@ -1,0 +1,61 @@
+0 0 1 number true true ["0"]
+text 1
+1 1 1 number true true ["1"]
+text 1
+-1 -1 2 number true true ["-1"]
+text 1
+9 9 1 number true true ["9"]
+text 1
+10 10 2 number true true ["10"]
+text 1
+-10 -10 3 number true true ["-10"]
+text 1
+99 99 2 number true true ["99"]
+text 1
+123 123 3 number true true ["123"]
+text 1
+-123 -123 4 number true true ["-123"]
+text 1
+1234 1234 4 number true true ["1234"]
+text 1
+12345 12345 5 number true true ["12345"]
+text 1
+-12345 -12345 6 number true true ["-12345"]
+text 1
+99999 99999 5 number true true ["99999"]
+text 1
+123456 123456 6 number true true ["123456"]
+text 1
+999999 999999 6 number true true ["999999"]
+text 1
+-999999 -999999 7 number true true ["-999999"]
+text 1
+1000000 1000000 7 number true true ["1000000"]
+text 1
+-1000000 -1000000 8 number true true ["-1000000"]
+text 1
+1000001 1000001 7 number true true ["1000001"]
+text 1
+1234567 1234567 7 number true true ["1234567"]
+text 1
+-1234567 -1234567 8 number true true ["-1234567"]
+text 1
+12345678 12345678 8 number true true ["12345678"]
+text 1
+99999999 99999999 8 number true true ["99999999"]
+text 1
+100000000 100000000 9 number true true ["100000000"]
+text 1
+123456789012 123456789012 12 number true true ["123456789012"]
+text 1
+-123456789012 -123456789012 13 number true true ["-123456789012"]
+text 1
+140737488355327 140737488355327 15 number true true ["140737488355327"]
+text 1
+-140737488355328 -140737488355328 16 number true true ["-140737488355328"]
+text 1
+140737488355328 140737488355328 15 number true true ["140737488355328"]
+text 1
+true 0
+200400 0 100000 -100000 99999 -99999 none
+true

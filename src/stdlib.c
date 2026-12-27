@@ -1445,7 +1445,15 @@ uint32_t glow_key_hash(const char *s, size_t len) {
         memcpy(&m, in, 8);
         v3 ^= m; SIP_ROUND; v0 ^= m;
     }
-    for (int i = (int)(len & 7) - 1; i >= 0; i--) b |= (uint64_t)in[i] << (8 * i);
+    size_t rest = len & 7;
+    if (rest >= 4) {   /* two loads that overlap, instead of a loop over the bytes */
+        uint32_t lo, hi;
+        memcpy(&lo, in, 4);
+        memcpy(&hi, in + rest - 4, 4);
+        b |= lo | (uint64_t)hi << (8 * (rest - 4));
+    } else if (rest) {
+        b |= in[0] | (uint64_t)in[rest / 2] << (8 * (rest / 2)) | (uint64_t)in[rest - 1] << (8 * (rest - 1));
+    }
     v3 ^= b; SIP_ROUND; v0 ^= b;
     v2 ^= 0xff; SIP_ROUND; SIP_ROUND; SIP_ROUND;
     uint64_t h = v0 ^ v1 ^ v2 ^ v3;
