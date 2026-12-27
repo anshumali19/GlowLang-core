@@ -40,3 +40,10 @@ show swapped, len(zero.replace("a", json.parse("\"\\u0000\""))), len(zero.replac
 let whole = "left," + "right," * 3
 let other = whole.replace(",", ";")
 show whole, other
+
+# A result over 2 GB is refused. It used to come back with a wrong length.
+try:
+    show len(("x" * 30000000).replace("x", "y" * 100))
+catch e:
+    show e
+end

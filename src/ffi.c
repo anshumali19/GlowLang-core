@@ -18,6 +18,7 @@
  * declared, never guessed.
  */
 #include "glowlang.h"
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
@@ -709,17 +710,15 @@ static Value ffi_string(int argc, Value *args) {
     if (argc < 1 || !pointer_arg(args[0], &p, "ffi.string")) return value_none();
     const char *s = (const char *)(uintptr_t)p;
     if (argc < 2 || GET_TYPE(args[1]) == VAL_NONE) return value_string_copy(s);
-    if (GET_TYPE(args[1]) != VAL_INT || AS_INT(args[1]) < 0) return ffi_error("ffi.string: the length must be a whole number");
+    if (GET_TYPE(args[1]) != VAL_INT || AS_INT(args[1]) < 0 || AS_INT(args[1]) > INT_MAX) return ffi_error("ffi.string: the length must be a whole number up to 2147483647");
     size_t n = (size_t)AS_INT(args[1]);
     char *tmp = malloc(n + 1);
     memcpy(tmp, s, n);
     tmp[n] = '\0';
     /* value_string_copy stops at a NUL; build the string with its length. */
-    GCString *gs = gc_alloc(sizeof(GCString) + n + 1, OBJ_STRING);
-    gs->size = (int)n;
-    memcpy(gs->chars, tmp, n + 1);
+    Value text = value_string_copy_len(tmp, n);
     free(tmp);
-    return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
+    return text;
 }
 
 /* ffi.from_string(text): a NUL-terminated copy in C memory (free it with
