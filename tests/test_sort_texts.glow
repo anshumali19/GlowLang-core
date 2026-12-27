@@ -1,0 +1,108 @@
+# Sorting texts: the order, the order of equal ones, and every shape of list.
+let zero = json.parse("\"\\u0000\"")
+
+# The slow way to the right answer: insert each text after those not above it.
+func by_hand(texts):
+    let out = []
+    for each t in texts:
+        let i = len(out)
+        while i > 0 and out[i - 1][0] > t[0]:
+            i = i - 1
+        end
+        out.insert(i, t)
+    end
+    return out
+end
+
+random_seed(7)
+let pieces = ["", "a", "b", "ab", zero, "a" + zero, "12345678", "123456789", "é", "😀", "z", "A", "same start of the text ", "same start of the tex"]
+let wrong = 0
+for each round in range(1500):
+    let start = pieces[random_int(0, len(pieces) - 1)] when round % 2 == 0 otherwise ""
+    let pairs = []
+    for each k in range(random_int(1, 40)):
+        let t = start
+        for each j in range(random_int(0, 3)):
+            t = t + pieces[random_int(0, len(pieces) - 1)]
+        end
+        pairs.push([t, k])
+    end
+    let want = by_hand(pairs)
+    # With a key, the second value shows that equal texts keep their order.
+    when sorted(pairs, lambda(p):
+        return p[0]
+    end) != want:
+        wrong = wrong + 1
+    end
+    let texts = [p[0] for p in pairs]
+    let plain = [p[0] for p in want]
+    texts.sort()
+    when texts != plain:
+        wrong = wrong + 1
+    end
+end
+show "wrong:", wrong
+
+let words = ["pear", "fig", "apple", "Fig", "kiwi", "", "apple pie", "date"]
+show sorted(words), reversed(sorted(words))
+show sorted(["b"]), sorted(["b", "a"]), sorted(["a", "a"]), sorted(["", ""])
+# Each text is the start of the next one, and long texts that differ late.
+let tower = [("ab".pad_end(i, "x")) for i in range(2, 600)]
+show sorted(reversed(tower)) == tower, sorted(tower + ["a"] + tower)[0:4]
+let late = [("".pad_end(200, "x") + str(i % 10) + "".pad_end(200, "y") + str(i % 7)) for i in range(140)]
+let ends = [(t[200] + t[401]) for t in sorted(late)]
+show len(ends), ends == sorted(ends), ends[0:3], ends[137:]
+show sorted(["log/10", "log/9", "log/1", "log/"])
+show sorted(words, lambda(w):
+    return w.lower()
+end)
+
+# In order, the other way round, and nearly so.
+let up = [("n" + str(1000 + i)) for i in range(500)]
+let down = reversed(up)
+show sorted(up) == up, sorted(down) == up
+let nearly = up + ["n0"]
+show sorted(nearly) == ["n0"] + up
+let numbers = [i for i in range(500)]
+show sorted(reversed(numbers)) == numbers, sorted(numbers + [0.0])[0:3], sorted([3, 2, 2, 1]), sorted([2.5, 2, 1, -1])
+# A few texts behind a sorted list, with equal ones that keep their order.
+let rows = [[u, 0] for u in up] + [["n1499", 1], ["n1200", 1], ["zz", 1], ["n1200", 2], ["", 1], ["n1000", 1]]
+let sorted_rows = sorted(rows, lambda(p):
+    return p[0]
+end)
+show sorted_rows == by_hand(rows), sorted_rows[0:3], sorted_rows[502:]
+show sorted([r[0] for r in rows]) == [r[0] for r in by_hand(rows)]
+# Lists made of a few sorted runs, of every length.
+let bad_runs = 0
+for each round in range(300):
+    let pairs = []
+    let texts = round % 2 == 0
+    for each r in range(random_int(1, 9)):
+        let at = random_int(0, 50)
+        for each k in range(random_int(1, 60)):
+            at = at + random_int(0, 3)
+            pairs.push([str(1000 + at) when texts otherwise at, len(pairs)])
+        end
+    end
+    when sorted(pairs, lambda(p):
+        return p[0]
+    end) != by_hand(pairs):
+        bad_runs = bad_runs + 1
+    end
+end
+show "wrong:", bad_runs
+# Equal ones in a falling list keep their order.
+show sorted([[2, "x"], [1, "y"], [1, "z"]], lambda(p):
+    return p[0]
+end)
+show sorted([["b", 1], ["a", 2], ["a", 3]], lambda(p):
+    return p[0]
+end)
+
+# Texts made by joining, while the collector runs.
+let joined = []
+for each i in range(3000):
+    joined.push("key " + str((i * 7919) % 3000).pad_start(5, "0") + " tail")
+end
+joined.sort()
+show joined[0], joined[1500], joined[2999], len(joined)

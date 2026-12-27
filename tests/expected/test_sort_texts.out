@@ -1,0 +1,16 @@
+wrong: 0
+["", "Fig", "apple", "apple pie", "date", "fig", "kiwi", "pear"] ["pear", "kiwi", "fig", "date", "apple pie", "apple", "Fig", ""]
+["b"] ["a", "b"] ["a", "a"] ["", ""]
+true ["a", "ab", "ab", "abx"]
+140 true ["00", "00", "01"] ["95", "96", "96"]
+["log/", "log/1", "log/10", "log/9"]
+["", "apple", "apple pie", "date", "fig", "Fig", "kiwi", "pear"]
+true true
+true
+true [0, 0, 1] [1, 2, 2, 3] [-1, 1, 2, 2.5]
+true [["", 1], ["n1000", 0], ["n1000", 1]] [["n1498", 0], ["n1499", 0], ["n1499", 1], ["zz", 1]]
+true
+wrong: 0
+[[1, "y"], [1, "z"], [2, "x"]]
+[["a", 2], ["a", 3], ["b", 1]]
+key 00000 tail key 01500 tail key 02999 tail 3000
