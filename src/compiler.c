@@ -1158,6 +1158,15 @@ static int holds_code(Node *n) {
     }
     return 0;
 }
+/* Are all items of this list literal numbers, texts, true or false? */
+static int all_constant(const Node *list) {
+    for (int i = 0; i < list->element_count; i++) {
+        const Node *item = list->elements[i];
+        if (item->type == NODE_NEG && (item->left->type == NODE_INT_LIT || item->left->type == NODE_FLOAT_LIT)) continue;
+        if (item->type != NODE_INT_LIT && item->type != NODE_FLOAT_LIT && item->type != NODE_BOOL_LIT && item->type != NODE_STRING_LIT) return 0;
+    }
+    return 1;
+}
 static int simple_value(Node *n) {
     return n->type == NODE_INT_LIT || n->type == NODE_FLOAT_LIT || n->type == NODE_BOOL_LIT ||
            n->type == NODE_STRING_LIT || n->type == NODE_VAR;
@@ -2385,6 +2394,24 @@ static int compile_expr(Node *n, int target_reg) {
         }
         case NODE_IN: {
             int elem = compile_expr(n->left, -1);
+            Node *among = n->right;
+            int count = among->type == NODE_LIST_LITERAL ? among->element_count : 0;
+            if (count > 0 && count <= 8 && all_constant(among)) {
+                /* x in [1, 2]: compared one by one, without making the list. */
+                if (elem == reg) {   /* let x = x in [1, 2]: reg gets the results */
+                    elem = next_free_reg++;
+                    bc_emit_reg(compiling_bc, OP_MOVE, elem, reg, 0);
+                }
+                int found[8];
+                for (int i = 0; i < count; i++) {
+                    bc_emit_reg(compiling_bc, OP_EQ, reg, elem, compile_expr(among->elements[i], -1));
+                    if (i == count - 1) break;
+                    found[i] = bc_emit(compiling_bc, OP_JUMP_IF_TRUE, 0, 0);
+                    compiling_bc->code[found[i]].r0 = reg;
+                }
+                for (int i = 0; i < count - 1; i++) compiling_bc->code[found[i]].arg = compiling_bc->count;
+                break;
+            }
             int coll = compile_expr(n->right, -1);
             int idx = bc_emit(compiling_bc, OP_IN, 0, 0);
             compiling_bc->code[idx].r0 = reg;
