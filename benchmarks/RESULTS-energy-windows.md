@@ -49,4 +49,14 @@ The third (idle 6.6 to 12.5 W):
 | Ackermann(3, 8) | 0.746 J | 4.183 J | 5.61x | 0.320 J | 0.43x |
 | Dijkstra (1000 nodes) | 0.276 J | 4.490 J | 16.25x | unsteady | - |
 
-GlowLang's times are 17 to 47 ms above those published for 1.17.2. Starting a one-line program took a median of 129 ms (117 to 182 ms, 41 runs) at the time, and `winget --version` 133 ms, so most of each time is Windows starting a Store program. The two versions were not timed side by side.
+GlowLang's times are 17 to 47 ms above those published for 1.17.2, because Windows took longer to start Store programs: a one-line program took a median of 129 ms (117 to 182 ms, 41 runs) and `winget --version` 133 ms. The programs themselves are not slower. On two GitHub Actions Windows machines, with 1.17.2 and 1.17.3 run in turn (15 runs each), one pass without the start-up took:
+
+| Benchmark | 1.17.2 | 1.17.3 | 1.17.2 | 1.17.3 |
+|---|---:|---:|---:|---:|
+| Fibonacci (sum fib 0..29) | 41.90 ms | 41.94 ms | 25.18 ms | 25.28 ms |
+| Loop (1M additions) | 0.83 ms | 0.83 ms | 0.45 ms | 0.50 ms |
+| Ackermann(3, 8) | 23.93 ms | 24.04 ms | 16.25 ms | 16.21 ms |
+| N-Queens (N=10, objects) | 12.31 ms | 12.31 ms | 8.83 ms | 8.86 ms |
+| Dijkstra (1000 nodes) | 18.30 ms | 17.78 ms | 12.48 ms | 12.71 ms |
+| Lists + dict (1M push, 200k keys) | 53.83 ms | 53.02 ms | 45.35 ms | 46.38 ms |
+| Strings (200k concat + split) | 26.43 ms | 26.71 ms | 19.17 ms | 19.29 ms |

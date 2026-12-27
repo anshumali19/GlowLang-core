@@ -302,10 +302,8 @@ median of 41 runs):
 | Python 3.13 running a one-line program (python.org installer) | 22 ms |
 | `cmd /c exit` | 9 ms |
 
-With 1.16.0, about 98 ms of the 131 it then took passed between Windows creating the process and
-GlowLang running the program's first line. Once that line runs, the program ends in about 2 ms, as
-Python's does. The benchmarks above run for well under a second, so on Windows that start-up time
-decides most of each row. The same benchmarks with the Store build of 1.17.3, Python 3.13.15 and
+Almost all of it passes before GlowLang runs: see below the next table. The benchmarks above run
+for well under a second, so on Windows that start-up time decides most of each row. The same benchmarks with the Store build of 1.17.3, Python 3.13.15 and
 Node.js 24.21, median of 21 runs (starting a Store program took anywhere from 63 to 182 ms that day,
 so differences of tens of milliseconds between rows, or from the numbers of an earlier version, mean
 little; [benchmarks/RESULTS-energy-windows.md](benchmarks/RESULTS-energy-windows.md)):
@@ -320,13 +318,16 @@ little; [benchmarks/RESULTS-energy-windows.md](benchmarks/RESULTS-energy-windows
 | Lists + dict (1M push, 200k keys) | 170 ms | 241 ms | 106 ms |
 | Strings (200k concat + split) | 157 ms | 72 ms | 64 ms |
 
-The time is not GlowLang's own start-up. On a GitHub Actions Windows runner the same build starts
-in about 10 ms (`glowlang --version`, median of 41 runs; `cmd /c exit` takes 5 ms there), and on the
-test PC starting `glowlang.exe` straight from its package folder is no faster than through the
-Store. What the test PC has and the runner does not is Smart App Control, and `glowlang.exe` is not
-code-signed (Python's is): Windows checks an unsigned program each time it starts. `gdu.exe`, also
-unsigned and in the same package, is just as slow. Signing the executables should remove the
-difference; that has not been done or measured yet.
+The time is not GlowLang's own start-up. Of the 104 ms `glowlang --version` took (median of 13), 87 ms were
+spent inside Windows' call that creates the process, before GlowLang's first instruction. `winget`,
+which Microsoft signs, spent 70 ms there, and Python, which is not a Store app, 3 ms. Most of the
+work in that time is done by a Windows service (Appinfo, about 63 ms of processor time for each
+start), so a faster GlowLang cannot shorten it. The zip from the releases page is not started that way:
+on a GitHub Actions Windows machine it runs a one-line program in 10 to 12 ms.
+
+On two such machines 1.17.2 and 1.17.3 were also run in turn: both started in the same time, and
+one pass of each program above took 0.97 to 1.02 times as long with 1.17.3 (the 0.5 ms Loop 1.00 and
+1.10).
 
 ### Energy
 
