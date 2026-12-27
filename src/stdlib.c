@@ -2797,13 +2797,30 @@ Value math_sqrt(int argc, Value *args) { return argc > 0 ? value_from_double(sqr
 static Value math_pow(int argc, Value *args) { return argc > 1 ? value_from_double(pow(val_to_double(args[0]), val_to_double(args[1]))) : value_none(); }
 /* floor/ceil/round go through value_from_double: casting a large result to
    int64 (math.floor(1e20)) was undefined behaviour. */
-Value math_floor(int argc, Value *args) { return argc > 0 ? value_from_double(floor(val_to_double(args[0]))) : value_none(); }
-Value math_ceil(int argc, Value *args)  { return argc > 0 ? value_from_double(ceil(val_to_double(args[0])))  : value_none(); }
+/* A big int is whole already; a double would drop its last digits. */
+Value math_floor(int argc, Value *args) { if (argc > 0 && is_bigint(args[0])) return args[0]; return argc > 0 ? value_from_double(floor(val_to_double(args[0]))) : value_none(); }
+Value math_ceil(int argc, Value *args)  { if (argc > 0 && is_bigint(args[0])) return args[0]; return argc > 0 ? value_from_double(ceil(val_to_double(args[0])))  : value_none(); }
 /* round(x) -> the nearest whole number (halves away from zero);
    round(x, digits) -> x rounded to that many decimal places (negative
    digits round to tens, hundreds ...). */
+static Value round_bigint(Value v, int64_t digits) {
+    if (digits >= 0) return v;
+    BigInt *b = AS_BIGINT(v);
+    if (-digits > (int64_t)b->nlimbs * 10) return value_int(0);   /* a limb has under 10 digits */
+    size_t n = (size_t)-digits;
+    char *text = malloc(n + 2);
+    if (!text) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    text[0] = '1'; memset(text + 1, '0', n); text[n + 1] = '\0';
+    Value unit = value_bigint(bigint_from_string(text));
+    free(text);
+    Value half = jit_floordiv_helper(unit, value_int(2));
+    Value up = jit_int_mul(jit_floordiv_helper(jit_int_add(b->neg ? jit_neg_helper(v) : v, half), unit), unit);
+    return b->neg ? jit_int_sub(value_int(0), up) : up;
+}
 Value math_round(int argc, Value *args) {
     if (argc < 1) return value_none();
+    if (is_bigint(args[0]) && (argc < 2 || GET_TYPE(args[1]) == VAL_NONE || GET_TYPE(args[1]) == VAL_INT))
+        return round_bigint(args[0], argc < 2 || GET_TYPE(args[1]) == VAL_NONE ? 0 : AS_INT(args[1]));
     double x = val_to_double(args[0]);
     if (argc < 2 || GET_TYPE(args[1]) == VAL_NONE) return value_from_double(round(x));
     if (GET_TYPE(args[1]) != VAL_INT) { pending_exception = value_string_copy("round(x, digits): digits must be a whole number"); has_exception = 1; return value_none(); }
@@ -3013,8 +3030,8 @@ MATH_FN1(log2, log2(x))
 MATH_FN1(sinh, sinh(x))
 MATH_FN1(cosh, cosh(x))
 MATH_FN1(tanh, tanh(x))
-MATH_FN1(trunc, trunc(x))
 #undef MATH_FN1
+static Value math_trunc(int argc, Value *args) { if (argc > 0 && is_bigint(args[0])) return args[0]; return argc > 0 ? value_from_double(trunc(val_to_double(args[0]))) : value_none(); }
 static Value math_isnan(int argc, Value *args) { return value_bool(argc > 0 && GET_TYPE(args[0]) == VAL_FLOAT && isnan(AS_FLOAT(args[0]))); }
 static Value math_isinf(int argc, Value *args) { return value_bool(argc > 0 && GET_TYPE(args[0]) == VAL_FLOAT && isinf(AS_FLOAT(args[0]))); }
 /* An integer value for i: inline up to 48 bits, an exact double up to 53,

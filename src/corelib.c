@@ -403,6 +403,7 @@ Value core_abs(int argc, Value *args) {
     if (argc < 1 || !is_num(args[0])) return raise("abs() needs a number");
     Value v = args[0];
     if (GET_TYPE(v) == VAL_INT) { int64_t x = AS_INT(v); return x < 0 ? value_from_double(-(double)x) : v; }
+    if (is_bigint(v)) return AS_BIGINT(v)->neg ? jit_neg_helper(v) : v;
     return value_from_double(fabs(val_to_double(v)));
 }
 
@@ -447,29 +448,36 @@ static Value extreme(int argc, Value *args, int want, const char *name) {
 Value core_min(int argc, Value *args) { return extreme(argc, args, -1, "min"); }
 Value core_max(int argc, Value *args) { return extreme(argc, args, 1, "max"); }
 
+static Value whole_sum(Value total, int64_t isum) {
+    if (total == value_int(0) && isum >= -9007199254740992LL && isum <= 9007199254740992LL) return value_from_double((double)isum);
+    return jit_int_add(total, value_bigint(bigint_from_int64(isum)));
+}
 static Value core_sum(int argc, Value *args) {
     Value as_list;
     if (argc >= 1 && is_set(args[0])) { as_list = glow_set_to_list(args[0]); args = &as_list; }
     else if (argc >= 1 && is_buffer(args[0])) return glow_buffer_sum(AS_BUFFER(args[0]));
     if (argc < 1 || GET_TYPE(args[0]) != VAL_LIST) return raise("sum() needs a list");
     List *l = AS_LIST(args[0]);
-    int all_int = 1; int64_t isum = 0; double fsum = 0;
+    /* Whole numbers add up exactly, as with +: the small ones in isum, the
+       others in total. From the first number with a fraction on, in fsum. */
+    int whole = 1; int64_t isum = 0; double fsum = 0; Value total = value_int(0);
     for (int i = 0; i < l->size; i++) {
         Value v = l->items[i];
         if (!is_num(v)) return raise("sum() needs a list of numbers");
-        if (all_int && GET_TYPE(v) == VAL_INT) {
-            int64_t x = AS_INT(v);
-            if ((x > 0 && isum > INT64_MAX / 2) || (x < 0 && isum < INT64_MIN / 2)) all_int = 0;
-            else { isum += x; continue; }
+        if (whole) {
+            int64_t x;
+            double d;
+            if (GET_TYPE(v) == VAL_INT) x = AS_INT(v);
+            else if (is_bigint(v)) { total = jit_int_add(total, v); continue; }
+            else if (d = val_to_double(v), d == floor(d) && fabs(d) <= 9007199254740992.0) x = (int64_t)d;
+            else { whole = 0; fsum = val_to_double(whole_sum(total, isum)) + d; continue; }
+            isum += x;   /* x is under 2^54, so this cannot overflow */
+            if (isum > INT64_MAX / 2 || isum < INT64_MIN / 2) { total = whole_sum(total, isum); isum = 0; }
+            continue;
         }
-        if (all_int) { fsum = (double)isum; all_int = 0; }
         fsum += val_to_double(v);
     }
-    if (all_int) {
-        if (isum >= -9007199254740992LL && isum <= 9007199254740992LL) return value_from_double((double)isum);
-        return value_bigint(bigint_from_int64(isum));
-    }
-    return value_from_double(fsum);
+    return whole ? whole_sum(total, isum) : value_from_double(fsum);
 }
 
 /* items.in_order(key, descending), sorted(items, key, descending): a new sorted list. */

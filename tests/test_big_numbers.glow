@@ -1,0 +1,47 @@
+# abs, sum, round, floor, ceil and trunc keep every digit of a whole number of
+# any size, as + and * do.
+let b = 10 ** 20 + 7
+show abs(b), abs(-b), abs(0 - 2 ** 47), abs(-5), abs(-2.5), abs(2 ** 60 + 1), abs(0 - 2 ** 60 - 1)
+show floor(b), ceil(b), math.trunc(b), round(b), round(b, 0), round(b, 3), floor(-b), round(-b, none)
+show floor(2 ** 53 + 1), round(2 ** 62 + 1), floor(2.7), ceil(2.2), math.trunc(-2.7), round(2.5)
+show type(floor(b)), type(sum([b])), type(abs(-b))
+
+# Negative digits: tens, hundreds ...; halves away from zero.
+show round(b, -1), round(b - 3, -1), round(-b, -1), round(b, -2), round(b, -20), round(b, -21), round(5 * 10 ** 20, -21)
+show round(0 - 5 * 10 ** 20, -21), round(b, -400), round(b, -100000000000), round(2 ** 53 + 1, -1)
+show round(12345, -2), round(1250, -2)
+
+# sum is what + gives, one after the other.
+func added(items):
+    let t = 0
+    for each x in items:
+        t = t + x
+    end
+    return t
+end
+let lists = [[], [1, 2, 3], [b], [b, b, 1], [1, b, -b], [2 ** 47, 1], [2 ** 53, 1], [2 ** 53, 1, 1], [2 ** 62, 2 ** 62, 2 ** 62],
+    [0 - 2 ** 62, 0 - 2 ** 62, 0 - 2 ** 62, -1], [2 ** 63 - 1, 1], [1, 2.5, 3], [1.5, 1.5], [2.0, 3.0], [2.0, b],
+    [2 ** 52, 2 ** 52, 1, 1], [b, 0.5], [0.1, 0.2, 0.3], [1e300, 1e300], [1e300, b]]
+for each items in lists:
+    let s = sum(items)
+    show s, type(s), s == added(items)
+end
+let many = [2 ** 47 - 1] * 70000
+show sum(many), sum(many) == (2 ** 47 - 1) * 70000, sum([-x for each x in many])
+show sum(set([b, 1])), sum([1, 1e400]), sum([1, 1e400, -1e400])
+try:
+    show sum([1, "2"])
+catch e:
+    show e
+end
+
+# The same from a compiled loop.
+func loop(n):
+    let t = 0
+    for each i in range(n):
+        let x = b + i
+        t = t + abs(-x) - floor(x) + round(x) - ceil(x)
+    end
+    return t
+end
+show loop(3000)
