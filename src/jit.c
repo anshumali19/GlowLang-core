@@ -313,7 +313,7 @@ static int jit_fusable_branch(const Bytecode *bc, int i, const unsigned char *ta
     return j->op == OP_JUMP_IF_TRUE;
 }
 
-#define LOOP_CALLEE 32   /* longer functions are never written into a loop (jit_loops.h) */
+#define LOOP_CALLEE 64   /* longer functions are never written into a loop (jit_loops.h) */
 
 /* The method that this call (an OP_CALL_METHOD) found the last time it ran,
    when compiled code can call it directly for objects of that class: the call
@@ -345,20 +345,16 @@ static uint64_t jit_code_inputs(const Bytecode *bc) {
                     p->arg >= 0 && p->arg < glow_vm->globals.count) MIX(glow_vm->globals.values[p->arg]);
                 break;
             }
-            case OP_CALL: case OP_TAIL_CALL: {
-                const FuncEntry *t = p->ptr ? func_get((const char *)p->ptr) : NULL;
+            case OP_CALL: case OP_TAIL_CALL: case OP_CALL_METHOD: {
+                const FuncEntry *t = p->op == OP_CALL_METHOD ? jit_method_target(p) : p->ptr ? func_get((const char *)p->ptr) : NULL;
                 MIX((uintptr_t)t);
+                if (t && p->op == OP_CALL_METHOD) MIX((uintptr_t)p->cache[0].key);
                 if (t && t->body && t->body->count <= LOOP_CALLEE)   /* may be written into a loop */
                     for (int k = 0; k < t->body->count; k++) { MIX(t->body->code[k].op); MIX(t->body->code[k].type); }
                 if (t) { MIX((uintptr_t)t->body); MIX(t->param_count * 4 + (t->rest_param ? 2 : 0) + (t->nested ? 1 : 0)); }
                 break;
             }
             case OP_GET_PROPERTY: MIX(p->cache[1].val > 0); break;
-            case OP_CALL_METHOD: {
-                const FuncEntry *t = jit_method_target(p);
-                if (t) { MIX((uintptr_t)p->cache[0].key); MIX((uintptr_t)t->body); }
-                break;
-            }
             default: break;
         }
     }
@@ -423,7 +419,7 @@ static int jit_direct_target(const Instruction *pc, const FuncEntry *target) {
 /* A jump to an instruction, patched once the code is laid out. */
 typedef struct { int instr_idx; uint32_t patch_pos; } JitJump;
 #define JIT_PAST_LOOP(i) (-2 - (i))   /* as the target of a jump: instruction i itself, not what comes before a loop there; its own inverse */
-#define LOOP_COPY_ROOM(n) ((n) * 400 + 2048)   /* for the fast copy of a loop of n instructions */
+#define LOOP_COPY_ROOM(n) ((n) * 400 + 16384)   /* for the fast copy of a loop of n instructions */
 
 #include "jit_loops.h"
 

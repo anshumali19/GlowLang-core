@@ -38,7 +38,7 @@
    A global counts as a variable too: nothing but this thread can look at it
    until another thread gets its turn, and the copy writes back before that.
 
-   A call of a small function that only calculates is written into the copy
+   A call of a small function or method that only calculates is written into the copy
    (loop_widen). Nothing it does can be seen from outside, so when something
    in it cannot be done, the ordinary code makes the call from its start. The
    built-in min, max, abs, len, int, floor, ceil and round are such functions too (loop_builtins),
@@ -52,6 +52,8 @@
 #define LOOP_REGS 65536       /* an instruction names a register in 16 bits; from here on, the globals */
 #define LOOP_CALLS 8          /* calls written into a copy, */
                               /* LOOP_CALLEE (jit.c): the instructions of such a function, */
+#define LOOP_CALLEE_FIRST 32  /* the same when the loop gets no copy with all of them, */
+#define LOOP_WRITES 16        /* fields that all of them write */
 #define LOOP_CALL_REGS 256    /* and the registers of all of them: they lie above the frame, where the stack always has 512 left */
 #define LOOP_SPLITS 32        /* registers with more than one lifetime, and those lifetimes */
 #define LOOP_LIVES 255
@@ -78,6 +80,13 @@ typedef struct {
     Value name;
 } LoopCallee;
 
+/* A field that a function written in writes, by instruction i of wide. When a
+   later check of the same call fails, the ordinary code makes the call again
+   from its start, so the field gets its old value back first. R[slot] holds
+   where the values of the object's fields are, R[slot + 1] the old value.
+   maybe: the function has a branch, so R[slot] is 0 until the write is done. */
+typedef struct { int i, slot, maybe; } LoopWrite;
+
 typedef struct {
     const Bytecode *bc;                 /* the function, or wide */
     const unsigned char *targets;
@@ -85,9 +94,12 @@ typedef struct {
     int *from, *start;                  /* per instruction of wide: the one of the function it stands for, and the first that stands for the same call */
     int ncalls;
     LoopCallee callee[LOOP_CALLS];
+    int nwrites;
+    LoopWrite writes[LOOP_WRITES];
     int head, end;
     int globals;                        /* how many the program has */
     int floats;                         /* numbers may have a fraction; else such instructions are left to the ordinary code */
+    int more;                           /* write in methods, functions that write fields and longer ones too */
     int calls;                          /* only looking: calls that can be written in count as possible */
     int own_regs;                       /* the registers of the function; from here on, those of functions written in */
     int n;                              /* variables */
@@ -113,10 +125,10 @@ typedef struct {
 typedef struct { int w, wkind, n, r[3], rkind[3], truth, moves, equal, numbers, result; } LoopOp;
 
 /* Can a call of the function be written into a copy? It must be short, only
-   calculate, and only jump forward. Marks the instructions that can run. */
-static int loop_callee(const FuncEntry *fe, unsigned char *runs) {
+   calculate, read and write fields, and only jump forward. Marks the instructions that can run. */
+static int loop_callee(const LoopPlan *l, const FuncEntry *fe, unsigned char *runs) {
     const Bytecode *body = fe->body;
-    if (body->count > LOOP_CALLEE || body->exception_count) return 0;
+    if (body->count > (l->more ? LOOP_CALLEE : LOOP_CALLEE_FIRST) || body->exception_count) return 0;
     memset(runs, 0, LOOP_CALLEE + 1);
     runs[0] = 1;
     for (int i = 0; i < body->count; i++) {
@@ -135,6 +147,9 @@ static int loop_callee(const FuncEntry *fe, unsigned char *runs) {
             case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
             case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
             case OP_NEG: case OP_BITNOT: case OP_NOT: case OP_INDEX: case OP_GET_PROPERTY:
+                break;
+            case OP_SET_PROPERTY:
+                if (!l->more) return 0;
                 break;
             default: return 0;
         }
@@ -261,11 +276,16 @@ static int loop_loads_builtin(const LoopPlan *l, int i) {
    into the copy, or NULL. */
 static const Bytecode *loop_small(const LoopPlan *l, int i, unsigned char *runs, LoopCallee *c) {
     const Instruction *p = &l->bc->code[i];
+    FuncEntry *fe = jit_method_target(p);
+    if (fe) {
+        *c = (LoopCallee){ .fe = fe };
+        return l->more && fe->body->preserved_locals == p->arg + 1 && loop_callee(l, fe, runs) ? c->body = fe->body : NULL;   /* self and the arguments */
+    }
     if (p->op == OP_CALL_VALUE || p->op == OP_CALL_METHOD) { memset(runs, 1, LOOP_CALLEE); return loop_builtin(l, i, c); }
     if (p->op != OP_CALL || !p->ptr) return NULL;
-    FuncEntry *fe = func_get((const char *)p->ptr);
+    fe = func_get((const char *)p->ptr);
     *c = (LoopCallee){ .fe = fe };
-    return jit_direct_target(p, fe) && !jit_calls_nested(l->bc, p, fe) && loop_callee(fe, runs) ? c->body = fe->body : NULL;
+    return jit_direct_target(p, fe) && !jit_calls_nested(l->bc, p, fe) && loop_callee(l, fe, runs) ? c->body = fe->body : NULL;
 }
 
 static int loop_const_before(const LoopPlan *l, int i, int *c) {
@@ -328,6 +348,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_CONST_BOOL: o->w = p->r0; o->wkind = LV_BOOL; return 1;
         case OP_CONST_STRING: o->w = p->r0; o->wkind = LV_TEXT; return 1;
         case OP_MOVE: o->w = p->r0; o->r[0] = p->r1; o->n = 1; o->moves = 1; return 1;
+        case OP_SELF: o->w = p->r0; o->r[0] = p->r1; o->n = 1; o->moves = 1; o->wkind = o->rkind[0] = LV_OBJECT; return 1;
         case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET:
             if (l->calls && loop_loads_builtin(l, i)) return 1;
             if (l->bc->captures || p->arg < 0 || p->arg >= l->globals || !(global_slot_declared(p->arg) || loop_holds_builtin(l, p->arg))) return 0;
@@ -812,17 +833,19 @@ static void loop_free(LoopPlan *l) {
 }
 
 /* Makes l->wide, with the small functions the loop calls written in; 0 when
-   there are none. */
+   there are none, or l->more changes nothing. */
 static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
     unsigned char runs[LOOP_CALLEE + 1];
     LoopCallee callee;
     size_t room = (size_t)bc->count + 1;
-    int found = 0, k = 0, *pos;
+    int found = 0, more = 0, k = 0, *pos;
     for (int i = head; i <= end; i++) {
-        if (loop_small(l, i, runs, &callee)) { found = 1; room += LOOP_CALLEE * 2 + 16; }
-        else if (loop_constant(l, bc, i, &callee)) found = 1;
+        if (loop_small(l, i, runs, &callee)) {
+            found = 1; room += LOOP_CALLEE * 2 + 16;
+            if (l->more) { l->more = 0; more |= !loop_small(l, i, runs, &callee); l->more = 1; }
+        } else if (loop_constant(l, bc, i, &callee)) found = 1;
     }
-    if (!found) return 0;
+    if (!found || l->more != more) return 0;
     Bytecode *w = &l->wide;
     *w = *bc;
     w->code = malloc(room * sizeof(Instruction));
@@ -847,9 +870,12 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
             continue;
         }
         pos[i] = pos[call] = k;
-        if (!body || w->local_count + 17 + body->local_count - bc->local_count > LOOP_CALL_REGS) { PUT(i, k, *p); continue; }
+        int writes = 0, branches = 0;
+        for (int j = 0; body && j < body->count; j++) if (runs[j]) { writes += body->code[j].op == OP_SET_PROPERTY; branches |= glow_jump_target(&body->code[j]) >= 0; }
+        if (!body || l->nwrites + writes > LOOP_WRITES || w->local_count + 17 + body->local_count + 2 * writes - bc->local_count > LOOP_CALL_REGS) { PUT(i, k, *p); continue; }
         int first = k, base = w->local_count + (w->local_count == bc->local_count ? 16 : 0), at[LOOP_CALLEE], last = 0, body_at;
-        w->local_count = base + body->local_count + 1;   /* one more for the module */
+        w->local_count = base + body->local_count + 1 + 2 * writes;   /* one more for the module */
+        int slot = base + body->local_count + 1;
         l->callee[l->ncalls++] = callee;
         if (!callee.fe) {   /* the copy compares with its address */
             gc_register_constant_root(callee.value);
@@ -859,7 +885,9 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
             } else PUT(i, first, *p);
             p = &bc->code[call];
         }
-        for (int a = 0; a < p->arg; a++) PUT(i, first, (Instruction){ .op = OP_MOVE, .r0 = (unsigned short)(base + a), .r1 = (unsigned short)(p->r2 + p->is_method + a) });
+        int self = callee.fe && p->op == OP_CALL_METHOD;
+        if (self) PUT(i, first, (Instruction){ .op = OP_SELF, .r0 = (unsigned short)base, .r1 = p->r1, .ptr = (intptr_t)p->cache[0].key });
+        for (int a = 0; a < p->arg; a++) PUT(i, first, (Instruction){ .op = OP_MOVE, .r0 = (unsigned short)(base + self + a), .r1 = (unsigned short)(p->r2 + p->is_method + a) });
         if (k == first) PUT(i, first, (Instruction){ .op = OP_NOP });
         body_at = k;
         for (int j = 0; j < body->count; j++) if (runs[j]) last = j;
@@ -873,6 +901,7 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
                 continue;
             }
             q.r0 += base; q.r1 += base; q.r2 += base;
+            if (q.op == OP_SET_PROPERTY) { l->writes[l->nwrites++] = (LoopWrite){ k, slot, branches }; slot += 2; }
             if (j && runs[j - 1] && l->ncalls < LOOP_CALLS && loop_constant(l, body, j - 1, &callee)) q = loop_put_constant(l, &callee, q.r0);
             PUT(i, first, q);
         }
@@ -905,7 +934,7 @@ static int loop_possible(const Bytecode *bc, const unsigned char *targets, int h
     LoopPlan *l = calloc(1, sizeof(LoopPlan));
     int ok = 0;
     if (leave && l && targets) {
-        l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count; l->calls = l->floats = 1; l->run = leave + n;
+        l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count; l->calls = l->floats = l->more = 1; l->run = leave + n;
         ok = loop_reach(l, leave);
     }
     free(leave); free(l);
@@ -919,12 +948,13 @@ static int loop_char(const Instruction *p) {
 }
 
 /* Plans the copy of the loop from head to end, with the small functions it
-   calls written in or not; 0 when it gets none. */
+   calls written in (widen: 2 with l->more, 1 without) or not; 0 when it gets none. */
 static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end, int widen, int floats) {
     memset(l, 0, sizeof(*l));
     l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count;
     l->own_regs = bc->local_count;
     l->floats = floats;
+    l->more = widen == 2;
     if (widen) {
         if (!loop_widen(l, bc, head, end)) { loop_free(l); return 0; }
         bc = l->bc; targets = l->targets; head = l->head; end = l->end;
@@ -1006,7 +1036,7 @@ enum { LATE_NO, LATE_CONST, LATE_VALUE, LATE_COPY };
 typedef struct { int how, arg; } LoopLate;   /* the constant, the instruction that has the float or text, or the variable to copy */
 
 enum { LEAVE_AT, LEAVE_TO, LEAVE_POLL };   /* at instruction i of the ordinary code; to what follows a jump to i; let another thread run, then start again */
-typedef struct { int how, i, miss; LoopLate late[LOOP_VARS]; } LoopExit;
+typedef struct { int how, i, miss, at; LoopLate late[LOOP_VARS]; } LoopExit;   /* at: the instruction that leaves */
 typedef struct { uint32_t pos; int exit, label; } LoopPatch;   /* exit -1: to the instruction label; NO_COPY: to the ordinary code after the copy */
 #define NO_COPY -2
 
@@ -1019,6 +1049,7 @@ typedef struct {
     LoopLate late[LOOP_VARS];
     uint64_t checked;        /* lists, objects and walked texts checked before the loop */
     struct { int v; CacheEntry at; } fields[LOOP_FIELDS]; int nfields;   /* and fields: of the object v, the key and the place */
+    struct { int v; intptr_t number; } classes[LOOP_CALLS]; int nclasses;   /* and the classes of objects */
     LoopExit *exits; int nexits;
     LoopPatch *patches; int npatches;
     LoopAside *aside; int nasides;
@@ -1028,7 +1059,7 @@ typedef struct {
 } LoopCode;
 
 enum { CC_ALWAYS = -1 };              /* else a condition of the CPU, whose inverse is ^ 1 */
-enum { LC_RESULT = 0, LC_SPARE = 2 };   /* rax and rdx, or x0 and x2 */
+enum { LC_RESULT = 0, LC_OTHER = 1, LC_SPARE = 2 };   /* rax, rcx and rdx, or x0 to x2 */
 
 /* These the back end has: jit_loops_x64.h or jit_loops_a64.h. */
 static void lc_mov(JITBuffer *b, int to, int from);
@@ -1037,6 +1068,8 @@ static void lc_load(JITBuffer *b, int to, int r);      /* from r of LoopPlan.reg
 static void lc_store(JITBuffer *b, int from, int r);
 static void lc_word(JITBuffer *b, int to, const void *at);   /* the 8 bytes at this address */
 static void lc_half(JITBuffer *b, int to, const void *at);   /* the 4 bytes */
+static void lc_at(JITBuffer *b, int store, int m, int base, int offset);   /* the 8 bytes at base + offset: into register m, or from there */
+static int lc_null(JITBuffer *b, int m);               /* the condition for register m being 0 */
 static void lc_box(JITBuffer *b, int m);               /* a shifted whole number to how R holds it */
 static void lc_unbox(JITBuffer *b, int m);
 static void lc_float(JITBuffer *b, int to, int from);              /* a move between floating-point registers; 0 to 2 are for calculations */
@@ -1063,6 +1096,7 @@ static int lc_compare(LoopCode *c, int op, const int *v);
 static void lc_bool(JITBuffer *b, int cc);
 static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint64_t live);
 static void lc_count(JITBuffer *b, int store, int m, int r);   /* the next number of the Counter in R[r]: into register m, or from there */
+static void lc_class(LoopCode *c, int object, intptr_t number);   /* fails unless object is of this class */
 static void lc_field(LoopCode *c, int object, const Instruction *p);   /* the values of object's fields into LC_SPARE, once it is known to have p's */
 static int lc_enter(LoopCode *c, const unsigned int *misses);   /* 0: too few floating-point registers */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses);
@@ -1073,7 +1107,7 @@ static void lc_jump(LoopCode *c, int cc, int exit, int label) {
 
 static int lc_exit(LoopCode *c, int how, int i, int miss) {
     LoopExit *e = &c->exits[c->nexits];
-    e->how = how; e->i = i; e->miss = miss;
+    e->how = how; e->i = i; e->miss = miss; e->at = c->i;
     memcpy(e->late, c->late, sizeof(LoopLate) * (size_t)c->l->n);
     return c->nexits++;
 }
@@ -1086,6 +1120,50 @@ static void lc_fail(LoopCode *c, int cc) {
     if (c->i < 0) { lc_jump(c, cc, NO_COPY, 0); return; }
     if (c->fail < 0) c->fail = lc_exit(c, LEAVE_AT, c->l->start ? c->l->start[c->i] : c->i, 1);
     lc_jump(c, cc, c->fail, 0);
+}
+
+/* May the copy leave after write w and before the call it is in is over? */
+static int loop_undoes(const LoopPlan *l, const LoopWrite *w) {
+    for (int j = w->i + 1; j <= l->end && l->from[j] == l->from[w->i]; j++) {
+        if (l->start[j] != l->start[w->i] || l->run[j - l->head] == LR_NOT_REACHED) continue;
+        switch (l->run[j - l->head] == LR_LEAVE ? OP_RETURN : l->bc->code[j].op) {
+            case OP_NOP: case OP_MOVE: case OP_JUMP: case OP_LOAD_VAR: case OP_CONST_INT: case OP_CONST_FLOAT: case OP_CONST_BOOL: continue;   /* these never fail */
+            default: return 1;
+        }
+    }
+    return 0;
+}
+/* Before instruction i: no field is written yet by the call that starts there. */
+static void lc_unwritten(LoopCode *c, int i) {
+    const LoopPlan *l = c->l;
+    int zero = 0;
+    for (const LoopWrite *w = l->writes; w < l->writes + l->nwrites; w++) {
+        if (l->start[w->i] != i || !w->maybe || !loop_undoes(l, w)) continue;
+        if (!zero++) lc_imm(c->buf, LC_SPARE, 0);
+        lc_store(c->buf, LC_SPARE, w->slot);
+    }
+}
+/* Before this instruction writes the field at this offset from LC_SPARE. */
+static void lc_keep_old(LoopCode *c, int offset) {
+    const LoopPlan *l = c->l;
+    for (const LoopWrite *w = l->writes; w < l->writes + l->nwrites; w++) {
+        if (w->i != c->i || !loop_undoes(l, w)) continue;
+        lc_at(c->buf, 0, LC_OTHER, LC_SPARE, offset);
+        lc_store(c->buf, LC_OTHER, w->slot + 1);
+        lc_store(c->buf, LC_SPARE, w->slot);
+    }
+}
+/* On the way out: gives the fields back what they had before the call, the last one written first. */
+static void lc_undo(LoopCode *c, int at) {
+    const LoopPlan *l = c->l;
+    for (const LoopWrite *w = l->writes + l->nwrites; w-- > l->writes;) {
+        if (w->i >= at || l->start[w->i] != l->start[at]) continue;
+        lc_load(c->buf, LC_RESULT, w->slot);
+        uint32_t none = w->maybe ? lc_hop(c->buf, lc_null(c->buf, LC_RESULT)) : 0;
+        lc_load(c->buf, LC_OTHER, w->slot + 1);
+        lc_at(c->buf, 1, LC_OTHER, LC_RESULT, (int)(l->bc->code[w->i].cache[0].val - 1) * 8);
+        if (w->maybe) lc_patch(c->buf, none, c->buf->size);
+    }
 }
 
 /* On condition cc, goes on behind the copy, which comes back here or leaves. */
@@ -1132,6 +1210,10 @@ static int lc_field_checked(const LoopCode *c, int v, const Instruction *p) {
         if (c->fields[k].v == v && c->fields[k].at.key == p->cache[0].key && c->fields[k].at.val == p->cache[0].val) return 1;
     return 0;
 }
+static int lc_class_checked(const LoopCode *c, int v, intptr_t number) {
+    for (int k = 0; k < c->nclasses; k++) if (c->classes[k].v == v && c->classes[k].number == number) return 1;
+    return 0;
+}
 /* The variable that has the object of instruction i and stays the same in the loop, or -1. */
 static int loop_same_object(LoopPlan *l, int i) {
     LoopOp o;
@@ -1151,8 +1233,16 @@ static void lc_enter_fields(LoopCode *c) {
     LoopPlan *l = c->l;
     for (int i = l->head; i <= l->end; i++) {
         const Instruction *p = &l->bc->code[i];
-        if (l->run[i - l->head] != LR_FAST || (p->op != OP_GET_PROPERTY && p->op != OP_SET_PROPERTY)) continue;
+        if (l->run[i - l->head] != LR_FAST || (p->op != OP_GET_PROPERTY && p->op != OP_SET_PROPERTY && p->op != OP_SELF)) continue;
         int v = loop_same_object(l, i);
+        if (p->op == OP_SELF) {
+            if (v < 0 || lc_class_checked(c, v, p->ptr)) continue;
+            lc_class(c, v, p->ptr);
+            c->checked |= loop_bit(v);
+            c->classes[c->nclasses].v = v;
+            c->classes[c->nclasses++].number = p->ptr;
+            continue;
+        }
         if (v < 0 || c->nfields == LOOP_FIELDS || lc_field_checked(c, v, p)) continue;
         lc_field(c, v, p);
         c->checked |= loop_bit(v);
@@ -1350,6 +1440,8 @@ static int lc_instruction(LoopCode *c, int i) {
             lc_settle(c, live, w);
             c->late[w] = (LoopLate){ LATE_VALUE, i };
             return 1;
+        case OP_SELF:
+            if (!lc_class_checked(c, lc_source(c, v[0]), p->ptr)) lc_class(c, v[0], p->ptr);   /* fall through */
         case OP_MOVE: case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET: {
             LoopLate from = c->late[v[0]];
             int s = lc_source(c, v[0]);
@@ -1426,6 +1518,7 @@ static void lc_leave(LoopCode *c, const LoopExit *e, uint32_t entry, const unsig
         lc_boxed(c, LC_RESULT, v);
         lc_store(c->buf, LC_RESULT, l->reg[v]);
     }
+    if (e->how == LEAVE_AT) lc_undo(c, e->at);
     lc_restore(c, e, misses);
     uint32_t at = lc_hop(c->buf, CC_ALWAYS);
     if (e->how == LEAVE_POLL) { lc_patch(c->buf, at, entry); return; }
@@ -1467,6 +1560,7 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
             i++;
             continue;
         }
+        lc_unwritten(&c, i);
         i += lc_instruction(&c, i);
         int op = bc->code[i - 1].op, jumped = loop_jumps(&bc->code[i - 1]) || op == OP_JUMP_IF_FALSE || op == OP_JUMP_IF_TRUE;
         if (!jumped && targets[i]) { lc_flush(&c, l.live[i]); lc_nothing_late(&c); }   /* others jump to the next one */
@@ -1498,5 +1592,5 @@ done:
    gets a copy: the copy. */
 static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int at_head, JitJump *jumps, int *njumps) {
     if (!loops->end || !loops->end[at_head]) return;
-    for (int how = 3; how >= 0; how--) if (loop_copy(b, bc, owner, loops, targets, at_head, jumps, njumps, how & 1, how >> 1)) return;
+    for (int how = 5; how >= 0; how--) if (loop_copy(b, bc, owner, loops, targets, at_head, jumps, njumps, how % 3, how / 3)) return;
 }

@@ -1,0 +1,172 @@
+# Small methods that write fields, written into loops hot enough for a fast copy.
+# When such a call cannot go on, it is made again from its start, with the old fields.
+blueprint Point:
+    action init(self, x, y):
+        self.x = x
+        self.y = y
+        self.steps = 0
+    end
+    action move(self, dx, dy):
+        self.x = self.x + dx
+        self.y = self.y + dy
+    end
+    action twice(self, d):
+        self.x = self.x + d
+        self.x = self.x * 2 - self.x
+        self.y = self.y + d
+        return self.x
+    end
+    action turn(self, limit):
+        when self.x > limit:
+            self.x = 0
+            self.steps = self.steps + 1
+        eif self.x < 0:
+            self.x = limit
+        otherwise:
+            self.x = self.x + 1
+        end
+        self.y = self.y + 1
+        return self.steps
+    end
+    action take(self, other):
+        self.steps = self.steps + 1
+        other.steps = other.steps + 1
+        self.x = other.x
+        other.y = self.y + 1
+        return self.steps
+    end
+    action name(self, text):
+        self.steps = text
+        self.y = self.y + 1
+    end
+end
+let CAP = 30000
+let TOP = 2 ** 47
+
+func all(p):
+    return [p.x, p.y, p.steps]
+end
+func moves(p, n, dx, dy):
+    every i from 1 to n:
+        p.move(dx, dy)
+    end
+    return all(p)
+end
+show moves(Point(1, 2), CAP, 1, 2), moves(Point(1, 2), CAP, 0.5, 0 - 0.25), moves(Point(0.5, 2), CAP, 1, 2)
+# y gets too large for a small whole number, and then for an exact float, after x was written
+show moves(Point(1, TOP - 20000), CAP, 1, 1)
+show moves(Point(1, 2 ** 53 - 40000), CAP, 1, 2)
+
+# The second field stops being a number when the first was already written
+func spoiled(p, n, at, put):
+    let i = 0
+    try:
+        while i < n:
+            i = i + 1
+            when i == at:
+                p.y = put
+            end
+            p.move(1, 1)
+        end
+    catch e:
+        show i, e
+    end
+    return all(p)
+end
+for each put in ["y", none, [1], true, 0.5]:
+    show spoiled(Point(1, 1), CAP, CAP - 7, put)
+end
+
+func twices(p, n):
+    let s = 0
+    every i from 1 to n:
+        s = s + p.twice(i & 3)
+    end
+    return [s, all(p)]
+end
+show twices(Point(1, 1), CAP), twices(Point(1, TOP - 30000), CAP), twices(Point(1, 0.5), CAP)
+
+# Branches: only the fields that were written get their old values back
+func turns(p, n, limit):
+    let s = 0
+    every i from 1 to n:
+        s = s + p.turn(limit)
+    end
+    return [s, all(p)]
+end
+show turns(Point(5, 1), CAP, 9), turns(Point(0 - 5, 1), CAP, 1), turns(Point(5, TOP - 15000), CAP, 9), turns(Point(5, TOP - 15001), CAP, 2)
+func turn_spoiled(p, n, at):
+    let i = 0
+    try:
+        while i < n:
+            i = i + 1
+            when i >= at:
+                p.y = "y"
+            end
+            p.turn(3)
+        end
+    catch e:
+        show i, e
+    end
+    return all(p)
+end
+every k from 0 to 6:
+    show turn_spoiled(Point(k, 1), CAP, CAP - 9 + k)
+end
+
+# Two names for one object, and two objects
+func takes(p, q, n):
+    let s = 0
+    every i from 1 to n:
+        s = s + p.take(q)
+    end
+    return [s, all(p), all(q)]
+end
+let one = Point(1, 1)
+show takes(one, one, CAP), takes(Point(1, 1), Point(2, 2), CAP), takes(Point(1, 1), Point("far", 2), CAP)
+let same = Point(1, TOP - 9)
+show takes(same, same, CAP)
+
+# Old objects that get new texts
+func names(p, n):
+    every i from 1 to n:
+        p.name("n" + str(i % 7))
+        when i == n - 5:
+            p.y = TOP - 2
+        end
+    end
+    return all(p)
+end
+show names(Point(1, 1), CAP)
+
+# A plain function that writes the fields of its argument
+func bump(p, by):
+    p.steps = p.steps + by
+    p.x = p.x + p.y
+end
+func bumps(p, n):
+    every i from 1 to n:
+        bump(p, 2)
+    end
+    return all(p)
+end
+show bumps(Point(1, 1), CAP), bumps(Point(TOP - 9000, 1), CAP)
+# Objects from a list, of which some have other fields
+blueprint Tag:
+    action init(self):
+        self.steps = "none"
+        self.y = 1
+        self.x = 1
+    end
+    action move(self, dx, dy):
+        self.x = self.x - dx
+    end
+end
+let mixed = [Point(1, 1), Point(2, 2), Tag(), Point(3, TOP - 100)]
+func all_move(list, n):
+    every i from 0 to n:
+        list[i % len(list)].move(1, 1)
+    end
+    return list.map(all)
+end
+show all_move([Point(1, 1), Point(2, 2)], CAP), all_move(mixed, CAP)

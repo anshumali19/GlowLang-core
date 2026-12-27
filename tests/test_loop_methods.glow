@@ -1,0 +1,177 @@
+# Small methods written into loops hot enough for a fast copy
+blueprint Shape:
+    action init(self, w, h):
+        self.w = w
+        self.h = h
+        self.next = none
+        self.name = "shape"
+    end
+    action width(self):
+        return self.w
+    end
+    action area(self):
+        return self.w * self.h
+    end
+    action wider(self, by):
+        return self.w + by
+    end
+    action biggest(self, other):
+        when self.w > other.w:
+            return self.w
+        eif self.w == other.w:
+            return 0
+        end
+        return other.w
+    end
+    action follow(self):
+        return self.next
+    end
+    action title(self):
+        return self.name
+    end
+    action nothing(self):
+        let unused = self.w
+    end
+end
+blueprint Square extends Shape:
+    action area(self):
+        return self.w * self.w
+    end
+end
+blueprint Other:
+    action init(self, w):
+        self.pad = 1
+        self.w = w
+    end
+    action width(self):
+        return 0 - self.w
+    end
+    action area(self):
+        return 7
+    end
+end
+class Plain:
+    func init(w):
+        self.w = w
+    end
+    func width():
+        return self.w + 0.5
+    end
+    func wider(by):
+        return self.w - by
+    end
+end
+let CAP = 30000
+
+func widths(s, n):
+    let t = 0
+    every i from 1 to n:
+        t = t + s.width() + s.wider(i)
+    end
+    return t
+end
+show widths(Plain(2), CAP), widths(Shape(2, 3), CAP), widths(Shape(1.5, 3), CAP), widths(Square(2, 3), CAP)
+show widths(Shape(140737488355327, 1), 5), widths(Shape(140737488355327, 1), CAP)
+
+# Objects of other classes come by after the loop has its copy
+func areas(shapes, n):
+    let t = 0
+    every i from 0 to n:
+        t = t + shapes[i % len(shapes)].area()
+    end
+    return t
+end
+let same = [Shape(1, 2), Shape(3, 4), Shape(5, 6)]
+show areas(same, CAP), areas([Shape(1, 2), Square(3, 9), Other(5)], CAP), areas([Square(2, 1)], CAP), areas(same, CAP)
+
+# The object changes in the loop
+func swaps(a, b, n):
+    let s = a
+    let t = 0
+    every i from 1 to n:
+        t = t + s.width() * 2 + s.biggest(b)
+        when i % 1000 == 0:
+            s = b
+        end
+        when i % 1500 == 0:
+            s = a
+        end
+    end
+    return t
+end
+show swaps(Shape(3, 1), Shape(4, 1), CAP), swaps(Shape(3, 1), Square(3, 1), CAP), swaps(Shape(3, 1), Shape(2.5, 1), CAP)
+
+# A method that gives an object, a text or nothing
+let ring = [Shape(1, 0), Shape(2, 0), Shape(3, 0)]
+every i from 0 to 2:
+    ring[i].next = ring[(i + 1) % 3]
+end
+func walk(s, n):
+    let t = 0
+    let names = 0
+    let seen = none
+    every i from 1 to n:
+        s = s.follow()
+        t = t + s.width()
+        when s.title() == "shape":
+            names = names + 1
+        end
+        seen = s.nothing()
+    end
+    return [t, names, seen, s.w]
+end
+show walk(ring[0], CAP)
+
+# A field that is something else after a while, or is not there
+func odd(s, n, at, put):
+    let t = 0
+    every i from 1 to n:
+        when i == at:
+            s.w = put
+        end
+        t = t + s.width()
+    end
+    return t
+end
+for each put in [2.5, 2 ** 47, 10 ** 20]:
+    show odd(Shape(1, 1), CAP, CAP - 3, put)
+end
+for each put in ["x", none, [1], true]:
+    try:
+        show odd(Shape(1, 1), CAP, CAP - 3, put)
+    catch e:
+        show e
+    end
+end
+try:
+    widths(none, CAP)
+catch e:
+    show e
+end
+
+# Another object in a global, and one that is called with the wrong number of values
+let one = Shape(5, 5)
+let sum = 0
+every i from 1 to CAP:
+    sum = sum + one.width()
+    when i == CAP - 10:
+        one = Other(9)
+    end
+end
+show sum
+func wrong(s, n, at):
+    let t = 0
+    every i from 1 to n:
+        when i == at:
+            t = t + s.width(1)
+        end
+        t = t + s.width()
+    end
+    return t
+end
+show wrong(Shape(1, 1), CAP, 0)
+try:
+    wrong(Shape(1, 1), CAP, 7)
+catch e:
+    show e
+end

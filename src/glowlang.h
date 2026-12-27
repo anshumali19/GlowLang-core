@@ -673,7 +673,8 @@ typedef enum {
                        only in the fast copies of loops (jit_loops.h) */
     OP_TO_FLOAT,    /* r0 = the number r1 as a float */
     OP_ORD,         /* r0 = the code of the text r1, one ASCII character */
-    OP_CHR          /* r0 = the ASCII character with code r1 */
+    OP_CHR,         /* r0 = the ASCII character with code r1 */
+    OP_SELF         /* r0 = the object r1, which is of the class with number ptr */
 } OpCode;
 
 /* The types a parameter or return value can be declared with (`n: int`,
