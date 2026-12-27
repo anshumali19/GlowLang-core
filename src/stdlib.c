@@ -8868,7 +8868,8 @@ static Value native_is_a(int argc, Value *args) {
 
 Value native_type(int argc, Value *args) {
     if (argc < 1) return value_none();
-    return value_string_copy(glow_type_name(args[0]));
+    /* Made once for each name. The names are C constants, so their addresses can be the keys. */
+    return jit_const_string(glow_type_name(args[0]));
 }
 
 static Value native_dump_stack(int argc, Value *args) {
