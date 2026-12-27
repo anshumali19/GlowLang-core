@@ -461,10 +461,13 @@ def output(glow, path, seconds, **env):
 
 
 def compare(glow, lines, path, env):
-    """The interpreted and the compiled output; None for a program that is too slow."""
+    """The interpreted and the compiled output; None for a program that is too slow or needs too much memory."""
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     want = output(glow, path, 5, GLOW_NOJITEXEC="1")
+    # A text that doubles in a loop reaches 2 GB. The message has the process number, so two never match.
+    if want and b"hard rss limit exhausted" in want[1]:
+        return None
     return want and (want, output(glow, path, 60, **env))
 
 
@@ -487,7 +490,7 @@ def shrink(glow, lines, path, env):
 
 
 def check(glow, seed, folder):
-    """'same', 'slow', 'error' (the program does not run at all) or 'differs'."""
+    """'same', 'slow' (or too large), 'error' (the program does not run at all) or 'differs'."""
     path = os.path.join(folder, f"{seed}.glow")
     env = {"GLOWLANG_GC_STRESS": "1", "GLOW_GC_VERIFY": "1"} if seed % 3 == 0 else {}
     lines = Gen(seed).program()
@@ -537,7 +540,7 @@ def main():
             f.result()
     found = list(results.values())
     bad = found.count("differs")
-    print(f"{len(found)} programs, {bad} differ, {found.count('slow')} too slow, {found.count('error')} did not run")
+    print(f"{len(found)} programs, {bad} differ, {found.count('slow')} too slow or too large, {found.count('error')} did not run")
     # Programs that never run would find nothing.
     sys.exit(1 if bad or found.count("same") < len(found) * 0.8 else 0)
 
