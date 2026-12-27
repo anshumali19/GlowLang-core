@@ -1,0 +1,127 @@
+# A compiled function that calls itself takes the simple case it starts with
+# (when n < 2: give back n) without a call. The answers must stay the same.
+func fib(n):
+    when n < 2:
+        give back n
+    end
+    give back fib(n - 1) + fib(n - 2)
+end
+func count(n):
+    when n == 0:
+        give back 7
+    end
+    give back count(n - 1) + 1
+end
+func above(n):
+    when n > 3:
+        give back -5
+    end
+    give back above(n + 1) * 2
+end
+func at_most(n, seen):
+    when n <= -2:
+        give back seen
+    end
+    let r = [at_most(n - 1, seen)]
+    give back r
+end
+func at_least(n, seen):
+    when n >= 32767:
+        give back seen
+    end
+    let r = [at_least(n + 1, seen)]
+    give back r
+end
+func not_five(n, left):
+    when n != 5:
+        give back n
+    end
+    when left < 1:
+        give back -1
+    end
+    let r = not_five(n, left - 1) + not_five(n + left, 0)
+    give back r
+end
+func below(n):
+    when n < -32768:
+        give back 1
+    end
+    give back below(n - 1) + 1
+end
+# The kinds a parameter can hold: only a whole number takes the short way.
+func halves(n):
+    when n < 2:
+        give back n
+    end
+    give back halves(n / 2) + 1
+end
+func same(n, stop_at):
+    when n == 0:
+        give back "zero"
+    end
+    when stop_at < 1:
+        give back n
+    end
+    let r = same(n, stop_at - 1)
+    give back r
+end
+
+every round from 1 to 300:
+    fib(8)
+    count(5)
+    above(0)
+    at_most(3, round)
+    at_least(32760, round)
+    below(-32765)
+    halves(100)
+    not_five(5, 2)
+    same(3, 2)
+end
+show [fib(20), fib(1), fib(0), fib(-4)]
+show [count(9), count(0), above(0), above(4), above(-3)]
+show [at_most(4, "text"), at_most(-2, none), at_most(3, [1, 2]), at_least(32760, true), at_least(40000, 1.5)]
+show [not_five(4, 3), not_five(5, 0), not_five(5, 3)]
+show [below(-32765), below(-32768), below(-32769), below(-40000)]
+show [halves(100), halves(7), halves(3.0), halves(0.5), fib(6.0), fib(5.5)]
+show [same(3, 4), same(0, 4), same(0.0, 4), same(true, 3), same(none, 3), same("0", 3), same(2 ** 70, 3)]
+show [fib(2 ** 70 - 2 ** 70 + 10), above(2 ** 60), at_most(-(2 ** 60), 1)]
+attempt:
+    show halves("ten")
+catch e:
+    show e
+end
+attempt:
+    show fib([1])
+catch e:
+    show e
+end
+# No simple case is ever reached: the depth limit still answers.
+func endless(n):
+    when n == -1:
+        give back n
+    end
+    give back endless(n + 1) + 1
+end
+attempt:
+    show endless(0)
+catch e:
+    show e
+end
+# A caught error leaves the calls around it in order.
+func deep(n):
+    when n == 0:
+        give back 0
+    end
+    when n == 3:
+        attempt:
+            throw "at three"
+        catch e:
+            give back deep(n - 1) + 100
+        end
+    end
+    give back deep(n - 1) + n
+end
+every round from 1 to 200:
+    deep(6)
+end
+show deep(6)

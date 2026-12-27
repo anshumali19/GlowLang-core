@@ -336,6 +336,10 @@ class Gen:
                  f"    return down(u - 1, v {r.choice(['+ u', '- 1', '+ 0.5'])})", "end",
                  "func steps(u, v):", "    when u < 2:", "        return u", "    end",
                  f"    return steps(u - 1, v) {r.choice(['+ 1', '- u', '+ v % 7'])}", "end",
+                 # Its first test may let a caller do without the call.
+                 "func first(u, v):", f"    when {r.choice(['u', 'u', 'v'])} {r.choice(['<', '>', '<=', '>=', '==', '!='])} {r.choice([0, 1, 2, 5, -3, 32767, -32768])}:",
+                 f"        return {r.choice(['u', 'v', '7', '-1'])}", "    end", "    when v < 1:", "        return u", "    end",
+                 f"    return first(u {r.choice(['- 1', '+ 1', '/ 2'])}, v - 1) + 1", "end",
                  "func even(u, v):", "    when u < 1:", "        return v % 5", "    end", "    return odd(u - 1, v)", "end",
                  "func odd(u, v):", "    when u < 1:", "        return -1", "    end", "    return even(u - 1, v)", "end",
                  "func typed(u: int, v: float) -> int:", f"    let w: int = u {r.choice(['+', '-', '*'])} 3",
@@ -417,6 +421,10 @@ class Gen:
         for name, kind in (("h0", "int"), ("h1", "int"), ("h2", "float"), ("h3", "text")):
             self.small(name, kind)
         self.calls()
+        self.put(0, "every k from 1 to 200:", "    first(k % 9, 6)", "end")
+        for _ in range(8):
+            u, v = (r.choice(["0", "1", "3", "4.0", "0.5", "2 ** 47", "true", "none", '"a"']) for _ in "uv")
+            self.put(0, "try:", f"    show first({u}, {v if v != '2 ** 47' else 9})", "catch e:", '    show "error", e', "end")
         for k in range(3):
             self.blueprint(k)
         self.put(0, 'let OLD = [C0(1, 0.5, "a", true), C0(2, 1.5, "b", false)]', 'let OLD_TS = ["a", "b", "c", "d", "ab", "e"]')

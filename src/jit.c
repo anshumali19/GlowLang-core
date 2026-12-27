@@ -416,6 +416,43 @@ static int jit_direct_target(const Instruction *pc, const FuncEntry *target) {
            pc->arg == target->param_count && target->param_count <= 16;
 }
 
+/* A function that calls itself often begins with its simple case, such as
+   `when n < 2: return n`. A caller that sees the case can take the result
+   without making the call. */
+typedef struct {
+    int op;        /* the comparison, one of OP_LT_INT ... OP_EQ_INT, or OP_NEQ */
+    int tested;    /* of this parameter, which must hold an int */
+    int with;      /* with this number (16 bits) */
+    int param;     /* returns this parameter, or -1 for `number` */
+    int number;
+} JitSimpleCase;
+
+/* Does the self-call pc of fe have a simple case that needs no call? Only
+   when all the arguments are given. */
+static int jit_simple_case(const Instruction *pc, const FuncEntry *fe, JitSimpleCase *c) {
+    const Bytecode *body = fe->body;
+    if (!body || body->captures || body->exception_count || fe->rest_param || pc->arg != fe->param_count || body->count < 5) return 0;
+    const Instruction *p = body->code;
+    int params = fe->param_count;
+    if (p[0].op != OP_CONST_INT || p[0].r0 < params || p[0].arg < -32768 || p[0].arg > 32767) return 0;
+    if (p[1].r1 >= params || p[1].r2 != p[0].r0 || p[1].r0 < params) return 0;
+    switch (p[1].op) {
+        case OP_LT: case OP_LT_INT: c->op = OP_LT_INT; break;
+        case OP_GT: case OP_GT_INT: c->op = OP_GT_INT; break;
+        case OP_LTE: case OP_LTE_INT: c->op = OP_LTE_INT; break;
+        case OP_GTE: case OP_GTE_INT: c->op = OP_GTE_INT; break;
+        case OP_EQ: case OP_EQ_INT: c->op = OP_EQ_INT; break;
+        case OP_NEQ: c->op = OP_NEQ; break;
+        default: return 0;
+    }
+    if (p[2].op != OP_JUMP_IF_FALSE || p[2].r0 != p[1].r0) return 0;
+    c->tested = p[1].r1; c->with = p[0].arg;
+    if (p[3].op == OP_RETURN && p[3].r0 < params) { c->param = p[3].r0; return 1; }
+    if (p[3].op != OP_CONST_INT || p[4].op != OP_RETURN || p[4].r0 != p[3].r0) return 0;
+    c->param = -1; c->number = p[3].arg;
+    return 1;
+}
+
 /* A jump to an instruction, patched once the code is laid out. */
 typedef struct { int instr_idx; uint32_t patch_pos; } JitJump;
 #define JIT_PAST_LOOP(i) (-2 - (i))   /* as the target of a jump: instruction i itself, not what comes before a loop there; its own inverse */
@@ -1071,11 +1108,40 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
     return jmp_done;
 }
 
+/* The simple case of a self-call (jit_simple_case), before the call. Returns
+   the position of the jump over the call, or 0 when there is none. */
+static uint32_t emit_simple_case(JITBuffer *buf, const FuncEntry *fe, const Instruction *pc) {
+    JitSimpleCase c;
+    if (!jit_simple_case(pc, fe, &c)) return 0;
+    uint32_t other[2];
+    emit_mov_rax_reg(buf, pc->r2 + c.tested);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                           // mov rdx, rax
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
+    jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7FF8 (int)
+    other[0] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);         // jne call
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc1);                           // mov rcx, rax
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, (uint32_t)c.with << 16); // cmp rcx, with << 16
+    int not_so = c.op == OP_LT_INT ? 0x8d : c.op == OP_GT_INT ? 0x8e : c.op == OP_LTE_INT ? 0x8f : c.op == OP_GTE_INT ? 0x8c : c.op == OP_NEQ ? 0x84 : 0x85;
+    other[1] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, (uint8_t)not_so); jit_emit_u32(buf, 0); // jump to the call
+    if (c.param < 0) emit_mov_rax_imm64(buf, value_int(c.number));
+    else if (c.param != c.tested) emit_mov_rax_reg(buf, pc->r2 + c.param);
+    emit_mov_reg_rax(buf, pc->r0);
+    uint32_t done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
+    for (int k = 0; k < 2; k++) *(uint32_t*)&buf->code[other[k] + 2] = buf->size - (other[k] + 6);
+    return done;
+}
+
 static void emit_self_call_direct(JITBuffer *buf, FuncEntry *fe, Instruction *pc, int i) {
-    if (!x86_direct || !x86_has_entry || !fe->body || fe->body->captures || x86_self_call_count >= X86_MAX_SELF_CALLS) { emit_self_call_slow(buf, fe, pc, i); return; }
-    uint32_t jmp_done = emit_direct_call(buf, fe, pc, NULL, i, 1);
-    emit_self_call_slow(buf, fe, pc, i);
-    *(uint32_t*)&buf->code[jmp_done + 1] = buf->size - (jmp_done + 5);
+    uint32_t simple = emit_simple_case(buf, fe, pc);
+    if (!x86_direct || !x86_has_entry || !fe->body || fe->body->captures || x86_self_call_count >= X86_MAX_SELF_CALLS) {
+        emit_self_call_slow(buf, fe, pc, i);
+    } else {
+        uint32_t jmp_done = emit_direct_call(buf, fe, pc, NULL, i, 1);
+        emit_self_call_slow(buf, fe, pc, i);
+        *(uint32_t*)&buf->code[jmp_done + 1] = buf->size - (jmp_done + 5);
+    }
+    if (simple) *(uint32_t*)&buf->code[simple + 1] = buf->size - (simple + 5);
 }
 
 /* The entry a direct call uses, placed after the function's code so that
@@ -4036,6 +4102,29 @@ static void a64_branch_to_instr_if(A64 *a, int cond, int target, JitJump *jumps,
     jumps[*njumps].instr_idx = target; jumps[*njumps].patch_pos = a64_b_fwd(a); (*njumps)++;
 }
 
+/* As the x86 emit_simple_case. */
+static uint32_t a64_simple_case(A64 *a, const FuncEntry *fe, const Instruction *pc) {
+    JitSimpleCase c;
+    if (!jit_simple_case(pc, fe, &c)) return 0;
+    a64_load_reg(a, 0, pc->r2 + c.tested);
+    a64_emit(a, a64_lsr_imm(9, 0, 48));
+    a64_emit(a, a64_movz_w(10, 0x7FF8));   /* an int */
+    a64_emit(a, a64_cmp(9, 10));
+    uint32_t not_int = a64_bcond_fwd(a, A64_NE);
+    a64_emit(a, a64_sbfx(9, 0, 0, 48));
+    a64_mov_imm(a, 10, (uint64_t)(int64_t)c.with);
+    a64_emit(a, a64_cmp(9, 10));
+    int cond = c.op == OP_LT_INT ? A64_LT : c.op == OP_GT_INT ? A64_GT : c.op == OP_LTE_INT ? A64_LE : c.op == OP_GTE_INT ? A64_GE : c.op == OP_NEQ ? A64_NE : A64_EQ;
+    uint32_t other = a64_bcond_fwd(a, cond ^ 1);
+    if (c.param < 0) a64_mov_imm(a, 0, value_int(c.number));
+    else if (c.param != c.tested) a64_load_reg(a, 0, pc->r2 + c.param);
+    a64_store_reg(a, 0, pc->r0);
+    uint32_t done = a64_b_fwd(a);
+    a64_link_here(a, not_int);
+    a64_link_here(a, other);
+    return done;
+}
+
 /* As the x86 emit_jit_int_cmp_ex: with sense >= 0 the comparison is fused
    with the conditional jump after it (see jit_fusable_branch). Inverting
    an A64 condition flips its low bit; for the float conditions below the
@@ -4343,11 +4432,13 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 break;
             case OP_CALL_SELF_FAST:
                 if (fe && !osr) {
+                    uint32_t simple = a64_simple_case(A, fe, pc);
                     a64_mov_imm(A, 0, (uintptr_t)fe);
                     a64_addr_reg(A, 1, pc->r2);
                     a64_call(A, (const void*)jit_self_call_direct);
                     a64_deopt_check(A, i);
                     a64_store_reg(A, 0, pc->r0);
+                    if (simple) a64_link_here(A, simple);
                 } else {
                     a64_side_exit(A, i);
                 }
