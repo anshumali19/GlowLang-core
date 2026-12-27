@@ -1,0 +1,569 @@
+# xml.glow — read and write XML 1.0 documents.
+#
+#   import "xml"
+#   let doc = xml.parse("<shop><item id='7'>Tea</item></shop>")
+#   doc.name                        shop
+#   doc.find("item").text()         Tea
+#   doc.find("item").get("id")      7
+#   for each item in doc.find_all("item"): ...
+#
+#   let order = xml.element("order", {"id": 7})
+#   order.add(xml.element("note", {}, ["2 < 3"]))
+#   xml.stringify(order)            <order id="7"><note>2 &lt; 3</note></order>
+#   xml.stringify(order, 2)         the same on several lines, indented by 2
+#   xml.read(path), xml.write(path, element, indent), xml.escape(text)
+#
+# An element has name (as written, "svg:rect"), space (the address its prefix
+# or xmlns stands for, "" without one), attrs (a dict of texts) and children
+# (a list of texts and elements). Comments and processing instructions are
+# checked and left out. A document that is not well formed raises an error
+# that names the line.
+#
+# Safe on files from strangers: nothing outside the text is ever loaded, and
+# a DOCTYPE that declares entities of its own is refused, so a small file
+# cannot grow into a huge one. The time grows with the size of the file only.
+import "re"
+
+let _XML_ENTITIES = {"lt": "<", "gt": ">", "amp": "&", "quot": "\"", "apos": "'"}
+# Walking a tree calls itself once a level.
+let _XML_DEEPEST = 500
+let _XML_SPACES = {"": "", "xml": "http://www.w3.org/XML/1998/namespace"}
+let _XML_LETTERS = "A-Za-z_" + chr(128) + "-" + chr(1114111)
+# A name, and a name with a prefix: "rect" and "svg:rect".
+let _XML_PART = "[" + _XML_LETTERS + "][" + _XML_LETTERS + "0-9.-]*"
+let _XML_NAME = re.compile(_XML_PART + "(:" + _XML_PART + ")?")
+let _XML_BAD = re.compile("[^\t\n\r -" + chr(65533) + chr(65536) + "-" + chr(1114111) + "]")
+let _XML_NUMBER = re.compile("#([0-9]+)|#x([0-9A-Fa-f]+)")
+let _XML_TARGET = re.compile("(" + _XML_PART + ")([ \t\n].*)?")
+# The parts of <?xml ...?> and <!DOCTYPE ...>; each value in " or in '.
+let _XML_DECLARATION = re.compile("<\\?xml\\s+version\\s*=\\s*(\"1\\.[0-9]+\"|'1\\.[0-9]+')(\\s+encoding\\s*=\\s*(\"[A-Za-z][A-Za-z0-9._-]*\"|'[A-Za-z][A-Za-z0-9._-]*'))?(\\s+standalone\\s*=\\s*(\"(yes|no)\"|'(yes|no)'))?\\s*\\?>")
+let _XML_DOCTYPE = re.compile("<!DOCTYPE\\s+" + _XML_NAME.pattern + "(\\s+(SYSTEM|PUBLIC\\s+(\"[-A-Za-z0-9 \n'()+,./:=?;!*#@$_%]*\"|'[-A-Za-z0-9 \n()+,./:=?;!*#@$_%]*'))\\s+(\"[^\"]*\"|'[^']*'))?\\s*>")
+
+blueprint XmlElement:
+    action init(name, attrs, children, space):
+        self.name = name
+        self.attrs = attrs
+        self.children = children
+        self.space = space
+    end
+
+    # The attribute's text, or default.
+    action get(name, default = none):
+        when self.attrs.has(name):
+            return self.attrs[name]
+        end
+        return default
+    end
+
+    # Adds a text, a number or an element at the end and returns it.
+    action add(child):
+        self.children.push(_xml_child(child))
+        return child
+    end
+
+    # All the text inside, at any depth.
+    action text():
+        let out = []
+        self.collect_text(out)
+        return out.join("")
+    end
+
+    action collect_text(out):
+        for each c in self.children:
+            when type(c) == "string":
+                out.push(c)
+            otherwise:
+                c.collect_text(out)
+            end
+        end
+    end
+
+    # The first child with that name, or none; "a/b" is a b inside an a.
+    action find(path):
+        let out = []
+        self.collect_path(path.split("/"), 0, out, true)
+        when len(out) > 0:
+            return out[0]
+        end
+        return none
+    end
+
+    action find_all(path):
+        let out = []
+        self.collect_path(path.split("/"), 0, out, false)
+        return out
+    end
+
+    # The names Python's ElementTree uses.
+    action findall(path):
+        return self.find_all(path)
+    end
+
+    action append(child):
+        return self.add(child)
+    end
+
+    action collect_path(names, k, out, only_first):
+        for each c in self.children:
+            when type(c) == "string" or c.name != names[k]:
+                skip
+            end
+            when k + 1 == len(names):
+                out.push(c)
+            otherwise:
+                c.collect_path(names, k + 1, out, only_first)
+            end
+            when only_first and len(out) > 0:
+                return none
+            end
+        end
+    end
+
+    # Every element with that name at any depth, in the order of the document.
+    action search(name):
+        let out = []
+        self.collect_name(name, out)
+        return out
+    end
+
+    action collect_name(name, out):
+        for each c in self.children:
+            when type(c) == "string":
+                skip
+            end
+            when c.name == name:
+                out.push(c)
+            end
+            c.collect_name(name, out)
+        end
+    end
+
+    action to_string():
+        return xml_stringify(self)
+    end
+end
+
+func _xml_child(child):
+    when is_a(child, XmlElement) or type(child) == "string":
+        return child
+    end
+    when type(child) == "int" or type(child) == "float":
+        return str(child)
+    end
+    throw "xml: a child must be a text, a number or an element, not " + type(child)
+end
+
+func xml_element(name, attrs = none, children = none, space = ""):
+    let el = XmlElement(name, attrs ?? {}, [], space)
+    for each c in children ?? []:
+        el.children.push(_xml_child(c))
+    end
+    return el
+end
+
+# The reader keeps the open elements in a list of its own, not in calls.
+blueprint XmlReader:
+    action init(text):
+        self.s = text
+        self.n = len(text)
+        self.open = []
+        self.spaces = [_XML_SPACES]
+        self.root = none
+        self.doctype = false
+    end
+
+    action fail(at, message):
+        throw "xml: line " + str(self.s.slice(0, at).count("\n") + 1) + ": " + message
+    end
+
+    # The position of x from start on; the text must have one.
+    action need(x, start, at, what):
+        let k = self.s.find(x, start)
+        when k < 0:
+            self.fail(at, what + " has no end")
+        end
+        return k
+    end
+
+    action read():
+        let s = self.s
+        let i = 0
+        while i < self.n:
+            let j = s.find("<", i)
+            when j < 0:
+                j = self.n
+            end
+            when j > i:
+                self.add_text(s.slice(i, j), i)
+            end
+            when j == self.n:
+                stop
+            end
+            let c = s.slice(j + 1, j + 2)
+            when c == "/":
+                i = self.end_tag(j)
+            eif c == "!":
+                i = self.mark(j)
+            eif c == "?":
+                i = self.instruction(j)
+            otherwise:
+                i = self.start_tag(j)
+            end
+        end
+        when len(self.open) > 0:
+            self.fail(self.n, "<" + self.open[-1].name + "> is never closed")
+        end
+        when self.root is none:
+            self.fail(self.n, "the document has no element")
+        end
+        return self.root
+    end
+
+    action add_text(t, at):
+        when len(self.open) == 0:
+            when t.trim(" \t\n") != "":
+                self.fail(at, "text outside the document's element")
+            end
+            return none
+        end
+        when t.contains("]]>"):
+            self.fail(at, "]]> must be written as ]]&gt; in text")
+        end
+        self.push_text(self.decode(t, at))
+    end
+
+    # Joins a text to the one before it: a comment may stand between them.
+    action push_text(t):
+        let list = self.open[-1].children
+        when len(list) > 0 and type(list[-1]) == "string":
+            list[-1] = list[-1] + t
+        eif t != "":
+            list.push(t)
+        end
+    end
+
+    action decode(t, at):
+        when not t.contains("&"):
+            return t
+        end
+        let parts = t.split("&")
+        let out = [parts[0]]
+        for each k in range(1, len(parts)):
+            let cut = parts[k].find(";")
+            let name = parts[k].slice(0, max(cut, 0))
+            when _XML_ENTITIES.has(name):
+                out.push(_XML_ENTITIES[name])
+            otherwise:
+                out.push(self.numbered(name, at))
+            end
+            out.push(parts[k].slice(cut + 1))
+        end
+        return out.join("")
+    end
+
+    # &#233; and &#xe9;
+    action numbered(name, at):
+        let m = _XML_NUMBER.fullmatch(name)
+        when m is none:
+            when name == "":
+                self.fail(at, "& must be written as &amp;")
+            end
+            self.fail(at, "&" + name + "; is not one of &lt; &gt; &amp; &quot; &apos; or a character number")
+        end
+        let digits = (m.group(1) ?? m.group(2)).trim_start("0")
+        let code = 0
+        when len(digits) > 0 and len(digits) < 8:
+            code = int(digits, 10) when m.group(1) is not none otherwise int(digits, 16)
+        end
+        when code == 9 or code == 10 or code == 13 or (code >= 32 and code < 55296) or (code >= 57344 and code < 65534) or (code >= 65536 and code <= 1114111):
+            return chr(code)
+        end
+        self.fail(at, "&" + name + "; is not a character XML allows")
+    end
+
+    action name_end(i):
+        while i < self.n and not " \t\n/>=<\"'".contains(self.s[i]):
+            i = i + 1
+        end
+        return i
+    end
+
+    action skip_space(i):
+        while i < self.n and " \t\n".contains(self.s[i]):
+            i = i + 1
+        end
+        return i
+    end
+
+    action start_tag(j):
+        let s = self.s
+        let i = self.name_end(j + 1)
+        let name = s.slice(j + 1, i)
+        when _XML_NAME.fullmatch(name) is none:
+            self.fail(j, "< must be followed by a name, or be written as &lt;")
+        end
+        when self.root is not none and len(self.open) == 0:
+            self.fail(j, "a second element <" + name + "> after the document's element")
+        end
+        let attrs = {}
+        let spaces = self.spaces[-1]
+        let own_spaces = false
+        while true:
+            let k = self.skip_space(i)
+            when k >= self.n:
+                self.fail(j, "<" + name + " has no end")
+            end
+            let c = s[k]
+            when c == ">" or c == "/":
+                i = k
+                stop
+            end
+            let e = self.name_end(k)
+            let key = s.slice(k, e)
+            when k == i or _XML_NAME.fullmatch(key) is none:
+                self.fail(k, "expected a space and an attribute, > or /> in <" + name + ">")
+            end
+            when attrs.has(key):
+                self.fail(k, "the attribute " + key + " appears twice in <" + name + ">")
+            end
+            e = self.skip_space(e)
+            when s.slice(e, e + 1) != "=":
+                self.fail(k, "the attribute " + key + " needs = and a value")
+            end
+            e = self.skip_space(e + 1)
+            let quote = s.slice(e, e + 1)
+            when quote != "\"" and quote != "'":
+                self.fail(k, "the value of " + key + " needs quotes")
+            end
+            i = self.need(quote, e + 1, k, "the value of " + key)
+            let value = s.slice(e + 1, i)
+            when value.contains("<"):
+                self.fail(k, "< must be written as &lt; in the value of " + key)
+            end
+            i = i + 1
+            value = self.decode(value.replace("\t", " ").replace("\n", " "), k)
+            attrs[key] = value
+            when key == "xmlns" or key.starts_with("xmlns:"):
+                when not own_spaces:
+                    spaces = {}.merge(spaces)
+                    own_spaces = true
+                end
+                when value == "" and key != "xmlns":
+                    self.fail(k, key + " needs an address")
+                end
+                when key == "xmlns:xmlns" or (key == "xmlns:xml" and value != _XML_SPACES["xml"]):
+                    self.fail(k, key + " cannot be declared")
+                end
+                spaces[key.slice(6)] = value
+            end
+        end
+        let empty = s[i] == "/"
+        when empty:
+            i = i + 1
+            when s.slice(i, i + 1) != ">":
+                self.fail(j, "/ must be followed by > in <" + name + ">")
+            end
+        end
+        for each key in attrs.keys():
+            when key.contains(":") and not key.starts_with("xmlns:"):
+                self.space_of(key, spaces, j)
+            end
+        end
+        let el = XmlElement(name, attrs, [], self.space_of(name, spaces, j))
+        when len(self.open) > 0:
+            self.open[-1].children.push(el)
+        otherwise:
+            self.root = el
+        end
+        when not empty:
+            when len(self.open) >= _XML_DEEPEST:
+                self.fail(j, "elements are nested deeper than " + str(_XML_DEEPEST))
+            end
+            self.open.push(el)
+            self.spaces.push(spaces)
+        end
+        return i + 1
+    end
+
+    # The address that the prefix of a name stands for.
+    action space_of(name, spaces, at):
+        let cut = name.find(":")
+        let prefix = name.slice(0, max(cut, 0))
+        when not spaces.has(prefix):
+            self.fail(at, "the prefix " + prefix + ": is not declared with xmlns:" + prefix)
+        end
+        return spaces[prefix]
+    end
+
+    action end_tag(j):
+        let k = self.need(">", j, j, "</")
+        let name = self.s.slice(j + 2, k).trim_end(" \t\n")
+        when len(self.open) == 0:
+            self.fail(j, "</" + name + "> closes nothing")
+        end
+        when name != self.open[-1].name:
+            self.fail(j, "</" + name + "> where </" + self.open[-1].name + "> was expected")
+        end
+        self.open.pop()
+        self.spaces.pop()
+        return k + 1
+    end
+
+    # <!-- comment -->, <![CDATA[ text ]]> and <!DOCTYPE ...>
+    action mark(j):
+        let s = self.s
+        when s.slice(j, j + 4) == "<!--":
+            let k = self.need("--", j + 4, j, "the comment")
+            when s.slice(k, k + 3) != "-->":
+                self.fail(k, "-- is not allowed inside a comment")
+            end
+            return k + 3
+        end
+        when s.slice(j, j + 9) == "<![CDATA[" and len(self.open) > 0:
+            let k = self.need("]]>", j + 9, j, "the CDATA section")
+            self.push_text(s.slice(j + 9, k))
+            return k + 3
+        end
+        when s.slice(j, j + 9) == "<!DOCTYPE" and self.root is none and not self.doctype:
+            self.doctype = true
+            let i = j + 9
+            while i < self.n and s[i] != ">":
+                when s[i] == "[":
+                    self.fail(j, "a DOCTYPE with declarations of its own is not supported")
+                end
+                when s[i] == "\"" or s[i] == "'":
+                    i = self.need(s[i], i + 1, j, "a text in the DOCTYPE")
+                end
+                i = i + 1
+            end
+            i = self.need(">", i, j, "the DOCTYPE") + 1
+            when _XML_DOCTYPE.fullmatch(s.slice(j, i)) is none:
+                self.fail(j, "the DOCTYPE is not written as XML asks")
+            end
+            return i
+        end
+        self.fail(j, "<! must start a comment, or a CDATA section or DOCTYPE in its right place")
+    end
+
+    action instruction(j):
+        let s = self.s
+        let k = self.need("?>", j + 2, j, "<?")
+        let target = _XML_TARGET.fullmatch(s.slice(j + 2, k))
+        when target is none:
+            self.fail(j, "<? must be followed by a name without a :")
+        end
+        when target.group(1).lower() == "xml":
+            when j != 0 or target.group(1) != "xml":
+                self.fail(j, "<?xml must be the very first thing in the document")
+            end
+            let m = _XML_DECLARATION.fullmatch(s.slice(j, k + 2))
+            when m is none:
+                self.fail(j, "<?xml must give version, then encoding, then standalone")
+            end
+            let encoding = (m.group(3) ?? "'UTF-8'").slice(1, -1)
+            when not ["utf-8", "us-ascii"].contains(encoding.lower()):
+                self.fail(j, "the encoding " + encoding + " is not supported, only UTF-8")
+            end
+        end
+        return k + 2
+    end
+end
+
+func xml_parse(text):
+    when type(text) != "string":
+        throw "xml: parse needs a text, not " + type(text)
+    end
+    text = text.remove_prefix(chr(65279)).replace("\r\n", "\n").replace("\r", "\n")
+    let reader = XmlReader(text)
+    let bad = _XML_BAD.find(text)
+    when bad is not none:
+        let before = text.split(bad.text)[0]
+        reader.fail(len(before), "a character that XML does not allow (number " + str(bad.text.code()) + ")")
+    end
+    return reader.read()
+end
+
+func xml_read(path):
+    let text = fs.read(path)
+    when text is none:
+        throw "xml: cannot read " + str(path)
+    end
+    return xml_parse(text)
+end
+
+func xml_escape(value):
+    let text = str(value)
+    let bad = _XML_BAD.find(text)
+    when bad is not none:
+        throw "xml: character number " + str(bad.text.code()) + " cannot be written in XML"
+    end
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("\r", "&#13;")
+end
+
+func _xml_name(name):
+    when type(name) != "string" or _XML_NAME.fullmatch(name) is none:
+        throw "xml: " + json.stringify(name) + " cannot be a name"
+    end
+    return name
+end
+
+func _xml_write(el, out, step, margin):
+    out.push("<" + _xml_name(el.name))
+    for each key in el.attrs.keys():
+        let value = xml_escape(el.attrs[key]).replace("\t", "&#9;").replace("\n", "&#10;")
+        out.push(" " + _xml_name(key) + "=\"" + value + "\"")
+    end
+    when len(el.children) == 0:
+        out.push("/>")
+        return none
+    end
+    out.push(">")
+    # Only an element without text of its own gets line breaks: elsewhere
+    # they would change the text.
+    let lines = step != ""
+    let elements = 0
+    for each c in el.children:
+        when type(c) != "string":
+            elements = elements + 1
+        eif c.trim(" \t\n") != "":
+            lines = false
+        end
+    end
+    lines = lines and elements > 0
+    for each c in el.children:
+        when type(c) == "string":
+            when not lines:
+                out.push(xml_escape(c))
+            end
+            skip
+        end
+        when lines:
+            out.push(margin + step)
+        end
+        _xml_write(c, out, step, margin + step)
+    end
+    when lines:
+        out.push(margin)
+    end
+    out.push("</" + el.name + ">")
+end
+
+func xml_stringify(element, indent = 0):
+    when not is_a(element, XmlElement):
+        throw "xml: stringify needs an element, not " + type(element)
+    end
+    let out = []
+    _xml_write(element, out, "".pad_end(indent), "\n")
+    return out.join("")
+end
+
+func xml_write(path, element, indent = 0):
+    let text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + xml_stringify(element, indent) + "\n"
+    when not fs.write(path, text):
+        throw "xml: cannot write " + str(path)
+    end
+end
+
+let xml = {"parse": xml_parse, "read": xml_read, "element": xml_element, "stringify": xml_stringify, "write": xml_write, "escape": xml_escape,
+    # The names Python's ElementTree uses.
+    "fromstring": xml_parse, "tostring": xml_stringify}

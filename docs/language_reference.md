@@ -2519,6 +2519,48 @@ line. Unlike Python's configparser, keys keep their case and there is no
 `%(name)s` interpolation. `ini.stringify(config)` and
 `ini.write(path, config)` write it back.
 
+### XML documents (`import "xml"`)
+```glow
+import "xml"
+let shop = xml.parse("<shop><item id='7'>Tea &amp; milk</item><item id='8'/></shop>")
+show shop.name, shop.find("item").text()        # shop Tea & milk
+for each item in shop.find_all("item"):
+    show item.get("id")                         # 7, then 8
+end
+
+let order = xml.element("order", {"id": 7})
+order.add(xml.element("note", {}, ["2 < 3"]))
+show xml.stringify(order)      # <order id="7"><note>2 &lt; 3</note></order>
+```
+`xml.parse(text)` and `xml.read(path)` give the document's element. An
+element has `name` (as written, `svg:rect`), `space` (the address that its
+prefix or `xmlns` stands for, `""` without one), `attrs` (a dict of texts) and
+`children` (a list of texts and elements).
+
+| Method | Gives |
+|---|---|
+| `get(name, default)` | the attribute, or `default` (`none`) |
+| `text()` | all the text inside, at any depth |
+| `find(path)` | the first child with that name, or `none`; `"a/b"` is a `b` inside an `a` |
+| `find_all(path)` | the list of all of them |
+| `search(name)` | the list of all elements with that name, at any depth |
+| `add(child)` | adds a text, a number or an element at the end, and gives it back |
+
+`xml.element(name, attrs, children)` makes an element. `xml.stringify(element,
+indent)` gives its text and `xml.write(path, element, indent)` saves it; with an
+`indent` above 0, elements that hold no text of their own are spread over
+lines. Characters with a meaning in XML are escaped for you; `xml.escape(text)`
+does the same for text you put together yourself. The names from Python's
+ElementTree work too: `xml.fromstring` is `parse`, `xml.tostring` is
+`stringify`, and an element's `findall` and `append` are `find_all` and `add`.
+
+A document that is not well formed raises an error that names the line.
+Comments and processing instructions are checked and left out. `xml.parse`
+loads nothing from outside the text, refuses a `DOCTYPE` that declares
+entities of its own, and stops at 500 levels of elements, so it can read files
+from strangers. It reads UTF-8 only, and it does not check a document against
+a DTD or schema.
+
 ### WebSockets (`use "websocket"`)
 `websocket.connect(url, options)` opens a `ws://` or `wss://` connection;
 `websocket.serve(port, handler)` runs `handler(ws)` for each connection

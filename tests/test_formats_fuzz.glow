@@ -1,5 +1,5 @@
-# The inputs tools/fuzz/formats.glow found that the TOML, YAML, CSV and INI
-# readers got wrong, and a short fuzzing run from a fixed seed. A bad input
+# The inputs tools/fuzz/formats.glow found that the TOML, YAML, CSV, INI
+# and XML readers got wrong, and a short fuzzing run from a fixed seed. A bad input
 # must raise the reader's own error; a value read must come back the same
 # through stringify and parse.
 use "tools/fuzz/formats.glow"

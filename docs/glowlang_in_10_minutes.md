@@ -232,7 +232,7 @@ lists the hottest lines and functions, and `glowlang package app.glow`
 makes one executable to copy anywhere (`glowlang build --c app.glow` does
 the same with the typed int, float and bool functions compiled to C).
 
-`import "name"` loads a standard module: `csv`, `toml`, `yaml`, `ini`,
+`import "name"` loads a standard module: `csv`, `toml`, `yaml`, `ini`, `xml`,
 `dotenv`, `template`, `markdown`, `schema`, `url`, `log`, `lru`,
 `collections`, `semver`, `diff`, `cron`, `retry`, `textwrap`, `humanize`,
 `parallel`, `re`, `datetime` and more, each in the

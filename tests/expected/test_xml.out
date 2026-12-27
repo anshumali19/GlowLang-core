@@ -1,0 +1,115 @@
+--- parse
+shop {"open": "yes"} 2 3
+Tea & milk! 7 a "b" <c> & none 0
+Tea &  b ! list
+{"id": "8", "note": "x y"} deep é😀 none none
+["12<3> & ]]4A😀'\""]
+[120, 10, 121, 10, 122, 13]
+é1.x-y [] [" "]
+a
+a
+a
+a
+--- name spaces
+http://a s:rect http://s "" http://t http://s
+--- the names Python uses
+2 <a><b>1</b><b>2</b><c/></a>
+--- write
+<order id="7" who="&quot;A&quot; &amp; &lt;B&gt;&#10;&#9;C"><line>2 &lt; 3 ]]&gt;40.5</line><empty/><list><x/></list></order>
+<order id="7" who="&quot;A&quot; &amp; &lt;B&gt;&#10;&#9;C">
+  <line>2 &lt; 3 ]]&gt;40.5</line>
+  <empty/>
+  <list>
+    <x/>
+  </list>
+</order>
+<order id="7" who="&quot;A&quot; &amp; &lt;B&gt;&#10;&#9;C"><line>2 &lt; 3 ]]&gt;40.5</line><empty/><list><x/></list></order>
+true true
+false true
+true &lt;&quot;&amp;&quot;&gt;&#13;
+true true
+xml: cannot read no_such_file.xml
+xml: cannot write no_such_folder/a.xml
+--- not well formed
+xml: line 1: the document has no element
+xml: line 1: the document has no element
+xml: line 1: text outside the document's element
+xml: line 1: <a> is never closed
+xml: line 1: a second element <b> after the document's element
+xml: line 1: text outside the document's element
+xml: line 1: text outside the document's element
+xml: line 1: </b> where </a> was expected
+xml: line 1: </a> closes nothing
+xml: line 1: </a> where </b> was expected
+xml: line 4: &nope; is not one of &lt; &gt; &amp; &quot; &apos; or a character number
+xml: line 1: & must be written as &amp;
+xml: line 1: & b; is not one of &lt; &gt; &amp; &quot; &apos; or a character number
+xml: line 1: &#0; is not a character XML allows
+xml: line 1: &#xD800; is not a character XML allows
+xml: line 1: &#99999999999; is not a character XML allows
+xml: line 1: &#x; is not one of &lt; &gt; &amp; &quot; &apos; or a character number
+xml: line 1: &#-65; is not one of &lt; &gt; &amp; &quot; &apos; or a character number
+xml: line 1: ]]> must be written as ]]&gt; in text
+xml: line 2: < must be followed by a name, or be written as &lt;
+xml: line 1: < must be followed by a name, or be written as &lt;
+xml: line 1: < must be followed by a name, or be written as &lt;
+xml: line 1: the attribute b needs = and a value
+xml: line 1: the value of b needs quotes
+xml: line 1: the value of b needs quotes
+xml: line 1: the attribute b appears twice in <a>
+xml: line 1: expected a space and an attribute, > or /> in <a>
+xml: line 1: < must be written as &lt; in the value of b
+xml: line 1: the value of b has no end
+xml: line 1: the attribute b needs = and a value
+xml: line 1: <a has no end
+xml: line 1: < must be followed by a name, or be written as &lt;
+xml: line 1: / must be followed by > in <a>
+xml: line 1: / must be followed by > in <a>
+xml: line 1: -- is not allowed inside a comment
+xml: line 1: the comment has no end
+xml: line 1: -- is not allowed inside a comment
+xml: line 1: the CDATA section has no end
+xml: line 1: <! must start a comment, or a CDATA section or DOCTYPE in its right place
+xml: line 1: <! must start a comment, or a CDATA section or DOCTYPE in its right place
+xml: line 1: <! must start a comment, or a CDATA section or DOCTYPE in its right place
+xml: line 1: <! must start a comment, or a CDATA section or DOCTYPE in its right place
+xml: line 1: a DOCTYPE with declarations of its own is not supported
+xml: line 1: the DOCTYPE has no end
+xml: line 1: <?xml must be the very first thing in the document
+xml: line 1: the encoding UTF-16 is not supported, only UTF-8
+xml: line 1: <? has no end
+xml: line 1: <? must be followed by a name without a :
+xml: line 1: <? must be followed by a name without a :
+xml: line 1: <? must be followed by a name without a :
+xml: line 1: < must be followed by a name, or be written as &lt;
+xml: line 1: < must be followed by a name, or be written as &lt;
+xml: line 1: expected a space and an attribute, > or /> in <p:x>
+xml: line 1: xmlns:xmlns cannot be declared
+xml: line 1: xmlns:xml cannot be declared
+xml: line 1: the DOCTYPE is not written as XML asks
+xml: line 1: < must be followed by a name, or be written as &lt;
+xml: line 1: <? must be followed by a name without a :
+xml: line 1: <?xml must give version, then encoding, then standalone
+xml: line 1: <?xml must give version, then encoding, then standalone
+xml: line 1: <?xml must give version, then encoding, then standalone
+xml: line 1: <?xml must give version, then encoding, then standalone
+xml: line 1: <?xml must give version, then encoding, then standalone
+xml: line 1: the DOCTYPE is not written as XML asks
+xml: line 1: the DOCTYPE is not written as XML asks
+xml: line 1: the DOCTYPE is not written as XML asks
+xml: line 1: the prefix p: is not declared with xmlns:p
+xml: line 1: the prefix p: is not declared with xmlns:p
+xml: line 1: xmlns:p needs an address
+xml: line 1: a character that XML does not allow (number 0)
+xml: line 2: a character that XML does not allow (number 7)
+xml: parse needs a text, not int
+xml: "a b" cannot be a name
+xml: "1" cannot be a name
+xml: character number 1 cannot be written in XML
+xml: a child must be a text, a number or an element, not none
+xml: stringify needs an element, not string
+--- depth and size
+499 true
+xml: line 1: elements are nested deeper than 500
+20000 19999 59999
+20000
