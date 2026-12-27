@@ -3879,12 +3879,35 @@ Value native_str_slice(int argc, Value *args) {
     return value_string_copy_len(AS_STRING(args[0]) + a, b - a);
 }
 
+/* The parts split() has found. The first LIST_INLINE_MAX wait here, on the C
+   stack where the collector sees them, so that a short text's list is made
+   once, as one object, instead of growing into a malloc'd array. */
+typedef struct { Value first[LIST_INLINE_MAX]; int n; List *l; } Parts;
+
+static inline List *parts_list(Parts *p, int want) {
+    /* The room that growing would have given, so that a push after split()
+       still fits. The compiler builds list_new(0) in place, which keeps small
+       results fast. */
+    List *l = want <= LIST_INLINE_CAP ? list_new(0) : list_new(want <= 8 ? 8 : want <= 16 ? 16 : 32);
+    for (int i = 0; i < p->n; i++) l->items[i] = p->first[i];   /* new, so young: no write barrier */
+    l->size = p->n;
+    return l;
+}
+
+static inline void parts_add(Parts *p, Value v) {
+    if (p->n < LIST_INLINE_MAX) { p->first[p->n++] = v; return; }
+    if (!p->l) p->l = parts_list(p, p->n + 1);
+    list_push(p->l, v);
+}
+
 Value native_str_split(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) {
         return value_none();
     }
     const char *s = AS_STRING(args[0]);
     const char *delim;
+    Parts parts;
+    parts.n = 0; parts.l = NULL;
     if (argc >= 2 && GET_TYPE(args[1]) == VAL_STRING) {
         delim = AS_STRING(args[1]);
     } else if (argc >= 2 && GET_TYPE(args[1]) != VAL_NONE) {
@@ -3894,21 +3917,19 @@ Value native_str_split(int argc, Value *args) {
     } else {
         /* No separator: the words, split at any run of spaces, tabs and
            new lines, with none empty ("  a  b " -> [a, b]). */
-        List *w = list_new(4);
-        Value wv = value_list(w);
         size_t n = rope_length(args[0]), i = 0;
         while (i < n) {
             while (i < n && isspace((unsigned char)s[i])) i++;
             size_t start = i;
             while (i < n && !isspace((unsigned char)s[i])) i++;
-            if (i > start) list_push(w, value_string_copy_len(s + start, i - start));
+            if (i > start) parts_add(&parts, value_string_copy_len(s + start, i - start));
         }
-        return wv;
+        return value_list(parts.l ? parts.l : parts_list(&parts, parts.n));
     }
 
-    List *l = list_new(0);
     size_t delim_len = rope_length(args[1]), len = rope_length(args[0]);
     if (delim_len == 0) {
+        List *l = list_new(0);
         for (size_t i = 0; i < len; ) {
             size_t next = glow_utf8_step(s, i, len);
             list_push(l, value_char(s + i, next - i));
@@ -3922,21 +3943,25 @@ Value native_str_split(int argc, Value *args) {
     const char *current = s, *end = s + len;
     int plain = strlen(delim) == delim_len;
     for (;;) {
-        /* strstr is faster, but stops at a zero byte: with no more found, look
-           whether it saw the rest. */
-        const char *next = plain ? strstr(current, delim) : NULL;
-        if (!next && !(plain && current + strlen(current) == end)) next = glow_find_bytes(current, end, delim, delim_len);
+        const char *next;
+        if (delim_len == 1) next = memchr(current, delim[0], (size_t)(end - current));
+        else {
+            /* strstr is faster, but stops at a zero byte: with no more found,
+               look whether it saw the rest. */
+            next = plain ? strstr(current, delim) : NULL;
+            if (!next && !(plain && current + strlen(current) == end)) next = glow_find_bytes(current, end, delim, delim_len);
+        }
         if (!next) break;
         size_t part_len = next - current;
         Value piece = value_string_copy_len(current, part_len);
         if (ascii) glow_str_mark_ascii(piece);
-        list_push(l, piece);
+        parts_add(&parts, piece);
         current = next + delim_len;
     }
     Value last = value_string_copy_len(current, (size_t)(end - current));
     if (ascii) glow_str_mark_ascii(last);
-    list_push(l, last);
-    return value_list(l);
+    parts_add(&parts, last);
+    return value_list(parts.l ? parts.l : parts_list(&parts, parts.n));
 }
 
 /* ---- HTTP client: http.request(method, url, options) ----
