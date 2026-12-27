@@ -1,0 +1,122 @@
+# Loops over generators in hot functions: values, stop, skip, nesting, errors
+# with their lines, changes made by the generator, and leaving early.
+let seen = 0
+func numbers(n):
+    every i from 1 to n:
+        seen = seen + 1
+        yield i
+    end
+end
+func total(n):
+    let t = 0
+    for each x in numbers(n):
+        when x % 3 == 0:
+            skip
+        end
+        when x > 90:
+            stop
+        end
+        t = t + x
+    end
+    return t
+end
+func grid(n):
+    let t = 0
+    for each a in numbers(n):
+        for each b in numbers(a):
+            t = t + a * b
+        end
+    end
+    return t
+end
+func failing(n):
+    for each x in numbers(n):
+        when x == n:
+            yield [][5]
+        end
+        yield x
+    end
+end
+func collect(n):
+    let out = []
+    try:
+        for each x in failing(n):
+            out.push(x)
+        end
+    catch e:
+        out.push(str(e))
+    end
+    return out
+end
+func grow(xs):
+    every i from 1 to 5:
+        xs.push(i)
+        yield len(xs)
+    end
+end
+func watch():
+    let xs = []
+    let t = 0
+    for each n in grow(xs):
+        t = t + n * 10 + len(xs) + xs[-1]
+    end
+    return [t, xs]
+end
+func closing(log):
+    try:
+        yield 1
+        yield 2
+    finally:
+        log.push("closed")
+    end
+end
+func early():
+    let log = []
+    let g = closing(log)
+    for each x in g:
+        log.push(x)
+        stop
+    end
+    g.close()
+    return log
+end
+func texts(n):
+    let made = ""
+    for each x in numbers(n):
+        made = made + str(x) + ";"
+    end
+    return len(made)
+end
+func mixed(x):
+    let t = 0
+    for each v in x:
+        t = t + v
+    end
+    return t
+end
+let last = none
+for each r in range(300):
+    last = [total(100), grid(8), collect(4), watch(), early(), texts(20), mixed([1, 2]), mixed(numbers(3)), mixed(set([5]))]
+end
+show last
+show seen
+# An error in a generator's body, seen from a compiled loop, names both lines.
+func deep(n):
+    let t = 0
+    for each x in failing(n):
+        t = t + x
+    end
+    return t
+end
+for each r in range(200):
+    try:
+        deep(3)
+    catch e:
+        last = e
+    end
+end
+show last
+let again = numbers(2)
+show [x for each x in again], [x for each x in again]
+os.verify_gc()
+deep(3)

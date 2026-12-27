@@ -1,0 +1,4 @@
+[2700, 750, [1, 2, 3, "List index out of range (index 5, length 0)"], [180, [1, 2, 3, 4, 5]], [1, "closed"], 51, 3, 6, 5]
+48600
+List index out of range (index 5, length 0)
+[1, 2] []
