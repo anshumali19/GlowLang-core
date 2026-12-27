@@ -27,6 +27,170 @@ static int opt_return_after(const Bytecode *bc, int i, int self_call, int *check
     return j < bc->count && bc->code[j].op == OP_RETURN && bc->code[j].r0 == r ? j : -1;
 }
 
+/* For the few simple instructions the scan below understands: the register
+   it writes (or -1) and the ones it reads. Returns 0 for any other op. */
+static int op_simple(const Instruction *p, int *w, int rd[2], int *nrd) {
+    *w = -1; *nrd = 0;
+    switch (p->op) {
+        case OP_CONST_INT: case OP_CONST_FLOAT: case OP_CONST_BOOL: case OP_CONST_STRING:
+            *w = p->r0; return 1;
+        case OP_MOVE: case OP_NEG: case OP_NOT:
+            *w = p->r0; rd[0] = p->r1; *nrd = 1; return 1;
+        case OP_LOAD_LOCAL:
+            *w = p->r0; rd[0] = p->arg; *nrd = 1; return 1;
+        case OP_STORE_LOCAL:
+            *w = p->arg; rd[0] = p->r0; *nrd = 1; return 1;
+        case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD: case OP_POW:
+        case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
+        case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
+        case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
+            *w = p->r0; rd[0] = p->r1; rd[1] = p->r2; *nrd = 2; return 1;
+        case OP_NOP:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+void op_touch(const Instruction *p, OpTouch *t) {
+    *t = (OpTouch){ .w = -1, .to = -1 };
+    if (op_simple(p, &t->w, t->r, &t->n)) return;
+    switch (p->op) {
+        case OP_JUMP: case OP_SKIP: case OP_STOP: case OP_TRY_START: case OP_TRY_END: return;
+        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET: case OP_YIELD:
+            t->n = 1; t->r[0] = p->r0;
+            return;
+        case OP_LOAD_VAR: t->w = p->r0; return;
+        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_IN:
+            t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
+            return;
+        case OP_BITNOT: case OP_LEN: case OP_WHOLE: case OP_MATH_SQRT: case OP_TO_FLOAT: case OP_ORD: case OP_CHR: case OP_ITER_START: case OP_GET_PROPERTY:
+        case OP_ITER_NEXT: case OP_ITER_NEXT2:   /* writes nothing when it jumps, as the loop is over: see loop_live */
+            t->w = p->r0; t->n = 1; t->r[0] = p->r1;
+            return;
+        case OP_CHECK_TYPE: t->n = 1; t->r[0] = p->r1; return;
+        case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
+            t->n = 3; t->r[0] = p->r0; t->r[1] = p->r1; t->r[2] = p->r2;
+            return;
+        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST: case OP_TAIL_CALL:   /* the object of a method, the arguments */
+            t->w = p->r0; t->n = 1; t->r[0] = p->r1; t->from = p->r2 - 1; t->to = p->r2 + p->arg;
+            return;
+        case OP_SLICE: t->w = p->r0; t->n = 1; t->r[0] = p->r1; t->from = p->r2; t->to = p->r2 + 1; return;
+        case OP_LIST_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + p->arg; return;
+        case OP_DICT_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + 2 * p->arg; return;
+        case OP_SHOW: t->from = p->r0; t->to = p->r0 + p->arg; return;
+        default: t->to = 65535; return;   /* not known here: may read them all; an instruction names a register in 16 bits */
+    }
+}
+
+/* Is register x overwritten before anything can read it, on every path
+   from instruction k, also through the handlers of errors? Running out of
+   budget counts as a read. */
+static int reg_dead_walk(const Bytecode *bc, int k, int x, int *budget) {
+    while (k >= 0 && k < bc->count) {
+        if (--*budget < 0) return 0;
+        const Instruction *p = &bc->code[k];
+        OpTouch t;
+        op_touch(p, &t);
+        for (int j = 0; j < t.n; j++) if (t.r[j] == x) return 0;
+        if (x >= t.from && x <= t.to) return 0;
+        for (int e = 0; e < bc->exception_count; e++)
+            if (k >= bc->exception_table[e].start_pc && k < bc->exception_table[e].end_pc && !reg_dead_walk(bc, bc->exception_table[e].handler_pc, x, budget)) return 0;
+        if (p->op == OP_RETURN || p->op == OP_TAIL_CALL) return 1;
+        int to = glow_jump_target(p);
+        if (p->op == OP_JUMP || p->op == OP_SKIP || p->op == OP_STOP) { k = to; continue; }
+        if (to >= 0 && !reg_dead_walk(bc, to, x, budget)) return 0;   /* no instruction that jumps has written anything */
+        if (t.w == x) return 1;
+        k++;
+    }
+    return 0;
+}
+int bc_reg_dead_from(const Bytecode *bc, int from, int x) {
+    int budget = 48;
+    return reg_dead_walk(bc, from, x, &budget);
+}
+
+/* Can instruction p, run by compiled code, change register r? Yes for any
+   instruction this does not know. A call may use the registers from its
+   arguments on, and a method call the one before them. */
+int op_may_write(const Instruction *p, int r) {
+    int w, rd[2], nrd;
+    if (op_simple(p, &w, rd, &nrd)) return w == r;
+    switch (p->op) {
+        case OP_JUMP: case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_SKIP: case OP_STOP:
+        case OP_STORE_VAR: case OP_STORE_LET: case OP_STORE_INDEX: case OP_SET_PROPERTY: case OP_SHOW: case OP_APPEND:
+        case OP_RETURN: case OP_THROW: case OP_CHECK_UNPACK:
+            return 0;
+        case OP_LOAD_VAR: case OP_INDEX: case OP_SLICE: case OP_IN: case OP_GET_PROPERTY: case OP_CHECK_TYPE:
+        case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
+        case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
+            return p->r0 == r;
+        case OP_ITER_NEXT2: return p->r0 == r || p->r2 == r;
+        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:
+            return p->r0 == r || r >= p->r2 - 1;
+        default: return 1;
+    }
+}
+
+/* The registers of p that can name any register holding the same value.
+   Returns how many. Those of calls and literals are read by position. */
+static int opt_operands(Instruction *p, unsigned short *o[3]) {
+    switch (p->op) {
+        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_IN:
+            o[0] = &p->r1; o[1] = &p->r2; return 2;
+        case OP_MOVE: case OP_NEG: case OP_NOT: case OP_BITNOT: case OP_GET_PROPERTY: case OP_ITER_START:
+            o[0] = &p->r1; return 1;
+        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET:
+            o[0] = &p->r0; return 1;
+        case OP_SET_PROPERTY: o[0] = &p->r0; o[1] = &p->r1; return 2;
+        case OP_STORE_INDEX: o[0] = &p->r0; o[1] = &p->r1; o[2] = &p->r2; return 3;
+        default:
+            if (!((p->op >= OP_ADD && p->op <= OP_NEQ) || (p->op >= OP_ADD_INT && p->op <= OP_EQ_INT))) return 0;
+            o[0] = &p->r1; o[1] = &p->r2; return 2;
+    }
+}
+
+/* The MOVE that put into register x what instruction i finds there, when
+   nothing in between can change x or where it was copied from; else -1. */
+static int opt_copied_by(const Bytecode *bc, const signed char *targets, int i, int x) {
+    int b = i;
+    do {
+        if (targets[b] || --b < 0) return -1;
+    } while (!op_may_write(&bc->code[b], x));
+    if (bc->code[b].op != OP_MOVE) return -1;
+    for (int k = b + 1; k < i; k++) if (op_may_write(&bc->code[k], bc->code[b].r1)) return -1;
+    return b;
+}
+
+/* Is instruction i the last one before the start or the end of a try range? The
+   error of a built-in is noticed one instruction late, so a NOP there keeps it
+   on its side (see try_unwind and NODE_TRY_CATCH in compiler.c). */
+static int opt_ends_range(const Bytecode *bc, int i) {
+    for (int k = 0; k < bc->exception_count; k++)
+        if (bc->exception_table[k].start_pc == i + 1 || bc->exception_table[k].end_pc == i + 1) return 1;
+    return 0;
+}
+
+/* Takes the other NOPs out; whatever names an instruction gets its new number. */
+static void opt_drop_nops(Bytecode *bc) {
+    int *now = malloc(sizeof(int) * ((size_t)bc->count + 1)), n = 0;
+    if (!now) return;
+    for (int i = 0; i < bc->count; i++) { now[i] = n; n += bc->code[i].op != OP_NOP || opt_ends_range(bc, i); }
+    now[bc->count] = n;
+    for (int i = 0; i < bc->count; i++) {
+        Instruction *p = &bc->code[i];
+        int to = glow_jump_target(p);
+        if (to >= 0 && to <= bc->count) p->arg = now[to];
+        if (now[i + 1] > now[i]) bc->code[now[i]] = *p;
+    }
+    for (int k = 0; k < bc->exception_count; k++) {
+        ExceptionEntry *e = &bc->exception_table[k];
+        e->start_pc = now[e->start_pc]; e->end_pc = now[e->end_pc]; e->handler_pc = now[e->handler_pc];
+    }
+    bc->count = n;
+    free(now);
+}
+
 void optimize_bytecode(Bytecode *bc) {
     if (!bc || bc->count == 0) return;
 
@@ -345,41 +509,35 @@ void optimize_bytecode(Bytecode *bc) {
         }
     }
 
-    /* Pass 7: an operand that a MOVE just before copied into a temporary is
-       read from where it came from, and the MOVE goes when nothing else reads
-       the temporary. A MOVE into a variable always stays: closures and
-       instructions that read registers by position (RETURN, SHOW, a call's
-       arguments) also read variables, which this scan does not see. */
-    signed char *is_local = nregs ? calloc(nregs, sizeof(signed char)) : NULL;
+    /* Pass 7: an operand that a MOVE copied into a temporary is read from where
+       it came from, and the MOVE goes when nothing else reads the temporary.
+       A MOVE into a variable always stays, as a closure made later reads it. */
+    signed char *is_local = calloc((size_t)nregs + 1, 1);
+    int *reads = calloc((size_t)nregs + 1, sizeof(int));   /* per register: instructions that may read it */
     for (int k = 0; bc->owner && k < bc->owner->local_count; k++)
         if (bc->owner->local_regs[k] < nregs) is_local[bc->owner->local_regs[k]] = 1;
-    for (int iter = 0; iter < 3; iter++) {
     for (int i = 0; i < bc->count; i++) {
-        Instruction *pc = &bc->code[i];
-        int is_bin = (pc->op >= OP_ADD && pc->op <= OP_NEQ) || 
-                     (pc->op >= OP_ADD_INT && pc->op <= OP_EQ_INT);
-        if (!is_bin) continue;
-
-        unsigned short *operands[2] = { &pc->r1, &pc->r2 };
-        for (int o = 0; o < 2; o++) {
-            int b = i - 1;
-            while (b >= 0 && bc->code[b].op == OP_NOP && !is_jump_target[b+1]) b--;
-            if (b < 0 || is_jump_target[b+1] || bc->code[b].op != OP_MOVE || bc->code[b].r0 != *operands[o]) continue;
-            int temp = bc->code[b].r0;
-            *operands[o] = bc->code[b].r1;
-            if (is_local[temp]) continue;
-            int is_read_elsewhere = 0;
-            for (int k = 0; k < bc->count; k++) {
-                if (k == b) continue;
-                Instruction *inst = &bc->code[k];
-                if (inst->op == OP_NOP) continue;
-                if (inst->r1 == temp || inst->r2 == temp) { is_read_elsewhere = 1; break; }
-            }
-            if (!is_read_elsewhere) bc->code[b].op = OP_NOP;
+        OpTouch t;
+        if (bc->code[i].op == OP_LAMBDA) continue;   /* reads variables only */
+        op_touch(&bc->code[i], &t);
+        for (int k = 0; k < t.n; k++) reads[t.r[k]]++;
+        for (int r = t.from; r <= t.to && r < nregs; r++) if (r >= 0) reads[r]++;
+    }
+    for (int i = 0; i < bc->count; i++) {
+        unsigned short *o[3];
+        for (int k = opt_operands(&bc->code[i], o); k-- > 0;) {
+            int temp = *o[k], b = is_local[temp] ? -1 : opt_copied_by(bc, is_jump_target, i, temp);
+            if (b < 0) continue;
+            *o[k] = bc->code[b].r1;
+            reads[*o[k]]++;
+            if (--reads[temp] && !bc_reg_dead_from(bc, b + 1, temp)) continue;
+            bc->code[b].op = OP_NOP;
+            reads[bc->code[b].r1]--;
         }
     }
-    }
 
+    free(reads);
+    opt_drop_nops(bc);
     free(is_local);
     free(virtual_bases);
     free(virtual_sizes);
