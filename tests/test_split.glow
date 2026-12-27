@@ -1,0 +1,40 @@
+use json
+
+# split() makes its list once it has 16 parts or the end: texts with fewer,
+# exactly as many and more, for separators of one and of several characters.
+func check(sep):
+    for each n in [1, 2, 5, 15, 16, 17, 18, 32, 33, 34, 100]:
+        let words = ["w" + str(i) for i in range(n)]
+        let parts = sep.join(words).split(sep)
+        let ends = (sep + sep.join(words) + sep).split(sep)
+        when parts != words or len(ends) != n + 2 or ends[0] != "" or ends[n + 1] != "" or ends[n] != words[n - 1]:
+            show "wrong for", n, "parts and", sep
+        end
+    end
+end
+
+for each sep in [",", ", ", "<->", "é", "ab"]:
+    check(sep)
+end
+for each n in [1, 4, 5, 8, 9, 15, 16, 17, 18, 33]:
+    let words = ["w" + str(i) for i in range(n)]
+    let parts = ("  " + " \t\n".join(words) + " ").split()
+    parts.push("more")
+    when parts != words + ["more"]:
+        show "wrong for", n, "words"
+    end
+end
+show "".split(), "   ".split(), " one".split()
+
+show "".split(","), ",".split(","), ",,".split(","), "none here".split(",")
+show "aaaaa".split("aa"), "abab".split("ab"), "a, b,c, ".split(", ")
+show "naïve,café,日本".split(","), [len(p) for p in "naïve,café,日本".split(",")]
+show len(("x," * 1000).split(",")), len(("x--" * 1000).split("--"))
+
+# A zero byte in the text or in the separator does not end the search.
+let z = json.parse("\"\\u0000\"")
+show len(z)
+let t = "a" + z + "b,c" + z + ",d"
+show [len(p) for p in t.split(",")], [len(p) for p in t.split(z)]
+show [len(p) for p in ("a" + z + "b--c--d" + z + "--e").split("--")]
+show [len(p) for p in ("ab" + z + "-cd" + z + "-e" + z).split(z + "-")]
