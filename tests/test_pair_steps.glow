@@ -1,0 +1,75 @@
+# Compiled code steps `for each a, b in x` without a call and calls functions
+# directly when arguments are left out.
+func flat(x):
+    let out = []
+    for each a, b in x:
+        out.push(a)
+        out.push(b)
+    end
+    return out
+end
+func while_changing(xs):
+    let seen = 0
+    for each i, x in xs:
+        xs.push(x)
+        xs[0] = "changed"
+        seen = seen + i
+    end
+    return [seen, len(xs)]
+end
+func leave(xs):
+    for each i, x in xs:
+        when x == 3:
+            return i
+        end
+    end
+    return -1
+end
+func three(a, b = 2, c = [0]):
+    c.push(a + b)
+    return c
+end
+func bare(a, b, c):
+    return [a, b, c]
+end
+func deep(n, total = 0):
+    when n == 0:
+        return total
+    end
+    let r = deep(n - 1)
+    return r + n + total
+end
+func fails(a, b):
+    return a + b
+end
+func calls(i):
+    let r = [three(i), three(i, 5), bare(i), bare(), bare(i, none, 3), deep(5)]
+    try:
+        fails(i)
+    catch e:
+        r.push(str(e))
+    end
+    return r
+end
+let same = true
+let first = calls(1)
+every r from 1 to 3000:
+    when calls(1) != first or flat(["x", none]) != [0, "x", 1, none] or flat({"k": 1, "m": [2]}) != ["k", 1, "m", [2]]:
+        same = false
+    end
+    when while_changing([5, 6, 7]) != [3, 6] or leave([1, 2, 3]) != 2 or leave([]) != -1:
+        same = false
+    end
+end
+show same, first
+show flat([]), flat({}), flat("aé"), flat([[1, 2]])
+func numbers():
+    yield "p"
+    yield "q"
+end
+show flat(numbers())
+try:
+    flat(5)
+catch e:
+    show e
+end

@@ -2542,7 +2542,8 @@ static Value native_pairs_flat(int argc, Value *args) {
     if (GET_TYPE(coll) == VAL_LIST) {
         List *l = AS_LIST(coll);
         List *out = list_new(l->size * 2 + 2);
-        for (int i = 0; i < l->size; i++) { list_push(out, value_int(i)); list_push(out, l->items[i]); }
+        for (int i = 0; i < l->size; i++) { out->items[2 * i] = value_int(i); out->items[2 * i + 1] = l->items[i]; }   /* new, so young: no write barrier */
+        out->size = l->size * 2;
         return value_list(out);
     }
     if (GET_TYPE(coll) == VAL_DICT) {

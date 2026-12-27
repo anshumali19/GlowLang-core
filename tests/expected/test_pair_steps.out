@@ -1,0 +1,4 @@
+true [[0, 3], [0, 6], [1, none, none], [none, none, none], [1, none, 3], 15, "Cannot apply '+' to int and none"]
+[] [] [0, "a", 1, "é"] [0, [1, 2]]
+[0, "p", 1, "q"]
+pairs() needs a list, dict or string
