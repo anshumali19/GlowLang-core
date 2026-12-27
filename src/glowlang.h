@@ -1335,6 +1335,7 @@ void vm_stack_cleanup(void);
 void call_stack_push(FuncEntry *fe, Instruction *pc);
 void call_stack_pop(void);
 int val_eq(Value a, Value b);
+int list_find(List *l, Value v);
 int value_truthy(Value v);
 extern THREAD_LOCAL Value *vm_stack;
 extern THREAD_LOCAL int vm_stack_size;
