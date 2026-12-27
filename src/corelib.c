@@ -838,11 +838,20 @@ static Value s_trim_end(int argc, Value *args) { return argc > 1 && GET_TYPE(arg
 
 static Value s_starts_with(int argc, Value *args) {
     if (!arg_is(argc, args, 1, VAL_STRING)) return raise("starts_with() needs a string");
-    size_t n = rope_length(args[0]), m = rope_length(args[1]);
-    return value_bool(m <= n && memcmp(AS_STRING(args[0]), AS_STRING(args[1]), m) == 0);
+    if (argc > 3) return raise("starts_with() takes a string and a start position");
+    size_t n = rope_length(args[0]), m = rope_length(args[1]), from = 0;
+    if (argc > 2 && GET_TYPE(args[2]) != VAL_NONE) {
+        if (GET_TYPE(args[2]) != VAL_INT) return raise("starts_with() start must be a whole number");
+        int64_t start = AS_INT(args[2]), len = glow_str_len(args[0]);
+        if (start > len) return value_bool(0);
+        if (start < 0) start = start + len > 0 ? start + len : 0;
+        from = glow_str_byte_offset(args[0], start);
+    }
+    return value_bool(m <= n - from && memcmp(AS_STRING(args[0]) + from, AS_STRING(args[1]), m) == 0);
 }
 static Value s_ends_with(int argc, Value *args) {
     if (!arg_is(argc, args, 1, VAL_STRING)) return raise("ends_with() needs a string");
+    if (argc > 2) return raise("ends_with() takes one string");
     size_t n = rope_length(args[0]), m = rope_length(args[1]);
     return value_bool(m <= n && memcmp(AS_STRING(args[0]) + (n - m), AS_STRING(args[1]), m) == 0);
 }
@@ -1062,6 +1071,13 @@ static Value l_remove(int argc, Value *args) {
 static Value l_index(int argc, Value *args) {
     if (argc < 2) return raise("index() needs a value");
     return value_from_double((double)list_find(AS_LIST(args[0]), args[1]));
+}
+static Value l_count(int argc, Value *args) {
+    if (argc < 2) return raise("count() needs a value");
+    List *l = AS_LIST(args[0]);
+    int n = 0;
+    for (int i = 0; i < l->size; i++) n += val_eq(l->items[i], args[1]);
+    return value_int(n);
 }
 static Value l_contains(int argc, Value *args) {
     if (argc < 2) return raise("contains() needs a value");
@@ -1768,13 +1784,17 @@ static const MethodEntry string_methods[] = {
     {"split", native_str_split}, {"len", native_len}, {"byte_len", s_byte_len}, {"bytes", s_bytes},
     {"pad_start", s_pad_start}, {"pad_end", s_pad_end}, {"remove_prefix", s_remove_prefix}, {"remove_suffix", s_remove_suffix},
     {"capitalize", s_capitalize}, {"title", s_title}, {"is_digit", s_is_digit}, {"is_alpha", s_is_alpha},
-    {"is_alnum", s_is_alnum}, {"is_space", s_is_space}, {NULL, NULL}
+    {"is_alnum", s_is_alnum}, {"is_space", s_is_space},
+    /* Python's names, where they mean exactly the same */
+    {"startswith", s_starts_with}, {"endswith", s_ends_with}, {"lstrip", s_trim_start}, {"rstrip", s_trim_end},
+    {"rjust", s_pad_start}, {"ljust", s_pad_end}, {"removeprefix", s_remove_prefix}, {"removesuffix", s_remove_suffix},
+    {"isspace", s_is_space}, {NULL, NULL}
 };
 static const MethodEntry list_methods[] = {
     {"numbered", native_enumerate}, {"pair_up", native_zip}, {"in_order", core_sorted}, {"backwards", core_reversed},
     {"push", native_list_append}, {"append", native_list_append}, {"add", native_list_append},
     {"pop", native_list_pop}, {"len", native_list_len},
-    {"insert", l_insert}, {"remove", l_remove}, {"index", l_index}, {"contains", l_contains},
+    {"insert", l_insert}, {"remove", l_remove}, {"index", l_index}, {"contains", l_contains}, {"count", l_count},
     {"join", l_join}, {"sort", l_sort}, {"reverse", l_reverse}, {"extend", l_extend},
     {"copy", l_copy}, {"clear", l_clear}, {"first", l_first}, {"last", l_last},
     {"is_empty", l_is_empty}, {"map", l_map}, {"filter", l_filter}, {"each", l_each},
@@ -1788,7 +1808,8 @@ static const MethodEntry set_methods[] = {
     {"symmetric_difference", set_m_symmetric}, {"is_subset", set_m_is_subset},
     {"is_superset", set_m_is_superset}, {"is_disjoint", set_m_is_disjoint},
     {"copy", set_m_copy}, {"clear", set_m_clear}, {"to_list", set_m_to_list},
-    {"len", set_m_len}, {"is_empty", set_m_is_empty}, {NULL, NULL}
+    {"len", set_m_len}, {"is_empty", set_m_is_empty},
+    {"issubset", set_m_is_subset}, {"issuperset", set_m_is_superset}, {"isdisjoint", set_m_is_disjoint}, {NULL, NULL}
 };
 static const MethodEntry lock_methods[] = {
     {"acquire", glow_lock_acquire}, {"release", glow_lock_release}, {"wait", lock_m_wait},

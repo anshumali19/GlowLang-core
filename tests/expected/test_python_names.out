@@ -1,0 +1,12 @@
+["xxabcxx\t"] ["  xxabcxx"] ["abcxx", "xxabc"]
+007 ["é  "] a do
+true false true true false
+true true false true false true true false
+true true true false
+3 2 0 0
+starts_with() needs a string
+starts_with() start must be a whole number
+starts_with() takes a string and a start position
+ends_with() takes one string
+count() needs a value
+2 2

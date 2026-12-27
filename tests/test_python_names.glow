@@ -1,0 +1,30 @@
+# The Python spellings of text and set methods, starts_with with a start, and
+# count for lists.
+let s = "  xxabcxx\t"
+show [s.lstrip()], [s.rstrip()], [s.trim().lstrip("x"), s.trim().rstrip("x")]
+show "7".rjust(3, "0"), ["é".ljust(3)], "a.csv".removesuffix(".csv"), "un-do".removeprefix("un-")
+show "\t \n".isspace(), "".isspace(), "abc".startswith("ab"), "abc".endswith("bc"), "abc".endswith("ab")
+show "éabc".starts_with("a", 1), "éabc".startswith("bc", -2), "abc".startswith("a", 1), "abc".startswith("", 3), "abc".startswith("", 4), "abc".startswith("abc", -9), "abc".startswith("c", 2), "abc".startswith("cd", 2)
+let a = set([1, 2])
+show a.issubset([1, 2, 3]), a.issuperset([1]), a.isdisjoint([3]), a.isdisjoint([2])
+show [1, 1.0, true, "1", [1], 2, 1].count(1), [[1], [1], []].count([1]), [].count(none), [math.nan].count(math.nan)
+let bad = [lambda():
+    return "a".startswith(1)
+end, lambda():
+    return "a".startswith("a", "b")
+end, lambda():
+    return "a".startswith("a", 0, 1)
+end, lambda():
+    return "a".endswith("a", 0)
+end, lambda():
+    return [].count()
+end]
+for each f in bad:
+    try:
+        show f()
+    catch e:
+        show e
+    end
+end
+# a dict's own entries are not hidden by any of these names
+show {"startswith": 1, "count": 2}.count, {"count": 2}["count"]

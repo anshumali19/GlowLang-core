@@ -324,7 +324,7 @@ Indexing pure-ASCII text is constant-time, and walking any string with
 | `s.upper()`, `s.lower()` | Convert Unicode case and preserve invalid bytes. Unchanged ASCII text reuses the original string. |
 | `s.trim()` (`strip`), `s.trim_start()`, `s.trim_end()` | Whitespace removed; `s.trim("-=")` removes those characters instead |
 | `s.replace(old, new)` | Every occurrence replaced |
-| `s.contains(x)`, `s.starts_with(x)`, `s.ends_with(x)` | `true` / `false` |
+| `s.contains(x)`, `s.starts_with(x)`, `s.ends_with(x)` | `true` / `false`; `s.starts_with(x, start)` looks at position `start` (from the end when negative) |
 | `s.find(x)`, `s.find_last(x)` | Position of the first or last `x` (in characters), or `-1`; `s.find(x, start)` looks from position `start` on (from the end when negative) |
 | `s.count(x)` | Number of non-overlapping occurrences, or zero if `x` is empty |
 | `s.split(sep)`, `s.lines()` | List of parts; `s.split()` with no separator gives the words (split at any spaces, tabs and new lines, none empty) |
@@ -338,6 +338,11 @@ Indexing pure-ASCII text is constant-time, and walking any string with
 | `s.backwards()`, `s.numbered(start)` | The characters in the opposite order; `[[0, first], [1, second], ...]` |
 | `s.code()` | The Unicode number of the first character (`ord(s)` is the same): `"A".code()` is `65` |
 | `s.byte_len()`, `s.bytes()` | Size in UTF-8 bytes; the bytes as a list of numbers |
+
+If you come from Python, these spellings work too: `startswith`, `endswith`,
+`lstrip`, `rstrip`, `rjust` (`pad_start`), `ljust` (`pad_end`),
+`removeprefix`, `removesuffix`, `isspace`, and for sets `issubset`,
+`issuperset` and `isdisjoint`.
 
 ---
 
@@ -401,7 +406,7 @@ let r = range(10)            # [0, 1, 2, ..., 9]
 |--------|--------|
 | `push(x)` / `append(x)`, `pop()`, `insert(i, x)`, `extend(list)` | Change the list |
 | `remove(x)` | Removes the first `x`; `true` if one was removed |
-| `index(x)`, `contains(x)` | Position (or `-1`), membership |
+| `index(x)`, `contains(x)`, `count(x)` | Position (or `-1`), membership, how many items equal `x` |
 | `sort(key, descending)`, `reverse()` | Reorder in place. The key function must not remove items from the list |
 | `map(f)`, `filter(f)`, `reduce(f, start)`, `each(f)` | Functional helpers |
 | `in_order(key, descending)`, `backwards()` | A new list, sorted or in the opposite order; the list itself stays as it is |
