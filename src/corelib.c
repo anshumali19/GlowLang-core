@@ -1806,6 +1806,7 @@ static const MethodEntry lock_methods[] = {
     {NULL, NULL}
 };
 static const MethodEntry tcp_methods[] = {
+    {"start_tls", glow_tcp_start_tls},
     {"send", glow_tcp_send}, {"recv", glow_tcp_recv}, {"close", glow_tcp_close}, {NULL, NULL}
 };
 static const MethodEntry buffer_methods[] = {

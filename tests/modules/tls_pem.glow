@@ -1,0 +1,96 @@
+let digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+func from_base64(text):
+    let bytes = []
+    let bits = 0
+    let count = 0
+    for each c in text:
+        when digits.contains(c):
+            bits = (bits * 64 + digits.find(c)) % 65536
+            count = count + 6
+            when count >= 8:
+                count = count - 8
+                bytes.push((bits >> count) & 255)
+            end
+        end
+    end
+    return bytes
+end
+func to_base64(bytes):
+    let text = ""
+    let bits = 0
+    let count = 0
+    for each b in bytes + [0, 0]:
+        bits = (bits * 256 + b) % 65536
+        count = count + 8
+        while count >= 6:
+            count = count - 6
+            text = text + digits[(bits >> count) & 63]
+        end
+    end
+    let size = (len(bytes) + 2) // 3 * 4
+    let used = (len(bytes) * 8 + 5) // 6
+    return text[0:used] + "=" * (size - used)
+end
+# One ASN.1 item: its tag, its length and what it holds.
+func item(tag, bytes):
+    when len(bytes) < 128:
+        return [tag, len(bytes)] + bytes
+    end
+    when len(bytes) < 256:
+        return [tag, 129, len(bytes)] + bytes
+    end
+    return [tag, 130, len(bytes) // 256, len(bytes) % 256] + bytes
+end
+func text_bytes(text):
+    return [ord(c) for each c in text]
+end
+
+# DER INTEGER is signed. Strip leading zeros and keep positive values positive.
+func tls_integer(bytes):
+    let first = 0
+    while first + 1 < len(bytes) and bytes[first] == 0:
+        first = first + 1
+    end
+    let part = bytes[first:]
+    when part[0] >= 128:
+        part = [0] + part
+    end
+    return item(2, part)
+end
+
+func make_pem(host = "localhost", expired = false):
+    let key = crypto.generate_keypair("ES256")
+    let body = ""
+    for each line in key["public"].split("\n"):
+        when not line.contains("-----"):
+            body = body + line.trim()
+        end
+    end
+    let ecdsa = item(48, item(6, [42, 134, 72, 206, 61, 4, 3, 2]))
+    let name = item(48, item(49, item(48, item(6, [85, 4, 3]) + item(12, text_bytes(host)))))
+    let until_date = item(24, text_bytes("21200101000000Z"))
+    when expired:
+        until_date = item(23, text_bytes("210101000000Z"))
+    end
+    let dates = item(48, item(23, text_bytes("200101000000Z")) + until_date)
+    let names = item(48, item(130, text_bytes(host)))
+    let san = item(48, item(6, [85, 29, 17]) + item(4, names))
+    let extensions = item(163, item(48, san))
+    let signed = item(48, item(160, item(2, [2])) + item(2, [1]) + ecdsa + name + dates + name + from_base64(body) + extensions)
+    # The signature covers the DER bytes, including zeros and non-UTF-8 bytes.
+    let path = fs.join(os.temp_dir(), "glow_cert_" + str(os.pid()) + ".der")
+    let data = ""
+    try:
+        fs.write(path, buffer.from_list(signed, "uint8"))
+        data = fs.read(path)
+    finally:
+        fs.remove(path)
+    end
+    let signature = crypto.sign("ES256", key["private"], data)
+    let raw = from_base64(signature.replace("-", "+").replace("_", "/"))
+    let pair = item(48, tls_integer(raw[:32]) + tls_integer(raw[32:]))
+    let cert = to_base64(item(48, signed + ecdsa + item(3, [0] + pair)))
+    let lines = [cert[i * 64:i * 64 + 64] for each i in range((len(cert) + 63) // 64)]
+    return key["private"].trim() + "\n-----BEGIN CERTIFICATE-----\n" + lines.join("\n") + "\n-----END CERTIFICATE-----\n"
+end

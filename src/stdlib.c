@@ -4371,7 +4371,7 @@ static http_sock_t http_connect(const char *host, int port, double seconds, char
     return s;
 }
 
-/* ---- tcp: a plain TCP client ----
+/* ---- tcp: plain and verified TLS connections ----
    tcp.connect(host, port, seconds) opens a connection, a value of type tcp
    (methods listed in corelib.c). It sends and receives text as it is, with
    no protocol on top: for a protocol GlowLang has no client for, or a test
@@ -4395,12 +4395,100 @@ static double tcp_seconds(int argc, Value *args, int i) {
     return s >= 0 ? s : -2;
 }
 
+static SSL_CTX *http_get_ssl_ctx(void);
+
+/* Check permissions before dialing and again for an upgrade in a module
+   that may have fewer permissions than the one that opened the socket. */
+static const char *tcp_tls_options(const char *host, double secs, Value file, const char **ca) {
+    if (!*host) return "tcp: TLS needs a host name";
+    if (!isfinite(secs) || secs <= 0 || secs > INT_MAX / 1000)
+        return "tcp: invalid TLS timeout in seconds";
+    if (!glow_perm_reaches(PERM_NET, host)) return "tcp: permission denied for this host";
+    *ca = NULL;
+    if (GET_TYPE(file) != VAL_NONE) {
+        if (GET_TYPE(file) != VAL_STRING) return "tcp: ca_file must be a file name";
+        *ca = AS_STRING(file);
+        if (!**ca || strlen(*ca) != rope_length(file)) return "tcp: invalid CA file name";
+        if (!glow_perm_reaches(PERM_READ, *ca)) return "tcp: permission denied for the CA file";
+    }
+    return NULL;
+}
+
+/* Run without the GIL. The caller closes the socket on every failure. */
+static const char *tcp_handshake(http_sock_t s, const char *host, const char *ca,
+                                 double secs, SSL **session) {
+    double deadline = glow_monotonic_s() + secs;
+#ifdef _WIN32
+    u_long mode = 1;
+    if (ioctlsocket(s, FIONBIO, &mode)) return "tcp: cannot set TLS socket mode";
+#else
+    int flags = fcntl(s, F_GETFL, 0);
+    if (flags < 0 || fcntl(s, F_SETFL, flags | O_NONBLOCK) < 0)
+        return "tcp: cannot set TLS socket mode";
+#endif
+    /* tcp.recv has no read-ahead buffer. Refuse queued plaintext in the
+       kernel. Later plaintext fails TLS record validation in SSL_connect. */
+    char byte;
+    int peek = recv(s, &byte, 1, MSG_PEEK);
+    if (peek > 0) return "tcp: pending plaintext before TLS";
+#ifdef _WIN32
+    if (!peek || WSAGetLastError() != WSAEWOULDBLOCK)
+#else
+    if (!peek || (errno != EAGAIN && errno != EWOULDBLOCK))
+#endif
+        return "tcp: cannot check the connection before TLS";
+
+    SSL_CTX *ctx = http_get_ssl_ctx();
+    SSL *ssl = ctx ? SSL_new(ctx) : NULL;
+    if (!ssl) return "tcp: cannot start TLS";
+    *session = ssl;
+    SSL_set_verify(ssl, SSL_VERIFY_PEER, NULL);
+    if (!SSL_set_fd(ssl, (int)s) || !glow_tls_expect_host(ssl, host))
+        return "tcp: cannot set TLS peer";
+    unsigned char addr[16];
+    if (inet_pton(AF_INET, host, addr) != 1 && inet_pton(AF_INET6, host, addr) != 1 &&
+        !SSL_set_tlsext_host_name(ssl, host)) return "tcp: cannot set TLS server name";
+    if (ca) {
+        /* Only this connection trusts the supplied roots. */
+        X509_STORE *store = X509_STORE_new();
+        int ok = store && X509_STORE_load_locations(store, ca, NULL) &&
+                 SSL_set1_verify_cert_store(ssl, store);
+        X509_STORE_free(store);
+        if (!ok) return "tcp: cannot load the CA file";
+    }
+    for (;;) {
+        ERR_clear_error();
+        if (glow_monotonic_s() >= deadline) return "tcp: TLS handshake timed out";
+        int rc = SSL_connect(ssl);
+        if (rc == 1) break;
+        int why = SSL_get_error(ssl, rc);
+        if (why != SSL_ERROR_WANT_READ && why != SSL_ERROR_WANT_WRITE)
+            return SSL_get_verify_result(ssl) != X509_V_OK ?
+                   "tcp: TLS certificate verification failed" : "tcp: TLS handshake failed";
+        double left = deadline - glow_monotonic_s();
+        if (left <= 0) return "tcp: TLS handshake timed out";
+        int ready = sock_wait(s, why == SSL_ERROR_WANT_WRITE, left * 1000);
+        if (!ready) return "tcp: TLS handshake timed out";
+        if (ready < 0) return "tcp: TLS handshake failed";
+    }
+#ifdef _WIN32
+    mode = 0;
+    if (ioctlsocket(s, FIONBIO, &mode)) return "tcp: cannot restore TLS socket mode";
+#else
+    if (fcntl(s, F_SETFL, flags) < 0) return "tcp: cannot restore TLS socket mode";
+#endif
+    return NULL;
+}
+
+enum TcpMode { TCP_PLAIN, TCP_REDIS, TCP_TLS };
+
 /* Opens a connection for who(host, port, seconds = 10): an error when the
    host cannot be found or does not answer within seconds. With
    keep_timeout, seconds also limits how long the server may go quiet
    while it replies, and each write; without it they wait as long as they
    take. */
-static Value tcp_open(const char *who, int argc, Value *args, int keep_timeout) {
+static Value tcp_open(const char *who, int argc, Value *args, enum TcpMode mode) {
+    int keep_timeout = mode == TCP_REDIS;
     char msg[360];
     if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || !IS_INT(args[1])) {
         snprintf(msg, sizeof msg, "%s(host, port, seconds) needs a host and a port", who);
@@ -4412,13 +4500,25 @@ static Value tcp_open(const char *who, int argc, Value *args, int keep_timeout) 
     if (secs == -2 || secs == 0) { snprintf(msg, sizeof msg, "%s: seconds must be a number above 0", who); return tcp_fail(msg); }
     if (secs < 0) secs = 10;
     char host[256];
-    if (rope_length(args[0]) >= sizeof host) { snprintf(msg, sizeof msg, "%s: the host name is too long", who); return tcp_fail(msg); }
-    snprintf(host, sizeof host, "%s", AS_STRING(args[0]));
+    size_t host_len = rope_length(args[0]);
+    if (host_len >= sizeof host) { snprintf(msg, sizeof msg, "%s: the host name is too long", who); return tcp_fail(msg); }
+    if (snprintf(host, sizeof host, "%s", AS_STRING(args[0])) != (int)host_len) return tcp_fail("tcp: invalid host name");
+    const char *ca = NULL, *failure = NULL;
+    SSL *ssl = NULL;
+    if (mode == TCP_TLS) {
+        failure = tcp_tls_options(host, secs, argc > 3 ? args[3] : value_none(), &ca);
+        if (failure) return tcp_fail(failure);
+    }
     char err[320];
     glow_gil_release();
     http_sock_t s = http_connect(host, (int)port, secs, err, sizeof err);
-    if (s != HTTP_BAD_SOCK) http_set_timeouts(s, keep_timeout ? secs : 0);
+    if (s != HTTP_BAD_SOCK) {
+        http_set_timeouts(s, keep_timeout ? secs : 0);
+        if (mode == TCP_TLS) failure = tcp_handshake(s, host, ca, secs, &ssl);
+        if (failure) { SSL_free(ssl); http_closesock(s); }
+    }
     glow_gil_acquire();
+    if (failure) return tcp_fail(failure);
     if (s == HTTP_BAD_SOCK) {
         snprintf(msg, sizeof msg, "%s: %s", who, err);
         return tcp_fail(msg);
@@ -4426,8 +4526,8 @@ static Value tcp_open(const char *who, int argc, Value *args, int keep_timeout) 
     GlowTcp *t = gc_alloc(sizeof(GlowTcp), OBJ_TCP);
     t->sock = (intptr_t)s;
     t->wait = keep_timeout ? secs : 0;
-    t->busy = 0;
-    t->ssl = NULL;
+    t->busy = t->plain_io = 0;
+    t->ssl = ssl;
     snprintf(t->where, sizeof t->where, "%s:%d", host, (int)port);
     return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)t);
 }
@@ -4435,7 +4535,43 @@ static Value tcp_open(const char *who, int argc, Value *args, int keep_timeout) 
 /* tcp.connect(host, port, seconds = 10): an open connection. seconds
    limits connecting only: recv() takes its own wait. */
 static Value native_tcp_connect(int argc, Value *args) {
-    return tcp_open("tcp.connect", argc, args, 0);
+    return tcp_open("tcp.connect", argc, args, TCP_PLAIN);
+}
+
+static Value native_tcp_tls(int argc, Value *args) {
+    return tcp_open("tcp.tls", argc, args, TCP_TLS);
+}
+
+Value glow_tcp_start_tls(int argc, Value *args) {
+    GlowTcp *t = AS_TCP(args[0]);
+    if (t->sock < 0) return tcp_fail("tcp.start_tls: the connection is closed");
+    if (t->busy || t->plain_io) return tcp_fail("tcp.start_tls: the connection is busy");
+    if (t->ssl) return tcp_fail("tcp.start_tls: already using TLS");
+    if (t->wait) return tcp_fail("tcp.start_tls: expected a plain TCP connection");
+
+    /* where includes the port. Only the last colon separates it from the host. */
+    char host[256];
+    size_t len = (size_t)(strrchr(t->where, ':') - t->where);
+    memcpy(host, t->where, len);
+    host[len] = 0;
+    double secs = tcp_seconds(argc, args, 1);
+    if (secs == -1) secs = 10;
+    const char *ca;
+    const char *err = tcp_tls_options(host, secs, argc > 2 ? args[2] : value_none(), &ca);
+    if (!err) {
+        t->busy = 1;
+        SSL *ssl = NULL;
+        glow_gil_release();
+        err = tcp_handshake((http_sock_t)t->sock, host, ca, secs, &ssl);
+        glow_gil_acquire();
+        t->ssl = ssl;
+        t->busy = 0;
+    }
+    if (err) {
+        glow_tcp_destroy(t);
+        return tcp_fail(err);
+    }
+    return args[0];
 }
 
 /* Sends all of p[0..total) on s, waiting while the other side is slow to
@@ -4474,7 +4610,7 @@ Value glow_tcp_send(int argc, Value *args) {
     const char *p = AS_STRING(args[1]);
     size_t total = rope_length(args[1]), sent = 0;
     if (tcp_tls_busy(t)) return value_none();
-    t->busy = t->ssl != NULL;
+    if (t->ssl) t->busy = 1; else t->plain_io++;
     glow_gil_release();
     if (t->ssl) {
         size_t n;
@@ -4482,7 +4618,7 @@ Value glow_tcp_send(int argc, Value *args) {
         while (sent < total && SSL_write_ex(t->ssl, p + sent, total - sent, &n) == 1) sent += n;
     } else sent = tcp_send_all((http_sock_t)t->sock, p, total);
     glow_gil_acquire();
-    t->busy = 0;
+    if (t->ssl) t->busy = 0; else t->plain_io--;
     if (sent < total) return tcp_fail("tcp.send: the connection failed before all of the text was sent");
     return value_none();
 }
@@ -4507,7 +4643,7 @@ Value glow_tcp_recv(int argc, Value *args) {
     if (!buf) return tcp_fail("tcp.recv: out of memory");
     http_sock_t s = (http_sock_t)t->sock;
     int got = -1, ready;
-    t->busy = t->ssl != NULL;
+    if (t->ssl) t->busy = 1; else t->plain_io++;
     glow_gil_release();
     ready = secs < 0 || (t->ssl && SSL_pending(t->ssl) > 0) ? 1 : sock_wait(s, 0, secs * 1000);
     if (ready != 0 && t->ssl) {
@@ -4526,7 +4662,7 @@ Value glow_tcp_recv(int argc, Value *args) {
         while (got < 0 && errno == EINTR);
     }
     glow_gil_acquire();
-    t->busy = 0;
+    if (t->ssl) t->busy = 0; else t->plain_io--;
     Value r = value_none();   /* the time ran out */
     if (ready != 0) r = got < 0 ? tcp_fail("tcp.recv: the connection failed") : value_string_copy_len(buf, (size_t)got);
     free(buf);
@@ -6445,7 +6581,7 @@ static Value ssl_accept(int argc, Value *args) {
     GlowTcp *t = gc_alloc(sizeof(GlowTcp), OBJ_TCP);
     t->sock = (intptr_t)client;
     t->wait = 0;
-    t->busy = 0;
+    t->busy = t->plain_io = 0;
     t->ssl = ssl;
     snprintf(t->where, sizeof t->where, "%s:%d", inet_ntoa(addr.sin_addr), ntohs(addr.sin_port));
     return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)t);
@@ -7255,13 +7391,16 @@ static int redis_call(const char *who, Value conn, int n, const char **part, con
     GlowTcp *t = AS_TCP(conn);
     if (t->sock < 0) { snprintf(msg, sizeof msg, "%s: the connection is closed", who); tcp_fail(msg); return 0; }
     size_t len;
+    if (t->ssl || t->busy) { tcp_fail("redis: cannot send plain commands over TLS"); return 0; }
     char *cmd = redis_encode(n, part, plen, &len);
     if (!cmd) { snprintf(msg, sizeof msg, "%s: out of memory", who); tcp_fail(msg); return 0; }
     http_sock_t s = (http_sock_t)t->sock;
     double secs = t->wait;
+    t->plain_io++;
     glow_gil_release();
     const char *err = tcp_send_all(s, cmd, len) < len ? "the connection failed" : redis_read_reply(s, secs, r);
     glow_gil_acquire();
+    t->plain_io--;
     free(cmd);
     if (err) {
         glow_tcp_destroy(t);
@@ -7298,7 +7437,7 @@ static int redis_args(const char *usage, int argc, Value *args, int want) {
 /* redis.connect(host, port, seconds = 10): a connection. seconds limits
    connecting, and then how long the server may go quiet while it replies. */
 static Value native_redis_connect(int argc, Value *args) {
-    return tcp_open("redis.connect", argc, args, 1);
+    return tcp_open("redis.connect", argc, args, TCP_REDIS);
 }
 
 /* redis.set(conn, key, value): true once the server has stored it. */
@@ -9252,7 +9391,10 @@ void std_init(void) {
     glow_websocket_init();
     glow_worker_init();
     Dict *net = dict_new(4); dict_set(net, "listen", native_func_new("listen", net_listen)); dict_set(net, "close", native_func_new("close", socket_close)); var_set("net", value_dict(net));
-    Dict *tcp = dict_new(4); dict_set(tcp, "connect", native_func_new("connect", native_tcp_connect)); var_set("tcp", value_dict(tcp));
+    Dict *tcp = dict_new(4);
+    dict_set(tcp, "connect", native_func_new("connect", native_tcp_connect));
+    dict_set(tcp, "tls", native_func_new("tls", native_tcp_tls));
+    var_set("tcp", value_dict(tcp));
     Dict *http = dict_new(4);
     dict_set(http, "listen", native_func_new("listen", http_listen));
     dict_set(http, "port", native_func_new("port", http_port));
