@@ -1,0 +1,27 @@
+# trim gives back a text with nothing to trim as it is, and join copies short
+# texts without a call: every length, joined text and white-space character.
+let plain = "abc"
+show "[" + plain.trim() + "]", "[" + " \t\r\nabc \n".trim() + "]", "[" + "   ".trim() + "]", "[" + "".trim() + "]"
+show "[" + "  é x ".trim_start() + "]", "[" + "  é x ".trim_end() + "]"
+show "[" + chr(11) + chr(12) + "a" + chr(11) + "]" == "[" + (chr(11) + chr(12) + "a" + chr(11)) + "]", len((chr(11) + chr(12) + "a" + chr(11)).trim())
+show len((chr(160) + "a").trim())
+let built = ""
+every i from 1 to 300:
+    built = built + "ab"
+end
+let kept = built.trim()
+built = built + "c"
+show len(kept), len(built), kept.trim() == kept, "x\r\ny".lines()
+
+let letters = "abcdefghijklmnopqrstuvwxyz0123456789"
+let right = true
+every n from 0 to 36:
+    let part = letters[0:n]
+    every m from 0 to 18:
+        let sep = letters[0:m]
+        when [part, "", part].join(sep) != part + sep + sep + part:
+            right = false
+        end
+    end
+end
+show right, ["é", "", "日本"].join("→"), [1, none, "a"].join("-"), [].join(","), ["one"].join(",")

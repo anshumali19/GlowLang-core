@@ -368,6 +368,23 @@ static void buf_append(char **buf, size_t *len, size_t *cap, const char *s, size
     (*buf)[*len] = '\0';
 }
 
+/* memcpy for texts that are mostly short, where its call is most of the work. */
+static inline char *copy_text(char *out, const char *s, size_t n) {
+    if (n > 16) memcpy(out, s, n);
+    else if (n >= 8) {
+        uint64_t a, b;
+        memcpy(&a, s, 8); memcpy(&b, s + n - 8, 8);
+        memcpy(out, &a, 8); memcpy(out + n - 8, &b, 8);
+    } else if (n >= 4) {
+        uint32_t a, b;
+        memcpy(&a, s, 4); memcpy(&b, s + n - 4, 4);
+        memcpy(out, &a, 4); memcpy(out + n - 4, &b, 4);
+    } else if (n) {
+        out[0] = s[0]; out[n / 2] = s[n / 2]; out[n - 1] = s[n - 1];
+    }
+    return out + n;
+}
+
 static Value join_values(List *l, const char *sep, size_t seplen) {
     /* All texts, the usual case: add up the lengths, then copy each once. */
     int n = l->size, k = 0;
@@ -381,10 +398,8 @@ static Value join_values(List *l, const char *sep, size_t seplen) {
         char *out;
         Value r = value_string_alloc(total, &out);
         for (int i = 0; i < n; i++) {
-            if (i) { memcpy(out, sep, seplen); out += seplen; }
-            size_t m = rope_length(l->items[i]);
-            memcpy(out, AS_STRING(l->items[i]), m);
-            out += m;
+            if (i) out = copy_text(out, sep, seplen);
+            out = copy_text(out, AS_STRING(l->items[i]), rope_length(l->items[i]));
         }
         return r;
     }
@@ -771,11 +786,15 @@ static Value s_bytes(int argc, Value *args) {
 static Value s_upper(int argc, Value *args) { (void)argc; return str_case(args[0], 1); }
 static Value s_lower(int argc, Value *args) { (void)argc; return str_case(args[0], 0); }
 
+/* What isspace() says in the C locale, without its call for each character. */
+static inline int is_space(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+
 static Value trim_impl(Value s, int left, int right) {
     const char *p = AS_STRING(s);
     size_t n = rope_length(s), a = 0, b = n;
-    if (left) while (a < b && isspace((unsigned char)p[a])) a++;
-    if (right) while (b > a && isspace((unsigned char)p[b - 1])) b--;
+    if (left) while (a < b && is_space(p[a])) a++;
+    if (right) while (b > a && is_space(p[b - 1])) b--;
+    if (b - a == n && n) return s;   /* a text never changes */
     char *out;
     Value r = value_string_alloc(b - a, &out);
     memcpy(out, AS_STRING(s) + a, b - a);
