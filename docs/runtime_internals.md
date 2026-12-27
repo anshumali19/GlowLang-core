@@ -221,9 +221,11 @@ raised exception also leaves compiled code this way.
   remembered set; after a minor collection the set keeps the old objects that still point to a
   young one (including objects just made old). The x86-64 JIT's inline `xs[i] = v` and `xs.push(v)`
   check the list's header and leave to the helper any store that needs the barrier.
-- **Trigger:** a minor collection after every 32 MB of allocation (the nursery); a major one, which
-  clears the marks and traces everything, once the heap's footprint (blocks with anything live in
-  them plus large objects) has doubled the live data since the last major one.
+- **Trigger:** a minor collection after every 32 MB of allocation (the nursery), or after 4 MB when at
+  most 256 KB were alive after the last one: the CPU's caches then still hold most of the memory that
+  new objects reuse. A major one, which clears the marks and traces everything, once the heap's
+  footprint (blocks with anything live in them plus large objects) has doubled the live data since
+  the last major one.
   `GLOWLANG_GC_STRESS=1` collects every 64 KB (every fourth collection major) and `GLOW_FORCEFULL=1`
   fully on every allocation (testing only). `GLOW_GC_GENERATIONAL=0` makes every collection major.
 - **Bitmap sweep:** each block keeps three bitmaps, one bit per 8-byte granule: object starts, objects

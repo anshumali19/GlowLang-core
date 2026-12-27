@@ -100,6 +100,11 @@
 static void gc_mark_value(Value v);
 
 #define GC_MIN_THRESHOLD ((size_t)32 * 1024 * 1024)
+/* The nursery while at most GC_LITTLE bytes are alive: the CPU's caches still
+   hold most of it when it is used again, which they do not with 32 MB. With
+   more alive, collecting this often costs more than the caches save. */
+#define GC_SMALL_NURSERY ((size_t)4 * 1024 * 1024)
+#define GC_LITTLE ((size_t)256 * 1024)
 #define GC_HEAP_INIT { .threshold = GC_MIN_THRESHOLD, .major_threshold = (size_t)32 * 1024 * 1024, .epoch = 1 }
 static GlowHeap gc_main_heap = GC_HEAP_INIT;
 THREAD_LOCAL GlowHeap *glow_heap = &gc_main_heap;
@@ -982,13 +987,17 @@ static void gc_mark_precise_roots(void (*mark_root)(Value)) {
     }
 }
 
-/* After a collection: the next one starts once GC_MIN_THRESHOLD more bytes
-   (the nursery) have been allocated, or, collecting only fully, once the
-   heap has doubled. */
+/* After a collection: the next one starts once GC_MIN_THRESHOLD or
+   GC_SMALL_NURSERY more bytes (the nursery) have been allocated, or,
+   collecting only fully, once the heap has doubled. */
 static void gc_set_next_threshold(void) {
     glow_heap->allocated_at_last_gc = glow_heap->allocated;
     if (gc_stress) { glow_heap->threshold = glow_heap->allocated + 64 * 1024; return; }
-    if (gc_generational) { glow_heap->threshold = glow_heap->allocated + GC_MIN_THRESHOLD; return; }
+    if (gc_generational) {
+        size_t alive = glow_heap->allocated + glow_heap->external + (size_t)vm_stack_top * sizeof(Value);
+        glow_heap->threshold = glow_heap->allocated + (alive <= GC_LITTLE ? GC_SMALL_NURSERY : GC_MIN_THRESHOLD);
+        return;
+    }
     size_t next_threshold = glow_heap->allocated * 2;
     if (next_threshold < GC_MIN_THRESHOLD) next_threshold = GC_MIN_THRESHOLD;
     glow_heap->threshold = next_threshold;
