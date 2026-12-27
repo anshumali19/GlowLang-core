@@ -1,0 +1,42 @@
+# replace() keeps the places of the matches, in more room past 64 of them; one
+# character for another is done 32 at a time, with a jump over the parts that
+# have none. Splitting and joining must give the same text for every number of
+# matches.
+func check(text, old, new):
+    let want = new.join(text.split(old))
+    let got = text.replace(old, new)
+    when got != want or len(got) != len(want):
+        show "wrong:", len(text), old, new
+    end
+end
+for each n in [0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 66, 130, 1000]:
+    for each part in ["a", "ab", "xaby", "aab", "a long part with an a and ab, "]:
+        let text = part * n + "end"
+        for each old in ["a", "ab", "aab", "aa", "end", "none"]:
+            for each new in ["", "b", "a", "ba", "ab", "longer than it was"]:
+                check(text, old, new)
+                check("start" + text, old, new)
+            end
+        end
+    end
+end
+
+for each gap in [0, 1, 7, 8, 23, 31, 32, 33, 40, 63, 64, 65, 200]:
+    for each tail in [0, 1, 7, 9, 31, 33, 70]:
+        check("." + "-" * gap + ".." + "-" * gap + "." + "/é" * tail, ".", "/")
+        check("-" * gap + "." + "-" * tail, ".", "é")
+    end
+end
+
+# Overlapping matches, the whole text, nothing to find, and an empty pattern.
+show "aaaaa".replace("aa", "b"), "abc".replace("abc", ""), "abc".replace("abcd", "x")
+show "abc".replace("", "x"), "".replace("a", "b"), "abc".replace("b", "")
+# More than one byte per character, and a zero byte.
+show "naïve café".replace("é", "e").replace("a", "ä"), "日本日本".replace("本", "x")
+let zero = json.parse("\"a\\u0000b\\u0000\"")
+let swapped = zero.replace(json.parse("\"\\u0000\""), "-")
+show swapped, len(zero.replace("a", json.parse("\"\\u0000\""))), len(zero.replace("b", "bb"))
+# The text itself does not change, also when it was joined from pieces.
+let whole = "left," + "right," * 3
+let other = whole.replace(",", ";")
+show whole, other

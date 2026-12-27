@@ -687,36 +687,93 @@ const char *glow_find_bytes(const char *p, const char *end, const char *needle, 
     while ((size_t)(end - p) >= m) {
         p = memchr(p, needle[0], (size_t)(end - p) - m + 1);
         if (!p) return NULL;
-        if (memcmp(p, needle, m) == 0) return p;
+        if (m == 1 || memcmp(p, needle, m) == 0) return p;
         p++;
     }
     return NULL;
+}
+
+/* One byte for another, from its first place on: the length stays, so nothing
+   has to be counted. */
+static GLOW_NOINLINE Value replace_byte(Value *args, size_t first) {
+    char from = AS_STRING(args[1])[0], to = AS_STRING(args[2])[0];
+    size_t n = rope_length(args[0]), i = first;
+    char *out;
+    Value r = value_string_alloc(n, &out);
+    const char *s = AS_STRING(args[0]);
+    memcpy(out, s, first);
+    /* Eight bytes at a time: a byte of same is 0 where the text has from, and
+       its place in hit becomes 0x80, then 0xFF. After 32 without a hit,
+       memchr finds the next one sooner. */
+    const uint64_t ones = 0x0101010101010101ULL, low = ones * 0x7F;
+    const uint64_t find = ones * (unsigned char)from, change = ones * (unsigned char)(from ^ to);
+    while (i + 32 <= n) {
+        uint64_t any = 0;
+        for (int k = 0; k < 4; k++, i += 8) {
+            uint64_t w;
+            memcpy(&w, s + i, 8);
+            uint64_t same = w ^ find;
+            uint64_t hit = ~(((same & low) + low) | same | low);
+            any |= hit;
+            w ^= ((hit << 1) - (hit >> 7)) & change;
+            memcpy(out + i, &w, 8);
+        }
+        if (!any) {
+            const char *next = memchr(s + i, (unsigned char)from, n - i);
+            size_t gap = next ? (size_t)(next - s) - i : n - i;
+            memcpy(out + i, s + i, gap);
+            i += gap;
+        }
+    }
+    for (; i < n; i++) out[i] = s[i] == from ? to : s[i];
+    return r;
+}
+
+/* Replace the text at first and every later place. */
+static GLOW_NOINLINE Value replace_text(Value *args, size_t first) {
+    const char *s = AS_STRING(args[0]), *from = AS_STRING(args[1]);
+    size_t n = rope_length(args[0]), fl = rope_length(args[1]), tl = rope_length(args[2]);
+    /* Find every place first, so the result is allocated once at its final
+       size. */
+    int few[64], *at = few;
+    size_t hits = 0, room = 64;
+    for (const char *p = s + first, *end = s + n; p; p = glow_find_bytes(p + fl, end, from, fl)) {
+        if (hits == room) {
+            int *more = malloc(sizeof(int) * room * 2);
+            if (more) memcpy(more, at, sizeof(int) * room);
+            if (at != few) free(at);
+            if (!more) return raise("out of memory");
+            at = more;
+            room *= 2;
+        }
+        at[hits++] = (int)(p - s);
+    }
+    char *out;
+    Value r = value_string_alloc(n - hits * fl + hits * tl, &out);
+    s = AS_STRING(args[0]);
+    const char *to = AS_STRING(args[2]);
+    const char *p = s, *end = s + n;
+    for (size_t h = 0; h < hits; h++) {
+        const char *hit = s + at[h];
+        memcpy(out, p, (size_t)(hit - p)); out += hit - p;
+        memcpy(out, to, tl); out += tl;
+        p = hit + fl;
+    }
+    memcpy(out, p, (size_t)(end - p));
+    if (at != few) free(at);
+    return r;
 }
 
 /* text.replace(old, new): every occurrence. */
 static Value s_replace(int argc, Value *args) {
     if (!arg_is(argc, args, 1, VAL_STRING) || !arg_is(argc, args, 2, VAL_STRING)) return raise("replace() needs two strings");
     const char *s = AS_STRING(args[0]);
-    size_t n = rope_length(args[0]);
-    const char *from = AS_STRING(args[1]); size_t fl = rope_length(args[1]);
-    size_t tl = rope_length(args[2]);
+    size_t n = rope_length(args[0]), fl = rope_length(args[1]);
     if (fl == 0 || fl > n) return args[0];
-    /* Count first, so the result is allocated once at its final size. */
-    size_t hits = 0;
-    for (const char *p = s, *end = s + n; (p = glow_find_bytes(p, end, from, fl)) != NULL; p += fl) hits++;
-    if (hits == 0) return args[0];
-    char *out;
-    Value r = value_string_alloc(n - hits * fl + hits * tl, &out);
-    s = AS_STRING(args[0]); from = AS_STRING(args[1]);
-    const char *to = AS_STRING(args[2]);
-    const char *p = s, *end = s + n, *hit;
-    while ((hit = glow_find_bytes(p, end, from, fl)) != NULL) {
-        memcpy(out, p, (size_t)(hit - p)); out += hit - p;
-        memcpy(out, to, tl); out += tl;
-        p = hit + fl;
-    }
-    memcpy(out, p, (size_t)(end - p));
-    return r;
+    const char *hit = glow_find_bytes(s, s + n, AS_STRING(args[1]), fl);
+    if (!hit) return args[0];
+    size_t first = (size_t)(hit - s);
+    return fl == 1 && rope_length(args[2]) == 1 ? replace_byte(args, first) : replace_text(args, first);
 }
 
 /* After a hit, count short blocks until a gap makes memchr cheaper.
