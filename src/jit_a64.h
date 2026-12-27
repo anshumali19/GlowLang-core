@@ -94,6 +94,7 @@ static inline uint32_t a64_ldp(int rt, int rt2, int rn, int off) { return 0xA940
 
 /* Branches. Offsets are in bytes from the branch itself. */
 static inline uint32_t a64_b(int32_t off) { return 0x14000000u | (((uint32_t)(off / 4)) & 0x3FFFFFFu); }
+static inline uint32_t a64_bl(int32_t off) { return 0x94000000u | (((uint32_t)(off / 4)) & 0x3FFFFFFu); }
 static inline uint32_t a64_b_cond(int cond, int32_t off) { return 0x54000000u | ((((uint32_t)(off / 4)) & 0x7FFFFu) << 5) | (uint32_t)cond; }
 static inline uint32_t a64_cbz(int rt, int32_t off) { return 0xB4000000u | ((((uint32_t)(off / 4)) & 0x7FFFFu) << 5) | A64_R(rt); }
 static inline uint32_t a64_cbnz(int rt, int32_t off) { return 0xB5000000u | ((((uint32_t)(off / 4)) & 0x7FFFFu) << 5) | A64_R(rt); }

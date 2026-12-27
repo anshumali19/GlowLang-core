@@ -84,14 +84,13 @@ stay in registers, `xs[1]` with a constant index becomes a register move, and `l
 A call of a known function skips the lookup of the name. A function that calls itself, or returns
 the result of a call, gets the faster self-call and tail-call instructions.
 
-On x86-64, compiled code jumps straight into the compiled code of a function it calls. It does the
-same for a method while the object is of the class that this call saw last; an object of another
-class goes through the runtime, which finds the method of its class.
+Compiled code jumps straight into the compiled code of a function it calls. It does the same for a
+method while the object is of the class that this call saw last; an object of another class goes
+through the runtime, which finds the method of its class.
 
 When a function starts with a simple case, such as `when n < 2: return n`, a direct call of it
 checks that case first and takes the result without a call. The test must compare a parameter with
-a whole number, and the result must be a parameter or a whole number. On ARM64 only a call that a
-function makes to itself does this.
+a whole number, and the result must be a parameter or a whole number.
 
 ---
 
