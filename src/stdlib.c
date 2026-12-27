@@ -1699,28 +1699,34 @@ int dict_remove_h(Dict *d, const char *key, size_t len, uint32_t h, Value *out) 
     d->size--;
     return 1;
 }
-/* Lists of up to LIST_INLINE_CAP items keep them inside the List object,
-   so a small list costs one GC allocation and no malloc; the first push
-   past that moves them to a malloc'd array. */
+/* A list made for up to LIST_INLINE_MAX items keeps them inside the List
+   object, with room for at least LIST_INLINE_CAP, so it costs one GC
+   allocation and no malloc; the first push past that room moves them to a
+   malloc'd array. */
 #define LIST_INLINE_CAP 4
+#define LIST_INLINE_MAX 16
 static int list_is_inline(List *l) { return (void*)l->items == (void*)(l + 1); }
 
 List* list_alloc(int sz, int stack) {
     if (sz < 0) sz = 0;
     List *l;
-    if (sz <= LIST_INLINE_CAP) {
-        size_t bytes = sizeof(List) + sizeof(Value) * LIST_INLINE_CAP;
+    if (sz <= LIST_INLINE_MAX) {
+        if (sz < LIST_INLINE_CAP) sz = LIST_INLINE_CAP;
+        size_t bytes = sizeof(List) + sizeof(Value) * (size_t)sz;
         l = stack ? gc_alloc_stack(bytes, OBJ_LIST) : gc_alloc(bytes, OBJ_LIST);
         l->items = (Value*)(l + 1);
-        l->capacity = LIST_INLINE_CAP;
+        /* As with malloc'd items, a bigger list's items do not bring the next
+           collection forward: counted, they made programs that keep and grow
+           many such lists up to a third slower. */
+        if (sz > LIST_INLINE_CAP) glow_heap->threshold += sizeof(Value) * (size_t)sz;
     } else {
         l = stack ? gc_alloc_stack(sizeof(List), OBJ_LIST) : gc_alloc(sizeof(List), OBJ_LIST);
         l->items = calloc((size_t)sz, sizeof(Value));
         if (!l->items) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
         glow_advise_huge_pages(l->items, (size_t)sz * sizeof(Value));
         gc_note_external_storage(&l->obj);
-        l->capacity = sz;
     }
+    l->capacity = sz;
     l->size = 0;
     return l;
 }
