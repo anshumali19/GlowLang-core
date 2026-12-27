@@ -1,0 +1,12 @@
+true false true false true false
+true true true true true
+set() needs a list, string, set or dict, not a none
+set() needs a list, string, set or dict, not a none
+set() needs a list, string, set or dict, not a none
+set() needs a list, string, set or dict, not a none
+set() needs a list, string, set or dict, not a int
+set() needs a list, string, set or dict, not a int
+set() needs a list, string, set or dict, not a int
+set() needs a list, string, set or dict, not a int
+is_subset() needs another set
+{1, 2}
