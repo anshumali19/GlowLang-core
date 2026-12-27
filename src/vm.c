@@ -2656,7 +2656,7 @@ Value glow_in(Value elem, Value coll) {
             found = dict_get_idx_v(AS_DICT(coll), elem) >= 0;
         }
     } else if (GET_TYPE(coll) == VAL_STRING) {
-        if (GET_TYPE(elem) == VAL_STRING && glow_text_find(coll, elem) >= 0) found = 1;
+        if (GET_TYPE(elem) == VAL_STRING && glow_text_find(coll, elem, 0) >= 0) found = 1;
     } else if (is_set(coll)) {
         found = glow_set_has(coll, elem);
     } else if (is_buffer(coll)) {

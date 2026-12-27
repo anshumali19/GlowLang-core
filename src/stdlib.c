@@ -845,6 +845,17 @@ size_t glow_utf8_step(const char *s, size_t i, size_t n) {
     return i + len;
 }
 
+/* Where the character before position i (a start of one, or the end) starts.
+   A byte that starts a sequence always starts a character, so going back to
+   one and stepping forward gives what a walk from the beginning gives. */
+static size_t utf8_step_back(const char *s, size_t i, size_t n) {
+    for (size_t p = i - 1, k = 0; k < 4; k++, p--) {
+        if (((unsigned char)s[p] & 0xC0) != 0x80) return glow_utf8_step(s, p, n) == i ? p : i - 1;
+        if (p == 0) break;
+    }
+    return i - 1;
+}
+
 size_t glow_utf8_count(const char *s, size_t n) {
     size_t count = 0, i = 0;
     while (i < n) {
@@ -869,13 +880,13 @@ static GCString *str_flat_object(Value v) {
     return (GCString*)(uintptr_t)(((RopeNode*)o)->leaf.flat_string & MASK_PAYLOAD);
 }
 
-/* The byte offset of the first sub in s, or -1. strstr is the fastest
+/* The byte offset of the first sub in s at or after byte from, or -1. strstr is the fastest
    search, but it stops at a zero byte: when it may have missed something,
    search again by length. */
-int64_t glow_text_find(Value s, Value sub) {
+int64_t glow_text_find(Value s, Value sub, size_t from) {
     GCString *a = str_flat_object(s), *b = str_flat_object(sub);
-    size_t n = (size_t)a->size, m = (size_t)b->size;
-    const char *p = a->chars, *end = p + n;
+    size_t n = (size_t)a->size - from, m = (size_t)b->size;
+    const char *p = a->chars + from, *end = p + n;
     /* In a longer text, skip to the first byte of sub: often it has none. */
     if (n > 64 && m && !(p = memchr(p, b->chars[0], n))) return -1;
     const char *hit = strstr(p, b->chars);
@@ -935,13 +946,16 @@ size_t glow_str_byte_offset(Value v, int64_t char_index) {
     GCString *g = str_flat_object(v);
     size_t n = (size_t)g->size;
     if (glow_str_len(v) == (int64_t)n) return (size_t)char_index < n ? (size_t)char_index : n;
-    /* Continue from the last position looked up in this string when it is
-       not past this one, so walking a string with s[i] is not quadratic. */
+    /* Continue from the last position looked up in this string when that is
+       nearer than the start, forward or back, so walking a string with s[i]
+       is not quadratic. */
     int64_t k = 0;
     size_t i = 0;
-    if (glow_heap->str_cursor.g == g && glow_heap->str_cursor.ch <= char_index) { k = glow_heap->str_cursor.ch; i = glow_heap->str_cursor.byte; }
+    struct StrCursor *last = &glow_heap->str_cursor[n > 256];
+    if (last->g == g && last->ch / 2 <= char_index) { k = last->ch; i = last->byte; }
+    for (; k > char_index; k--) i = utf8_step_back(g->chars, i, n);
     for (; k < char_index && i < n; k++) i = glow_utf8_step(g->chars, i, n);
-    glow_heap->str_cursor.g = g; glow_heap->str_cursor.ch = k; glow_heap->str_cursor.byte = i;
+    last->g = g; last->ch = k; last->byte = i;
     return i;
 }
 
@@ -952,7 +966,14 @@ int64_t glow_str_char_index(Value v, size_t byte_offset) {
     size_t n = (size_t)g->size;
     if (byte_offset > n) byte_offset = n;
     if (glow_str_len(v) == (int64_t)n) return (int64_t)byte_offset;
-    return (int64_t)glow_utf8_count(g->chars, byte_offset);
+    /* Count from the last position looked up when it is not past this one, so
+       a walk with find(x, start) is not quadratic. The position stays where it
+       is: a slice up to here often follows. */
+    int64_t k = 0;
+    size_t i = 0;
+    const struct StrCursor *last = &glow_heap->str_cursor[n > 256];
+    if (last->g == g && last->byte <= byte_offset) { k = last->ch; i = last->byte; }
+    return k + (int64_t)glow_utf8_count(g->chars + i, byte_offset - i);
 }
 
 /* Character char_index of v (0 <= char_index < length) as a string. */
@@ -3836,14 +3857,24 @@ Value native_str_contains(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) {
         return value_bool(0);
     }
-    return value_bool(glow_text_find(args[0], args[1]) >= 0);
+    return value_bool(glow_text_find(args[0], args[1], 0) >= 0);
 }
 
+/* text.find(x, start): the position of the first x at or after start (0, or
+   from the end when negative), or -1. */
 Value native_str_find(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) {
         return value_int(-1);
     }
-    int64_t at = glow_text_find(args[0], args[1]);
+    size_t from = 0;
+    if (argc > 2 && GET_TYPE(args[2]) != VAL_NONE) {
+        int64_t start, len = glow_str_len(args[0]);
+        if (!index_value(args[2], &start)) { index_error("find() start must be a whole number", 0, 0); return value_none(); }
+        if (start > len) return value_int(-1);
+        if (start < 0) start += len;
+        from = glow_str_byte_offset(args[0], start);
+    }
+    int64_t at = glow_text_find(args[0], args[1], from);
     return value_int(at < 0 ? -1 : glow_str_char_index(args[0], (size_t)at));
 }
 

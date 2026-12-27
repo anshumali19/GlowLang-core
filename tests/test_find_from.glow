@@ -1,0 +1,85 @@
+# text.find(x, start): the first x at or after start.
+let a = "one two one two"
+show a.find("one", 0), a.find("one", 1), a.find("one", 8), a.find("one", 9)
+show a.find("two", -3), a.find("two", -4), a.find("one", -100), a.find("one", 100)
+show a.find("", 3), a.find("", 15), a.find("", 16), a.find("two", none)
+
+let u = "é1é2😀é3"
+show u.find("é", 0), u.find("é", 1), u.find("é", 3), u.find("é", 6), u.find("😀", 2), u.find("é", -2)
+
+let z = json.parse("\"\\u0000\"")
+let b = "a" + z + "b" + z + "ab"
+show len(b), b.find("a", 1), b.find("b", 3)
+
+# A long text, walked with find and slice; other positions asked in between.
+func walk(text):
+    let out = []
+    let i = text.find("<")
+    while i >= 0:
+        let j = text.find(">", i)
+        out.push(text.slice(i + 1, j))
+        when len(out) % 100 == 0:
+            assert(text[0] == "<", "the first character")
+            assert(text.find("<") == 0, "from the start")
+        end
+        i = text.find("<", j)
+    end
+    return out
+end
+for each mark in ["e", "é", "😀"]:
+    let parts = []
+    for each i in range(3000):
+        parts.push("<" + mark + str(i) + ">" + mark)
+    end
+    let got = walk(parts.join(""))
+    let good = 0
+    for each i in range(3000):
+        when got[i] == mark + str(i):
+            good = good + 1
+        end
+    end
+    show len(got), good
+end
+
+# From the end to the start, and small steps back: every character is the one
+# that a walk from the start gives, also around bytes that are not UTF-8.
+let bytes = "aé".bytes() + [195, 169, 195] + "é".bytes() + [169, 169, 195, 226, 130, 240, 159, 152, 240, 159, 152, 128, 128] + "😀b".bytes() + [128, 128] + "é".bytes() + [226, 130]
+let path = "test_find_from_tmp.bin"
+fs.write(path, buffer.from_list(bytes, "uint8"))
+let raw = fs.read(path)
+fs.remove(path)
+let chars = []
+for each ch in raw:
+    chars.push(ch)
+end
+let back = []
+for each i in range(len(raw) - 1, -1, -1):
+    back.push(raw[i])
+end
+back = reversed(back)
+let same = len(chars) == len(raw) and len(back) == len(raw)
+for each i in range(len(raw)):
+    same = same and chars[i] == back[i]
+    for each d in range(0, i + 1):
+        same = same and raw[i] == chars[i] and raw[i - d] == chars[i - d]
+    end
+end
+show len(raw), raw.byte_len(), same
+let long = "é1😀".pad_end(100000, "é")
+let short = "é1"
+let steps = 0
+let start = time()
+for each i in range(len(long) - 3, 0, -1):
+    when long[i + 2] == short[0] and long[i] != "":
+        steps = steps + 1
+    end
+end
+show steps, time() - start < 5
+
+for each bad in ["1", 1.5, [2]]:
+    try:
+        show a.find("one", bad)
+    catch e:
+        show e
+    end
+end

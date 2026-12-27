@@ -1199,7 +1199,7 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     gc_sweep_blocks();
     gc_unmark_aged();
     gc_sweep_large(major);
-    glow_heap->str_cursor.g = NULL;
+    glow_heap->str_cursor[0].g = glow_heap->str_cursor[1].g = NULL;
     gc_reclaim_empty_blocks();
     if (major) {
         glow_heap->old_bytes = glow_heap->live_bytes;
