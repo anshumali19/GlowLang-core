@@ -1,0 +1,184 @@
+# x < "literal", >, <= and >= for texts whose first byte decides and for those
+# where it does not, and the error for a value that is not a text.
+let values = ["", "a", "b", "z", "A", "0", " ", "ab", "aa", "abc", "abcdefghijkl", "abcdefghijk", "abcdefghijkm", "za", chr(233), chr(233) + "a", chr(234), chr(8364), chr(128512), "~"]
+values.push(json.parse("\"\\u0000\""))
+values.push(json.parse("\"a\\u0000\""))
+let long = "abcdefgh" * 80
+values.push(long + long)
+values.push("z" * 700 + long)
+
+func order0(xs):
+    let r = [0, 0, 0, 0]
+    for each i, x in xs:
+        let below = x < ""
+        let above = x > ""
+        when below and above:
+            throw "both"
+        end
+        when below:
+            r[0] += i + 1
+        end
+        when x > "":
+            r[1] += i + 1
+        end
+        when x <= "":
+            r[2] += i + 1
+        otherwise:
+            r[2] += 1000
+        end
+        when not (x >= ""):
+            r[3] += i + 1
+        end
+    end
+    return r
+end
+func order1(xs):
+    let r = [0, 0, 0, 0]
+    for each i, x in xs:
+        let below = x < "a"
+        let above = x > "a"
+        when below and above:
+            throw "both"
+        end
+        when below:
+            r[0] += i + 1
+        end
+        when x > "a":
+            r[1] += i + 1
+        end
+        when x <= "a":
+            r[2] += i + 1
+        otherwise:
+            r[2] += 1000
+        end
+        when not (x >= "a"):
+            r[3] += i + 1
+        end
+    end
+    return r
+end
+func order2(xs):
+    let r = [0, 0, 0, 0]
+    for each i, x in xs:
+        let below = x < "z"
+        let above = x > "z"
+        when below and above:
+            throw "both"
+        end
+        when below:
+            r[0] += i + 1
+        end
+        when x > "z":
+            r[1] += i + 1
+        end
+        when x <= "z":
+            r[2] += i + 1
+        otherwise:
+            r[2] += 1000
+        end
+        when not (x >= "z"):
+            r[3] += i + 1
+        end
+    end
+    return r
+end
+func order3(xs):
+    let r = [0, 0, 0, 0]
+    for each i, x in xs:
+        let below = x < "ab"
+        let above = x > "ab"
+        when below and above:
+            throw "both"
+        end
+        when below:
+            r[0] += i + 1
+        end
+        when x > "ab":
+            r[1] += i + 1
+        end
+        when x <= "ab":
+            r[2] += i + 1
+        otherwise:
+            r[2] += 1000
+        end
+        when not (x >= "ab"):
+            r[3] += i + 1
+        end
+    end
+    return r
+end
+func order4(xs):
+    let r = [0, 0, 0, 0]
+    for each i, x in xs:
+        let below = x < "é"
+        let above = x > "é"
+        when below and above:
+            throw "both"
+        end
+        when below:
+            r[0] += i + 1
+        end
+        when x > "é":
+            r[1] += i + 1
+        end
+        when x <= "é":
+            r[2] += i + 1
+        otherwise:
+            r[2] += 1000
+        end
+        when not (x >= "é"):
+            r[3] += i + 1
+        end
+    end
+    return r
+end
+func order5(xs):
+    let r = [0, 0, 0, 0]
+    for each i, x in xs:
+        let below = x < "abcdefghijkl"
+        let above = x > "abcdefghijkl"
+        when below and above:
+            throw "both"
+        end
+        when below:
+            r[0] += i + 1
+        end
+        when x > "abcdefghijkl":
+            r[1] += i + 1
+        end
+        when x <= "abcdefghijkl":
+            r[2] += i + 1
+        otherwise:
+            r[2] += 1000
+        end
+        when not (x >= "abcdefghijkl"):
+            r[3] += i + 1
+        end
+    end
+    return r
+end
+let last = []
+for each round in range(300):
+    last = [order0(values), order1(values), order2(values), order3(values), order4(values), order5(values)]
+end
+for each r in last:
+    show r
+end
+
+func small(x):
+    return x >= "a" and x <= "z"
+end
+let n = 0
+for each i in range(5000):
+    when small(values[i % len(values)]):
+        n = n + 1
+    end
+end
+show n
+for each bad in [1, 2.5, none, [], 2 ** 70]:
+    try:
+        show small(bad)
+    catch e:
+        show e
+    end
+end

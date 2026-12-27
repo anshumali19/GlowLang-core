@@ -1,0 +1,12 @@
+[0, 299, 23001, 0]
+[40, 258, 18042, 40]
+[153, 143, 8157, 153]
+[73, 219, 15081, 73]
+[215, 70, 4230, 215]
+[126, 163, 11137, 126]
+2292
+Cannot compare int and string with '>='
+Cannot compare float and string with '>='
+Cannot compare none and string with '>='
+Cannot compare list and string with '>='
+Cannot compare int and string with '>='
