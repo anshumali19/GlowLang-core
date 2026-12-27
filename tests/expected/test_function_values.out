@@ -1,0 +1,26 @@
+4507500 8997000 22492500
+30001000
+44988000
+2000 4000
+[9000000, "abab!abab!abab!"]
+[2000, "yz", 1999.5]
+["no 499", "no 999", "no 1499", "no 1999"]
+2 first: over 1997
+add3() takes 1 argument but 2 were given
+Cannot apply '+' to none and int
+scaled/inner() takes 1 argument but 2 were given
+Cannot apply '*' to none and int
+Attempted to call a non-callable value
+Attempted to call a non-callable value
+["hello you", "bye you", 3, 0]
+500
+Maximum recursion depth exceeded
+Maximum recursion depth exceeded
+135
+4561500 4
+20000 40000 60000 80000
+9186000
+31.5 100000000000000000031
+Cannot apply '+' to int and list
+36.5 100000000000000000036
+Cannot apply '+' to int and list

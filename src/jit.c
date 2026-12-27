@@ -438,6 +438,19 @@ static int jit_direct_target(const Instruction *pc, const FuncEntry *target) {
 #define JTS_MACHINE 48
 #define JTS_MACHINE_EARLY 56
 #define JTS_HALF 64
+#define JTS_CLOSURE 72
+
+/* Is instruction i a call of a value that can be a function? A global that
+   holds something else right now, such as a built-in or a blueprint, is not. */
+static int jit_calls_function(const Bytecode *bc, int i) {
+    const Instruction *p = &bc->code[i];
+    if (p->op != OP_CALL_VALUE || p->is_method || p->arg > 16) return 0;
+    if (i < 1 || p[-1].op != OP_LOAD_VAR || p[-1].r0 != p->r1) return 1;
+    if (p[-1].arg < 0 || p[-1].arg >= glow_vm->globals.count) return 0;
+    Value v = glow_vm->globals.values[p[-1].arg];
+    if (GET_TYPE(v) != VAL_OBJECT || !(v & MASK_PAYLOAD)) return 0;
+    return GET_OBJ_TYPE(v) == OBJ_CLOSURE || (GET_OBJ_TYPE(v) == OBJ_BOUND_METHOD && AS_BOUND_METHOD(v)->method);
+}
 
 /* Does this code make direct calls, so that its frame needs the thread
    state? Self-calls count only at function entry (in OSR code they are side
@@ -447,7 +460,7 @@ static int jit_wants_state(const Bytecode *bc, const FuncEntry *fe, int osr_mode
         const Instruction *p = &bc->code[k];
         if (p->op == OP_CALL_SELF_FAST && fe && fe->body && !osr_mode) return 1;
         if (p->op == OP_CALL && p->ptr && jit_direct_target(p, func_get((const char*)p->ptr))) return 1;
-        if (jit_method_target(p)) return 1;
+        if (jit_method_target(p) || jit_calls_function(bc, k)) return 1;
     }
     return 0;
 }
@@ -1010,7 +1023,8 @@ static void emit_method_helper_call(JITBuffer *buf, const Instruction *pc) {
 /* A call that stays in compiled code. `self` is a function calling itself
    (OP_CALL_SELF_FAST); otherwise the callee is another function, known when
    this code is compiled, or a method (OP_CALL_METHOD): then the object must be
-   of the class that the call site saw last. The steps are those of the helper that used to
+   of the class that the call site saw last; or, with fe NULL, whatever function
+   or closure the called value is (jit_calls_function). The steps are those of the helper that used to
    make the call (jit_self_call_direct or jit_call_helper), done inline: a
    fresh frame above vm_stack_top with the arguments copied in (a method runs
    where its arguments are, as in jit_call_method_helper), a call-stack entry, then a call to the callee's direct entry (emit_direct_entry).
@@ -1026,9 +1040,10 @@ static void emit_method_helper_call(JITBuffer *buf, const Instruction *pc) {
    r11 = thread state, rdx = the vm_stack_top to go back to, r8 = the callee's
    entry, r10 = the new frame. */
 static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc, Instruction *orig_pc, int i, int self) {
-    Bytecode *body = fe->body;
-    uint32_t slow[12], simple = 0; int nslow = 0;
-    int slack = self ? 4 : 16, method = pc->op == OP_CALL_METHOD;
+    Bytecode *body = fe ? fe->body : NULL;
+    uint32_t slow[18], simple = 0; int nslow = 0;
+    int slack = self ? 4 : 16, method = pc->op == OP_CALL_METHOD, value = !fe;
+    int args = value ? pc->arg : fe->param_count;
     if (method) {
         emit_mov_rax_reg(buf, pc->r1);
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                           // mov rdx, rax
@@ -1044,8 +1059,51 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xb8); emit_disp32(buf, offsetof(Class, id)); jit_emit_u32(buf, (uint32_t)(uintptr_t)orig_pc->cache[0].key); // cmp qword [rax + id], the class
         slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow
     }
+    if (value) {   /* rdi = its function, rsi = the closure (0 for a function that is not one), rcx = its code */
+        emit_mov_rax_reg(buf, pc->r1);
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                           // mov rdx, rax
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
+        jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xfe); jit_emit_byte(buf, 0x7f);// cmp dx, 0x7FFE (object)
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10); // shl rax, 16
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe8); jit_emit_byte(buf, 0x10); // shr rax, 16 (GCObject*)
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x84); jit_emit_u32(buf, 0);    // jz slow
+        jit_emit_byte(buf, 0x80); jit_emit_byte(buf, 0xb8); emit_disp32(buf, offsetof(GCObject, type)); jit_emit_byte(buf, OBJ_CLOSURE);// cmp byte [rax + type], OBJ_CLOSURE
+        uint32_t other = buf->size; jit_emit_byte(buf, 0x75); jit_emit_byte(buf, 0x00);   // jne other
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x88); emit_disp32(buf, offsetof(Closure, body));// mov rcx, [rax + body]
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x85); jit_emit_byte(buf, 0xc9);                           // test rcx, rcx
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x84); jit_emit_u32(buf, 0);    // jz slow
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc6);                           // mov rsi, rax
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0xb9); emit_disp32(buf, offsetof(Bytecode, owner));// mov rdi, [rcx + owner]
+        uint32_t have = buf->size; jit_emit_byte(buf, 0xeb); jit_emit_byte(buf, 0x00);   // jmp have
+        buf->code[other + 1] = (uint8_t)(buf->size - (other + 2));
+        jit_emit_byte(buf, 0x80); jit_emit_byte(buf, 0xb8); emit_disp32(buf, offsetof(GCObject, type)); jit_emit_byte(buf, OBJ_BOUND_METHOD);// cmp byte [rax + type], OBJ_BOUND_METHOD
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xb8); emit_disp32(buf, offsetof(BoundMethod, native_method)); jit_emit_byte(buf, 0x00);// cmp qword [rax + native_method], 0
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow
+        emit_mov_rcx_imm64(buf, value_none());
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0x88); emit_disp32(buf, offsetof(BoundMethod, instance));// cmp [rax + instance], rcx
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0xb8); emit_disp32(buf, offsetof(BoundMethod, method));// mov rdi, [rax + method]
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x85); jit_emit_byte(buf, 0xff);                           // test rdi, rdi
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x84); jit_emit_u32(buf, 0);    // jz slow
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x8f); emit_disp32(buf, offsetof(FuncEntry, body));// mov rcx, [rdi + body]
+        jit_emit_byte(buf, 0x31); jit_emit_byte(buf, 0xf6);                                                     // xor esi, esi
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x85); jit_emit_byte(buf, 0xc9);                           // test rcx, rcx
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x84); jit_emit_u32(buf, 0);    // jz slow
+        buf->code[have + 1] = (uint8_t)(buf->size - (have + 2));
+        jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x81); emit_disp32(buf, offsetof(Bytecode, direct_entry));// mov r8, [rcx + direct_entry]
+        jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x85); jit_emit_byte(buf, 0xc0);                           // test r8, r8
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x84); jit_emit_u32(buf, 0);    // jz slow (not compiled yet)
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0x8f); emit_disp32(buf, offsetof(FuncEntry, body));// cmp [rdi + body], rcx
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow (redefined)
+        jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xbf); emit_disp32(buf, offsetof(FuncEntry, param_count)); jit_emit_u32(buf, (uint32_t)pc->arg);// cmp dword [rdi + param_count], the arguments
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow
+        jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xbf); emit_disp32(buf, offsetof(FuncEntry, rest_param)); jit_emit_byte(buf, 0x00);// cmp dword [rdi + rest_param], 0
+        slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow
+    }
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x5d); jit_emit_byte(buf, (uint8_t)(0x100 - JIT_STATE_SLOT)); // mov r11, [rbp - slot]
-    if (!self) {
+    if (!self && !value) {
         emit_mov_r8_imm64(buf, (uintptr_t)&fe->body);
         emit_mov_rcx_imm64(buf, (uintptr_t)body);
         jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0x08);                           // cmp [r8], rcx
@@ -1065,13 +1123,16 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x05); jit_emit_u32(buf, (uint32_t)(pc->r2 + body->local_count + slack)); // add rax, frame's end
         jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xd0);                                                     // cmp eax, edx
         jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0xc2);                           // cmovl eax, edx (the caller's frame may end later)
+    } else if (value) {
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x81); emit_disp32(buf, offsetof(Bytecode, local_count));// movsxd rax, dword [rcx + local_count]
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x44); jit_emit_byte(buf, 0x02); jit_emit_byte(buf, 0x10);// lea rax, [rdx + rax + 16]
     } else {
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x82); jit_emit_u32(buf, (uint32_t)(body->local_count + slack)); // lea rax, [rdx + frame]
     }
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x88); jit_emit_u32(buf, 512);       // lea rcx, [rax + 512]
-    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x3b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, method ? JTS_HALF : JTS_SIZE);  // cmp rcx, [r11 + size]
+    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x3b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, method || value ? JTS_HALF : JTS_SIZE);  // cmp rcx, [r11 + size]
     slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x8d); jit_emit_u32(buf, 0);        // jge slow (VM stack nearly full)
-    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x3b); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, method ? JTS_MACHINE_EARLY : JTS_MACHINE); // cmp rsp, [r11 + machine_limit]
+    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x3b); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, method || value ? JTS_MACHINE_EARLY : JTS_MACHINE); // cmp rsp, [r11 + machine_limit]
     slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x82); jit_emit_u32(buf, 0);        // jb slow (machine stack nearly full)
     jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_FRAMES_LEN); // mov r9, [r11 + frames_len]
     /* There must be a caller entry to record the call site in, and room for
@@ -1089,7 +1150,7 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
     } else {
         jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x0b);                           // mov rcx, [r11] (vm_stack)
         jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x14); jit_emit_byte(buf, 0xd1); // lea r10, [rcx + rdx*8]
-        for (int k = 0; k < fe->param_count; k++) {
+        for (int k = 0; k < args; k++) {
             if (k < pc->arg) emit_mov_rax_reg(buf, pc->r2 + k);
             else emit_mov_rax_imm64(buf, value_none());                                                         // an argument not given
             jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x82); jit_emit_u32(buf, (uint32_t)(k * 8)); // mov [r10 + k*8], rax
@@ -1102,7 +1163,8 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
         emit_mov_rcx_imm64(buf, (uintptr_t)orig_pc);
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xf8); // mov [rax - 8], rcx (the caller's entry: its call site)
     }
-    emit_mov_rcx_imm64(buf, (uintptr_t)fe);
+    if (value) { jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xf9); }   // mov rcx, rdi
+    else emit_mov_rcx_imm64(buf, (uintptr_t)fe);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x08);                               // mov [rax], rcx (frame.fe)
     emit_mov_rcx_imm64(buf, self ? (uintptr_t)body->code : 0);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x08);     // mov [rax + 8], rcx (frame.pc)
@@ -1110,6 +1172,11 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
 
     jit_emit_byte(buf, 0x52);                                                                                   // push rdx
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x53);                                                         // push r11
+    if (value) {   /* the closure it runs with (jit_enter); the caller's waits on the machine stack */
+        jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_CLOSURE);// mov r9, [r11 + closure]
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x31); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x31);// push [r9], twice: rsp stays aligned
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x31);                           // mov [r9], rsi
+    }
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd0);                               // mov rax, r10 (callee's registers)
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd9);                               // mov rcx, r11 (thread state)
     if (!self) {
@@ -1122,15 +1189,20 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
         x86_self_calls[x86_self_call_count++] = buf->size;
         jit_emit_u32(buf, 0);
     }
+    if (value) { jit_emit_byte(buf, 0x59); jit_emit_byte(buf, 0x59); }   // pop rcx, twice (the caller's closure)
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5b);                                                         // pop r11
     jit_emit_byte(buf, 0x5a);                                                                                   // pop rdx
+    if (value) {
+        jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x43); jit_emit_byte(buf, JTS_CLOSURE);// mov r8, [r11 + closure]
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x08);                           // mov [r8], rcx
+    }
 
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_FRAMES_LEN); // mov rcx, [r11 + frames_len]
     jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x09);                                                         // dec dword [rcx]
     emit_mov_rcx_imm64(buf, VAL_DEOPT_SENTINEL);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xc8);                               // cmp rax, rcx
     uint32_t jne_fine = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne fine
-    /* The callee left compiled code: jit_direct_finish(fe, frame, pc_idx, old_top). */
+    /* The callee left compiled code: jit_direct_finish(callee, frame, pc_idx, old_top). */
 #ifdef GLOW_JIT_WIN64
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd1);                               // mov r9d, edx
     if (method) {
@@ -1150,7 +1222,14 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
     }
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xea);                               // mov rdx, r13
 #endif
-    emit_mov_arg1_imm64(buf, (uintptr_t)fe);
+    if (value) {
+        emit_mov_rax_reg(buf, pc->r1);
+#ifdef GLOW_JIT_WIN64
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc1);                           // mov rcx, rax
+#else
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc7);                           // mov rdi, rax
+#endif
+    } else emit_mov_arg1_imm64(buf, (uintptr_t)fe);
     emit_mov_rax_imm64(buf, (uintptr_t)jit_direct_finish);
     emit_call_rax(buf);
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x5d); jit_emit_byte(buf, (uint8_t)(0x100 - JIT_STATE_SLOT)); // mov r11, [rbp - slot]
@@ -2528,7 +2607,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 FuncEntry *target_fe = (pc->op == OP_CALL) ? func_get((const char*)pc->ptr) : NULL;
                 uint32_t len_done;
                 int len_fast = emit_len_fast(&buf, pc, i, targets, &len_done);
-                int direct_fast = x86_direct && jit_direct_target(pc, target_fe);
+                int direct_fast = x86_direct && (jit_direct_target(pc, target_fe) || jit_calls_function(bc, i));
                 uint32_t direct_done = direct_fast ? emit_direct_call(&buf, target_fe, pc, orig_pc, i, 0) : 0;
                 jit_emit_byte(&buf, 0x4d); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0xe2); // mov r10, r12
                 jit_emit_byte(&buf, 0x49); jit_emit_byte(&buf, 0x81); jit_emit_byte(&buf, 0xc2); jit_emit_u32(&buf, pc->r2 * 8); // add r10, r2*8
@@ -3048,7 +3127,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 FuncEntry *target_fe = (pc->op == OP_CALL) ? func_get((const char*)pc->ptr) : NULL;
                 uint32_t len_done;
                 int len_fast = emit_len_fast(&buf, pc, i, targets, &len_done);
-                int direct_fast = x86_direct && jit_direct_target(pc, target_fe);
+                int direct_fast = x86_direct && (jit_direct_target(pc, target_fe) || jit_calls_function(bc, i));
                 uint32_t direct_done = direct_fast ? emit_direct_call(&buf, target_fe, pc, orig_pc, i, 0) : 0;
                 jit_emit_byte(&buf, 0x4d); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0xe2); // mov r10, r12
                 jit_emit_byte(&buf, 0x49); jit_emit_byte(&buf, 0x81); jit_emit_byte(&buf, 0xc2); jit_emit_u32(&buf, pc->r2 * 8); // add r10, r2*8
@@ -3506,8 +3585,8 @@ static void a64_link(A64 *a, uint32_t at, uint32_t target) {
 }
 static void a64_link_here(A64 *a, uint32_t at) { a64_link(a, at, a64_here(a)); }
 
-typedef struct { uint32_t at[16]; int n; } A64Jumps;
-static void a64_jumps_add(A64Jumps *j, uint32_t at) { if (j->n < 16) j->at[j->n++] = at; }
+typedef struct { uint32_t at[24]; int n; } A64Jumps;
+static void a64_jumps_add(A64Jumps *j, uint32_t at) { if (j->n < 24) j->at[j->n++] = at; }
 static void a64_jumps_link_here(A64 *a, A64Jumps *j) { for (int k = 0; k < j->n; k++) a64_link_here(a, j->at[k]); }
 
 /* Branch placeholders, patched later with a64_link. */
@@ -4195,10 +4274,56 @@ static uint32_t a64_simple_case(A64 *a, const FuncEntry *fe, const Instruction *
    that makes direct calls, so a callee takes it over as it is; x22 is the
    vm_stack_top to go back to, x12 the callee's entry, x0 the new frame. */
 static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruction *orig_pc, int i, int self) {
-    Bytecode *body = fe->body;
+    Bytecode *body = fe ? fe->body : NULL;
     A64Jumps slow = {{0}, 0};
     uint32_t simple = 0;
-    int method = pc->op == OP_CALL_METHOD, frame = body->local_count + (self ? 4 : 16);
+    int method = pc->op == OP_CALL_METHOD, value = !fe, frame = (value ? 0 : body->local_count) + (self ? 4 : 16);
+    int args = value ? pc->arg : fe->param_count;
+    if (value) {   /* x5 = its function, x6 = the closure (0 for a function that is not one), x7 = its code */
+        a64_load_reg(a, 0, pc->r1);
+        a64_emit(a, a64_lsr_imm(9, 0, 48));
+        a64_emit(a, a64_movz_w(10, 0x7FFE));   /* an object */
+        a64_emit(a, a64_cmp(9, 10));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, a64_ubfx(0, 0, 0, 48));
+        a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(0, 0));
+        a64_emit(a, a64_ldrb(9, 0, offsetof(GCObject, type)));
+        a64_emit(a, a64_cmp_imm(9, OBJ_CLOSURE));
+        uint32_t other = a64_bcond_fwd(a, A64_NE);
+        a64_emit(a, a64_ldr(7, 0, offsetof(Closure, body)));
+        a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(7, 0));
+        a64_emit(a, a64_mov_reg(6, 0));
+        a64_emit(a, a64_ldr(5, 7, offsetof(Bytecode, owner)));
+        uint32_t have = a64_b_fwd(a);
+        a64_link_here(a, other);
+        a64_emit(a, a64_cmp_imm(9, OBJ_BOUND_METHOD));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, a64_ldr(9, 0, offsetof(BoundMethod, native_method)));
+        a64_emit(a, a64_cmp_imm(9, 0));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, a64_ldr(9, 0, offsetof(BoundMethod, instance)));
+        a64_mov_imm(a, 10, value_none());
+        a64_emit(a, a64_cmp(9, 10));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, a64_ldr(5, 0, offsetof(BoundMethod, method)));
+        a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(5, 0));
+        a64_emit(a, a64_ldr(7, 5, offsetof(FuncEntry, body)));
+        a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(7, 0));
+        a64_mov_imm(a, 6, 0);
+        a64_link_here(a, have);
+        a64_emit(a, a64_ldr(12, 7, offsetof(Bytecode, direct_entry)));
+        a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(12, 0));   /* not compiled yet */
+        a64_emit(a, a64_ldr(9, 5, offsetof(FuncEntry, body)));
+        a64_emit(a, a64_cmp(9, 7));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));   /* redefined */
+        a64_emit(a, a64_ldr_w(9, 5, offsetof(FuncEntry, param_count)));
+        a64_emit(a, a64_cmp_imm(9, (uint32_t)pc->arg));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, a64_ldr_w(9, 5, offsetof(FuncEntry, rest_param)));
+        a64_emit(a, a64_cmp_imm(9, 0));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, a64_ldr_w(7, 7, offsetof(Bytecode, local_count)));
+    }
     if (method) {
         a64_load_reg(a, 0, pc->r1);
         a64_emit(a, a64_lsr_imm(9, 0, 48));
@@ -4216,7 +4341,7 @@ static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruct
         a64_emit(a, a64_cmp(9, 10));
         a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
     }
-    if (!self) {
+    if (!self && !value) {
         a64_mov_imm(a, 9, (uintptr_t)&fe->body);
         a64_emit(a, a64_ldr(9, 9, 0));
         a64_mov_imm(a, 10, (uintptr_t)body);
@@ -4238,12 +4363,13 @@ static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruct
         a64_emit(a, a64_cmp(13, A64_OLD_TOP));
         a64_emit(a, a64_csel(13, 13, A64_OLD_TOP, A64_GE));
     } else a64_emit(a, a64_add(13, 13, A64_OLD_TOP));
+    if (value) a64_emit(a, a64_add(13, 13, 7));
     a64_emit(a, a64_add_imm(14, 13, 512));
-    a64_emit(a, a64_ldr(10, A64_STATE, method ? JTS_HALF : JTS_SIZE));
+    a64_emit(a, a64_ldr(10, A64_STATE, method || value ? JTS_HALF : JTS_SIZE));
     a64_emit(a, a64_cmp(14, 10));
     a64_jumps_add(&slow, a64_bcond_fwd(a, A64_GE));   /* VM stack nearly full */
     a64_emit(a, a64_mov_from_sp(9));
-    a64_emit(a, a64_ldr(10, A64_STATE, method ? JTS_MACHINE_EARLY : JTS_MACHINE));
+    a64_emit(a, a64_ldr(10, A64_STATE, method || value ? JTS_MACHINE_EARLY : JTS_MACHINE));
     a64_emit(a, a64_cmp(9, 10));
     a64_jumps_add(&slow, a64_bcond_fwd(a, A64_LO));   /* machine stack nearly full */
     a64_emit(a, a64_ldr(15, A64_STATE, JTS_FRAMES_LEN));
@@ -4259,7 +4385,7 @@ static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruct
         a64_addr_reg(a, 0, pc->r2);
     } else {
         a64_frame_at_old_top(a, 0);
-        for (int k = 0; k < fe->param_count; k++) {
+        for (int k = 0; k < args; k++) {
             if (k < pc->arg) a64_load_reg(a, 10, pc->r2 + k);
             else a64_mov_imm(a, 10, value_none());   /* an argument not given */
             a64_emit(a, a64_str(10, 0, (uint32_t)k * 8));
@@ -4272,18 +4398,31 @@ static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruct
         a64_mov_imm(a, 14, (uintptr_t)orig_pc);   /* the caller's entry: its call site */
         a64_emit(a, a64_stp(14, A64_XZR, 10, -8));
     }
-    a64_mov_imm(a, 13, (uintptr_t)fe);
+    if (value) {
+        a64_emit(a, a64_mov_reg(13, 5));
+    } else a64_mov_imm(a, 13, (uintptr_t)fe);
     a64_mov_imm(a, 14, self ? (uintptr_t)body->code : 0);
     a64_emit(a, a64_stp(13, 14, 10, 0));   /* frame.fe, frame.pc */
     a64_emit(a, a64_add_imm(9, 9, 1));
     a64_emit(a, a64_str_w(9, 15, 0));
 
+    if (value) {   /* the closure it runs with (jit_enter); the caller's waits on the machine stack */
+        a64_emit(a, a64_ldr(9, A64_STATE, JTS_CLOSURE));
+        a64_emit(a, a64_ldr(10, 9, 0));
+        a64_emit(a, a64_str(6, 9, 0));
+        a64_emit(a, a64_stp_pre(10, A64_XZR, A64_SP, -16));
+    }
     if (!self) a64_emit(a, a64_blr(12));
     else if (a64_direct_cell) {
         a64_mov_imm(a, 12, (uintptr_t)a64_direct_cell);
         a64_emit(a, a64_ldr(12, 12, 0));
         a64_emit(a, a64_blr(12));
     } else a64_emit(a, a64_bl((int32_t)a64_direct_at - (int32_t)a64_here(a)));
+    if (value) {
+        a64_emit(a, a64_ldp_post(10, 11, A64_SP, 16));
+        a64_emit(a, a64_ldr(9, A64_STATE, JTS_CLOSURE));
+        a64_emit(a, a64_str(10, 9, 0));
+    }
 
     a64_emit(a, a64_ldr(15, A64_STATE, JTS_FRAMES_LEN));
     a64_emit(a, a64_ldr_w(9, 15, 0));
@@ -4294,7 +4433,7 @@ static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruct
     uint32_t fine = a64_bcond_fwd(a, A64_NE);
     /* The callee left compiled code: the interpreter completes it. */
     if (method) a64_addr_reg(a, 1, pc->r2); else a64_frame_at_old_top(a, 1);
-    a64_mov_imm(a, 0, (uintptr_t)fe);
+    if (value) a64_load_reg(a, 0, pc->r1); else a64_mov_imm(a, 0, (uintptr_t)fe);
     a64_emit(a, a64_mov_reg(2, A64_PCIDX));
     a64_emit(a, a64_mov_reg(3, A64_OLD_TOP));
     a64_call(a, (const void*)jit_direct_finish);
@@ -4654,7 +4793,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 FuncEntry *target_fe = (pc->op == OP_CALL) ? func_get((const char*)pc->ptr) : NULL;
                 uint32_t len_done;
                 int len_fast = a64_len_fast(A, pc, i, targets, &len_done);
-                int direct = a64_direct && jit_direct_target(pc, target_fe);
+                int direct = a64_direct && (jit_direct_target(pc, target_fe) || jit_calls_function(bc, i));
                 uint32_t direct_done = direct ? a64_direct_call(A, target_fe, pc, orig_pc, i, 0) : 0;
                 a64_addr_reg(A, 2, pc->r2);
                 a64_mov_imm(A, 3, (uintptr_t)orig_pc);
