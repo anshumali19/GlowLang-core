@@ -1,0 +1,47 @@
+# list + list, and the characters of a text, of every size and kind.
+func joined(n, m):
+    let a = [i for each i in range(n)]
+    let b = [str(i) for each i in range(m)]
+    let c = a + b
+    c.push("end")
+    a.push(-1)
+    return c
+end
+
+func chars(s):
+    let out = []
+    for each c in s:
+        out.push(c)
+    end
+    return out
+end
+
+for each round in range(300):
+    for each n in [0, 1, 4, 5, 9, 17]:
+        for each m in [0, 1, 4, 12, 33]:
+            let c = joined(n, m)
+            when len(c) != n + m + 1 or c[n + m] != "end" or (n > 0 and c[n - 1] != n - 1) or (m > 0 and c[n + m - 1] != str(m - 1)):
+                throw "wrong list for " + str(n) + " and " + str(m)
+            end
+        end
+    end
+end
+show [] + [], [1] + [], [] + [none], [1, "a"] + [[2], 1.5]
+let same = [1, 2]
+show same + same, same
+let big = [0] * 100000 + [1] * 100000
+show len(big), sum(big)
+
+let odd = json.parse("\"a\\u0000b\"")
+let text = "hi, " + chr(233) + chr(8364) + chr(128512) + "!"
+let parts = ""
+for each i in range(200):
+    parts = parts + chr(65 + i % 26)
+end
+for each round in range(300):
+    chars(text)
+    chars(parts)
+    chars(odd)
+end
+show chars(text), len(chars(odd)), len(chars(odd)[1])
+show len(chars(parts)), chars(parts).join("") == parts, chars("")

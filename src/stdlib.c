@@ -1847,6 +1847,17 @@ void list_push(List *l, Value v) {
     l->items[l->size++] = v;
 }
 
+/* A new list with the items of a and then those of b. */
+List *list_joined(List *a, List *b) {
+    int64_t n = (int64_t)a->size + b->size;
+    if (n > INT_MAX) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    List *l = list_new((int)n);
+    memcpy(l->items, a->items, sizeof(Value) * (size_t)a->size);   /* new, so young: no write barrier */
+    memcpy(l->items + a->size, b->items, sizeof(Value) * (size_t)b->size);
+    l->size = (int)n;
+    return l;
+}
+
 Value list_pop(List *l) {
     if (!l || l->size <= 0) return value_none();
     return l->items[--l->size];
