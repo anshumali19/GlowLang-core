@@ -94,6 +94,7 @@ static void x_sd(JITBuffer *b, int prefix, int op, int reg, int rm, int wide) {
 }
 static void lc_float(JITBuffer *b, int to, int from) { if (to != from) x_sd(b, 0, SD_MOV, to, from, 0); }
 static void lc_float_bits(JITBuffer *b, int to, int from) { x_sd(b, 0x66, SD_FROM_BITS, to, from, 1); }
+static void lc_bits(JITBuffer *b, int to, int from) { x_sd(b, 0x66, SD_TO_BITS, from, to, 1); }
 static void x_from_int(JITBuffer *b, int to, int from) {   /* cvtsi2sd keeps the rest of the register: cleared, so it need not wait for it */
     x_sd(b, 0, SD_XOR, to, to, 0); x_sd(b, 0xf2, SD_FROM_INT, to, from, 1);
 }
@@ -423,6 +424,19 @@ static void lc_bool(JITBuffer *b, int cc) {
     lc_imm(b, RCX, (int64_t)value_bool(0)); x_rr(b, X_OR, RCX, RAX);
 }
 
+static void lc_fail_minus_zero(LoopCode *c) {
+    lc_imm(c->buf, RCX, INT64_MIN); x_rr(c->buf, X_CMP, RCX, RAX);
+    lc_fail(c, CC_E);
+}
+
+/* The shared character with code rcx, below 128, into rax. */
+static void x_char(LoopCode *c) {
+    lc_imm(c->buf, RAX, (int64_t)(uintptr_t)lc_chars());
+    X(c->buf, "\x48\x8b\x04\xc8");         /* mov rax, [rax + rcx*8] */
+    x_rr(c->buf, X_TEST, RAX, RAX);
+    lc_fail(c, CC_E);                       /* a zero byte is no shared character */
+}
+
 /* The instruction p that reads the variables v and writes w. */
 static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint64_t live) {
     LoopPlan *l = c->l;
@@ -511,6 +525,24 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             } else lc_int(c, RAX, v[0]);
             lc_set_int(c, live, w);
             return;
+        case OP_ORD:
+            lc_flat(c, RAX, v[0]);
+            if (!lc_char(c, v[0])) {
+                X(b, "\x83"); x_at(b, 7, RAX, offsetof(GCString, size)); jit_emit_byte(b, 0);   /* cmp dword [rax + size], 0 */
+                lc_fail(c, CC_E);
+            }
+            X(b, "\x0f\xb6"); x_at(b, RAX, RAX, offsetof(GCString, chars));   /* movzx eax, byte [rax + chars] */
+            if (!lc_char(c, v[0])) { x_ri(b, X_CMP, RAX, 128); lc_fail(c, CC_AE); }   /* more bytes to read */
+            x_shift(b, X_SHL, RAX, 16);
+            lc_set_int(c, live, w);
+            return;
+        case OP_CHR:
+            lc_int(c, RCX, v[0]); x_shift(b, X_SAR, RCX, 16);
+            x_ri(b, X_CMP, RCX, 128);
+            lc_fail(c, CC_AE);                  /* also below zero */
+            x_char(c);
+            lc_set(c, live, w);
+            return;
         case OP_NOT:
             if (l->kind[v[0]] == LV_BOOL) { lc_boxed(c, RAX, v[0]); X(b, "\x48\x83\xf0\x01"); }   /* xor rax, 1 */
             else {
@@ -528,10 +560,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             lc_item(c, v[0], v[1]);
             if (l->kind[v[0]] == LV_TEXT) {
                 X(b, "\x0f\xb6\x4c\x08"); jit_emit_byte(b, offsetof(GCString, chars));   /* movzx ecx, byte [rax + rcx + chars] */
-                lc_imm(b, RAX, (int64_t)(uintptr_t)lc_chars());
-                X(b, "\x48\x8b\x04\xc8");               /* mov rax, [rax + rcx*8] */
-                x_rr(b, X_TEST, RAX, RAX);
-                lc_fail(c, CC_E);                       /* a zero byte is no shared character */
+                x_char(c);
                 lc_set(c, live, w);
                 return;
             }

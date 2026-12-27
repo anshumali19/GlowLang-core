@@ -163,7 +163,7 @@ static void jit_touch(const Instruction *p, JitTouch *t) {
         case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
             t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
             return;
-        case OP_BITNOT: case OP_LEN: case OP_WHOLE: case OP_MATH_SQRT: case OP_ITER_START: case OP_GET_PROPERTY:
+        case OP_BITNOT: case OP_LEN: case OP_WHOLE: case OP_MATH_SQRT: case OP_TO_FLOAT: case OP_ORD: case OP_CHR: case OP_ITER_START: case OP_GET_PROPERTY:
         case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
             t->w = p->r0; t->n = 1; t->r[0] = p->r1;
             return;

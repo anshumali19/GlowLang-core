@@ -110,7 +110,8 @@ mid-execution (on-stack replacement) after 1,000 back-edge iterations.
 Compiled code counts the rounds of its inner loops over numbers, bools, texts, lists and object fields. After
 10,000 rounds the function is compiled again, and each such loop gets a fast copy that keeps its variables in
 CPU registers and contains the small functions it calls, also the
-built-in `min`, `max`, `abs`, `int`, `floor`, `ceil` and `round` of a number and `len` of a list or text. The same
+built-in `min`, `max`, `abs`, `int`, `float`, `floor`, `ceil` and `round` of a number, `len` of a list or text,
+and `ord` and `chr` of an ASCII character. The same
 functions called as `math.floor(x)` are written in too, and so is `math.sqrt`; a number or bool of a
 module or dict in a global, such as `math.pi`, is a constant in the copy. It reads the characters of an ASCII
 text and compares short texts, counts places below 0 from the end, and reads and writes the fields an object already has. Where the copy meets

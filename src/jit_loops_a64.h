@@ -67,6 +67,7 @@ static const int loop_float_homes[] = { 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 2
 
 static void lc_float(JITBuffer *b, int to, int from) { if (to != from) a64_emit(b, a64_fmov(to, from)); }
 static void lc_float_bits(JITBuffer *b, int to, int from) { a64_emit(b, a64_fmov_d_x(to, from)); }
+static void lc_bits(JITBuffer *b, int to, int from) { a64_emit(b, a64_fmov_x_d(to, from)); }
 static void lc_float_int(JITBuffer *b, int to, int from) { a64_emit(b, a64_scvtf_fixed(to, from, 16)); }
 /* fcvtzs, fcvtms, fcvtps or fcvtas: m = from as a whole number, how a LoopWhole. */
 static uint32_t a64_fcvt_whole(int m, int from, int how) {
@@ -328,6 +329,19 @@ static int lc_shift(LoopCode *c, int v) {
     return -1;
 }
 
+static void lc_fail_minus_zero(LoopCode *c) {
+    lc_imm(c->buf, 9, INT64_MIN); a64_emit(c->buf, a64_subs(A64_XZR, 0, 9));
+    lc_fail(c, A64_EQ);
+}
+
+/* The shared character with code x1, below 128, into x0. */
+static void a64_char(LoopCode *c) {
+    lc_imm(c->buf, 0, (int64_t)(uintptr_t)lc_chars());
+    a64_emit(c->buf, a64_ldr_elem(0, 0, 1));
+    a64_emit(c->buf, a64_cmp_imm(0, 0));
+    lc_fail(c, A64_EQ);                       /* a zero byte is no shared character */
+}
+
 /* The instruction p that reads the variables v and writes w. */
 static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint64_t live) {
     LoopPlan *l = c->l;
@@ -395,6 +409,25 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             } else lc_int(c, 0, v[0]);
             lc_set_int(c, live, w);
             return;
+        case OP_ORD:
+            lc_flat(c, 0, v[0]);
+            if (!lc_char(c, v[0])) {
+                a64_emit(b, a64_ldr_w(9, 0, offsetof(GCString, size)));
+                a64_emit(b, a64_cmp_imm(9, 0));
+                lc_fail(c, A64_EQ);
+            }
+            a64_emit(b, a64_ldrb(0, 0, offsetof(GCString, chars)));
+            if (!lc_char(c, v[0])) { a64_emit(b, a64_cmp_imm(0, 128)); lc_fail(c, A64_HS); }   /* more bytes to read */
+            a64_emit(b, a64_lsl_imm(0, 0, 16));
+            lc_set_int(c, live, w);
+            return;
+        case OP_CHR:
+            lc_int(c, 1, v[0]); a64_emit(b, a64_asr_imm(1, 1, 16));
+            a64_emit(b, a64_cmp_imm(1, 128));
+            lc_fail(c, A64_HS);                   /* also below zero */
+            a64_char(c);
+            lc_set(c, live, w);
+            return;
         case OP_NOT:
             if (l->kind[v[0]] == LV_BOOL) { lc_boxed(c, 0, v[0]); a64_emit(b, a64_eor_ones(0, 0, 0, 1)); }
             else { a64_emit(b, a64_cmp_imm(lc_in(c, 0, v[0]), 0)); lc_bool(b, A64_EQ); }
@@ -410,10 +443,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             if (l->kind[v[0]] == LV_TEXT) {
                 a64_emit(b, a64_add_imm(0, 0, offsetof(GCString, chars)));
                 a64_emit(b, a64_ldrb_reg(1, 0, 1));
-                lc_imm(b, 0, (int64_t)(uintptr_t)lc_chars());
-                a64_emit(b, a64_ldr_elem(0, 0, 1));
-                a64_emit(b, a64_cmp_imm(0, 0));
-                lc_fail(c, A64_EQ);               /* a zero byte is no shared character */
+                a64_char(c);
                 lc_set(c, live, w);
                 return;
             }

@@ -1,0 +1,199 @@
+# float, ord and chr in loops hot enough for a fast copy
+let CAP = 30000
+
+func halves(n):
+    let s = 0.0
+    every i from 1 to n:
+        s = s + float(i) * 0.5
+    end
+    return s
+end
+show halves(CAP)
+
+# What is left after the loop
+func after(n):
+    let f = 0.0
+    let h = 1
+    every i from 1 to n:
+        f = float(i)
+        when i % 3 == 0:
+            h = f
+        otherwise:
+            h = i * 2.0
+        end
+    end
+    return [f, type(f), h, type(h)]
+end
+show after(CAP), after(CAP + 1)
+
+# float(x) stays a float, whole or not
+func kinds(xs, n):
+    let last = none
+    let floats = 0
+    every i from 0 to n:
+        let f = float(xs[i % len(xs)])
+        when i >= n - len(xs):
+            last = f
+            floats += 1
+            show f, type(f), f + 1, f == int(f)
+        end
+    end
+    return [last, floats]
+end
+show kinds([1, 2.5, -3, 2.0, 0, -0.0, 140737488355327], CAP)
+show kinds([7, true, "2.5", 1.0e300, 2 ** 60], 20000)
+
+# 0.0 * -1 is the whole number 0, not -0.0
+func opposite(a, n):
+    let x = 0.5
+    every i from 0 to n:
+        x = float(a * -1)
+    end
+    return x
+end
+show opposite(0.0, CAP), opposite(0, CAP), opposite(-0.0, CAP), opposite(1.5, CAP)
+
+# A variable that has a calculated number at one time and a float at another
+func mixed(n):
+    let x = 1
+    let seen = []
+    every i from 1 to n:
+        when i % 2 == 0:
+            x = float(i)
+        otherwise:
+            x = i * 0.5
+        end
+        when i > n - 4:
+            seen.push([x, type(x)])
+        end
+    end
+    return seen
+end
+show mixed(CAP)
+
+func codes(text, n):
+    let s = 0
+    every i from 0 to n:
+        s = s + ord(text[i % len(text)])
+    end
+    return s
+end
+show codes("Hello, World", CAP), codes("aé€😀", CAP), codes("x", CAP)
+
+func first(texts, n):
+    let s = 0
+    let last = 0
+    every i from 0 to n:
+        last = ord(texts[i % len(texts)])
+        s = s + last
+    end
+    return [s, last]
+end
+show first(["abc", "é", "z", "€uro"], CAP), first(["long" + " text", "b"], CAP)
+
+func letters(n):
+    let vowels = 0
+    let last = ""
+    every i from 0 to n:
+        let c = chr(97 + i % 26)
+        when c == "a" or c == "e":
+            vowels += 1
+        end
+        last = c
+    end
+    return [vowels, last]
+end
+show letters(CAP)
+
+func odd_codes(n):
+    let lengths = 0
+    let last = ""
+    every i from 0 to n:
+        last = chr(i % 140)
+        lengths = lengths + len(last)
+    end
+    return [lengths, last]
+end
+show odd_codes(CAP), odd_codes(29960), odd_codes(29961), odd_codes(29948), odd_codes(29949)
+
+func shift(text, by, n):
+    let out = []
+    every i from 0 to n:
+        let c = chr((ord(text[i % len(text)]) - 97 + by) % 26 + 97)
+        when i >= n - len(text):
+            out.push(c)
+        end
+    end
+    return out.join("")
+end
+show shift("glowlang", 3, CAP - 1)
+
+# Errors come from the call itself, after many good ones
+func fail_at(f, xs, n):
+    let done = 0
+    try:
+        every i from 0 to n:
+            when i < n:
+                f(xs[0])
+            otherwise:
+                f(xs[1])
+            end
+            done = i
+        end
+    catch e:
+        show done, e
+    end
+end
+func bad_ord(n):
+    let done = 0
+    try:
+        every i from 0 to n:
+            let t = "a"
+            when i == n:
+                t = ""
+            end
+            ord(t)
+            done = i
+        end
+    catch e:
+        show done, e
+    end
+end
+func bad_chr(n, code):
+    let done = 0
+    try:
+        every i from 0 to n:
+            let k = 65
+            when i == n:
+                k = code
+            end
+            chr(k)
+            done = i
+        end
+    catch e:
+        show done, e
+    end
+end
+bad_ord(CAP)
+bad_chr(CAP, -1)
+bad_chr(CAP, 1114112)
+fail_at(ord, ["a", 5], CAP)
+fail_at(float, [1, "x"], CAP)
+
+# Another function under the name
+func swapped(n):
+    let s = 0
+    every i from 1 to n:
+        s = s + ord("a")
+    end
+    return s
+end
+show swapped(CAP)
+let kept = ord
+func two(t):
+    return 2
+end
+ord = two
+show swapped(CAP)
+ord = kept
+show swapped(CAP)
