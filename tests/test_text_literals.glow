@@ -1,0 +1,349 @@
+# x == "literal" and x != "literal" for texts of every length around the ones
+# compiled code compares by itself, texts joined from parts, and other types.
+let values = [none, true, 0, 1.5, 2 ** 70, math.nan, [], {}, set(), "", "abd", "xbc", "abcdefgx", "abcdxfgh", "abcdefghx", "abcdefghijklmnoq"]
+let whole = "abcdefghijklmnop"
+for each n in range(17):
+    values.push(whole[0:n])
+    values.push(whole[0:n // 2] + whole[n // 2:n])
+end
+# Long enough to be kept as two parts.
+let long = "abcdefghijklmnop" * 40
+values.push(long + long)
+values.push(chr(233) + "bc")
+values.push(json.parse("\"ab\\u0000\""))
+
+func check0(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == ""
+        let b = x != ""
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "":
+            yes = yes + i
+        end
+        when x != "":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+func check1(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == "a"
+        let b = x != "a"
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "a":
+            yes = yes + i
+        end
+        when x != "a":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+func check2(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == "ab"
+        let b = x != "ab"
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "ab":
+            yes = yes + i
+        end
+        when x != "ab":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+func check3(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == "abc"
+        let b = x != "abc"
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "abc":
+            yes = yes + i
+        end
+        when x != "abc":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+func check4(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == "abcd"
+        let b = x != "abcd"
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "abcd":
+            yes = yes + i
+        end
+        when x != "abcd":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+func check5(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == "abcde"
+        let b = x != "abcde"
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "abcde":
+            yes = yes + i
+        end
+        when x != "abcde":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+func check6(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == "abcdefg"
+        let b = x != "abcdefg"
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "abcdefg":
+            yes = yes + i
+        end
+        when x != "abcdefg":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+func check7(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == "abcdefgh"
+        let b = x != "abcdefgh"
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "abcdefgh":
+            yes = yes + i
+        end
+        when x != "abcdefgh":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+func check8(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == "abcdefghi"
+        let b = x != "abcdefghi"
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "abcdefghi":
+            yes = yes + i
+        end
+        when x != "abcdefghi":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+func check9(xs):
+    let equal = 0
+    let differ = 0
+    let yes = 0
+    let no = 0
+    let i = 0
+    while i < len(xs):
+        let x = xs[i]
+        let a = x == "abcdefghijklmnop"
+        let b = x != "abcdefghijklmnop"
+        when a == b:
+            throw "both or neither"
+        end
+        when a:
+            equal = equal + 1
+        end
+        when b:
+            differ = differ + 1
+        end
+        when x == "abcdefghijklmnop":
+            yes = yes + i
+        end
+        when x != "abcdefghijklmnop":
+            no = no + i
+        otherwise:
+            yes = yes + 1000
+        end
+        i = i + 1
+    end
+    return [equal, differ, yes, no]
+end
+let last = []
+for each round in range(400):
+    last = [check0(values), check1(values), check2(values), check3(values), check4(values), check5(values), check6(values), check7(values), check8(values), check9(values)]
+end
+for each r in last:
+    show r
+end
+
+func kind(word):
+    when word == "add" or word == "plus":
+        return 1
+    eif word == "subtract" and word != "sub":
+        return 2
+    eif not (word == "multiplication"):
+        return 3
+    end
+    return 4
+end
+let total = 0
+for each i in range(4000):
+    for each w in ["add", "plus", "subtract", "sub", "multiplication", "multiplicatiom", i]:
+        total = total * 5 % 1000003 + kind(w)
+    end
+end
+show total
