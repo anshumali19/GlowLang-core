@@ -428,12 +428,11 @@ static int jit_is_list_append(Instruction *pc) {
 #define APPEND_VALUE(pc) ((pc)->r2 + ((pc)->is_method ? 1 : 0))
 
 /* Can instruction pc (an OP_CALL of the function target) be a direct call?
-   The argument count must be exactly the parameter count: the helper copes
-   with any other, and stays the path for those, and for nested functions,
-   which need their closure (jit_enter). */
+   The helper copes with too many arguments, and stays the path for those, and
+   for nested functions, which need their closure (jit_enter). */
 static int jit_direct_target(const Instruction *pc, const FuncEntry *target) {
     return pc->op == OP_CALL && !pc->is_method && target && target->body && !target->rest_param && !target->body->captures &&
-           pc->arg == target->param_count && target->param_count <= 16;
+           pc->arg <= target->param_count && target->param_count <= 16;
 }
 
 /* Offsets into JitThreadState (glowlang.h). */

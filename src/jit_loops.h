@@ -285,7 +285,7 @@ static const Bytecode *loop_small(const LoopPlan *l, int i, unsigned char *runs,
     if (p->op != OP_CALL || !p->ptr) return NULL;
     fe = func_get((const char *)p->ptr);
     *c = (LoopCallee){ .fe = fe };
-    return jit_direct_target(p, fe) && !jit_calls_nested(l->bc, p, fe) && loop_callee(l, fe, runs) ? c->body = fe->body : NULL;
+    return jit_direct_target(p, fe) && p->arg == fe->param_count && !jit_calls_nested(l->bc, p, fe) && loop_callee(l, fe, runs) ? c->body = fe->body : NULL;
 }
 
 static int loop_const_before(const LoopPlan *l, int i, int *c) {
