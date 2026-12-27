@@ -1,0 +1,24 @@
+# The regex functions look at the whole text, also past a zero byte.
+import "re"
+let z = json.parse("\"\\u0000\"")
+let text = "abc" + z + "déf1"
+
+show re.fullmatch("[a-z]+", text) is none, re.fullmatch("[^1]+1", text).text == text
+show re.match("1$", text), re.match("^abc$", text), re.search("d.f", text)
+let m = re.find("f(\\d)", text)
+show m.start, m.stop, m.group(1)
+show re.findall("[a-zé]+", text), len(re.finditer(".", text))
+show re.replace("[a-c1]", text, "x") == "xxx" + z + "défx", re.replace("c", text, "<" + z + ">") == "ab<" + z + ">" + z + "déf1"
+show re.replace("d", text, lambda(m):
+    return "D"
+end) == "abc" + z + "Déf1"
+show re.split("é", text) == ["abc" + z + "d", "f1"], re.split("b", text) == ["a", "c" + z + "déf1"]
+show re.escape("a." + z + "b") == "a\\." + z + "b"
+
+for each f in [re.find, re.match, re.search, re.findall, re.split]:
+    try:
+        show "allowed", f("abc" + z + "x", text)
+    catch e:
+        show e
+    end
+end

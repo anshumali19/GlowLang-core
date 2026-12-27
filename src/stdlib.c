@@ -5951,8 +5951,6 @@ static Value os_time(int argc, Value *args) { (void)argc; (void)args; struct tim
 #include <time.h>
 /* Regular expressions use GlowLang's own engine (regex.c) on every platform,
    so patterns behave identically on Windows, Linux and macOS. */
-int glow_regex_search(const char *pattern, const char *text, int *match_start, int *match_len,
-                      char *err, size_t errlen);
 typedef struct GlowRegex GlowRegex;
 
 /* A growable byte buffer for building re results. */
@@ -5983,7 +5981,13 @@ static GlowRegex *re_compile_arg(Value pattern, const char *fn) {
         pending_exception = value_string_copy(err); has_exception = 1;
         return NULL;
     }
-    GlowRegex *re = glow_regex_cached(AS_STRING(pattern), err, sizeof(err));
+    const char *p = AS_STRING(pattern);
+    if (strlen(p) != rope_length(pattern)) {
+        snprintf(err, sizeof(err), "re.%s: the pattern contains a zero byte", fn);
+        pending_exception = value_string_copy(err); has_exception = 1;
+        return NULL;
+    }
+    GlowRegex *re = glow_regex_cached(p, err, sizeof(err));
     if (!re) { pending_exception = value_string_copy(err); has_exception = 1; }
     return re;
 }
@@ -6063,7 +6067,7 @@ static Value native_re_find(int argc, Value *args) {
     if (!re_text_arg(args[1], "find")) return value_none();
     const char *text = AS_STRING(args[1]);
     ReCollect c = { re, text, list_new(1), 0, args[1], 0, 0 };
-    glow_regex_each(re, text, (int)strlen(text), 1, re_collect, &c);
+    glow_regex_each(re, text, (int)rope_length(args[1]), 1, re_collect, &c);
     Value r = c.out->size ? c.out->items[0] : value_none();
     return r;
 }
@@ -6077,12 +6081,12 @@ static Value native_re_all(int argc, Value *args) {
     if (!re_text_arg(args[1], "findall")) return value_none();
     const char *text = AS_STRING(args[1]);
     ReCollect c = { re, text, list_new(4), argc > 2 && GET_TYPE(args[2]) == VAL_BOOL && AS_BOOL(args[2]), args[1], 0, 0 };
-    glow_regex_each(re, text, (int)strlen(text), 0, re_collect, &c);
+    glow_regex_each(re, text, (int)rope_length(args[1]), 0, re_collect, &c);
     return value_list(c.out);
 }
 
 typedef struct {
-    const GlowRegex *re; const char *text; const char *repl;
+    const GlowRegex *re; const char *text; const char *repl; size_t repl_len;
     ReBuf sb; int last; const char *err;
 } ReReplace;
 
@@ -6092,7 +6096,7 @@ static int re_replace_one(void *ctx, const int *caps) {
     ReReplace *r = ctx;
     rb_add(&r->sb, r->text + r->last, (size_t)(caps[0] - r->last));
     int ng = glow_regex_groups(r->re);
-    for (const char *p = r->repl; *p; p++) {
+    for (const char *p = r->repl, *stop = p + r->repl_len; p < stop; p++) {
         if (*p != '\\' || !p[1]) { rb_add(&r->sb, p, 1); continue; }
         int g = -1;
         if (p[1] == '\\') { rb_add(&r->sb, "\\", 1); p++; continue; }
@@ -6131,10 +6135,10 @@ static Value native_re_replace(int argc, Value *args) {
     if (!re_text_arg(args[1], "replace") || !re_text_arg(args[2], "replace")) return value_none();
     const char *text = AS_STRING(args[1]);
     int count = argc > 3 && GET_TYPE(args[3]) == VAL_INT ? (int)AS_INT(args[3]) : 0;
-    ReReplace r = { re, text, AS_STRING(args[2]), { NULL, 0, 0 }, 0, NULL };
-    glow_regex_each(re, text, (int)strlen(text), count, re_replace_one, &r);
+    ReReplace r = { re, text, AS_STRING(args[2]), rope_length(args[2]), { NULL, 0, 0 }, 0, NULL };
+    glow_regex_each(re, text, (int)rope_length(args[1]), count, re_replace_one, &r);
     if (r.err) { free(r.sb.p); pending_exception = value_string_copy(r.err); has_exception = 1; return value_none(); }
-    rb_add(&r.sb, text + r.last, strlen(text + r.last));
+    rb_add(&r.sb, text + r.last, rope_length(args[1]) - (size_t)r.last);
     Value out = value_string_copy_len(r.sb.p ? r.sb.p : "", r.sb.n);
     free(r.sb.p);
     return out;
@@ -6167,8 +6171,8 @@ static Value native_re_split(int argc, Value *args) {
     const char *text = AS_STRING(args[1]);
     int maxsplit = argc > 2 && GET_TYPE(args[2]) == VAL_INT ? (int)AS_INT(args[2]) : 0;
     ReSplit s = { re, text, list_new(4), 0 };
-    glow_regex_each(re, text, (int)strlen(text), maxsplit, re_split_one, &s);
-    list_push(s.out, value_string_copy(text + s.last));
+    glow_regex_each(re, text, (int)rope_length(args[1]), maxsplit, re_split_one, &s);
+    list_push(s.out, value_string_copy_len(text + s.last, rope_length(args[1]) - (size_t)s.last));
     return value_list(s.out);
 }
 
@@ -6176,8 +6180,8 @@ static Value native_re_split(int argc, Value *args) {
 static Value native_re_escape(int argc, Value *args) {
     if (argc < 1 || !re_text_arg(args[0], "escape")) return value_none();
     ReBuf sb = { NULL, 0, 0 };
-    for (const char *p = AS_STRING(args[0]); *p; p++) {
-        if (strchr("\\.^$|?*+()[]{}-/", *p)) rb_add(&sb, "\\", 1);
+    for (const char *p = AS_STRING(args[0]), *stop = p + rope_length(args[0]); p < stop; p++) {
+        if (*p && strchr("\\.^$|?*+()[]{}-/", *p)) rb_add(&sb, "\\", 1);
         rb_add(&sb, p, 1);
     }
     Value out = value_string_copy_len(sb.p ? sb.p : "", sb.n);
@@ -6185,32 +6189,27 @@ static Value native_re_escape(int argc, Value *args) {
     return out;
 }
 
+static int re_first(void *ctx, const int *caps) {
+    memcpy(ctx, caps, 2 * sizeof *caps);
+    return 1;
+}
+
+/* Whether args[0] matches somewhere in args[1], and where. */
+static int re_first_match(int argc, Value *args, const char *fn, int span[2]) {
+    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) return 0;
+    GlowRegex *re = re_compile_arg(args[0], fn);
+    return re && glow_regex_each(re, AS_STRING(args[1]), (int)rope_length(args[1]), 1, re_first, span);
+}
+
 static Value native_re_match(int argc, Value *args) {
-    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) return value_bool(0);
-    int ms, ml;
-    char err[128];
-    int r = glow_regex_search(AS_STRING(args[0]), AS_STRING(args[1]), &ms, &ml, err, sizeof(err));
-    if (r < 0) {
-        pending_exception = value_string_copy(err);
-        has_exception = 1;
-        return value_bool(0);
-    }
-    return value_bool(r == 1);
+    int span[2];
+    return value_bool(re_first_match(argc, args, "match", span));
 }
 
 static Value native_re_search(int argc, Value *args) {
-    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING) return value_none();
-    const char *text = AS_STRING(args[1]);
-    int ms, ml;
-    char err[128];
-    int r = glow_regex_search(AS_STRING(args[0]), text, &ms, &ml, err, sizeof(err));
-    if (r < 0) {
-        pending_exception = value_string_copy(err);
-        has_exception = 1;
-        return value_none();
-    }
-    if (r == 0) return value_none();
-    return value_string_copy_len(text + ms, (size_t)ml);
+    int span[2];
+    if (!re_first_match(argc, args, "search", span)) return value_none();
+    return value_string_copy_len(AS_STRING(args[1]) + span[0], (size_t)(span[1] - span[0]));
 }
 
 /* A socket listening at host:port (port 0: one the system picks), or -1.

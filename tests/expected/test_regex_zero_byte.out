@@ -1,0 +1,13 @@
+true true
+true false déf
+6 8 1
+["abc", "déf"] 8
+true true
+true
+true true
+true
+re.find: the pattern contains a zero byte
+re.match: the pattern contains a zero byte
+re.search: the pattern contains a zero byte
+re.findall: the pattern contains a zero byte
+re.split: the pattern contains a zero byte
