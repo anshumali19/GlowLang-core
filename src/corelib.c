@@ -1386,12 +1386,6 @@ static Value core_dict_from_pairs(int argc, Value *args) {
     return out;
 }
 
-static Value need_set(Value v, const char *method) {
-    if (is_set(v)) return v;
-    char msg[160];
-    snprintf(msg, sizeof msg, "%s() needs a set (make one with set(items)), not a %s", method, glow_type_name(v));
-    return raise(msg);
-}
 static Value set_m_add(int argc, Value *args) {
     for (int i = 1; i < argc; i++) if (!glow_set_add(args[0], args[i])) return value_none();
     return value_none();
@@ -1409,30 +1403,33 @@ static Value set_m_remove(int argc, Value *args) {
 }
 static Value set_m_discard(int argc, Value *args) { if (argc >= 2) set_remove(args[0], args[1]); return value_none(); }
 static Value set_m_has(int argc, Value *args) { return value_bool(argc >= 2 && glow_set_has(args[0], args[1])); }
-static Value set_binary(int argc, Value *args, char op, const char *name) {
+/* The set given to a method, made from a list and the like if need be; none
+   with an error raised when it cannot be. */
+static Value set_other(int argc, Value *args, const char *name) {
     if (argc < 2) { char msg[80]; snprintf(msg, sizeof msg, "%s() needs another set", name); return raise(msg); }
-    Value other = args[1];
-    if (!is_set(other)) {
-        other = glow_set_new();
-        if (!set_add_all(other, args[1])) return value_none();
-    }
-    return glow_set_op(args[0], other, op);
+    if (is_set(args[1])) return args[1];
+    Value other = glow_set_new();
+    return set_add_all(other, args[1]) ? other : value_none();
+}
+static Value set_binary(int argc, Value *args, char op, const char *name) {
+    Value other = set_other(argc, args, name);
+    return is_set(other) ? glow_set_op(args[0], other, op) : other;
 }
 static Value set_m_union(int argc, Value *args) { return set_binary(argc, args, '|', "union"); }
 static Value set_m_intersection(int argc, Value *args) { return set_binary(argc, args, '&', "intersection"); }
 static Value set_m_difference(int argc, Value *args) { return set_binary(argc, args, '-', "difference"); }
 static Value set_m_symmetric(int argc, Value *args) { return set_binary(argc, args, '^', "symmetric_difference"); }
 static Value set_m_is_subset(int argc, Value *args) {
-    if (argc < 2 || is_set(need_set(args[1], "is_subset")) == 0) return value_none();
-    return value_bool(glow_set_size(glow_set_op(args[0], args[1], '-')) == 0);
+    Value other = set_other(argc, args, "is_subset");
+    return is_set(other) ? value_bool(glow_set_size(glow_set_op(args[0], other, '-')) == 0) : other;
 }
 static Value set_m_is_superset(int argc, Value *args) {
-    if (argc < 2 || is_set(need_set(args[1], "is_superset")) == 0) return value_none();
-    return value_bool(glow_set_size(glow_set_op(args[1], args[0], '-')) == 0);
+    Value other = set_other(argc, args, "is_superset");
+    return is_set(other) ? value_bool(glow_set_size(glow_set_op(other, args[0], '-')) == 0) : other;
 }
 static Value set_m_is_disjoint(int argc, Value *args) {
-    if (argc < 2 || is_set(need_set(args[1], "is_disjoint")) == 0) return value_none();
-    return value_bool(glow_set_size(glow_set_op(args[0], args[1], '&')) == 0);
+    Value other = set_other(argc, args, "is_disjoint");
+    return is_set(other) ? value_bool(glow_set_size(glow_set_op(args[0], other, '&')) == 0) : other;
 }
 static Value set_m_copy(int argc, Value *args) { (void)argc; return glow_set_op(args[0], args[0], '|'); }
 static Value set_m_clear(int argc, Value *args) {

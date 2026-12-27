@@ -1,0 +1,19 @@
+# is_subset, is_superset and is_disjoint take a list as the other set methods do.
+let a = set([1, 2])
+show a.is_subset([1, 2, 3]), a.is_subset(set([1])), a.is_superset([1]), a.is_superset([1, 5]), a.is_disjoint([3]), a.is_disjoint([2])
+show set().is_subset([]), set().is_superset([]), a.is_superset([]), a.is_disjoint([]), a.is_subset([2, 2, 1])
+for each bad in [none, 5]:
+    for each f in [a.is_subset, a.is_superset, a.is_disjoint, a.union]:
+        try:
+            show f(bad)
+        catch e:
+            show e
+        end
+    end
+end
+try:
+    a.is_subset()
+catch e:
+    show e
+end
+show a
