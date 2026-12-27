@@ -2371,14 +2371,13 @@ static void ds_value(DStr *d, Value v, int depth) {
         }
         else if (ot == OBJ_BIGINT) { char *bb = bigint_to_new_string(AS_BIGINT(v)); ds_puts(d, bb); free(bb); }
         else if (ot == OBJ_SET) {
-            Dict *m = AS_DICT(AS_SET(v)->map);
-            if (m->size == 0) { ds_puts(d, "set()"); return; }
+            GlowSet *s = AS_SET(v);
+            if (s->size == 0) { ds_puts(d, "set()"); return; }
             ds_puts(d, "{");
             int printed = 0;
-            for (int i = 0; i < m->capacity; i++) {
-                if (GET_TYPE(m->keys[i]) == VAL_NONE) continue;
+            for (int i = 0; (i = glow_set_next(s, i)) >= 0; i++) {
                 if (printed++) ds_puts(d, ", ");
-                ds_value(d, m->values[i], depth + 1);
+                ds_value(d, s->entries[i].item, depth + 1);
             }
             ds_puts(d, "}");
         }

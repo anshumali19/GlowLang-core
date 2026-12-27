@@ -1,0 +1,14 @@
+{1, true, "1", 0, false, none, "", "n"}
+{100000000000000000000, 100000000000000000001} true true true true false
+1 true true false {0.1, 0.30000000000000004, 0.3}
+3 true true
+true false false false
+true 2
+true true
+100000 true false item 70000
+set() false 1
+300000
+A set cannot hold a list (a value that can change); use numbers, text, true/false, none or objects
+A set cannot hold a dict (a value that can change); use numbers, text, true/false, none or objects
+A set cannot hold a set (a value that can change); use numbers, text, true/false, none or objects
+{1, 2, 3, 4, 5, 6, 7, 8}

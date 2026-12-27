@@ -18,6 +18,8 @@
 #include "unicode_case.h"
 
 extern int glow_value_cmp(Value a, Value b);
+extern int glow_exact_int64(Value v, int64_t *out);
+extern BigInt *glow_to_bigint(Value v);
 
 /* ---- helpers ---- */
 
@@ -1175,131 +1177,138 @@ static Value d_is_empty(int argc, Value *args) { (void)argc; return value_bool(A
 
 /* ---- sets ---- */
 
-/* The dict key a set files x under, or NULL with an error for a value a set
-   cannot hold (a list, dict or set, which can change). Equal values get the
-   same key: 1, 1.0 and a big int of the same value all give "i1". *owned is
-   set when the key was allocated. */
-static const char *set_key_text(Value x, char *buf, size_t n, char **owned) {
-    *owned = NULL;
+/* The hash of x as an item of a set, 0 for a value a set cannot hold (a list,
+   dict or set, which can change). Equal values get the same hash: 1, 1.0 and a
+   big int of the same value. */
+static int set_hash(Value x, uint32_t *hash) {
+    int64_t n;
     int t = GET_TYPE(x);
-    if (t == VAL_NONE) return "n";
-    if (t == VAL_BOOL) return AS_BOOL(x) ? "b1" : "b0";
-    if (t == VAL_INT) { buf[0] = 'i'; glow_int_to_text(AS_INT(x), buf + 1); return buf; }
-    if (t == VAL_FLOAT) {
-        double d = AS_FLOAT(x);
-        if (isfinite(d) && d == floor(d)) {
-            if (fabs(d) < 9.2e18) { buf[0] = 'i'; glow_int_to_text((int64_t)d, buf + 1); }
-            else snprintf(buf, n, "i%.0f", d);
-        } else {
-            snprintf(buf, n, "f%.17g", d);
-        }
-        return buf;
+    if (t == VAL_STRING) { *hash = glow_string_key_hash(x); return 1; }
+    if (glow_exact_int64(x, &n)) { *hash = glow_key_hash((const char*)&n, sizeof n); return 1; }
+    if (t == VAL_FLOAT && isfinite(AS_FLOAT(x)) && AS_FLOAT(x) == floor(AS_FLOAT(x))) x = value_bigint(glow_to_bigint(x));
+    if (is_bigint(x)) {
+        BigInt *b = AS_BIGINT(x);
+        *hash = glow_key_hash((const char*)b->limbs, (size_t)b->nlimbs * sizeof *b->limbs);
+        return 1;
     }
-    if (t == VAL_STRING) {
-        size_t len = rope_length(x);
-        char *k = malloc(len + 1);
-        k[0] = 's'; memcpy(k + 1, len ? AS_STRING(x) : "", len);
-        *owned = k;
-        return k;
-    }
-    if (t == VAL_OBJECT && (x & MASK_PAYLOAD)) {
-        ObjType ot = GET_OBJ_TYPE(x);
-        if (ot == OBJ_BIGINT) {
-            char *dec = bigint_to_new_string(AS_BIGINT(x));
-            size_t len = strlen(dec);
-            char *k = malloc(len + 2);
-            k[0] = 'i'; memcpy(k + 1, dec, len + 1);
-            free(dec);
-            *owned = k;
-            return k;
-        }
-        if (ot != OBJ_SET) {
-            /* Objects, classes and functions: one entry per object, as == does. */
-            snprintf(buf, n, "o%p", (void*)(uintptr_t)(x & MASK_PAYLOAD));
-            return buf;
-        }
-    }
-    char msg[160];
-    snprintf(msg, sizeof msg, "A set cannot hold a %s (a value that can change); use numbers, text, true/false, none or objects", glow_type_name(x));
-    raise(msg);
-    return NULL;
-}
-
-static int set_key(Value x, char *buf, size_t n, DictKey *out) {
-    out->text = set_key_text(x, buf, n, &out->owned);
-    if (!out->text) return 0;
-    /* A text can hold a zero byte; the other keys are plain C strings. */
-    out->len = GET_TYPE(x) == VAL_STRING ? rope_length(x) + 1 : strlen(out->text);
-    out->hash = glow_key_hash(out->text, out->len);
+    if (t == VAL_LIST || t == VAL_DICT || is_set(x) || (t == VAL_OBJECT && !(x & MASK_PAYLOAD))) return 0;
+    *hash = glow_key_hash((const char*)&x, sizeof x);   /* a fraction, true/false, none; objects: one per object, as == does */
     return 1;
+}
+/* Are two values with the same hash the same item? Unlike with ==, true is not
+   1 and nan is nan. */
+static int set_same(Value a, Value b) {
+    if (a == b) return 1;
+    int t = GET_TYPE(a), u = GET_TYPE(b);
+    if (t == VAL_STRING && u == VAL_STRING) {
+        size_t n = rope_length(a);
+        return n == rope_length(b) && (!n || memcmp(AS_STRING(a), AS_STRING(b), n) == 0);
+    }
+    if (a == CANON_NAN || b == CANON_NAN) return 0;
+    return (t == VAL_INT || t == VAL_FLOAT || is_bigint(a)) && (u == VAL_INT || u == VAL_FLOAT || is_bigint(b)) && glow_value_cmp(a, b) == 0;
+}
+/* The slot of the index that holds x, or -1. */
+static int set_find(const GlowSet *s, Value x, uint32_t hash) {
+    if (!s->size) return -1;
+    uint32_t mask = (uint32_t)s->capacity * 2 - 1;
+    for (uint32_t i = hash & mask; s->index[i] != DICT_EMPTY; i = (i + 1) & mask) {
+        int32_t e = s->index[i];
+        if (e >= 0 && s->entries[e].hash == hash && set_same(s->entries[e].item, x)) return (int)i;
+    }
+    return -1;
+}
+/* A new block with room for capacity items: without the removed ones, in the same order. */
+static void set_resize(GlowSet *s, int capacity) {
+    size_t bytes = (size_t)capacity * (sizeof(SetEntry) + 2 * sizeof(int32_t));
+    SetEntry *entries = malloc(bytes);
+    if (!entries) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    int32_t *index = (int32_t*)(entries + capacity);
+    memset(index, 0xff, (size_t)capacity * 2 * sizeof(int32_t));   /* DICT_EMPTY */
+    uint32_t mask = (uint32_t)capacity * 2 - 1;
+    int n = 0;
+    for (int e = 0; (e = glow_set_next(s, e)) >= 0; e++) {
+        uint32_t i = s->entries[e].hash & mask;
+        while (index[i] >= 0) i = (i + 1) & mask;
+        index[i] = n;
+        entries[n++] = s->entries[e];
+    }
+    free(s->entries);
+    s->entries = entries; s->index = index;
+    s->used = n; s->capacity = capacity;
+    gc_note_external_storage(&s->obj);
+    glow_heap->allocated += bytes;   /* so that a loop that makes many starts a collection */
+}
+static void set_insert(GlowSet *s, Value x, uint32_t hash) {
+    if (set_find(s, x, hash) >= 0) return;
+    if (s->used == s->capacity) set_resize(s, s->capacity ? s->capacity << (s->size >= s->capacity / 2) : 8);
+    gc_write_barrier(&s->obj, x);
+    uint32_t mask = (uint32_t)s->capacity * 2 - 1, i = hash & mask;
+    while (s->index[i] >= 0) i = (i + 1) & mask;
+    s->index[i] = s->used;
+    s->entries[s->used++] = (SetEntry){ x, hash, 1 };
+    s->size++;
 }
 
 Value glow_set_new(void) {
-    Value map = value_dict(dict_new(8));
     GlowSet *s = (GlowSet*)gc_alloc(sizeof(GlowSet), OBJ_SET);
-    s->map = map;
+    s->size = s->used = s->capacity = 0;
+    s->entries = NULL; s->index = NULL;
     return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)s);
 }
 int glow_set_add(Value s, Value x) {
-    char buf[64];
-    DictKey k;
-    if (!set_key(x, buf, sizeof buf, &k)) return 0;
-    Dict *d = AS_DICT(AS_SET(s)->map);
-    if (dict_get_idx_h(d, k.text, k.len, k.hash) < 0) dict_set_h(d, k.text, k.len, k.hash, x);
-    free(k.owned);
+    uint32_t hash;
+    if (!set_hash(x, &hash)) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "A set cannot hold a %s (a value that can change); use numbers, text, true/false, none or objects", glow_type_name(x));
+        raise(msg);
+        return 0;
+    }
+    set_insert(AS_SET(s), x, hash);
     return 1;
 }
 int glow_set_has(Value s, Value x) {
-    int t = GET_TYPE(x);
-    if (t == VAL_LIST || t == VAL_DICT || is_set(x)) return 0;
-    char buf[64];
-    DictKey k;
-    if (!set_key(x, buf, sizeof buf, &k)) { has_exception = 0; pending_exception = value_none(); return 0; }
-    int found = dict_get_idx_h(AS_DICT(AS_SET(s)->map), k.text, k.len, k.hash) >= 0;
-    free(k.owned);
-    return found;
+    uint32_t hash;
+    return set_hash(x, &hash) && set_find(AS_SET(s), x, hash) >= 0;
 }
-static int set_remove(Value s, Value x) {
-    char buf[64];
-    DictKey k;
-    if (!set_key(x, buf, sizeof buf, &k)) { has_exception = 0; pending_exception = value_none(); return 0; }
-    int removed = dict_remove_h(AS_DICT(AS_SET(s)->map), k.text, k.len, k.hash, NULL);
-    free(k.owned);
-    return removed;
+static int set_remove(Value v, Value x) {
+    GlowSet *s = AS_SET(v);
+    uint32_t hash;
+    int i = set_hash(x, &hash) ? set_find(s, x, hash) : -1;
+    if (i < 0) return 0;
+    s->entries[s->index[i]] = (SetEntry){ value_none(), 0, 0 };
+    s->index[i] = DICT_REMOVED;
+    s->size--;
+    return 1;
 }
-int glow_set_size(Value s) { return AS_DICT(AS_SET(s)->map)->size; }
+int glow_set_size(Value s) { return AS_SET(s)->size; }
 
 /* The items, in the order they were added. */
-Value glow_set_to_list(Value s) {
-    Dict *d = AS_DICT(AS_SET(s)->map);
-    List *l = list_new(d->size > 0 ? d->size : 1);
+Value glow_set_to_list(Value v) {
+    GlowSet *s = AS_SET(v);
+    List *l = list_new(s->size > 0 ? s->size : 1);
     Value lv = value_list(l);
-    for (int i = 0; i < d->capacity; i++)
-        if (GET_TYPE(d->keys[i]) != VAL_NONE) list_push(l, d->values[i]);
+    for (int i = 0; (i = glow_set_next(s, i)) >= 0; i++) list_push(l, s->entries[i].item);
     return lv;
 }
 int glow_set_eq(Value a, Value b) {
-    if (glow_set_size(a) != glow_set_size(b)) return 0;
-    Dict *d = AS_DICT(AS_SET(a)->map), *e = AS_DICT(AS_SET(b)->map);
-    for (int i = 0; i < d->capacity; i++) {
-        if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
-        if (dict_get_idx_v(e, d->keys[i]) < 0) return 0;
-    }
+    GlowSet *s = AS_SET(a), *u = AS_SET(b);
+    if (s->size != u->size) return 0;
+    for (int i = 0; (i = glow_set_next(s, i)) >= 0; i++)
+        if (set_find(u, s->entries[i].item, s->entries[i].hash) < 0) return 0;
     return 1;
 }
 /* a | b, a & b, a - b, a ^ b: a new set, items in a's order, then b's. */
 Value glow_set_op(Value a, Value b, char op) {
     Value out = glow_set_new();
-    Dict *da = AS_DICT(AS_SET(a)->map), *db = AS_DICT(AS_SET(b)->map), *dout = AS_DICT(AS_SET(out)->map);
-    for (int i = 0; i < da->capacity; i++) {
-        if (GET_TYPE(da->keys[i]) == VAL_NONE) continue;
-        int in_b = dict_get_idx_v(db, da->keys[i]) >= 0;
-        if (op == '|' || (op == '&' && in_b) || ((op == '-' || op == '^') && !in_b)) dict_set_v(dout, da->keys[i], da->values[i]);
+    GlowSet *s = AS_SET(a), *u = AS_SET(b), *o = AS_SET(out);
+    for (int i = 0; (i = glow_set_next(s, i)) >= 0; i++) {
+        SetEntry e = s->entries[i];
+        if (op == '|' || (set_find(u, e.item, e.hash) >= 0) == (op == '&')) set_insert(o, e.item, e.hash);
     }
     if (op == '|' || op == '^') {
-        for (int i = 0; i < db->capacity; i++) {
-            if (GET_TYPE(db->keys[i]) == VAL_NONE) continue;
-            if (dict_get_idx_v(da, db->keys[i]) < 0) dict_set_v(dout, db->keys[i], db->values[i]);
+        for (int i = 0; (i = glow_set_next(u, i)) >= 0; i++) {
+            SetEntry e = u->entries[i];
+            if (set_find(s, e.item, e.hash) < 0) set_insert(o, e.item, e.hash);
         }
     }
     return out;
@@ -1409,8 +1418,10 @@ static Value set_m_is_disjoint(int argc, Value *args) {
 static Value set_m_copy(int argc, Value *args) { (void)argc; return glow_set_op(args[0], args[0], '|'); }
 static Value set_m_clear(int argc, Value *args) {
     (void)argc;
-    AS_SET(args[0])->map = value_dict(dict_new(8));
-    gc_write_barrier((GCObject*)AS_SET(args[0]), AS_SET(args[0])->map);
+    GlowSet *s = AS_SET(args[0]);
+    free(s->entries);
+    s->entries = NULL; s->index = NULL;
+    s->size = s->used = s->capacity = 0;
     return value_none();
 }
 static Value set_m_to_list(int argc, Value *args) { (void)argc; return glow_set_to_list(args[0]); }

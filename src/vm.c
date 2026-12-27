@@ -691,7 +691,7 @@ int value_truthy(Value v) {
     if (type == VAL_DICT) return AS_DICT(v) && AS_DICT(v)->size > 0;
     if (type != VAL_OBJECT || !(v & MASK_PAYLOAD)) return 0;
     switch (GET_OBJ_TYPE(v)) {
-        case OBJ_SET: return AS_DICT(AS_SET(v)->map)->size > 0;
+        case OBJ_SET: return AS_SET(v)->size > 0;
         case OBJ_BUFFER: return AS_BUFFER(v)->count > 0;
         case OBJ_PACKED_ARRAY: return AS_PACKED_ARRAY(v)->size > 0;
         case OBJ_BIGINT: return AS_BIGINT(v)->nlimbs > 1 || AS_BIGINT(v)->limbs[0] != 0;
@@ -817,6 +817,9 @@ static inline int value_cmp(Value a, Value b) {
 static inline int either_nan(Value a, Value b) { return a == CANON_NAN || b == CANON_NAN; }
 /* Ordering used by sorted(), min() and max(). */
 int glow_value_cmp(Value a, Value b) { return value_cmp(a, b); }
+/* For sets, which file equal numbers under one hash. */
+int glow_exact_int64(Value v, int64_t *out) { return value_exact_int64(v, out); }
+BigInt *glow_to_bigint(Value v) { return value_to_bigint(v); }
 
 /* A BigInt result as the smallest value that holds it. */
 static Value bigint_result(BigInt *b) {
@@ -2272,9 +2275,8 @@ Value jit_iter_next(Value vit) {
             if (it->index < d->capacity) return d->keys[it->index++];
         } else if (is_set(coll)) {
             /* The items in the order they were added. */
-            Dict *d = AS_DICT(AS_SET(coll)->map);
-            while (it->index < d->capacity && (d->keys[it->index] == 0 || GET_TYPE(d->keys[it->index]) == VAL_NONE)) it->index++;
-            if (it->index < d->capacity) return d->values[it->index++];
+            int i = glow_set_next(AS_SET(coll), (int)it->index);
+            if (i >= 0) { it->index = i + 1; return AS_SET(coll)->entries[i].item; }
         } else if (is_buffer(coll)) {
             GlowBuffer *b = AS_BUFFER(coll);
             if (it->index < b->count) return glow_buffer_at(b, it->index++);
