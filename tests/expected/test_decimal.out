@@ -1,0 +1,68 @@
+--- read and show
+19.99
+-0.05
+7
+0
+0
+0.00
+0.5
+5
+7.10
+1000
+150
+0.0125
+4.2
+123456789012345678901234567890.123456789
+12 1000000000000000000000000000000 1.0
+--- calculate
+0.3 3.30 -2.25 59.97
+-0.075 3.05 0
+2.5 0.3333333333333333333333333333 0.66667 -1 2.00
+150 -12.5 0 100000000000000000000000000000000000
+20.99 19.99
+--- round
+2.5 3 2 2 3 2 3 2
+3.5 4 4 3 4 3 4 3
+-2.5 -3 -2 -2 -3 -2 -2 -3
+2.51 3 3 3 3 2 3 2
+2.49 2 2 2 3 2 3 2
+-2.1 -2 -2 -2 -3 -2 -2 -3
+2.0 2 2 2 2 2 2 2
+2.68 2.500 0.00 0.00 1000.00
+--- compare
+true -1 1 true true false
+1.5 100 0 -1.50 1.50 1.5
+--- share
+[33.34, 33.33, 33.33] [-0.02, -0.02, -0.01] [5.00, 3.00, 2.00] [0.03, 0.00, 0.02] [0.00, 0.00]
+--- the names Python uses
+3.675 1.675 2.68 2.67 2.5 2.66
+--- errors
+decimal: not a number: ""
+decimal: not a number: "."
+decimal: not a number: "1,5"
+decimal: not a number: "1.2.3"
+decimal: not a number: "e5"
+decimal: not a number: "0x10"
+decimal: not a number: "1
+2"
+decimal: not a number: "nan"
+decimal: the exponent is too large: "1e4001"
+decimal: not a number: "1e9999999"
+decimal: not a number: "9999999999999999999999999999999999999999..."
+decimal: 0.1 is a float, which is not exact; write it as text: "0.1"
+decimal: 2 is a float, which is not exact; write it as text: "2"
+decimal: needs text, a whole number or a decimal, not bool
+decimal: needs text, a whole number or a decimal, not none
+decimal: needs text, a whole number or a decimal, not list
+decimal: division by zero
+decimal: the number of places must be a whole number from 0 to 4000, not -1
+decimal: unknown rounding "nearest", use one of half_up, half_even, half_down, up, down, ceiling, floor
+decimal: 0.5 is a float, which is not exact; write it as text: "0.5"
+decimal: share needs a number of parts above 0 or a list of weights
+decimal: share needs a number of parts above 0 or a list of weights
+decimal: share needs a number of parts above 0 or a list of weights
+decimal: the weights are all 0
+decimal: a weight must be a whole number of 0 or more, not -1
+decimal: share needs a number of parts above 0 or a list of weights
+--- random
+0
