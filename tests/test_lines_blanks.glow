@@ -1,0 +1,4 @@
+# lines() takes the line end off, \n or \r\n, and nothing else.
+for each s in ["a  \r\nb\t\r\n c \r\n", "a  \nb\t\n", "\r\n\r\n", "", "x", "x\r", " \r\n", "a\rb\r\n", "é \r\n"]:
+    show s.lines()
+end
