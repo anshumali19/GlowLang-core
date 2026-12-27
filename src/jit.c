@@ -1494,8 +1494,10 @@ static uint32_t emit_list_append_fast(JITBuffer *buf, int list_reg, int val_reg,
 /* The next item of a for-each over a list, or the next key of a dict, in rax
    without a call. Anything else (another iterable, a removed key, the end) goes
    to jit_iter_next, which the caller calls next; the jump over that call is
-   returned. */
-static uint32_t emit_iter_next_fast(JITBuffer *buf, int iter_reg) {
+   returned. With a second register, a step takes two items (OP_ITER_NEXT2),
+   from the flat list of pairs: it goes there and rax holds the first. */
+static uint32_t emit_iter_next_fast(JITBuffer *buf, int iter_reg, int second_reg) {
+    int pair = second_reg >= 0;
     JumpList slow = {0};
     emit_mov_rax_reg(buf, iter_reg);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                               // mov rdx, rax
@@ -1517,10 +1519,19 @@ static uint32_t emit_iter_next_fast(JITBuffer *buf, int iter_reg) {
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x52); jit_emit_byte(buf, (uint8_t)offsetof(List, size)); // movsxd r10, dword [rdx + size]
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xd1);                               // cmp rcx, r10
     emit_jcc_to(buf, 0x8d, &slow);                                                                              // jge slow
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, (uint8_t)offsetof(Iterator, index)); // inc qword [rax + index]
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, (uint8_t)offsetof(Iterator, index)); jit_emit_byte(buf, pair ? 2 : 1); // add qword [rax + index], 1 or 2
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x52); jit_emit_byte(buf, (uint8_t)offsetof(List, items)); // mov rdx, [rdx + items]
+    if (pair) {
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x44); jit_emit_byte(buf, 0xca); jit_emit_byte(buf, 0x08); // mov rax, [rdx + rcx*8 + 8]
+        emit_mov_reg_rax(buf, second_reg);
+    }
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0xca);     // mov rax, [rdx + rcx*8]
     uint32_t have_item = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
+    if (pair) {
+        *(uint32_t*)&buf->code[jne_dict + 2] = buf->size - (jne_dict + 6);
+        jump_list_patch(buf, &slow, buf->size);
+        return have_item;
+    }
     *(uint32_t*)&buf->code[jne_dict + 2] = buf->size - (jne_dict + 6);
     jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, 0x7ffd);                              // cmp ecx, 0x7FFD (dict)
     emit_jcc_to(buf, 0x85, &slow);
@@ -2887,7 +2898,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_ITER_NEXT: {
-                uint32_t have = emit_iter_next_fast(&buf, pc->r1);
+                uint32_t have = emit_iter_next_fast(&buf, pc->r1, -1);
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_next);
                 emit_call_rax(&buf);
@@ -2900,7 +2911,8 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             }
-            case OP_ITER_NEXT2:
+            case OP_ITER_NEXT2: {
+                uint32_t have = emit_iter_next_fast(&buf, pc->r1, pc->r2);
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_first);
                 emit_call_rax(&buf);
@@ -2914,7 +2926,11 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_second);
                 emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r2);
+                emit_mov_rax_reg(&buf, pc->r0);
+                emit_jmp_here(&buf, have);
+                emit_mov_reg_rax(&buf, pc->r0);
                 break;
+            }
             case OP_RETURN: {
                 emit_mov_rax_reg(&buf, pc->r0);
                 emit_epilogue(&buf);
@@ -3413,7 +3429,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_ITER_NEXT: {
-                uint32_t have = emit_iter_next_fast(&buf, pc->r1);
+                uint32_t have = emit_iter_next_fast(&buf, pc->r1, -1);
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_next);
                 emit_call_rax(&buf);
@@ -3426,7 +3442,8 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             }
-            case OP_ITER_NEXT2:
+            case OP_ITER_NEXT2: {
+                uint32_t have = emit_iter_next_fast(&buf, pc->r1, pc->r2);
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_first);
                 emit_call_rax(&buf);
@@ -3440,7 +3457,11 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_second);
                 emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r2);
+                emit_mov_rax_reg(&buf, pc->r0);
+                emit_jmp_here(&buf, have);
+                emit_mov_reg_rax(&buf, pc->r0);
                 break;
+            }
             case OP_RETURN: {
                 emit_mov_rax_reg(&buf, pc->r0);
                 jit_baseline_emit_epilogue(&buf);
@@ -3726,7 +3747,8 @@ static uint32_t a64_list_append_fast(A64 *a, int list_reg, int val_reg, int resu
 }
 
 /* As emit_iter_next_fast: the item is in x0. */
-static uint32_t a64_iter_next_fast(A64 *a, int iter_reg) {
+static uint32_t a64_iter_next_fast(A64 *a, int iter_reg, int second_reg) {
+    int pair = second_reg >= 0;
     A64Jumps slow = {{0}, 0};
     a64_load_reg(a, 0, iter_reg);
     a64_emit(a, a64_lsr_imm(9, 0, 48));
@@ -3750,10 +3772,19 @@ static uint32_t a64_iter_next_fast(A64 *a, int iter_reg) {
     a64_emit(a, a64_ldr(11, 11, offsetof(List, items)));
     a64_emit(a, a64_lsl_imm(12, 10, 3));
     a64_emit(a, a64_ldr_reg(0, 11, 12));
-    a64_emit(a, a64_add_imm(10, 10, 1));
+    if (pair) {
+        a64_emit(a, a64_add(11, 11, 12));
+        a64_emit(a, a64_ldr(12, 11, 8));
+        a64_store_reg(a, 12, second_reg);
+    }
+    a64_emit(a, a64_add_imm(10, 10, pair ? 2 : 1));
     a64_emit(a, a64_str(10, 9, offsetof(Iterator, index)));
     uint32_t have_item = a64_b_fwd(a);
     a64_link_here(a, not_list);
+    if (pair) {
+        a64_jumps_link_here(a, &slow);
+        return have_item;
+    }
     a64_emit(a, a64_movz_w(10, 0x7FFD));   /* a dict */
     a64_emit(a, a64_cmp(12, 10));
     a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
@@ -5102,7 +5133,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_store_reg(A, 0, pc->r0);
                 break;
             case OP_ITER_NEXT: {
-                uint32_t have = a64_iter_next_fast(A, pc->r1);
+                uint32_t have = a64_iter_next_fast(A, pc->r1, -1);
                 a64_load_reg(A, 0, pc->r1);
                 a64_call(A, (const void*)jit_iter_next);
                 a64_deopt_check(A, i);   /* a generator: the interpreter steps it */
@@ -5114,7 +5145,8 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_store_reg(A, 0, pc->r0);
                 break;
             }
-            case OP_ITER_NEXT2:
+            case OP_ITER_NEXT2: {
+                uint32_t have = a64_iter_next_fast(A, pc->r1, pc->r2);
                 a64_load_reg(A, 0, pc->r1);
                 a64_call(A, (const void*)jit_iter_pair_first);
                 a64_deopt_check(A, i);   /* a generator: the interpreter steps it */
@@ -5126,7 +5158,11 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_load_reg(A, 0, pc->r1);
                 a64_call(A, (const void*)jit_iter_pair_second);
                 a64_store_reg(A, 0, pc->r2);
+                a64_load_reg(A, 0, pc->r0);
+                a64_link_here(A, have);
+                a64_store_reg(A, 0, pc->r0);
                 break;
+            }
             case OP_RETURN:
                 a64_load_reg(A, 0, pc->r0);
                 a64_epilogue(A);
