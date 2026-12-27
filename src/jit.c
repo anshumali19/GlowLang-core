@@ -416,7 +416,7 @@ static int jit_direct_target(const Instruction *pc, const FuncEntry *target) {
            pc->arg == target->param_count && target->param_count <= 16;
 }
 
-/* A function that calls itself often begins with its simple case, such as
+/* A function often begins with its simple case, such as
    `when n < 2: return n`. A caller that sees the case can take the result
    without making the call. */
 typedef struct {
@@ -427,13 +427,13 @@ typedef struct {
     int number;
 } JitSimpleCase;
 
-/* Does the self-call pc of fe have a simple case that needs no call? Only
-   when all the arguments are given. */
+/* Does the call pc of fe have a simple case that needs no call? Only when
+   all the arguments are given. A method has its object before them. */
 static int jit_simple_case(const Instruction *pc, const FuncEntry *fe, JitSimpleCase *c) {
     const Bytecode *body = fe->body;
     if (!body || body->captures || body->exception_count || fe->rest_param || pc->arg != fe->param_count || body->count < 5) return 0;
     const Instruction *p = body->code;
-    int params = fe->param_count;
+    int params = fe->param_count + (pc->op == OP_CALL_METHOD);
     if (p[0].op != OP_CONST_INT || p[0].r0 < params || p[0].arg < -32768 || p[0].arg > 32767) return 0;
     if (p[1].r1 >= params || p[1].r2 != p[0].r0 || p[1].r0 < params) return 0;
     switch (p[1].op) {
@@ -942,6 +942,30 @@ static void emit_self_call_slow(JITBuffer *buf, FuncEntry *fe, Instruction *pc, 
 
 static void emit_disp32(JITBuffer *buf, size_t off) { jit_emit_u32(buf, (uint32_t)off); }
 
+/* The simple case of a call (jit_simple_case), before the call. Returns
+   the position of the jump over the call, or 0 when there is none. */
+static uint32_t emit_simple_case(JITBuffer *buf, const FuncEntry *fe, const Instruction *pc) {
+    JitSimpleCase c;
+    if (!jit_simple_case(pc, fe, &c)) return 0;
+    uint32_t other[2];
+    emit_mov_rax_reg(buf, pc->r2 + c.tested);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                           // mov rdx, rax
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
+    jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7FF8 (int)
+    other[0] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);         // jne call
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc1);                           // mov rcx, rax
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, (uint32_t)c.with << 16); // cmp rcx, with << 16
+    int not_so = c.op == OP_LT_INT ? 0x8d : c.op == OP_GT_INT ? 0x8e : c.op == OP_LTE_INT ? 0x8f : c.op == OP_GTE_INT ? 0x8c : c.op == OP_NEQ ? 0x84 : 0x85;
+    other[1] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, (uint8_t)not_so); jit_emit_u32(buf, 0); // jump to the call
+    if (c.param < 0) emit_mov_rax_imm64(buf, value_int(c.number));
+    else if (c.param != c.tested) emit_mov_rax_reg(buf, pc->r2 + c.param);
+    emit_mov_reg_rax(buf, pc->r0);
+    uint32_t done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
+    for (int k = 0; k < 2; k++) *(uint32_t*)&buf->code[other[k] + 2] = buf->size - (other[k] + 6);
+    return done;
+}
+
 /* A call that stays in compiled code. `self` is a function calling itself
    (OP_CALL_SELF_FAST); otherwise the callee is another function, known when
    this code is compiled, or a method (OP_CALL_METHOD): then the object must be
@@ -962,7 +986,7 @@ static void emit_disp32(JITBuffer *buf, size_t off) { jit_emit_u32(buf, (uint32_
    entry, r10 = the new frame. */
 static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc, Instruction *orig_pc, int i, int self) {
     Bytecode *body = fe->body;
-    uint32_t slow[12]; int nslow = 0;
+    uint32_t slow[12], simple = 0; int nslow = 0;
     int slack = self ? 4 : 16, method = pc->op == OP_CALL_METHOD;
     if (method) {
         emit_mov_rax_reg(buf, pc->r1);
@@ -985,6 +1009,7 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
         emit_mov_rcx_imm64(buf, (uintptr_t)body);
         jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0x08);                           // cmp [r8], rcx
         slow[nslow++] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow (redefined)
+        simple = emit_simple_case(buf, fe, pc);
         emit_mov_r8_imm64(buf, (uintptr_t)&body->direct_entry);
         jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x00);                           // mov r8, [r8]
         jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x85); jit_emit_byte(buf, 0xc0);                           // test r8, r8
@@ -1103,33 +1128,10 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
     emit_side_exit(buf, i);
     if (pos < buf->size) buf->code[pos] = (uint8_t)(buf->size - (pos + 1));
     if (self) emit_mov_reg_rax(buf, pc->r0);
+    if (simple) *(uint32_t*)&buf->code[simple + 1] = buf->size - (simple + 5);
     uint32_t jmp_done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
     for (int k = 0; k < nslow; k++) *(uint32_t*)&buf->code[slow[k] + 2] = buf->size - (slow[k] + 6);
     return jmp_done;
-}
-
-/* The simple case of a self-call (jit_simple_case), before the call. Returns
-   the position of the jump over the call, or 0 when there is none. */
-static uint32_t emit_simple_case(JITBuffer *buf, const FuncEntry *fe, const Instruction *pc) {
-    JitSimpleCase c;
-    if (!jit_simple_case(pc, fe, &c)) return 0;
-    uint32_t other[2];
-    emit_mov_rax_reg(buf, pc->r2 + c.tested);
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                           // mov rdx, rax
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
-    jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7FF8 (int)
-    other[0] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);         // jne call
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc1);                           // mov rcx, rax
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe1); jit_emit_byte(buf, 0x10); // shl rcx, 16
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, (uint32_t)c.with << 16); // cmp rcx, with << 16
-    int not_so = c.op == OP_LT_INT ? 0x8d : c.op == OP_GT_INT ? 0x8e : c.op == OP_LTE_INT ? 0x8f : c.op == OP_GTE_INT ? 0x8c : c.op == OP_NEQ ? 0x84 : 0x85;
-    other[1] = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, (uint8_t)not_so); jit_emit_u32(buf, 0); // jump to the call
-    if (c.param < 0) emit_mov_rax_imm64(buf, value_int(c.number));
-    else if (c.param != c.tested) emit_mov_rax_reg(buf, pc->r2 + c.param);
-    emit_mov_reg_rax(buf, pc->r0);
-    uint32_t done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
-    for (int k = 0; k < 2; k++) *(uint32_t*)&buf->code[other[k] + 2] = buf->size - (other[k] + 6);
-    return done;
 }
 
 static void emit_self_call_direct(JITBuffer *buf, FuncEntry *fe, Instruction *pc, int i) {

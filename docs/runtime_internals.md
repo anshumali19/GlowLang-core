@@ -88,9 +88,10 @@ On x86-64, compiled code jumps straight into the compiled code of a function it 
 same for a method while the object is of the class that this call saw last; an object of another
 class goes through the runtime, which finds the method of its class.
 
-When a function starts with a simple case, such as `when n < 2: return n`, a call it makes to itself
+When a function starts with a simple case, such as `when n < 2: return n`, a direct call of it
 checks that case first and takes the result without a call. The test must compare a parameter with
-a whole number, and the result must be a parameter or a whole number.
+a whole number, and the result must be a parameter or a whole number. On ARM64 only a call that a
+function makes to itself does this.
 
 ---
 
