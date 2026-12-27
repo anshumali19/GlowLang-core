@@ -1200,13 +1200,7 @@ static Value d_items(int argc, Value *args) {
 }
 static Value d_copy(int argc, Value *args) {
     (void)argc;
-    Dict *src = AS_DICT(args[0]);
-    Value out = value_dict(dict_new(src->size > 4 ? src->size * 2 : 8));
-    for (int i = 0; i < src->capacity; i++) {
-        if (GET_TYPE(src->keys[i]) == VAL_NONE) continue;
-        dict_set_v(AS_DICT(out), src->keys[i], src->values[i]);
-    }
-    return out;
+    return value_dict(dict_copied(AS_DICT(args[0])));
 }
 static Value d_is_empty(int argc, Value *args) { (void)argc; return value_bool(AS_DICT(args[0])->size == 0); }
 

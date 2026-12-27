@@ -1,0 +1,51 @@
+# Copies of dicts of every size, also after removals.
+func same(a, b):
+    return a == b and a.keys() == b.keys()
+end
+let bad = 0
+for each size in range(70):
+    let d = {}
+    for each i in range(size):
+        d["key" + str(i)] = [i]
+    end
+    let c = d.copy()
+    when not same(c, d):
+        bad = bad + 1
+    end
+    # the copy is a dict of its own, and keeps growing and shrinking
+    for each i in range(40):
+        c["more" + str(i)] = i
+    end
+    for each i in range(0, size, 2):
+        c.remove("key" + str(i))
+    end
+    when len(d) != size or len(c) != size + 40 - (size + 1) // 2 or c["more39"] != 39:
+        bad = bad + 1
+    end
+    when size > 0 and (d["key0"][0] != 0 or "key0" in c or c.get("key1", [1]) != [1]):
+        bad = bad + 1
+    end
+    # a copy of one with removed entries, and of one that is mostly empty
+    let e = c.copy()
+    when not same(e, c):
+        bad = bad + 1
+    end
+    for each i in range(1, 40):
+        c.remove("more" + str(i))
+    end
+    e = c.copy()
+    e["last"] = none
+    when len(e) != len(c) + 1 or e.keys()[len(c)] != "last" or "last" in c:
+        bad = bad + 1
+    end
+end
+show bad
+let shared = {"list": [1]}
+let two = shared.copy()
+two["list"].push(2)
+show shared, {}.copy(), {"é": none, 5: 6}.copy()
+let kept = []
+for each i in range(3000):
+    kept.push({"a": [i], "b": str(i), "c": i + 0.5, "d": i, "e": none}.copy())
+end
+show kept[0], kept[2999], len(kept)
