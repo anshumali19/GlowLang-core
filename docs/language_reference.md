@@ -1692,7 +1692,7 @@ Every name below exists in the runtime (checked against `<module>.keys()`).
 | `format(value, spec)` | Text for a value: `format(3.14159, ".2f")` is `"3.14"`. Spec: `[[fill]align][sign][0][width][,][.precision][type]` with align `<` `>` `^` `=`, sign `+` or space, type `d` `f` `e` `g` `%` `x` `X` `o` `b` `s` |
 | `append(list, x)` | Add to a list |
 | `pairs(x)` | `[index, item]` / `[key, value]` pairs |
-| `abs`, `min`, `max`, `sum`, `round`, `floor`, `ceil` | Numbers (`min`/`max` take values or one list; `round(x, 2)` rounds to 2 decimal places, `round(x, -2)` to hundreds) |
+| `abs`, `min`, `max`, `sum`, `round`, `floor`, `ceil` | Numbers (`min`/`max` take values or one list; `round(x, 2)` rounds to 2 decimal places, `round(x, -2)` to hundreds). Whole numbers stay exact at any size |
 | `random()`, `random_int(lo, hi)`, `random_seed(n)` | A float in [0, 1); a whole number from lo to hi inclusive; restart the sequence for repeatable runs (xoshiro256\*\*; for secrets use `crypto.random_bytes`) |
 | `sorted(list, key, descending)`, `reversed(x)` | New ordered list (or reversed string) |
 | `input(prompt)` / `ask(prompt)` | Read a line from standard input (`none` at end of input) |

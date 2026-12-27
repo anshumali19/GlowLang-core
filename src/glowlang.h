@@ -513,6 +513,11 @@ extern Value jit_int_mul(Value a, Value b);
 Value jit_mod_helper(Value a, Value b);
 Value jit_pow_helper(Value a, Value b);
 Value jit_neg_helper(Value v);
+/* What a + b, a - b, a * b and a // b do with two numbers. */
+Value jit_int_add(Value a, Value b);
+Value jit_int_sub(Value a, Value b);
+Value jit_int_mul(Value a, Value b);
+Value jit_floordiv_helper(Value a, Value b);
 Value jit_bitand_helper(Value a, Value b);
 Value jit_bitor_helper(Value a, Value b);
 Value jit_bitxor_helper(Value a, Value b);
