@@ -1470,6 +1470,7 @@ uint32_t glow_key_hash(const char *s, size_t len) {
 static void dict_set_block(Dict *d, void *block, int cap) {
     if (block != (void*)(d + 1)) {
         gc_note_external_storage(&d->obj);
+        gc_count_outside((int64_t)DICT_BLOCK_SIZE(cap));
         glow_advise_huge_pages(block, DICT_BLOCK_SIZE(cap));
     }
     d->keys = (Value*)block;
@@ -1486,7 +1487,10 @@ static int dict_is_inline(Dict *d) { return (void*)d->keys == (void*)(d + 1); }
 
 /* Free a dict's storage block unless it lives inside the Dict. */
 void dict_free_storage(Dict *d) {
-    if (d->keys && !dict_is_inline(d)) free(d->keys);
+    if (d->keys && !dict_is_inline(d)) {
+        free(d->keys);
+        gc_count_outside(-(int64_t)DICT_BLOCK_SIZE(d->capacity));
+    }
     d->keys = NULL; d->values = NULL; d->index = NULL;
 }
 
@@ -1549,7 +1553,7 @@ static void dict_grow(Dict *d) {
     int cap = d->capacity;
     if ((d->size + 1) * 2 > cap) cap *= 2;
     Value *old_keys = d->keys, *old_values = d->values;
-    int old_used = d->used, was_inline = dict_is_inline(d);
+    int old_used = d->used, old_cap = d->capacity, was_inline = dict_is_inline(d);
     void *block;
     Value saved[2 * DICT_INLINE_CAP];
     if (cap == d->capacity && was_inline) {
@@ -1568,7 +1572,10 @@ static void dict_grow(Dict *d) {
         if (GET_TYPE(old_keys[i]) == VAL_NONE) continue;
         d->keys[n] = old_keys[i]; d->values[n] = old_values[i]; n++;
     }
-    if (!was_inline) free(old_keys);
+    if (!was_inline) {
+        free(old_keys);
+        gc_count_outside(-(int64_t)DICT_BLOCK_SIZE(old_cap));
+    }
     d->used = n; d->size = n;
     for (int e=0; e<n; e++) dict_index_insert(d, e, DICT_KEY_HASH(d, e));
 }
@@ -1764,6 +1771,7 @@ List* list_alloc(int sz, int stack) {
         if (!l->items) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
         glow_advise_huge_pages(l->items, (size_t)sz * sizeof(Value));
         gc_note_external_storage(&l->obj);
+        gc_count_outside((int64_t)sz * (int64_t)sizeof(Value));
     }
     l->capacity = sz;
     l->size = 0;
@@ -1774,25 +1782,33 @@ List* list_new(int sz) { return list_alloc(sz, 0); }
 
 /* Free a list's item array unless it lives inside the List. */
 void list_free_storage(List *l) {
-    if (l->items && !list_is_inline(l)) free(l->items);
+    if (l->items && !list_is_inline(l)) {
+        free(l->items);
+        gc_count_outside(-(int64_t)l->capacity * (int64_t)sizeof(Value));
+    }
     l->items = NULL;
+}
+/* A function of its own: written into list_push it would slow every push. */
+static GLOW_NOINLINE void list_grow_push(List *l, Value v) {
+    int cap = l->capacity < 4 ? 8 : l->capacity * 2;
+    Value *items;
+    if (list_is_inline(l) || !l->items) {
+        items = malloc(sizeof(Value) * (size_t)cap);
+        if (items && l->size) memcpy(items, l->items, sizeof(Value) * (size_t)l->size);
+        gc_note_external_storage(&l->obj);
+        gc_count_outside((int64_t)cap * (int64_t)sizeof(Value));
+    } else {
+        items = realloc(l->items, sizeof(Value) * (size_t)cap);
+        gc_count_outside((int64_t)(cap - l->capacity) * (int64_t)sizeof(Value));
+    }
+    if (!items) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    glow_advise_huge_pages(items, sizeof(Value) * (size_t)cap);
+    l->items = items; l->capacity = cap;
+    items[l->size++] = v;
 }
 void list_push(List *l, Value v) {
     gc_write_barrier_list(l, l->size);
-    if (l->size >= l->capacity) {
-        int cap = l->capacity < 4 ? 8 : l->capacity * 2;
-        Value *items;
-        if (list_is_inline(l) || !l->items) {
-            items = malloc(sizeof(Value) * (size_t)cap);
-            if (items && l->size) memcpy(items, l->items, sizeof(Value) * (size_t)l->size);
-            gc_note_external_storage(&l->obj);
-        } else {
-            items = realloc(l->items, sizeof(Value) * (size_t)cap);
-        }
-        if (!items) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
-        glow_advise_huge_pages(items, sizeof(Value) * (size_t)cap);
-        l->items = items; l->capacity = cap;
-    }
+    if (l->size >= l->capacity) { list_grow_push(l, v); return; }
     l->items[l->size++] = v;
 }
 
@@ -2763,6 +2779,7 @@ static Value native_os_gc_info(int argc, Value *args) {
     dict_set(d, "allocated", value_int(glow_heap->allocated));
     dict_set(d, "threshold", value_int(glow_heap->threshold));
     dict_set(d, "shared", value_int(glow_heap->external));
+    dict_set(d, "outside", value_int(glow_heap->outside));
     dict_set(d, "system_blocks", value_int((int64_t)gc_system_blocks()));
     return value_dict(d);
 }

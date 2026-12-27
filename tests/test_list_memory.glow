@@ -1,0 +1,34 @@
+# Lists and dicts that are dropped again must not pile up: their items lie
+# outside the collector's heap, and it counts them. Without that the first loop
+# held 1.5 GB at its end.
+func held(make):
+    let keep = [none] * 100
+    let most = 0
+    for each i in range(20000):
+        keep[i % 100] = make(i)
+        when i % 100 == 0:
+            most = max(most, os.gc_info()["outside"])
+        end
+    end
+    return most // 1000000
+end
+let lists = held(lambda(i):
+    return [0] * 10000
+end)
+show lists < 400, lists > 5
+let dicts = held(lambda(i):
+    let d = {}
+    for each j in range(1000):
+        d[j] = i
+    end
+    return d
+end)
+show dicts < 400, dicts > 1
+let pushed = held(lambda(i):
+    let l = []
+    for each j in range(3000):
+        l.push(j)
+    end
+    return l
+end)
+show pushed < 400, pushed > 1, os.gc_info()["outside"] >= 0
