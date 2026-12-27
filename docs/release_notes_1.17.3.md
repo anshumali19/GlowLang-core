@@ -41,7 +41,8 @@ as one number instead of being negated each time. Both also help programs outsid
 The 51 benchmark programs in `benchmarks/` take the same time as with 1.17.2 on average (ratio 1.001):
 they hardly use these things. The gain is in programs that do.
 
-Windows was compiled and tested but its speed has not been measured yet.
+On Windows, energy was measured after the release and is level with 1.17.2 on seven programs
+([results](../benchmarks/RESULTS-energy-windows.md)); the operations above were not timed there.
 
 ## Testing
 
