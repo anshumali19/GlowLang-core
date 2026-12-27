@@ -938,7 +938,7 @@ static void emit_mov_arg5_imm64(JITBuffer *buf, uint64_t imm) {
     emit_mov_r8_imm64(buf, imm);
 #endif
 }
-/* Self-recursion: jit_self_call_direct(fe, &R[r2]) always completes the call;
+/* Self-recursion: jit_self_call_direct(fe, &R[r2], arg) always completes the call;
    it returns the deopt sentinel only when the call raised, and then the
    interpreter takes over at this instruction to unwind. */
 static void emit_deopt_check(JITBuffer *buf, int i);
@@ -947,6 +947,7 @@ static void emit_self_call_slow(JITBuffer *buf, FuncEntry *fe, Instruction *pc, 
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xc2); jit_emit_u32(buf, pc->r2 * 8);
     emit_mov_arg2_r10(buf);
     emit_mov_arg1_imm64(buf, (uintptr_t)fe);
+    emit_mov_arg3_imm64(buf, (uint64_t)pc->arg);
     emit_mov_rax_imm64(buf, (uintptr_t)jit_self_call_direct);
     emit_call_rax(buf);
     emit_deopt_check(buf, i);
@@ -1062,7 +1063,8 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
         jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x0b);                           // mov rcx, [r11] (vm_stack)
         jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8d); jit_emit_byte(buf, 0x14); jit_emit_byte(buf, 0xd1); // lea r10, [rcx + rdx*8]
         for (int k = 0; k < fe->param_count; k++) {
-            emit_mov_rax_reg(buf, pc->r2 + k);
+            if (k < pc->arg) emit_mov_rax_reg(buf, pc->r2 + k);
+            else emit_mov_rax_imm64(buf, value_none());                                                         // an argument not given
             jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x82); jit_emit_u32(buf, (uint32_t)(k * 8)); // mov [r10 + k*8], rax
         }
     }
@@ -4219,7 +4221,8 @@ static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruct
     } else {
         a64_frame_at_old_top(a, 0);
         for (int k = 0; k < fe->param_count; k++) {
-            a64_load_reg(a, 10, pc->r2 + k);
+            if (k < pc->arg) a64_load_reg(a, 10, pc->r2 + k);
+            else a64_mov_imm(a, 10, value_none());   /* an argument not given */
             a64_emit(a, a64_str(10, 0, (uint32_t)k * 8));
         }
     }
@@ -4598,6 +4601,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                     uint32_t done = direct ? a64_direct_call(A, fe, pc, NULL, i, 1) : 0;
                     a64_mov_imm(A, 0, (uintptr_t)fe);
                     a64_addr_reg(A, 1, pc->r2);
+                    a64_mov_imm(A, 2, (uint64_t)pc->arg);
                     a64_call(A, (const void*)jit_self_call_direct);
                     a64_deopt_check(A, i);
                     a64_store_reg(A, 0, pc->r0);

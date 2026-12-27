@@ -1,0 +1,70 @@
+# A compiled function that calls itself with an argument left out gets the
+# default for it, not a value left over from another call.
+func total_to(n, start = 0):
+    when n == 0:
+        return start
+    end
+    let r = total_to(n - 1)
+    return r + n + start
+end
+func bare(n, extra):
+    when n == 0:
+        return extra
+    end
+    let r = bare(n - 1)
+    return [r, n]
+end
+func with_list(n, seen = []):
+    seen.push(n)
+    when n == 0:
+        return seen
+    end
+    let r = with_list(n - 1)
+    return r + seen
+end
+func deep(n, start = 5):
+    when n == 0:
+        return start
+    end
+    let r = deep(n - 1)
+    return r + 1
+end
+class Tree:
+    func depth(n, step = 1):
+        when n == 0:
+            return 0
+        end
+        let r = self.depth(n - 1)
+        return r + step
+    end
+end
+let tree = Tree()
+let wrong = 0
+let once = with_list(3)
+every r from 1 to 3000:
+    when total_to(5) != 15 or total_to(3, 7) != 13 or bare(2) != [[none, 1], 2] or tree.depth(4) != 4:
+        wrong = wrong + 1
+    end
+    when len(with_list(3)) != 4:
+        wrong = wrong + 1
+    end
+end
+show wrong, total_to(5), total_to(3, 7), bare(3), tree.depth(6, 2)
+show deep(3000)
+
+func outer(k):
+    func inner(n, add = 10):
+        when n == 0:
+            return add + k
+        end
+        let r = inner(n - 1)
+        return r + n
+    end
+    return inner
+end
+let f = outer(100)
+let sum_of = 0
+every r from 1 to 3000:
+    sum_of = sum_of + f(3)
+end
+show sum_of, f(0), f(0, 1)
