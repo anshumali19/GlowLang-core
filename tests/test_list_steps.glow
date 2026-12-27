@@ -1,0 +1,105 @@
+# Compiled code takes the next item of a list, the next key of a dict and the
+# next item of a comprehension without a call. The cases where it must not.
+func doubled(xs):
+    return [x * 2 for each x in xs]
+end
+func pairs(xs):
+    return [[x, x + 1] for each x in xs when x % 3 == 0]
+end
+func keys_of(d):
+    let out = []
+    for each k in d:
+        out.push(k)
+    end
+    return out
+end
+func grow(xs, limit):
+    let seen = 0
+    for each x in xs:
+        when len(xs) < limit:
+            xs.push(str(x))
+        end
+        seen = seen + 1
+    end
+    return seen
+end
+func shrink(xs):
+    let seen = []
+    for each x in xs:
+        seen.push(x)
+        when len(xs) > 2:
+            xs.pop()
+        end
+    end
+    return seen
+end
+func drop_keys(d):
+    let seen = []
+    for each k in d:
+        seen.push(k)
+        when k == "b":
+            d.remove("c")
+            d["z"] = 1
+        end
+    end
+    return seen
+end
+func each_of(things):
+    let out = []
+    for each t in things:
+        out.push([str(p) for each p in t])
+    end
+    return out
+end
+func raises(xs):
+    try:
+        return [10 // x for each x in xs]
+    catch e:
+        return str(e)
+    end
+end
+
+# Hot enough to be compiled, each result checked against the first one.
+let same = true
+every r from 1 to 3000:
+    let a = doubled([1, 2.5, 3])
+    let b = keys_of({"a": 1, "b": none})
+    when a != [2, 5.0, 6] or b != ["a", "b"] or pairs([0, 1, 3]) != [[0, 1], [3, 4]]:
+        same = false
+    end
+    when shrink([1, 2, 3, 4, 5]) != [1, 2, 3] or grow([1], 4) != 4 or len(drop_keys({"a": 1, "b": 2, "c": 3})) != 3:
+        same = false
+    end
+    when raises([1, 5]) != [10, 2]:
+        same = false
+    end
+end
+show same
+
+show doubled([]), keys_of({}), pairs([])
+show doubled(range(4)), doubled({1, 2})
+show shrink([1, 2, 3, 4, 5]), grow([1], 6)
+show drop_keys({"a": 1, "b": 2, "c": 3, "d": 4})
+show each_of([[1, none], {"k": 1}, "aé", range(2), {7}, []])
+show raises([1, 0]), raises([2, "x"])
+
+# A list that has been kept for long takes new items that nothing else holds.
+let kept = [[] for each i in range(50)]
+func fill(kept, n):
+    every i from 1 to n:
+        for each one in kept:
+            one.push("item " + str(i))
+        end
+    end
+end
+fill(kept, 4000)
+let whole = true
+for each one in kept:
+    when len(one) != 4000 or one[0] != "item 1" or one[3999] != "item 4000":
+        whole = false
+    end
+end
+show whole
+
+let big = [str(i) for each i in range(60000)]
+show len(big), big[0], big[59999]

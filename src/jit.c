@@ -419,6 +419,14 @@ static void jit_variables(const Bytecode *bc, const FuncEntry *fe, int *start, i
 }
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || defined(_M_ARM64)
+/* Is this list.push(v), or append or add: one item put at the end of a list? */
+static int jit_is_list_append(Instruction *pc) {
+    const char *n = (const char*)pc->ptr;
+    return pc->op == OP_CALL_METHOD && pc->arg == 1 && n &&
+           (strcmp(n, "push") == 0 || strcmp(n, "append") == 0 || strcmp(n, "add") == 0);
+}
+#define APPEND_VALUE(pc) ((pc)->r2 + ((pc)->is_method ? 1 : 0))
+
 /* Can instruction pc (an OP_CALL of the function target) be a direct call?
    The argument count must be exactly the parameter count: the helper copes
    with any other, and stays the path for those, and for nested functions,
@@ -1446,24 +1454,18 @@ static void emit_fast_store_index(JITBuffer *buf, Instruction *pc, int i, int lo
    returns the list. While there is spare capacity the item is stored here;
    anything else (not a list, a full list that must grow) jumps to the
    ordinary method call the caller emits at the returned patch position. */
-static int jit_is_list_append(Instruction *pc) {
-    const char *n = (const char*)pc->ptr;
-    return pc->op == OP_CALL_METHOD && pc->arg == 1 && n &&
-           (strcmp(n, "push") == 0 || strcmp(n, "append") == 0 || strcmp(n, "add") == 0);
-}
-static void emit_list_append_fast(JITBuffer *buf, Instruction *pc, uint32_t *jne_list, uint32_t *jae_full, uint32_t *jmp_done) {
-    int val_reg = pc->r2 + (pc->is_method ? 1 : 0);
-    emit_mov_rax_reg(buf, pc->r1); // RAX = receiver
+static uint32_t emit_list_append_fast(JITBuffer *buf, int list_reg, int val_reg, int result_reg) {
+    emit_mov_rax_reg(buf, list_reg); // RAX = receiver
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2); // mov rdx, rax
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
     jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xfc); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7ffc (VAL_LIST)
-    *jne_list = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);
+    uint32_t jne_list = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10); // shl rax, 16
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe8); jit_emit_byte(buf, 0x10); // shr rax, 16 (List*)
     jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2); // mov r10, rax
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4a); jit_emit_byte(buf, 0x24); // mov ecx, [r10 + 36] (size)
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x3b); jit_emit_byte(buf, 0x4a); jit_emit_byte(buf, 0x28); // cmp ecx, [r10 + 40] (capacity)
-    *jae_full = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x83); jit_emit_u32(buf, 0);
+    uint32_t jae_full = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x83); jit_emit_u32(buf, 0);
     /* Write barrier: a young list, or an old one remembered from an index
        at or below its size, appends here; otherwise the method call does. */
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x80); jit_emit_byte(buf, 0x7a); jit_emit_byte(buf, JIT_OFF_GENERATION); jit_emit_byte(buf, 0x00); // cmp byte [r10 + generation], 0
@@ -1477,13 +1479,67 @@ static void emit_list_append_fast(JITBuffer *buf, Instruction *pc, uint32_t *jne
     emit_mov_rax_reg(buf, val_reg);
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0xca); // mov [rdx + rcx*8], rax
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x42); jit_emit_byte(buf, 0x24); // inc dword [r10 + 36]
-    emit_mov_rax_reg(buf, pc->r1);
-    emit_mov_reg_rax(buf, pc->r0); // append returns the list
-    *jmp_done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
-    *(uint32_t*)&buf->code[*jne_list + 2] = buf->size - (*jne_list + 6);
-    *(uint32_t*)&buf->code[*jae_full + 2] = buf->size - (*jae_full + 6);
+    if (result_reg >= 0) {   // push returns the list
+        emit_mov_rax_reg(buf, list_reg);
+        emit_mov_reg_rax(buf, result_reg);
+    }
+    uint32_t jmp_done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
+    *(uint32_t*)&buf->code[jne_list + 2] = buf->size - (jne_list + 6);
+    *(uint32_t*)&buf->code[jae_full + 2] = buf->size - (jae_full + 6);
     *(uint32_t*)&buf->code[je_not_rem + 2] = buf->size - (je_not_rem + 6);
     *(uint32_t*)&buf->code[jl_below + 2] = buf->size - (jl_below + 6);
+    return jmp_done;
+}
+
+/* The next item of a for-each over a list, or the next key of a dict, in rax
+   without a call. Anything else (another iterable, a removed key, the end) goes
+   to jit_iter_next, which the caller calls next; the jump over that call is
+   returned. */
+static uint32_t emit_iter_next_fast(JITBuffer *buf, int iter_reg) {
+    JumpList slow = {0};
+    emit_mov_rax_reg(buf, iter_reg);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                               // mov rdx, rax
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30);     // shr rdx, 48
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_u32(buf, 0x7ffe);                              // cmp edx, 0x7FFE (object)
+    emit_jcc_to(buf, 0x85, &slow);                                                                              // jne slow
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10);     // shl rax, 16
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe8); jit_emit_byte(buf, 0x10);     // shr rax, 16
+    jit_emit_byte(buf, 0x80); jit_emit_byte(buf, 0x78); jit_emit_byte(buf, (uint8_t)offsetof(GCObject, type)); jit_emit_byte(buf, OBJ_ITERATOR); // cmp byte [rax + type], OBJ_ITERATOR
+    emit_jcc_to(buf, 0x85, &slow);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x50); jit_emit_byte(buf, (uint8_t)offsetof(Iterator, iterable)); // mov rdx, [rax + iterable]
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd1);                               // mov rcx, rdx
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe9); jit_emit_byte(buf, 0x30);     // shr rcx, 48
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe2); jit_emit_byte(buf, 0x10);     // shl rdx, 16
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x10);     // shr rdx, 16
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, 0x7ffc);                              // cmp ecx, 0x7FFC (list)
+    uint32_t jne_dict = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, (uint8_t)offsetof(Iterator, index)); // mov rcx, [rax + index]
+    jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x52); jit_emit_byte(buf, (uint8_t)offsetof(List, size)); // movsxd r10, dword [rdx + size]
+    jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xd1);                               // cmp rcx, r10
+    emit_jcc_to(buf, 0x8d, &slow);                                                                              // jge slow
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, (uint8_t)offsetof(Iterator, index)); // inc qword [rax + index]
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x52); jit_emit_byte(buf, (uint8_t)offsetof(List, items)); // mov rdx, [rdx + items]
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0xca);     // mov rax, [rdx + rcx*8]
+    uint32_t have_item = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
+    *(uint32_t*)&buf->code[jne_dict + 2] = buf->size - (jne_dict + 6);
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, 0x7ffd);                              // cmp ecx, 0x7FFD (dict)
+    emit_jcc_to(buf, 0x85, &slow);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, (uint8_t)offsetof(Iterator, index)); // mov rcx, [rax + index]
+    jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x52); jit_emit_byte(buf, (uint8_t)offsetof(Dict, capacity)); // movsxd r10, dword [rdx + capacity]
+    jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xd1);                               // cmp rcx, r10
+    emit_jcc_to(buf, 0x8d, &slow);                                                                              // jge slow
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x52); jit_emit_byte(buf, (uint8_t)offsetof(Dict, keys)); // mov rdx, [rdx + keys]
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x14); jit_emit_byte(buf, 0xca);     // mov rdx, [rdx + rcx*8]
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd1);                               // mov rcx, rdx
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe9); jit_emit_byte(buf, 0x30);     // shr rcx, 48
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xf9); jit_emit_u32(buf, 0x7ffb);                              // cmp ecx, 0x7FFB (a key, not a gap)
+    emit_jcc_to(buf, 0x85, &slow);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, (uint8_t)offsetof(Iterator, index)); // inc qword [rax + index]
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd0);                               // mov rax, rdx
+    uint32_t have_key = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
+    *(uint32_t*)&buf->code[have_item + 1] = have_key - (have_item + 5);
+    jump_list_patch(buf, &slow, buf->size);
+    return have_key;
 }
 
 /* len(xs) with xs a list or a buffer, without a call; a test that fails jumps
@@ -2636,9 +2692,8 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 break;
             }
             case OP_CALL_METHOD: {
-                uint32_t ap_list = 0, ap_full = 0, ap_done = 0;
                 int ap = jit_is_list_append(pc);
-                if (ap) emit_list_append_fast(&buf, pc, &ap_list, &ap_full, &ap_done);
+                uint32_t ap_done = ap ? emit_list_append_fast(&buf, pc->r1, APPEND_VALUE(pc), pc->r0) : 0;
                 FuncEntry *method = x86_direct ? jit_method_target(orig_pc) : NULL;
                 uint32_t direct_done = method ? emit_direct_call(&buf, method, pc, orig_pc, i, 0) : 0;
                 emit_mov_arg1_reg(&buf, pc->r1);
@@ -2653,7 +2708,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 emit_mov_reg_rax(&buf, pc->r0);
                 emit_exception_check(&buf, i);
                 if (method) emit_jmp_here(&buf, direct_done);
-                if (ap) *(uint32_t*)&buf.code[ap_done + 1] = buf.size - (ap_done + 5);
+                if (ap) emit_jmp_here(&buf, ap_done);
                 break;
             }
             case OP_TAIL_CALL: {
@@ -2816,19 +2871,23 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 emit_call_rax(&buf);
                 emit_exception_check(&buf, i);
                 break;
-            case OP_APPEND:
+            case OP_APPEND: {
+                uint32_t done = emit_list_append_fast(&buf, pc->r0, pc->r1, -1);
                 emit_mov_arg1_reg(&buf, pc->r0);
                 emit_mov_arg2_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_append);
                 emit_call_rax(&buf);
+                emit_jmp_here(&buf, done);
                 break;
+            }
             case OP_ITER_START:
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_start);
                 emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
-            case OP_ITER_NEXT:
+            case OP_ITER_NEXT: {
+                uint32_t have = emit_iter_next_fast(&buf, pc->r1);
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_next);
                 emit_call_rax(&buf);
@@ -2837,8 +2896,10 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x39); jit_emit_byte(&buf, 0xc8); // cmp rax, rcx
                 jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x84);                          // je: the loop is over
                 jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++;
+                emit_jmp_here(&buf, have);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
+            }
             case OP_ITER_NEXT2:
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_first);
@@ -3156,9 +3217,8 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 break;
             }
             case OP_CALL_METHOD: {
-                uint32_t ap_list = 0, ap_full = 0, ap_done = 0;
                 int ap = jit_is_list_append(pc);
-                if (ap) emit_list_append_fast(&buf, pc, &ap_list, &ap_full, &ap_done);
+                uint32_t ap_done = ap ? emit_list_append_fast(&buf, pc->r1, APPEND_VALUE(pc), pc->r0) : 0;
                 FuncEntry *method = x86_direct ? jit_method_target(orig_pc) : NULL;
                 uint32_t direct_done = method ? emit_direct_call(&buf, method, pc, orig_pc, i, 0) : 0;
                 emit_mov_arg1_reg(&buf, pc->r1);
@@ -3173,7 +3233,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_reg_rax(&buf, pc->r0);
                 emit_exception_check(&buf, i);
                 if (method) emit_jmp_here(&buf, direct_done);
-                if (ap) *(uint32_t*)&buf.code[ap_done + 1] = buf.size - (ap_done + 5);
+                if (ap) emit_jmp_here(&buf, ap_done);
                 break;
             }
             case OP_TAIL_CALL: {
@@ -3337,19 +3397,23 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_call_rax(&buf);
                 emit_exception_check(&buf, i);
                 break;
-            case OP_APPEND:
+            case OP_APPEND: {
+                uint32_t done = emit_list_append_fast(&buf, pc->r0, pc->r1, -1);
                 emit_mov_arg1_reg(&buf, pc->r0);
                 emit_mov_arg2_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_append);
                 emit_call_rax(&buf);
+                emit_jmp_here(&buf, done);
                 break;
+            }
             case OP_ITER_START:
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_start);
                 emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
-            case OP_ITER_NEXT:
+            case OP_ITER_NEXT: {
+                uint32_t have = emit_iter_next_fast(&buf, pc->r1);
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_next);
                 emit_call_rax(&buf);
@@ -3358,8 +3422,10 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x39); jit_emit_byte(&buf, 0xc8); // cmp rax, rcx
                 jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x84);                          // je: the loop is over
                 jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++;
+                emit_jmp_here(&buf, have);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
+            }
             case OP_ITER_NEXT2:
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_first);
@@ -3624,6 +3690,90 @@ static void a64_addr_reg(A64 *a, int rd, int reg) {
 static void a64_call(A64 *a, const void *fn) {
     a64_mov_imm(a, 16, (uintptr_t)fn);
     a64_emit(a, a64_blr(16));
+}
+
+/* As emit_list_append_fast. */
+static uint32_t a64_list_append_fast(A64 *a, int list_reg, int val_reg, int result_reg) {
+    A64Jumps slow = {{0}, 0};
+    a64_load_reg(a, 0, list_reg);
+    a64_emit(a, a64_lsr_imm(9, 0, 48));
+    a64_emit(a, a64_movz_w(10, 0x7FFC));   /* a list */
+    a64_emit(a, a64_cmp(9, 10));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+    a64_emit(a, a64_ubfx(9, 0, 0, 48));
+    a64_emit(a, a64_ldr_w(10, 9, offsetof(List, size)));
+    a64_emit(a, a64_ldr_w(11, 9, offsetof(List, capacity)));
+    a64_emit(a, a64_cmp(10, 11));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_HS));   /* it must grow */
+    a64_emit(a, a64_ldrb(11, 9, offsetof(GCObject, generation)));
+    uint32_t young = a64_here(a); a64_emit(a, a64_cbz(11, 0));
+    a64_emit(a, a64_ldrb(11, 9, offsetof(GCObject, in_remembered_set)));
+    a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(11, 0));
+    a64_emit(a, a64_ldr_w(11, 9, offsetof(List, dirty_from)));
+    a64_emit(a, a64_cmp(10, 11));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_LT));
+    a64_link_here(a, young);
+    a64_load_reg(a, 12, val_reg);
+    a64_emit(a, a64_ldr(11, 9, offsetof(List, items)));
+    a64_emit(a, a64_lsl_imm(13, 10, 3));
+    a64_emit(a, a64_str_reg(12, 11, 13));
+    a64_emit(a, a64_add_imm(10, 10, 1));
+    a64_emit(a, a64_str_w(10, 9, offsetof(List, size)));
+    if (result_reg >= 0) a64_store_reg(a, 0, result_reg);
+    uint32_t done = a64_b_fwd(a);
+    a64_jumps_link_here(a, &slow);
+    return done;
+}
+
+/* As emit_iter_next_fast: the item is in x0. */
+static uint32_t a64_iter_next_fast(A64 *a, int iter_reg) {
+    A64Jumps slow = {{0}, 0};
+    a64_load_reg(a, 0, iter_reg);
+    a64_emit(a, a64_lsr_imm(9, 0, 48));
+    a64_emit(a, a64_movz_w(10, 0x7FFE));   /* an object */
+    a64_emit(a, a64_cmp(9, 10));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+    a64_emit(a, a64_ubfx(9, 0, 0, 48));
+    a64_emit(a, a64_ldrb(10, 9, offsetof(GCObject, type)));
+    a64_emit(a, a64_cmp_imm(10, OBJ_ITERATOR));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+    a64_emit(a, a64_ldr(11, 9, offsetof(Iterator, iterable)));
+    a64_emit(a, a64_lsr_imm(12, 11, 48));
+    a64_emit(a, a64_ubfx(11, 11, 0, 48));
+    a64_emit(a, a64_movz_w(10, 0x7FFC));   /* a list */
+    a64_emit(a, a64_cmp(12, 10));
+    uint32_t not_list = a64_bcond_fwd(a, A64_NE);
+    a64_emit(a, a64_ldr(10, 9, offsetof(Iterator, index)));
+    a64_emit(a, a64_ldr_w(12, 11, offsetof(List, size)));
+    a64_emit(a, a64_cmp(10, 12));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_GE));
+    a64_emit(a, a64_ldr(11, 11, offsetof(List, items)));
+    a64_emit(a, a64_lsl_imm(12, 10, 3));
+    a64_emit(a, a64_ldr_reg(0, 11, 12));
+    a64_emit(a, a64_add_imm(10, 10, 1));
+    a64_emit(a, a64_str(10, 9, offsetof(Iterator, index)));
+    uint32_t have_item = a64_b_fwd(a);
+    a64_link_here(a, not_list);
+    a64_emit(a, a64_movz_w(10, 0x7FFD));   /* a dict */
+    a64_emit(a, a64_cmp(12, 10));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+    a64_emit(a, a64_ldr(10, 9, offsetof(Iterator, index)));
+    a64_emit(a, a64_ldr_w(12, 11, offsetof(Dict, capacity)));
+    a64_emit(a, a64_cmp(10, 12));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_GE));
+    a64_emit(a, a64_ldr(11, 11, offsetof(Dict, keys)));
+    a64_emit(a, a64_lsl_imm(12, 10, 3));
+    a64_emit(a, a64_ldr_reg(0, 11, 12));
+    a64_emit(a, a64_lsr_imm(12, 0, 48));
+    a64_emit(a, a64_movz_w(13, 0x7FFB));   /* a key, not a gap */
+    a64_emit(a, a64_cmp(12, 13));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+    a64_emit(a, a64_add_imm(10, 10, 1));
+    a64_emit(a, a64_str(10, 9, offsetof(Iterator, index)));
+    a64_link_here(a, have_item);
+    uint32_t have = a64_b_fwd(a);
+    a64_jumps_link_here(a, &slow);
+    return have;
 }
 
 /* As emit_method_helper_call. */
@@ -4810,6 +4960,8 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 break;
             }
             case OP_CALL_METHOD: {
+                int ap = jit_is_list_append(pc);
+                uint32_t ap_done = ap ? a64_list_append_fast(A, pc->r1, APPEND_VALUE(pc), pc->r0) : 0;
                 FuncEntry *method = a64_direct ? jit_method_target(orig_pc) : NULL;
                 uint32_t direct_done = method ? a64_direct_call(A, method, pc, orig_pc, i, 0) : 0;
                 a64_load_reg(A, 0, pc->r1);
@@ -4822,6 +4974,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_store_reg(A, 0, pc->r0);
                 a64_exception_check(A, i);
                 if (method) a64_link_here(A, direct_done);
+                if (ap) a64_link_here(A, ap_done);
                 break;
             }
             case OP_TAIL_CALL: {
@@ -4935,17 +5088,21 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_call(A, (const void*)jit_make_closure);
                 a64_exception_check(A, i);
                 break;
-            case OP_APPEND:
+            case OP_APPEND: {
+                uint32_t done = a64_list_append_fast(A, pc->r0, pc->r1, -1);
                 a64_load_reg(A, 0, pc->r0);
                 a64_load_reg(A, 1, pc->r1);
                 a64_call(A, (const void*)jit_append);
+                a64_link_here(A, done);
                 break;
+            }
             case OP_ITER_START:
                 a64_load_reg(A, 0, pc->r1);
                 a64_call(A, (const void*)jit_iter_start);
                 a64_store_reg(A, 0, pc->r0);
                 break;
-            case OP_ITER_NEXT:
+            case OP_ITER_NEXT: {
+                uint32_t have = a64_iter_next_fast(A, pc->r1);
                 a64_load_reg(A, 0, pc->r1);
                 a64_call(A, (const void*)jit_iter_next);
                 a64_deopt_check(A, i);   /* a generator: the interpreter steps it */
@@ -4953,8 +5110,10 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_emit(A, a64_cmp(0, 9));
                 a64_emit(A, a64_b_cond(A64_NE, 8));   /* not over: skip the exit */
                 jumps[njumps].instr_idx = pc->arg; jumps[njumps].patch_pos = a64_b_fwd(A); njumps++;
+                a64_link_here(A, have);
                 a64_store_reg(A, 0, pc->r0);
                 break;
+            }
             case OP_ITER_NEXT2:
                 a64_load_reg(A, 0, pc->r1);
                 a64_call(A, (const void*)jit_iter_pair_first);
