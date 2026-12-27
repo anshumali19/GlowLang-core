@@ -681,23 +681,3 @@ GlowRegex *glow_regex_cached(const char *pattern, char *err, size_t errlen) {
     rx_cache[slot].re = re;
     return re;
 }
-
-static int rx_first(void *ctx, const int *caps) {
-    int *span = ctx;
-    span[0] = caps[0]; span[1] = caps[1];
-    return 1;
-}
-
-/* Returns 1 on a match (filling the span), 0 on no match, -1 if the pattern
-   is invalid (with a message in err). */
-int glow_regex_search(const char *pattern, const char *text, int *match_start, int *match_len,
-                      char *err, size_t errlen) {
-    GlowRegex *re = glow_regex_cached(pattern, err, errlen);
-    if (!re) return -1;
-    int span[2];
-    int found = glow_regex_each(re, text, (int)strlen(text), 1, rx_first, span);
-    if (!found) return 0;
-    *match_start = span[0];
-    *match_len = span[1] - span[0];
-    return 1;
-}
