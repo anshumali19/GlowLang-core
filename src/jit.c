@@ -148,29 +148,57 @@ static int jit_simple_rw(const Instruction *p, int *w, int rd[2], int *nrd) {
     }
 }
 
+/* The registers an instruction may read, r and all in from..to, and the one it
+   always writes before the next instruction, or -1. */
+typedef struct { int w, n, r[3], from, to; } JitTouch;
+static void jit_touch(const Instruction *p, JitTouch *t) {
+    *t = (JitTouch){ .w = -1, .to = -1 };
+    if (jit_simple_rw(p, &t->w, t->r, &t->n)) return;
+    switch (p->op) {
+        case OP_JUMP: case OP_SKIP: case OP_STOP: return;
+        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET:
+            t->n = 1; t->r[0] = p->r0;
+            return;
+        case OP_LOAD_VAR: t->w = p->r0; return;
+        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
+            t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
+            return;
+        case OP_BITNOT: case OP_LEN: case OP_WHOLE: case OP_MATH_SQRT: case OP_ITER_START: case OP_GET_PROPERTY:
+        case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
+            t->w = p->r0; t->n = 1; t->r[0] = p->r1;
+            return;
+        case OP_CHECK_TYPE: t->n = 1; t->r[0] = p->r1; return;
+        case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
+            t->n = 3; t->r[0] = p->r0; t->r[1] = p->r1; t->r[2] = p->r2;
+            return;
+        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:   /* the object of a method, the arguments */
+            t->w = p->r0; t->n = 1; t->r[0] = p->r1; t->from = p->r2 - 1; t->to = p->r2 + p->arg;
+            return;
+        case OP_LIST_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + p->arg; return;
+        case OP_DICT_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + 2 * p->arg; return;
+        case OP_SHOW: t->from = p->r0; t->to = p->r0 + p->arg; return;
+        default: t->to = 65535; return;   /* not known here: may read them all; an instruction names a register in 16 bits */
+    }
+}
+
 /* Is register x overwritten before anything can read it, on every path
-   from instruction `from`? Follows jumps (a conditional one needs both
-   paths dead) within a budget of steps; anything the scan does not
-   understand (a call, the end of the code, running out of budget) counts
-   as a read. */
+   from instruction k, also through the handlers of errors? Running out of
+   budget counts as a read. */
 static int jit_reg_dead_walk(const Bytecode *bc, int k, int x, int *budget) {
     while (k >= 0 && k < bc->count) {
         if (--*budget < 0) return 0;
         const Instruction *p = &bc->code[k];
-        switch (p->op) {
-            case OP_RETURN: return p->r0 != x;
-            case OP_JUMP: k = p->arg; continue;
-            case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE:
-                if (p->r0 == x) return 0;
-                if (!jit_reg_dead_walk(bc, p->arg, x, budget)) return 0;
-                k++;
-                continue;
-            default: break;
-        }
-        int w, rd[2], nrd;
-        if (!jit_simple_rw(p, &w, rd, &nrd)) return 0;
-        for (int j = 0; j < nrd; j++) if (rd[j] == x) return 0;
-        if (w == x) return 1;
+        JitTouch t;
+        jit_touch(p, &t);
+        for (int j = 0; j < t.n; j++) if (t.r[j] == x) return 0;
+        if (x >= t.from && x <= t.to) return 0;
+        for (int e = 0; e < bc->exception_count; e++)
+            if (k >= bc->exception_table[e].start_pc && k < bc->exception_table[e].end_pc && !jit_reg_dead_walk(bc, bc->exception_table[e].handler_pc, x, budget)) return 0;
+        if (p->op == OP_RETURN) return 1;
+        int to = glow_jump_target(p);
+        if (p->op == OP_JUMP || p->op == OP_SKIP || p->op == OP_STOP) { k = to; continue; }
+        if (to >= 0 && !jit_reg_dead_walk(bc, to, x, budget)) return 0;   /* no instruction that jumps has written anything */
+        if (t.w == x) return 1;
         k++;
     }
     return 0;
@@ -661,23 +689,27 @@ _Static_assert(JIT_STATE_SLOT + 16 * JIT_LOOP_SLOTS <= 128, "a slot's displaceme
 
 /* The part of the prologue that saves registers and makes the frame; every
    entry into a function's code builds this same frame, so one epilogue
-   serves them all. */
+   serves them all. Only code with loops uses rbx, r14 and r15 (x86_pins);
+   without them their room stays, so every slot keeps its place. */
+#define X86_UNSAVED (x86_pins ? 0 : 24)
 static void emit_frame_push(JITBuffer *buf) {
     jit_emit_byte(buf, 0x55); // push rbp
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xe5); // mov rbp, rsp
-    jit_emit_byte(buf, 0x53); // push rbx
+    if (x86_pins) jit_emit_byte(buf, 0x53); // push rbx
 #ifdef GLOW_JIT_WIN64
     jit_emit_byte(buf, 0x56); // push rsi
     jit_emit_byte(buf, 0x57); // push rdi
 #endif
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x54); // push r12
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x55); // push r13
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x56); // push r14
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x57); // push r15
+    if (x86_pins) {
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x56); // push r14
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x57); // push r15
+    }
 #ifdef GLOW_JIT_WIN64
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xec); jit_emit_byte(buf, (uint8_t)(0x38 + 16 * x86_loop_slots)); // sub rsp, 56 (32 shadow space + two argument slots + the state slot, reserved once) and the loop slots
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xec); jit_emit_byte(buf, (uint8_t)(0x38 + 16 * x86_loop_slots + X86_UNSAVED)); // sub rsp, 56 (32 shadow space + two argument slots + the state slot, reserved once) and the loop slots
 #else
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xec); jit_emit_byte(buf, (uint8_t)(0x08 + 16 * x86_loop_slots)); // sub rsp, 8 (keep 16-byte aligned; the state slot) and the loop slots
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xec); jit_emit_byte(buf, (uint8_t)(0x08 + 16 * x86_loop_slots + X86_UNSAVED)); // sub rsp, 8 (keep 16-byte aligned; the state slot) and the loop slots
 #endif
 }
 
@@ -742,19 +774,21 @@ static void emit_zero_registers(JITBuffer *buf, int start, int end) {
 static void emit_pop_frame(JITBuffer *buf) {
     emit_load_cpu_regs(buf);
 #ifdef GLOW_JIT_WIN64
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xc4); jit_emit_byte(buf, (uint8_t)(0x38 + 16 * x86_loop_slots)); // add rsp, 56 + the loop slots
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xc4); jit_emit_byte(buf, (uint8_t)(0x38 + 16 * x86_loop_slots + X86_UNSAVED)); // add rsp, 56 + the loop slots
 #else
-    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xc4); jit_emit_byte(buf, (uint8_t)(0x08 + 16 * x86_loop_slots)); // add rsp, 8 + the loop slots
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xc4); jit_emit_byte(buf, (uint8_t)(0x08 + 16 * x86_loop_slots + X86_UNSAVED)); // add rsp, 8 + the loop slots
 #endif
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5f); // pop r15
-    jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5e); // pop r14
+    if (x86_pins) {
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5f); // pop r15
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5e); // pop r14
+    }
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5d); // pop r13
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5c); // pop r12
 #ifdef GLOW_JIT_WIN64
     jit_emit_byte(buf, 0x5f); // pop rdi
     jit_emit_byte(buf, 0x5e); // pop rsi
 #endif
-    jit_emit_byte(buf, 0x5b); // pop rbx
+    if (x86_pins) jit_emit_byte(buf, 0x5b); // pop rbx
     jit_emit_byte(buf, 0x5d); // pop rbp
 }
 

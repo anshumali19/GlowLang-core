@@ -285,46 +285,13 @@ static int loop_none_before(const LoopPlan *l, int i) {
 /* A shift by this much is done in the copy, on whole numbers that are 16 bits up. */
 static int loop_shift(int64_t by) { return by >= 0 && by <= 46; }
 
-/* The registers an instruction may read, r and all in from..to, and the one it
-   always writes before the next instruction, or -1. */
-typedef struct { int w, n, r[3], from, to; } LoopTouch;
-static void loop_touch(const Instruction *p, LoopTouch *t) {
-    *t = (LoopTouch){ .w = -1, .to = -1 };
-    if (jit_simple_rw(p, &t->w, t->r, &t->n)) return;
-    switch (p->op) {
-        case OP_JUMP: case OP_SKIP: case OP_STOP: return;
-        case OP_JUMP_IF_FALSE: case OP_JUMP_IF_TRUE: case OP_RETURN: case OP_THROW: case OP_STORE_VAR: case OP_STORE_LET:
-            t->n = 1; t->r[0] = p->r0;
-            return;
-        case OP_LOAD_VAR: t->w = p->r0; return;
-        case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
-            t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
-            return;
-        case OP_BITNOT: case OP_LEN: case OP_WHOLE: case OP_MATH_SQRT: case OP_ITER_START: case OP_GET_PROPERTY:
-        case OP_ITER_NEXT:   /* writes nothing when it jumps, as the loop is over: see loop_live */
-            t->w = p->r0; t->n = 1; t->r[0] = p->r1;
-            return;
-        case OP_CHECK_TYPE: t->n = 1; t->r[0] = p->r1; return;
-        case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
-            t->n = 3; t->r[0] = p->r0; t->r[1] = p->r1; t->r[2] = p->r2;
-            return;
-        case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:   /* the object of a method, the arguments */
-            t->w = p->r0; t->n = 1; t->r[0] = p->r1; t->from = p->r2 - 1; t->to = p->r2 + p->arg;
-            return;
-        case OP_LIST_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + p->arg; return;
-        case OP_DICT_LITERAL: t->w = p->r0; t->from = p->r1; t->to = p->r1 + 2 * p->arg; return;
-        case OP_SHOW: t->from = p->r0; t->to = p->r0 + p->arg; return;
-        default: t->to = LOOP_REGS - 1; return;   /* not known here: may read them all */
-    }
-}
-
 /* Is the last thing put into register r before instruction i a literal text?
    Known at once, so "key" + i does not get the function compiled again for a
    copy that its loop cannot have. */
 static int loop_text_before(const LoopPlan *l, int i, int r) {
     while (i > l->head && !l->targets[i]) {
-        LoopTouch t;
-        loop_touch(&l->bc->code[--i], &t);
+        JitTouch t;
+        jit_touch(&l->bc->code[--i], &t);
         if (t.w == r) return l->bc->code[i].op == OP_CONST_STRING;
     }
     return 0;
@@ -567,7 +534,7 @@ static int loop_split(LoopPlan *l, int r) {
     if (r < 0 || r >= LOOP_REGS || l->nsplits == LOOP_SPLITS) return 0;
     for (int s = 0; s < l->nsplits; s++) if (l->split_reg[s] == r) return 0;
     int written = 0;   /* if not in the loop, all of it reads the one value from before */
-    for (int i = l->head; i <= l->end && !written; i++) { LoopTouch t; loop_touch(&bc->code[i], &t); written = t.w == r; }
+    for (int i = l->head; i <= l->end && !written; i++) { JitTouch t; jit_touch(&bc->code[i], &t); written = t.w == r; }
     if (!written) return 0;
     unsigned char *split = calloc((size_t)n + 1, 2), *writes = calloc((size_t)n + 1, 2), *live = writes + n + 1;
     int *part = malloc(sizeof(int) * ((size_t)n + 1));
@@ -577,8 +544,8 @@ static int loop_split(LoopPlan *l, int r) {
         for (int i = n - 1; i >= 0; i--) {
             const Instruction *p = &bc->code[i];
             int to = glow_jump_target(p), now = loop_falls(p) && live[i + 1];
-            LoopTouch t;
-            loop_touch(p, &t);
+            JitTouch t;
+            jit_touch(p, &t);
             if (t.w == r) { writes[i] = 1; now = 0; }
             if (r >= t.from && r <= t.to) now = 1;
             for (int k = 0; k < t.n; k++) if (t.r[k] == r) now = 1;
@@ -766,8 +733,8 @@ end:
    writes before the next one. */
 static void loop_reads(const LoopPlan *l, int i, uint64_t *reads, uint64_t *writes) {
     LoopPlan *m = (LoopPlan *)l;
-    LoopTouch t;
-    loop_touch(&l->bc->code[i], &t);
+    JitTouch t;
+    jit_touch(&l->bc->code[i], &t);
     *writes = loop_bit(loop_var(m, t.w, 0));
     *reads = 0;
     for (int k = 0; k < t.n; k++) *reads |= loop_bit(loop_var(m, t.r[k], 0));
