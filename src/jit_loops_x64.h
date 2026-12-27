@@ -269,14 +269,17 @@ static void x_mem(JITBuffer *b, int op, int reg, int base, size_t offset) {   /*
     jit_emit_byte(b, (uint8_t)(0x48 | (reg >> 3) << 2 | base >> 3)); jit_emit_byte(b, (uint8_t)op);
     x_at(b, reg, base, (int32_t)offset);
 }
+static void lc_at(JITBuffer *b, int store, int m, int base, int offset) { x_mem(b, store ? 0x89 : 0x8b, m, base, (size_t)offset); }   /* mov */
+static int lc_null(JITBuffer *b, int m) { x_rr(b, X_TEST, m, m); return CC_E; }
 static void lc_count(JITBuffer *b, int store, int m, int r) {
     lc_load(b, RAX, r); x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
     x_mem(b, store ? 0x89 : 0x8b, m, RAX, offsetof(Counter, next));   /* mov */
 }
 
-static void lc_field(LoopCode *c, int object, const Instruction *p) {
+/* The object in RAX; returns the variable that has it. */
+static int x_object(LoopCode *c, int object) {
     JITBuffer *b = c->buf;
-    int s = lc_source(c, object), at = (int)(p->cache[0].val - 1);
+    int s = lc_source(c, object);
     lc_load(b, RAX, c->l->reg[s]);
     if (!(c->checked & loop_bit(s))) {
         lc_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
@@ -290,6 +293,17 @@ static void lc_field(LoopCode *c, int object, const Instruction *p) {
         jit_emit_byte(b, 0x80); x_at(b, 7, RAX, offsetof(GCObject, type)); jit_emit_byte(b, OBJ_INSTANCE);   /* cmp byte [rax + type], OBJ_INSTANCE */
         lc_fail(c, CC_NE);
     }
+    return s;
+}
+static void lc_class(LoopCode *c, int object, intptr_t number) {
+    x_object(c, object);
+    X(c->buf, "\x48\x8b"); x_at(c->buf, RAX, RAX, offsetof(Instance, klass));   /* mov rax, [rax + klass] */
+    X(c->buf, "\x48\x81"); x_at(c->buf, 7, RAX, offsetof(Class, id)); jit_emit_u32(c->buf, (uint32_t)number);   /* cmp qword [rax + id], number */
+    lc_fail(c, CC_NE);
+}
+static void lc_field(LoopCode *c, int object, const Instruction *p) {
+    JITBuffer *b = c->buf;
+    int s = x_object(c, object), at = (int)(p->cache[0].val - 1);
     X(b, "\x48\x8b"); x_at(b, RDX, RAX, offsetof(Instance, properties));      /* mov rdx, [rax + properties] */
     if (!lc_field_checked(c, s, p)) {
         jit_emit_byte(b, 0x81); x_at(b, 7, RDX, offsetof(Dict, capacity)); jit_emit_u32(b, (uint32_t)at);   /* cmp dword [rdx + capacity], at */
@@ -581,6 +595,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
                 lc_fail(c, CC_E);
                 x_land(b, young);
             }
+            lc_keep_old(c, (int)(p->cache[0].val - 1) * 8);
             lc_boxed(c, RAX, v[1]);
             X(b, "\x48\x89"); x_at(b, RAX, RDX, (int)(p->cache[0].val - 1) * 8);   /* mov [rdx + at*8], rax */
             lc_settle(c, live, -1);

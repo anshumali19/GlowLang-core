@@ -197,14 +197,17 @@ static void lc_item(LoopCode *c, int list, int index) {
     lc_aside(c, lc_outside(b), -1, 0);
 }
 
+static void lc_at(JITBuffer *b, int store, int m, int base, int offset) { a64_emit(b, store ? a64_str(m, base, (uint32_t)offset) : a64_ldr(m, base, (uint32_t)offset)); }
+static int lc_null(JITBuffer *b, int m) { a64_emit(b, a64_cmp_imm(m, 0)); return A64_EQ; }
 static void lc_count(JITBuffer *b, int store, int m, int r) {
     lc_load(b, 0, r); a64_emit(b, a64_ubfx(0, 0, 0, 48));
     a64_emit(b, store ? a64_str(m, 0, offsetof(Counter, next)) : a64_ldr(m, 0, offsetof(Counter, next)));
 }
 
-static void lc_field(LoopCode *c, int object, const Instruction *p) {
+/* The object in x0; returns the variable that has it. */
+static int a64_object(LoopCode *c, int object) {
     JITBuffer *b = c->buf;
-    int s = lc_source(c, object), at = (int)(p->cache[0].val - 1);
+    int s = lc_source(c, object);
     lc_load(b, 0, c->l->reg[s]);
     if (!(c->checked & loop_bit(s))) { lc_is(b, 0, LV_OBJECT); lc_fail(c, A64_NE); }
     a64_emit(b, a64_ubfx(0, 0, 0, 48));
@@ -215,6 +218,19 @@ static void lc_field(LoopCode *c, int object, const Instruction *p) {
         a64_emit(b, a64_cmp_imm(9, OBJ_INSTANCE));
         lc_fail(c, A64_NE);
     }
+    return s;
+}
+static void lc_class(LoopCode *c, int object, intptr_t number) {
+    a64_object(c, object);
+    a64_emit(c->buf, a64_ldr(9, 0, offsetof(Instance, klass)));
+    a64_emit(c->buf, a64_ldr(9, 9, offsetof(Class, id)));
+    lc_imm(c->buf, 1, number);
+    a64_emit(c->buf, a64_cmp(9, 1));
+    lc_fail(c, A64_NE);
+}
+static void lc_field(LoopCode *c, int object, const Instruction *p) {
+    JITBuffer *b = c->buf;
+    int s = a64_object(c, object), at = (int)(p->cache[0].val - 1);
     a64_emit(b, a64_ldr(2, 0, offsetof(Instance, properties)));
     if (!lc_field_checked(c, s, p)) {
         a64_emit(b, a64_ldr_w(9, 2, offsetof(Dict, capacity)));
@@ -467,6 +483,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
                 lc_fail(c, A64_EQ);
                 a64_link_here(b, young);
             }
+            lc_keep_old(c, (int)(p->cache[0].val - 1) * 8);
             lc_boxed(c, 0, v[1]);
             a64_emit(b, a64_str(0, 2, (uint32_t)(p->cache[0].val - 1) * 8));
             lc_settle(c, live, -1);

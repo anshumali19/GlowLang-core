@@ -118,7 +118,7 @@ class Gen:
             (6, lambda: f"{r.choice(['int', 'floor', 'ceil', 'round', 'math.floor', 'math.ceil', 'math.round'])}({self.expr(r.choice(['float', 'float', 'int']), d)})"),
             (6, lambda: f"ord({self.expr('text', d)})"),
             (8, lambda: f"{r.choice(['h0', 'h1'])}({e()}, {e()})"),
-            (6, lambda: f"{self.obj()}.{r.choice(['get', 'add'])}({e()})"))
+            (6, lambda: f"{self.obj()}.{r.choice(['get', 'add', 'move'])}({e()})"))
 
     def float(self, d):
         e = lambda: self.expr(self.r.choice(["float", "float", "int"]), d)
@@ -201,7 +201,7 @@ class Gen:
             f"q = {r.choice(['p', 'os[' + self.index() + ']', 'q.o'])}",
             f"l = {r.choice(['ts', 's', 'ts', 'xs', self.expr('text', 2)])}",
             f"{self.obj()}.o = {r.choice(['p', 'q', 'p', 'q', 'none'])}",
-            f"{self.obj()}.put({self.whole(2)})"]))
+            f"{self.obj()}.put({self.whole(2)})", f"{self.obj()}.move({self.whole(2)})"]))
 
     def when(self, ind, depth):
         self.put(ind, f"when {self.condition()}:")
@@ -362,8 +362,34 @@ class Gen:
                            ("put", r.choice(["self.a = v", "self.b = v / 2", f"self.a = v % {k + 5}"]))):
             if not parent or r.random() < 0.6:
                 self.put(1, f"func {name}(v):", "    " + body, "end")
+        # Writes fields, and may then meet something it cannot do.
+        if not parent or r.random() < 0.6:
+            small = lambda: r.choice(["v", str(r.randint(-3, 9))])   # so that no field doubles in every round
+            e = lambda: r.choice(["self.a", "self.b", "v", "self.o.a", str(r.randint(-3, 9))])
+            self.put(1, "func move(v):")
+            for _ in range(r.randint(1, 4)):
+                line = r.choice([f"self.a = {e()} {r.choice('+-')} {small()}", f"self.a = {e()} * {e()} % 1000", f"self.b = {e()} {r.choice('+-/')} {small()}", f"self.o.a = {e()}", "self.g = v > self.a", "self.a = v * 2 ** 44", f"self.b = {r.choice(['none', '2 ** 47', 'self.c', 'self.a'])}"])
+                self.put(2, *([f"when {e()} {r.choice(['<', '>', '=='])} {e()}:", "    " + line, "end"] if r.random() < 0.4 else [line]))
+            self.put(1, f"    return {r.choice(['v', 'self.a', 'self.a + v'])}", "end")
         self.put(1, "func all():", "    return [self.a, self.b, self.c, self.g]", "end")
         self.put(0, "end")
+
+    def methods(self, k):
+        """A short loop that calls methods, in which a field gets a value of
+        another kind, or a number close to where another way of counting starts."""
+        r = self.r
+        self.put(0, f"func m{k}(p, q, n, at, odd):", "    let t = 0", "    let i = 0", "    try:", "        while i < n:", "            i = i + 1")
+        self.put(3, "when i == at:", f"    {r.choice('pq')}.{r.choice('abb')} = odd", "end")
+        for _ in range(r.randint(1, 2)):
+            call = f"{r.choice('ppq')}.{r.choice(['move', 'move', 'put', 'get', 'add'])}({r.choice(['i % 7', '1', '2 - i % 5', '0.5', 't % 9'])})"
+            self.put(3, r.choice([call, f"t = (t + {call}) % 1000"]) if ".put" not in call else call)
+        self.put(2, "end")
+        self.put(1, "catch e:", '    show "error", e', "end", "show i, t, p.all(), q.all()")
+        self.put(0, "end")
+        for _ in range(6):
+            p, q = (f"C{r.choice([0, 0, 0, 1, 2])}({r.choice(INTS)}, {r.choice(FLOATS)}, \"a\", true)" for _ in "pq")
+            odd = r.choice(['"x"', "none", "true", "[1]", "0", "0.5"] + BIG + ODD_FLOATS)
+            self.put(0, f"let mp = {p}", f"m{k}(mp, {r.choice(['mp', q, q])}, 12000, {r.choice([0, 11990, 11500])}, {odd})")
 
     def function(self, k):
         r = self.r
@@ -395,9 +421,12 @@ class Gen:
             self.blueprint(k)
         self.put(0, 'let OLD = [C0(1, 0.5, "a", true), C0(2, 1.5, "b", false)]', 'let OLD_TS = ["a", "b", "c", "d", "ab", "e"]')
         for k in range(2):
+            self.methods(k)
+        for k in range(2):
             self.function(k)
         self.put(0, "func run(f, a, xs, ys, ts, gs, zs, os):", "    try:", "        show f(a[0], a[1], a[2], a[3], xs, ys, ts, gs, zs, os)",
-                 "    catch e:", '        show "error", e', "    end", "    show xs, ys, ts, gs, GN, GT", "end")
+                 "    catch e:", '        show "error", e', "    end", "    show xs, ys, ts, gs, GN, GT", "    for each o in os:", "        try:", "            show o.all()",
+                 "        catch e:", '            show "no object"', "        end", "    end", "end")
         for k in range(2):
             # The usual values until the function is compiled for them, then surprises.
             self.put(0, "every t from 0 to 54:", "    " + self.call(k, 0), "end")
