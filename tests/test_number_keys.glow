@@ -1,0 +1,46 @@
+# A number key and its text are the same key, whatever its length.
+let numbers = [0, 1, -1, 9, 10, -10, 99, 123, -123, 1234, 12345, -12345, 99999, 123456, 999999, -999999,
+    1000000, -1000000, 1000001, 1234567, -1234567, 12345678, 99999999, 100000000, 123456789012, -123456789012,
+    140737488355327, -140737488355328, 140737488355328]
+for each n in numbers:
+    let d = {}
+    d[n] = "number"
+    let t = "" + str(n)
+    show n, t, len(t), d[t], t in d, d.has(n), d.keys()
+    d[t] = "text"
+    show d[n], len(d)
+end
+
+# Every length of a key, one character changed at each place in turn.
+let letters = "abcdefghijklmnopqrstuvwxyz"
+let keys = {}
+let expected = 0
+for each size in range(1, 27):
+    for each at in range(size):
+        keys[letters[0:at] + "#" + letters[at + 1:size]] = size * 100 + at
+        expected = expected + 1
+    end
+end
+let wrong = 0
+for each size in range(1, 27):
+    for each at in range(size):
+        when keys[letters[0:at] + "#" + letters[at + 1:size]] != size * 100 + at:
+            wrong = wrong + 1
+        end
+    end
+end
+show len(keys) == expected, wrong
+
+# Many numbers around the length where the text gets longer.
+let many = {}
+for each i in range(-100200, 100200):
+    many[i * 10] = i
+end
+let sum = 0
+for each i in range(-100200, 100200):
+    when many[str(i * 10)] != i:
+        sum = sum + 1
+    end
+end
+show len(many), sum, many[1000000], many[-1000000], many[999990], many[-999990], many[5]
+show set([1, 1.0, "1", 999999, 1000000, -999999]).has(1000000)

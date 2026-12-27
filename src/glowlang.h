@@ -52,6 +52,14 @@ static inline double glow_monotonic_s(void) { return (double)glow_monotonic_ns()
 static inline int glow_int_to_text(int64_t i, char *out) {
     char tmp[GLOW_INT_TEXT], *p = tmp + sizeof(tmp);
     uint64_t u = i < 0 ? 0 - (uint64_t)i : (uint64_t)i;
+    if (u < 1000000) {   /* at most 7 characters: put together in a register and stored at once */
+        uint64_t w = 0;
+        int len = 0;
+        do { w = w << 8 | ('0' + u % 10); u /= 10; len++; } while (u);
+        if (i < 0) { w = w << 8 | '-'; len++; }
+        memcpy(out, &w, 8);
+        return len;
+    }
     do { *--p = (char)('0' + u % 10); u /= 10; } while (u);
     if (i < 0) *--p = '-';
     int n = (int)(tmp + sizeof(tmp) - p);
