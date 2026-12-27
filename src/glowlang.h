@@ -493,9 +493,10 @@ typedef struct JitThreadState {
     char *machine_limit;     /* 48: the machine stack must stay above this */
     char *machine_early;     /* 56: below this, or with more than half of the VM stack */
     int64_t half;            /* 64: in use, methods run in the interpreter (glow_closure_stack_low) */
+    struct Closure **closure;/* 72: &glow_thread_ctx.closure */
 } JitThreadState;
 extern JitThreadState *jit_thread_state(void);
-extern Value jit_direct_finish(struct FuncEntry *fe, Value *frame, int *pc_idx, int old_top);
+extern Value jit_direct_finish(Value callee, Value *frame, int *pc_idx, int old_top);
 extern Value vm_call_jit_direct(void *code, struct FuncEntry *fe, struct Closure *c, int callee_base, int *deopt_pc, int *frame_base);
 extern Value jit_call_method_helper(Value obj, const char *n, int argc, Value *args, struct Instruction *pc);
 extern Value jit_call_builtin_method(Value obj, const char *n, int argc, Value *args, struct Instruction *pc);

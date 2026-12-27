@@ -1,0 +1,286 @@
+# Calls of a function or closure kept in a variable, from compiled loops.
+func add3(a):
+    return a + 3
+end
+func scaled(k):
+    func inner(a):
+        return a * k
+    end
+    return inner
+end
+func run(f, n):
+    let t = 0
+    for each i in range(n):
+        t = t + f(i)
+    end
+    return t
+end
+show run(add3, 3000), run(scaled(2), 3000), run(scaled(5), 3000)
+
+# Another function, closure, lambda or built-in at the same call each round.
+let fs = [add3, scaled(2), abs, scaled(7), lambda(x):
+    return x - 1
+end]
+func mixed(n):
+    let t = 0
+    for each i in range(n):
+        let f = fs[i % 5]
+        t = t + f(i)
+    end
+    return t
+end
+show mixed(5000)
+
+# A closure that calls another one still finds its own variables after it.
+func outer(a):
+    let inner = scaled(10)
+    func both(x):
+        let r = inner(x)
+        return r + a
+    end
+    return both
+end
+show run(outer(1), 3000)
+
+# A closure that changes what it captured.
+func counter():
+    let n = 0
+    func next(step):
+        n = n + step
+        return n
+    end
+    return next
+end
+let c1 = counter()
+let c2 = counter()
+func turns(f, g):
+    for each i in range(2000):
+        f(1)
+        g(2)
+    end
+end
+turns(c1, c2)
+show c1(0), c2(0)
+
+# The callee leaves compiled code half way: a text where numbers were.
+func grow(k):
+    func g(x):
+        let r = x
+        r = r + x
+        return r + k
+    end
+    return g
+end
+func either(f, h):
+    let n = 0
+    let s = ""
+    for each i in range(3000):
+        let r = f(i)
+        n = n + r
+        when i % 1000 == 999:
+            s = s + h("ab")
+        end
+    end
+    return [n, s]
+end
+show either(grow(1), grow("!"))
+func plain(x):
+    return x[0] + x[1]
+end
+func pairs(f):
+    let out = []
+    for each i in range(2000):
+        out = [f([i, 1]), f("yz"), f([0.5, i])]
+    end
+    return out
+end
+show pairs(plain)
+
+# Errors: raised inside, the wrong number of arguments, not a function.
+func picky(x):
+    when x % 500 == 499:
+        throw "no " + str(x)
+    end
+    return x
+end
+func careful(f):
+    let bad = []
+    for each i in range(2000):
+        try:
+            f(i)
+        catch e:
+            bad.push(e)
+        end
+    end
+    return bad
+end
+show careful(picky)
+
+# A closure that throws: the one that called it still finds its own variables.
+let last = ""
+func strict(limit):
+    func check(x):
+        when x > limit:
+            throw "over " + str(limit)
+        end
+        return x
+    end
+    return check
+end
+func guard(name):
+    let f = strict(1997)
+    let over = 0
+    func all(n):
+        for each i in range(n):
+            try:
+                f(i)
+            catch e:
+                over = over + 1
+                last = name + ": " + e
+            end
+        end
+        return over
+    end
+    return all
+end
+show guard("first")(2000), last
+
+func two(f):
+    return f(1, 2)
+end
+func none_given(f):
+    return f()
+end
+for each g in [add3, scaled(2), 5]:
+    for each call in [two, none_given]:
+        try:
+            show call(g)
+        catch e:
+            show e
+        end
+    end
+end
+
+# Defaults, a ...rest parameter and a function that calls itself by value.
+func greet(who, word = "hello"):
+    return word + " " + who
+end
+func many(...xs):
+    return len(xs)
+end
+func ends(f, g):
+    let r = none
+    for each i in range(2000):
+        r = [f("you"), f("you", "bye"), g(1, 2, 3), g()]
+    end
+    return r
+end
+show ends(greet, many)
+func down(f, n):
+    when n == 0:
+        return 0
+    end
+    return 1 + f(f, n - 1)
+end
+show down(down, 500)
+func forever(f, n):
+    return 1 + f(f, n + 1)
+end
+try:
+    forever(forever, 0)
+catch e:
+    show e
+end
+func deep(k):
+    func d(f, n):
+        return k + f(f, n + 1)
+    end
+    return d
+end
+let dd = deep(1)
+try:
+    dd(dd, 0)
+catch e:
+    show e
+end
+show run(scaled(3), 10)
+
+# The variable that held the closure gets another value while it runs.
+let held = none
+func swap(k):
+    func s(x):
+        held = add3
+        let junk = []
+        for each j in range(20):
+            junk.push([j, str(j)])
+        end
+        return x + k + len(junk)
+    end
+    return s
+end
+func swaps(n):
+    let t = 0
+    for each i in range(n):
+        held = swap(i)
+        t = t + held(1)
+    end
+    return t
+end
+show swaps(3000), held(1)
+
+# Several threads calling closures at once.
+let sums = {}
+func worker(id):
+    let f = scaled(id)
+    let t = 0
+    for each i in range(20000):
+        t = t + f(1)
+    end
+    sums[id] = t
+end
+for each id in range(1, 5):
+    spawn worker(id)
+end
+threads.join_all()
+show sums[1], sums[2], sums[3], sums[4]
+
+# A function called through a value leaves compiled code after it called a
+# method whose registers reach past the end of its own frame.
+class Wide:
+    func init():
+        self.a = 1
+    end
+    func many(v):
+        let c = [v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v + 8, v + 9, v + 10, v + 11, v + 12, v + 13, v + 14, v + 15, v + 16, v + 17, v + 18, v + 19, v + 20, v + 21, v + 22, v + 23, v + 24, v + 25, v + 26, v + 27, v + 28, v + 29, v + 30]
+        return self.a + len(c)
+    end
+end
+let wide = Wide()
+func plain_wide(x):
+    let r = wide.many(1)
+    return r + x
+end
+func make_wide(k):
+    func inner_wide(x):
+        let r = wide.many(1)
+        return r + x + k
+    end
+    return inner_wide
+end
+func call_wide(f, x):
+    return f(x)
+end
+let wide_sum = 0
+for each i in range(3000):
+    wide_sum = wide_sum + call_wide(plain_wide, i) + call_wide(make_wide(i), 1)
+end
+show wide_sum
+for each f in [plain_wide, make_wide(5)]:
+    show call_wide(f, 0.5), call_wide(f, 10 ** 20)
+    try:
+        call_wide(f, "text")
+        call_wide(f, [1])
+    catch e:
+        show e
+    end
+end
