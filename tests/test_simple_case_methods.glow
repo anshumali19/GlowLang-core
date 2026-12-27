@@ -1,0 +1,101 @@
+# A compiled call of a method or of another function takes the simple case that
+# it starts with (when n < 2: give back n) without a call. Same answers as before.
+blueprint Tree:
+    action init(step):
+        self.step = step
+    end
+    action fib(n):
+        when n < 2:
+            give back n
+        end
+        give back self.fib(n - 1) + self.fib(n - 2)
+    end
+    action second(a, b):
+        when a == 0:
+            give back b
+        end
+        let r = [self.second(a - 1, b), self.step]
+        give back r
+    end
+    action me(n):
+        when n > 1:
+            give back self
+        end
+        let r = self.me(n + 1)
+        give back r
+    end
+    action name(n):
+        when n < 1:
+            give back 10
+        end
+        give back "tree"
+    end
+end
+blueprint Bush extends Tree:
+    action name(n):
+        when n < 1:
+            give back 20
+        end
+        give back "bush"
+    end
+end
+func sign(n):
+    when n < 0:
+        give back -1
+    end
+    give back "not below"
+end
+func last(a, b, c):
+    when b >= 3:
+        give back c
+    end
+    give back [a, b, c]
+end
+func use_sign(n):
+    let r = sign(n)
+    give back [r]
+end
+func use_last(a, b, c):
+    let r = last(a, b, c)
+    give back [r]
+end
+func use_name(o, n):
+    let r = o.name(n)
+    give back [r]
+end
+func use_missing(o):
+    let r = o.fib()
+    give back [r]
+end
+let t = Tree(5)
+let b = Bush(6)
+every k from 1 to 300:
+    t.fib(6)
+    t.second(3, k)
+    t.me(0)
+    use_sign(k - 150)
+    use_last(k, k % 6, "c")
+    use_name(t, k % 2)
+end
+show [t.fib(15), t.fib(1), t.fib(-3), t.fib(4.5)]
+show [t.second(2, "x"), t.second(0, none), t.second(1, [1])]
+show [t.me(0) is t, t.me(5) is t, b.me(0) is b]
+show [use_sign(-1), use_sign(0), use_sign(-0.5), use_sign(-(2 ** 60))]
+show [use_last(1, 2, 3), use_last(1, 3, 4), use_last(1, 3.5, 5), use_last(1, true, 6)]
+# An object of another class at the same call, and back.
+show [use_name(t, 0), use_name(b, 0), use_name(b, 1), use_name(t, 1), use_name(t, 0)]
+attempt:
+    show use_name(7, 0)
+catch e:
+    show e
+end
+attempt:
+    show use_sign("a")
+catch e:
+    show e
+end
+attempt:
+    show use_missing(t)
+catch e:
+    show e
+end

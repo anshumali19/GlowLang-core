@@ -366,6 +366,10 @@ class Gen:
                            ("put", r.choice(["self.a = v", "self.b = v / 2", f"self.a = v % {k + 5}"]))):
             if not parent or r.random() < 0.6:
                 self.put(1, f"func {name}(v):", "    " + body, "end")
+        # Its first test may let a caller do without the call.
+        if not parent or r.random() < 0.6:
+            self.put(1, "func deep(v):", f"    when v {r.choice(['<', '>', '<=', '>=', '==', '!='])} {r.randint(-1, 5)}:", f"        return {r.choice(['v', '7', '-1'])}", "    end",
+                     "    when v < -3:", "        return 0", "    end", f"    return self.deep(v - 1) + {r.choice(['1', 'v'])}", "end")
         # Writes fields, and may then meet something it cannot do.
         if not parent or r.random() < 0.6:
             small = lambda: r.choice(["v", str(r.randint(-3, 9))])   # so that no field doubles in every round
@@ -385,7 +389,7 @@ class Gen:
         self.put(0, f"func m{k}(p, q, n, at, odd):", "    let t = 0", "    let i = 0", "    try:", "        while i < n:", "            i = i + 1")
         self.put(3, "when i == at:", f"    {r.choice('pq')}.{r.choice('abb')} = odd", "end")
         for _ in range(r.randint(1, 2)):
-            call = f"{r.choice('ppq')}.{r.choice(['move', 'move', 'put', 'get', 'add'])}({r.choice(['i % 7', '1', '2 - i % 5', '0.5', 't % 9'])})"
+            call = f"{r.choice('ppq')}.{r.choice(['move', 'move', 'put', 'get', 'add', 'deep'])}({r.choice(['i % 7', '1', '2 - i % 5', '0.5', 't % 9'])})"
             self.put(3, r.choice([call, f"t = (t + {call}) % 1000"]) if ".put" not in call else call)
         self.put(2, "end")
         self.put(1, "catch e:", '    show "error", e', "end", "show i, t, p.all(), q.all()")
