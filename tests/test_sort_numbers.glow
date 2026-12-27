@@ -1,0 +1,87 @@
+# Lists of plain numbers are sorted by a merge of their own, from both ends at
+# once when the halves are equal. Check every size around the powers of two, in
+# order, stable, and with nothing lost.
+let seed = 7
+func next(limit):
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed // 65536 % limit
+end
+func make(kind, i, n):
+    when kind == "random":
+        return next(100000) - 50000
+    eif kind == "few":
+        return next(3)
+    eif kind == "up":
+        return i
+    eif kind == "down":
+        return n - i
+    eif kind == "decimals":
+        return next(1000) / 8 - 60
+    end
+    return [next(5), next(5) * 1.0][i % 2]
+end
+func half(pair):
+    return pair[0]
+end
+func check(kind, n):
+    let xs = [make(kind, i, n) for i in range(n)]
+    let total = sum(xs)
+    let up = sorted(xs)
+    let down = sorted(xs, none, true)
+    let pairs = sorted([[xs[i], i] for i in range(n)], half)
+    let ok = len(up) == n and sum(up) == total
+    every i from 1 to n - 1:
+        when up[i - 1] > up[i] or down[i - 1] < down[i]:
+            ok = false
+        end
+        let a = pairs[i - 1]
+        let b = pairs[i]
+        when a[0] > b[0] or (a[0] == b[0] and a[1] > b[1]):
+            ok = false
+        end
+    end
+    when not ok:
+        show "wrong:", kind, n
+    end
+end
+for each kind in ["random", "few", "up", "down", "decimals", "mixed"]:
+    for each n in [2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 33, 64, 65, 100, 127, 129, 500]:
+        check(kind, n)
+    end
+end
+
+# Equal numbers of different kinds keep their order.
+show sorted([1.0, 0, 1, -0.0, 0.0, -1, 1.0, 1])
+show [type(x) for x in sorted([1.0, 0, 1, -0.0, 0.0, -1, 1.0, 1])]
+show sorted([0.0, -0.0, 0, -0.0])
+let inf = float("inf")
+show sorted([inf, 3, -inf, 1.5, 140737488355327, -140737488355328, 1e300, -1e-300, 5e-324])
+
+# Booleans, big numbers and NaN take the general way.
+show sorted([2, true, 1.5, false, 0])
+show sorted([9007199254740993, 9007199254740992, 1, 9007199254740994, 9007199254740992.0])
+show sorted([10 ** 30, 5, -(10 ** 30), 2.5])
+show len(sorted([3, float("nan"), 1, 2]))
+
+# Texts whose halves are already in order are not merged again.
+for each n in [15, 16, 17, 40, 100]:
+    let texts = [str(1000 + i) for i in range(n)]
+    let late = texts + ["1000", "", "1010"]
+    let mixed = [str(next(1000)) for i in range(n)]
+    let got = sorted(mixed)
+    let ok = sorted(texts) == texts and sorted(late) == ["", "1000"] + sorted(texts + ["1010"])
+    every i from 1 to n - 1:
+        when got[i - 1] > got[i]:
+            ok = false
+        end
+    end
+    when not ok:
+        show "wrong:", n, "texts"
+    end
+end
+
+# A copy of a list is a list of its own.
+let first = [3, 1, 2]
+let second = sorted(first)
+second.push(9)
+show first, second, sorted([]), sorted([1])
