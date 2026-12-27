@@ -68,57 +68,186 @@ static int64_t number_key(Value v) {
     return bits >= 0 ? bits : INT64_MIN - bits;
 }
 
-/* Stable merge sort of items[0..n) by plain numbers, keys[0..n). Nobody can
-   guess which side comes next, so it is picked without a branch. Returns 0
-   when there is no memory for it. */
-static int sort_by_numbers(Value *items, Value *keys, int n) {
-    typedef struct { int64_t key; Value item; } Pair;
-    Pair *from = malloc(sizeof(Pair) * 2 * (size_t)n), *block = from;
-    if (!from) return 0;
-    Pair *to = from + n;
-    for (int i = 0; i < n; i++) {
-        from[i].key = number_key(keys[i]);
-        from[i].item = items[i];
+typedef struct { int64_t key; Value item; } SortPair;
+
+/* Merges the sorted from[i..mid) and from[mid..end) into the same places of
+   to. Nobody can guess which side comes next, so it is picked without a branch. */
+static inline __attribute__((always_inline)) void merge_two(const SortPair *from, SortPair *to, int64_t i, int64_t mid, int64_t end) {
+    int64_t j = mid, k = i;
+    if (mid < end && from[mid].key < from[mid - 1].key) {
+        /* Equal halves are merged from both ends at once, which the processor
+           does side by side. Each end places half of the items, so neither
+           runs out of a side. */
+        int equal = end - mid == mid - i;
+        int64_t a = mid - 1, b = end - 1, last = end - 1;
+        while (equal ? k <= last : i < mid && j < end) {
+            int64_t right = from[j].key < from[i].key;
+            to[k++] = from[i + (j - i) * right];
+            j += right;
+            i += 1 - right;
+            if (equal) {
+                int64_t left = from[b].key < from[a].key;
+                to[last--] = from[b + (a - b) * left];
+                a -= left;
+                b -= 1 - left;
+            }
+        }
+        if (equal) return;
+    }
+    /* What is left of one side, or both when they are in order. */
+    while (i < mid) to[k++] = from[i++];
+    while (j < end) to[k++] = from[j++];
+}
+
+/* Stable merge sort of from[0..n) by key, with room for n more in to. Returns
+   where the sorted pairs are. */
+static SortPair *merge_pairs(SortPair *from, SortPair *to, int n) {
+    enum { FEW = 64 };
+    int starts[FEW + 1], runs = 1, few = n < 16 ? 0 : n / 8 < FEW ? n / 8 : FEW, down = 1;
+    while (few && down < n && from[down].key < from[down - 1].key) down++;
+    if (down == n) {
+        for (int i = 0, j = n - 1; i < j; i++, j--) { SortPair t = from[i]; from[i] = from[j]; from[j] = t; }
+        return from;
+    }
+    /* A list made of a few sorted runs has only those to merge. */
+    starts[0] = 0;
+    for (int i = 1; i < n && runs <= few; i++)
+        if (from[i].key < from[i - 1].key) starts[runs++] = i;
+    if (runs <= few) {
+        while (runs > 1) {
+            int kept = 0;
+            for (int r = 0; r < runs; r += 2) {
+                int mid = r + 1 < runs ? starts[r + 1] : n, end = r + 2 < runs ? starts[r + 2] : n;
+                merge_two(from, to, starts[r], mid, end);
+                starts[kept++] = starts[r];
+            }
+            runs = kept;
+            SortPair *t = from; from = to; to = t;
+        }
+        return from;
     }
     for (int64_t width = 1; width < n; width *= 2) {
-        for (int64_t i = 0, k = 0; i < n; i = k) {
-            int64_t mid = i + width < n ? i + width : n, end = mid + width < n ? mid + width : n, j = mid;
-            if (mid < end && from[mid].key < from[mid - 1].key) {
-                /* Equal halves are merged from both ends at once, which the
-                   processor does side by side. Each end places half of the
-                   items, so neither runs out of a side. */
-                int equal = end - mid == width;
-                int64_t a = mid - 1, b = end - 1, last = end - 1;
-                while (equal ? k <= last : i < mid && j < end) {
-                    int64_t right = from[j].key < from[i].key;
-                    to[k++] = from[i + (j - i) * right];
-                    j += right;
-                    i += 1 - right;
-                    if (equal) {
-                        int64_t left = from[b].key < from[a].key;
-                        to[last--] = from[b + (a - b) * left];
-                        a -= left;
-                        b -= 1 - left;
-                    }
-                }
-                if (equal) { k = end; continue; }
-            }
-            /* What is left of one side, or both when they are in order. */
-            while (i < mid) to[k++] = from[i++];
-            while (j < end) to[k++] = from[j++];
+        for (int64_t i = 0; i < n; i += 2 * width) {
+            int64_t mid = i + width < n ? i + width : n;
+            merge_two(from, to, i, mid, mid + width < n ? mid + width : n);
         }
-        Pair *t = from; from = to; to = t;
+        SortPair *t = from; from = to; to = t;
     }
-    for (int i = 0; i < n; i++) items[i] = from[i].item;
+    return from;
+}
+
+/* Sorts items[0..n) by plain numbers, keys[0..n). Returns 0 when there is no
+   memory for it. */
+static int sort_by_numbers(Value *items, Value *keys, int n) {
+    SortPair *block = malloc(sizeof(SortPair) * 2 * (size_t)n);
+    if (!block) return 0;
+    for (int i = 0; i < n; i++) {
+        block[i].key = number_key(keys[i]);
+        block[i].item = items[i];
+    }
+    SortPair *sorted = merge_pairs(block, block + n, n);
+    for (int i = 0; i < n; i++) items[i] = sorted[i].item;
     free(block);
     return 1;
 }
 
-/* Two sorted halves of texts that are in order need no merge. Not asked of
-   short ones, where it costs more than it saves, nor of lists, which < cannot
-   always order. */
-static inline int halves_in_order(Value *keys, int mid, int n) {
-    return n >= 16 && GET_TYPE(keys[0]) == VAL_STRING && glow_value_cmp(keys[mid], keys[mid - 1]) >= 0;
+/* Sorts p[0..n) by the texts at their items, which all start with the same
+   `same` bytes. A text's key is a number made of the next 7 bytes that are not
+   the same in all of them and of how many it has, 8 for more than 7. Texts
+   with one key are the same, or share those bytes and are sorted by what
+   follows. The largest group goes round the loop, so the calls are few deep. */
+static void sort_texts(SortPair *p, SortPair *spare, int n, const Value *texts, size_t same) {
+    while (n > 1) {
+        const char *first = AS_STRING(texts[p[0].item]);
+        size_t common = rope_length(texts[p[0].item]);
+        for (int i = 1; i < n; i++) {
+            const char *s = AS_STRING(texts[p[i].item]);
+            size_t len = rope_length(texts[p[i].item]), k = same;
+            if (len < common) common = len;
+            while (k < common && s[k] == first[k]) k++;
+            common = k;
+        }
+        for (int i = 0; i < n; i++) {
+            const unsigned char *s = (const unsigned char *)AS_STRING(texts[p[i].item]) + common;
+            size_t len = rope_length(texts[p[i].item]) - common;
+            uint64_t key = 0;
+            for (size_t k = 0; k < 7; k++) key = key << 8 | (k < len ? s[k] : 0);
+            key = key << 8 | (len < 8 ? len : 8);
+            p[i].key = (int64_t)(key ^ (uint64_t)1 << 63);
+        }
+        SortPair *sorted = merge_pairs(p, spare, n);
+        if (sorted != p) memcpy(p, sorted, sizeof(SortPair) * (size_t)n);
+        same = common + 7;
+        SortPair *big = p;
+        int big_n = 0;
+        for (int i = 0, end; i < n; i = end) {
+            for (end = i + 1; end < n && p[end].key == p[i].key;) end++;
+            if ((p[i].key & 0xFF) != 8) continue;
+            if (end - i > n / 2) { big = p + i; big_n = end - i; }
+            else sort_texts(p + i, spare, end - i, texts, same);
+        }
+        p = big;
+        n = big_n;
+    }
+}
+
+/* The first place in keys[low..high), which are in order, whose text goes after
+   key, or with equal, also one that is the same. */
+static int text_place(const Value *keys, int low, int high, Value key, int equal) {
+    while (low < high) {
+        int mid = low + (high - low) / 2;
+        if (glow_value_cmp(key, keys[mid]) < equal) high = mid; else low = mid + 1;
+    }
+    return low;
+}
+
+/* Merges the sorted keys[start..mid) and keys[mid..end), and items with them,
+   in place. Only the part where the two overlap is read and moved. */
+static void merge_texts(Value *items, Value *keys, int start, int mid, int end, Value *tmp_i, Value *tmp_k) {
+    int k = text_place(keys, start, mid, keys[mid], 0), left = mid - k, i = 0, j = mid;
+    if (!left) return;
+    end = text_place(keys, mid, end, keys[mid - 1], 1);
+    memcpy(tmp_i, items + k, sizeof(Value) * (size_t)left);
+    memcpy(tmp_k, keys + k, sizeof(Value) * (size_t)left);
+    while (i < left) {
+        int right = j < end && glow_value_cmp(keys[j], tmp_k[i]) < 0;
+        items[k] = right ? items[j] : tmp_i[i];
+        keys[k++] = right ? keys[j] : tmp_k[i];
+        if (right) j++; else i++;
+    }
+}
+
+/* Sorts items[0..n) and keys[0..n), which are texts, by the keys; both may be
+   the same list. Returns 0 when there is no memory for it. */
+static int sort_by_texts(Value *items, Value *keys, int n) {
+    SortPair *block = malloc(sizeof(SortPair) * 2 * (size_t)n), *spare = block + n;
+    if (!block) return 0;
+    /* A list made of long sorted runs has only those to merge. */
+    int *starts = (int *)block, runs = 1, few = n / 32;
+    starts[0] = 0;
+    for (int i = 1; i < n && runs <= few + 1; i++)
+        if (glow_value_cmp(keys[i], keys[i - 1]) < 0) starts[runs++] = i;
+    if (runs <= few + 1) {
+        while (runs > 1) {
+            int kept = 0;
+            for (int r = 0; r < runs; r += 2) {
+                if (r + 1 < runs) merge_texts(items, keys, starts[r], starts[r + 1], r + 2 < runs ? starts[r + 2] : n, (Value *)spare, (Value *)spare + n);
+                starts[kept++] = starts[r];
+            }
+            runs = kept;
+        }
+        free(block);
+        return 1;
+    }
+    for (int i = 0; i < n; i++) {
+        AS_STRING(keys[i]);   /* makes a joined text flat now, which allocates */
+        block[i].item = (Value)i;
+    }
+    sort_texts(block, spare, n, keys, 0);
+    for (int i = 0; i < n; i++) { spare[i].item = items[block[i].item]; spare[i].key = (int64_t)keys[block[i].item]; }
+    for (int i = 0; i < n; i++) { items[i] = spare[i].item; keys[i] = (Value)spare[i].key; }
+    free(block);
+    return 1;
 }
 
 /* Stable merge sort of items[0..n) by glow_value_cmp, or by key values. */
@@ -127,7 +256,6 @@ static void merge_sort(Value *items, Value *keys, Value *tmp_i, Value *tmp_k, in
     int mid = n / 2;
     merge_sort(items, keys, tmp_i, tmp_k, mid);
     merge_sort(items + mid, keys + mid, tmp_i, tmp_k, n - mid);
-    if (halves_in_order(keys, mid, n)) return;
     int i = 0, j = mid, k = 0;
     while (i < mid && j < n) {
         if (glow_value_cmp(keys[j], keys[i]) < 0) { tmp_i[k] = items[j]; tmp_k[k++] = keys[j++]; }
@@ -145,7 +273,6 @@ static void merge_items(Value *items, Value *tmp, int n) {
     int mid = n / 2;
     merge_items(items, tmp, mid);
     merge_items(items + mid, tmp, n - mid);
-    if (halves_in_order(items, mid, n)) return;
     int i = 0, j = mid, k = 0;
     while (i < mid && j < n)
         tmp[k++] = glow_value_cmp(items[j], items[i]) < 0 ? items[j++] : items[i++];
@@ -156,6 +283,9 @@ static void merge_items(Value *items, Value *tmp, int n) {
     }
     memcpy(items, tmp, sizeof(Value) * k);
 }
+
+/* Fewer texts than this are sorted sooner by comparing them. */
+#define SHORT_SORT 16
 
 static int sort_comparable(Value *keys, int n) {
     /* Keys < cannot order (a number and a string) are an error, as with <;
@@ -182,6 +312,11 @@ static int sort_list(List *l, Value key_fn, int descending) {
             goto sorted;
         }
         if (!sort_comparable(l->items, n)) return 0;
+        if (n >= SHORT_SORT && GET_TYPE(l->items[0]) == VAL_STRING) {
+            gc_list_moved(l, 0);
+            if (!sort_by_texts(l->items, l->items, n)) { raise("out of memory"); return 0; }
+            goto sorted;
+        }
         Value *tmp = malloc(sizeof(Value) * n);
         if (!tmp) { raise("out of memory"); return 0; }
         /* Before the merge: comparing joined texts allocates, and a collection
@@ -209,7 +344,8 @@ static int sort_list(List *l, Value key_fn, int descending) {
         return 0;
     }
     gc_list_moved(l, 0);
-    if (!plain || !sort_by_numbers(l->items, keys, n)) merge_sort(l->items, keys, ti, tk, n);
+    int texts = n >= SHORT_SORT && GET_TYPE(keys[0]) == VAL_STRING;
+    if (!(plain ? sort_by_numbers(l->items, keys, n) : texts && sort_by_texts(l->items, keys, n))) merge_sort(l->items, keys, ti, tk, n);
     (void)key_list_v;   /* volatile: read here, so the keys stay alive until now */
     free(keys); free(ti); free(tk);
 sorted:
