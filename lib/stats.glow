@@ -1,0 +1,256 @@
+# Finite binary floats are fractions with a power of two below the line.
+# Put the list on one scale so cancellation loses no low bits.
+func _stats_data(values, needed):
+    when type(values) != "list":
+        throw "stats: expected a list, got " + type(values)
+    end
+    when len(values) < needed:
+        throw "stats: minimum list length is " + str(needed) + ", got " + str(len(values))
+    end
+    let scale = 1
+    let nums = []
+    for each x in values:
+        let factor = 1
+        when type(x) == "float":
+            when math.isnan(x) or math.isinf(x):
+                throw "stats: expected a finite number, got " + str(x)
+            end
+            while int(x) != x:
+                x = x * 4294967296.0
+                factor = factor * 4294967296
+            end
+            x = int(x)
+        eif type(x) != "int":
+            throw "stats: expected a number, got " + type(x)
+        end
+        when factor > scale:
+            let multiple = factor // scale
+            for each i in range(len(nums)):
+                nums[i] = nums[i] * multiple
+            end
+            scale = factor
+        end
+        nums.push(x * (scale // factor))
+    end
+    return [nums, scale]
+end
+
+# Normalize the ratio before converting it. Converting the two large
+# integers separately can round twice or give infinity divided by infinity.
+func _stats_ratio(a, b, root = false):
+    when a == 0:
+        return 0
+    end
+    when not root and a % b == 0:
+        return a // b
+    end
+    let sign = -1 when a < 0 otherwise 1
+    a = a * sign
+    let shift = 0
+    let step = 256
+    while step >= 1:
+        let block = 2 ** step
+        while a >= b * block:
+            b = b * block
+            shift = shift + step
+        end
+        while a * block < b:
+            a = a * block
+            shift = shift - step
+        end
+        step = step // 2
+    end
+    when a < b:
+        a = a * 2
+        shift = shift - 1
+    end
+    when root:
+        when shift % 2 != 0:
+            a = a * 2
+        end
+        shift = shift // 2
+    end
+    # Round the significand once, with ties going to the even neighbor.
+    let bits = 52
+    when shift < -1022:
+        bits = shift + 1074
+        when bits < -1:
+            return 0.0
+        end
+        when bits == -1:
+            return sign * 5e-324 when a > b otherwise 0.0
+        end
+    end
+    let unit = 2 ** bits
+    let q = 0
+    let delta = 0
+    when root:
+        # Compare the squared midpoint to the exact fraction.
+        a = a * unit * unit
+        let hi = 2 * unit
+        q = unit
+        while hi - q > 1:
+            let mid = (q + hi) // 2
+            when mid * mid * b <= a:
+                q = mid
+            otherwise:
+                hi = mid
+            end
+        end
+        delta = 4 * a - (2 * q + 1) * (2 * q + 1) * b
+    otherwise:
+        a = a * unit
+        q = a // b
+        delta = (a % b) * 2 - b
+    end
+    when delta > 0 or (delta == 0 and q % 2 == 1):
+        q = q + 1
+    end
+    let value = float(q) / float(unit)
+    while shift < -512:
+        value = value / float(2 ** 512)
+        shift = shift + 512
+    end
+    while shift > 512:
+        value = value * float(2 ** 512)
+        shift = shift - 512
+    end
+    when shift < 0:
+        return sign * value / float(2 ** (-shift))
+    end
+    return sign * value * float(2 ** shift)
+end
+
+func _stats_sum(nums):
+    let total = 0
+    for each x in nums:
+        total = total + x
+    end
+    return total
+end
+
+func stats_mean(values):
+    let data = _stats_data(values, 1)
+    return _stats_ratio(_stats_sum(data[0]), len(values) * data[1])
+end
+
+func stats_median(values):
+    let data = _stats_data(values, 1)
+    let xs = sorted(data[0])
+    let i = len(xs) // 2
+    return _stats_ratio(xs[i] + xs[(len(xs) - 1) // 2], 2 * data[1])
+end
+
+func stats_mode(values):
+    let xs = _stats_data(values, 1)[0]
+    let counts = {}
+    let best = 0
+    for each x in xs:
+        counts[x] = counts.get(x, 0) + 1
+        when counts[x] > best:
+            best = counts[x]
+        end
+    end
+    for each i in range(len(xs)):
+        when counts[xs[i]] == best:
+            return values[i]
+        end
+    end
+end
+
+func stats_quantiles(values, n = 4, method = "exclusive"):
+    when type(n) != "int" or n < 1:
+        throw "stats: expected a positive integer, got " + str(n)
+    end
+    when method != "exclusive" and method != "inclusive":
+        throw "stats: unknown quantile method " + str(method)
+    end
+    let data = _stats_data(values, 1)
+    let xs = sorted(data[0])
+    let last = len(xs) - 1
+    let cuts = []
+    for each i in range(1, n):
+        when last == 0:
+            cuts.push(values[0])
+            skip
+        end
+        let pos = i * last
+        when method == "exclusive":
+            pos = i * (last + 2) - n
+        end
+        let j = math.max(0, math.min(last - 1, pos // n))
+        let weight = pos - j * n
+        cuts.push(_stats_ratio(xs[j] * (n - weight) + xs[j + 1] * weight, n * data[1]))
+    end
+    return cuts
+end
+
+# The numerator of the centered product sum, multiplied by the list length.
+func _stats_product(xs, ys, sx, sy):
+    let total = 0
+    for each i in range(len(xs)):
+        total = total + xs[i] * ys[i]
+    end
+    return len(xs) * total - sx * sy
+end
+
+func _stats_spread(values, ddof, root):
+    let data = _stats_data(values, ddof + 1)
+    let xs = data[0]
+    let s = _stats_sum(xs)
+    let n = len(xs)
+    return _stats_ratio(_stats_product(xs, xs, s, s), n * (n - ddof) * data[1] * data[1], root)
+end
+
+func stats_variance(values):
+    return _stats_spread(values, 1, false)
+end
+func stats_population_variance(values):
+    return _stats_spread(values, 0, false)
+end
+func stats_deviation(values):
+    return _stats_spread(values, 1, true)
+end
+func stats_population_deviation(values):
+    return _stats_spread(values, 0, true)
+end
+
+func _stats_pair(x, y, fit):
+    let a = _stats_data(x, 2)
+    let b = _stats_data(y, 2)
+    when len(x) != len(y):
+        throw "stats: unequal lengths " + str(len(x)) + " and " + str(len(y))
+    end
+    let sx = _stats_sum(a[0])
+    let sy = _stats_sum(b[0])
+    let xx = _stats_product(a[0], a[0], sx, sx)
+    when xx == 0:
+        throw "stats: constant x series"
+    end
+    let xy = _stats_product(a[0], b[0], sx, sy)
+    when fit:
+        let slope = _stats_ratio(xy * a[1], xx * b[1])
+        let intercept = _stats_ratio(sy * xx - sx * xy, len(x) * xx * b[1])
+        return {"slope": slope, "intercept": intercept}
+    end
+    let yy = _stats_product(b[0], b[0], sy, sy)
+    when yy == 0:
+        throw "stats: constant y series"
+    end
+    let r = _stats_ratio(xy * xy, xx * yy, true)
+    return -r when xy < 0 otherwise r
+end
+
+func stats_correlation(x, y):
+    return _stats_pair(x, y, false)
+end
+func stats_linear_fit(x, y):
+    return _stats_pair(x, y, true)
+end
+
+let stats = {"mean": stats_mean, "median": stats_median, "mode": stats_mode,
+    "quantiles": stats_quantiles, "variance": stats_variance,
+    "deviation": stats_deviation, "stdev": stats_deviation,
+    "population_variance": stats_population_variance, "pvariance": stats_population_variance,
+    "population_deviation": stats_population_deviation, "pstdev": stats_population_deviation,
+    "correlation": stats_correlation, "linear_fit": stats_linear_fit, "linear_regression": stats_linear_fit}

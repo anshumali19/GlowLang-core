@@ -35,7 +35,7 @@ show csv.parse("name,age\nAda,36\n")     # [[name, age], [Ada, 36]]
 | Text | `re`, `template`, `markdown`, `textwrap`, `humanize`, `diff` |
 | Databases | `orm`, `db`, `postgres` |
 | Programs and processes | `cli`, `shell`, `parallel`, `async`, `sync`, `log`, `retry`, `cron` |
-| Data and numbers | `collections`, `lru`, `datetime`, `semver`, `tensor_utils`, `glownum`, `glowframe`, `glowlearn`, `ai` |
+| Data and numbers | `collections`, `lru`, `datetime`, `semver`, `tensor_utils`, `stats`, `glownum`, `glowframe`, `glowlearn`, `ai` |
 | Outside services | `sheets`, `sms`, `whatsapp`, `razorpay` ([services.md](services.md)) |
 | Other languages | `bridge`, for Python and Node.js ([bridge_guide.md](bridge_guide.md)) |
 

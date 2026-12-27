@@ -2561,6 +2561,29 @@ entities of its own, and stops at 500 levels of elements, so it can read files
 from strangers. It reads UTF-8 only, and it does not check a document against
 a DTD or schema.
 
+### Statistics (`import "stats"`)
+
+Pass lists of finite integers or floats. The functions leave the lists alone.
+Empty lists, non-numbers, NaN and infinity raise an error beginning with
+`stats: `. Sums and products use whole numbers on a common binary scale,
+so large offsets and cancellation do not discard small differences.
+
+| Function | Result |
+|---|---|
+| `mean(xs)`, `median(xs)` | Arithmetic mean or middle value. For even lengths the median averages the middle pair. |
+| `mode(xs)` | Most frequent value. The first value wins a tie. |
+| `quantiles(xs, n = 4, method = "exclusive")` | A list of n minus one cuts. A single value gives repeated copies. |
+| `variance(xs)`, `deviation(xs)` (also `stdev`) | Sample variance and standard deviation. Both need at least two values. |
+| `population_variance(xs)` (also `pvariance`), `population_deviation(xs)` (also `pstdev`) | Divide the sum of squared differences by the full count. A singleton gives zero. |
+| `correlation(x, y)` | Pearson correlation. Neither list may be constant. |
+| `linear_fit(x, y)` (also `linear_regression`) | A dict with `slope` and `intercept` for the least squares line predicting y from x. The x values must vary. |
+
+Both paired functions need equal lengths of at least two. The other functions
+need at least one value unless stated above. For quantiles, n must be a
+positive integer. With k observations, the exclusive method places the first
+at 1/(k+1) and the last at k/(k+1), so cuts can fall outside the data.
+`"inclusive"` places them at zero and one. Both interpolate linearly.
+
 ### WebSockets (`use "websocket"`)
 `websocket.connect(url, options)` opens a `ws://` or `wss://` connection;
 `websocket.serve(port, handler)` runs `handler(ws)` for each connection

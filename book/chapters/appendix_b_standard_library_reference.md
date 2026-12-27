@@ -144,6 +144,7 @@ This is a selection of commands and APIs. See the [language reference](../../doc
 | `re` | `re.find`, `fullmatch`, `findall`, `finditer`, `replace`, `split`, `escape`, `compile`, `RegexMatch` |
 | `retry` | `retry.call(fn, options)` (exponential backoff with jitter) |
 | `schema` | `schema.validate`, `schema.is_valid`, `schema.check` (JSON Schema 2020-12) |
+| `stats` | `stats.mean`, `median`, `mode`, `quantiles`, `variance`, `deviation`, `population_variance`, `population_deviation`, `correlation`, `linear_fit` |
 | `semver` | `semver.parse`, `valid`, `compare`, `sort`, `satisfies`, `max_satisfying`, `bump` |
 | `sync` | `Mutex`, `AtomicCounter`, `WaitGroup`, `Barrier`, `Channel` |
 | `template` | `template.render`, `template.compile` (Mustache-style templates) |
