@@ -461,7 +461,7 @@ extern Value glow_slice(Value obj, Value startV, Value endV);
 #endif
 extern Value jit_call_helper(struct FuncEntry *fe, int argc, Value *args, struct Instruction *pc);
 extern Value jit_call_helper_val(Value callee, int argc, Value *args, struct Instruction *pc);
-extern Value jit_self_call_direct(struct FuncEntry *fe, Value *args);
+extern Value jit_self_call_direct(struct FuncEntry *fe, Value *args, int argc);
 extern Value jit_call_closure(struct Closure *c, int argc, Value *args, struct Instruction *pc);
 extern Value jit_call_helper_name(const char *name, int argc, Value *args, struct Instruction *pc);
 extern Value jit_call_nested_helper(const char *name, int argc, Value *args, struct Instruction *pc);

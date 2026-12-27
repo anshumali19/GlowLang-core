@@ -367,7 +367,7 @@ static GLOW_NOINLINE void *self_call_specialization(FuncEntry *fe, Value *args) 
     return spec != (void*)1 ? spec : NULL;
 }
 
-Value jit_self_call_direct(FuncEntry *fe, Value *args) {
+Value jit_self_call_direct(FuncEntry *fe, Value *args, int argc) {
     Bytecode *body = fe->body;
     Closure *c = body->captures ? glow_thread_ctx.closure : NULL;
     int new_base = vm_stack_top;
@@ -377,7 +377,7 @@ Value jit_self_call_direct(FuncEntry *fe, Value *args) {
         has_exception = 1;
         return VAL_DEOPT_SENTINEL;
     }
-    for (int i = 0; i < fe->param_count; i++) vm_stack[new_base + i] = args[i];
+    for (int i = 0; i < fe->param_count; i++) vm_stack[new_base + i] = i < argc ? args[i] : value_none();
     vm_stack_top = needed;
 
     void *code = body->jit_code ? body->jit_code : body->baseline_jit_code;
