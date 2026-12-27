@@ -16,6 +16,8 @@ for each head in ["<?xml version='1.0'?>", "<?xml version = \"1.1\" encoding = '
     show xml.parse(head + "<a/>").name
 end
 
+show xml.parse("<a·b/>").name, xml.parse("<a xmlns:p='u' xmlns:q='v' p:b='1' q:b='2' b='3'/>").attrs
+
 show "--- name spaces"
 let svg = xml.parse("<root xmlns='http://a' xmlns:s='http://s'><s:rect xml:lang='en'/><in xmlns=''><s:x xmlns:s='http://t'/></in><s:y/></root>")
 show svg.space, svg.children[0].name, svg.children[0].space, json.stringify(svg.children[1].space), svg.search("s:x")[0].space, svg.find("s:y").space
@@ -63,7 +65,7 @@ let bad = ["", "  ", "hello", "<a>", "<a/><b/>", "<a/>x", "x<a/>", "<a></b>", "<
     "<1/>", "< a/>", "<a b/>", "<a b=/>", "<a b=c/>", "<a b='1' b='2'/>", "<a b='1'c='2'/>", "<a b='<'/>", "<a b='1", "<a b", "<a", "<", "<a / >", "<a/ b='1'/>",
     "<a><!-- x -- y --></a>", "<a><!-- x", "<a><!-- x ---></a>", "<a><![CDATA[x</a>", "<![CDATA[x]]><a/>", "<a><!x></a>", "<a><!DOCTYPE a></a>",
     "<!DOCTYPE a><!DOCTYPE a><a/>", "<!DOCTYPE a [<!ENTITY x 'y'>]><a>&x;</a>", "<!DOCTYPE a", " <?xml version='1.0'?><a/>", "<?xml version='1.0' encoding='UTF-16'?><a/>",
-    "<?xml version='1.0'", "<? x?><a/>", "<?x/?><a/>", "<?x:y?><a/>", "<a:/>", "<:a/>", "<p:x xmlns:p='q' p:-y='1'/>", "<a xmlns:xmlns='b'/>", "<a xmlns:xml='b'/>", "<!DOCTYPE :a><a/>", "<p:a:b xmlns:p='q'/>", "<??><a/>", "<?xml?><a/>", "<?xml version='2.0'?><a/>", "<?xml version='1.0\"?><a/>", "<?xml encoding='UTF-8' version='1.0'?><a/>", "<?xml version='1.0' standalone='maybe'?><a/>", "<!DOCTYPE><a/>", "<!DOCTYPE a b><a/>", "<!DOCTYPE a PUBLIC 'x'><a/>", "<p:a/>", "<a p:b='1'/>", "<a xmlns:p=''/>", "<a>" + zero + "</a>", "<a>\n" + chr(7) + "</a>", 5]
+    "<?xml version='1.0'", "<? x?><a/>", "<?x/?><a/>", "<?x:y?><a/>", "<a:/>", "<:a/>", "<p:x xmlns:p='q' p:-y='1'/>", "<a xmlns:xmlns='b'/>", "<a xmlns:xml='b'/>", "<!DOCTYPE :a><a/>", "<·/>", "<×/>", "<a xmlns:p='u' xmlns:q='u' p:b='1' q:b='2'/>", "<p:a:b xmlns:p='q'/>", "<??><a/>", "<?xml?><a/>", "<?xml version='2.0'?><a/>", "<?xml version='1.0\"?><a/>", "<?xml encoding='UTF-8' version='1.0'?><a/>", "<?xml version='1.0' standalone='maybe'?><a/>", "<!DOCTYPE><a/>", "<!DOCTYPE a b><a/>", "<!DOCTYPE a PUBLIC 'x'><a/>", "<p:a/>", "<a p:b='1'/>", "<a xmlns:p=''/>", "<a>" + zero + "</a>", "<a>\n" + chr(7) + "</a>", 5]
 for each t in bad:
     try:
         xml.parse(t)

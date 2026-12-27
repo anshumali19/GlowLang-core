@@ -10,6 +10,7 @@ a
 a
 a
 a
+a·b {"xmlns:p": "u", "xmlns:q": "v", "p:b": "1", "q:b": "2", "b": "3"}
 --- name spaces
 http://a s:rect http://s "" http://t http://s
 --- the names Python uses
@@ -87,6 +88,9 @@ xml: line 1: expected a space and an attribute, > or /> in <p:x>
 xml: line 1: xmlns:xmlns cannot be declared
 xml: line 1: xmlns:xml cannot be declared
 xml: line 1: the DOCTYPE is not written as XML asks
+xml: line 1: < must be followed by a name, or be written as &lt;
+xml: line 1: < must be followed by a name, or be written as &lt;
+xml: line 1: q:b and p:b are the same attribute in <a>
 xml: line 1: < must be followed by a name, or be written as &lt;
 xml: line 1: <? must be followed by a name without a :
 xml: line 1: <?xml must give version, then encoding, then standalone

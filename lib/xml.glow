@@ -28,9 +28,18 @@ let _XML_ENTITIES = {"lt": "<", "gt": ">", "amp": "&", "quot": "\"", "apos": "'"
 # Walking a tree calls itself once a level.
 let _XML_DEEPEST = 500
 let _XML_SPACES = {"": "", "xml": "http://www.w3.org/XML/1998/namespace"}
-let _XML_LETTERS = "A-Za-z_" + chr(128) + "-" + chr(1114111)
+# The characters of a name: the standard's ranges, first and last.
+func _xml_ranges(numbers):
+    let out = ""
+    for each r in numbers:
+        out = out + chr(r[0]) + "-" + chr(r[1])
+    end
+    return out
+end
+let _XML_LETTERS = "A-Za-z_" + _xml_ranges([[192, 214], [216, 246], [248, 767], [880, 893], [895, 8191], [8204, 8205], [8304, 8591], [11264, 12271], [12289, 55295], [63744, 64975], [65008, 65533], [65536, 983039]])
+let _XML_INSIDE = _XML_LETTERS + "0-9." + _xml_ranges([[183, 183], [768, 879], [8255, 8256]]) + "-"
 # A name, and a name with a prefix: "rect" and "svg:rect".
-let _XML_PART = "[" + _XML_LETTERS + "][" + _XML_LETTERS + "0-9.-]*"
+let _XML_PART = "[" + _XML_LETTERS + "][" + _XML_INSIDE + "]*"
 let _XML_NAME = re.compile(_XML_PART + "(:" + _XML_PART + ")?")
 let _XML_BAD = re.compile("[^\t\n\r -" + chr(65533) + chr(65536) + "-" + chr(1114111) + "]")
 let _XML_NUMBER = re.compile("#([0-9]+)|#x([0-9A-Fa-f]+)")
@@ -364,9 +373,14 @@ blueprint XmlReader:
                 self.fail(j, "/ must be followed by > in <" + name + ">")
             end
         end
+        let known = {}
         for each key in attrs.keys():
             when key.contains(":") and not key.starts_with("xmlns:"):
-                self.space_of(key, spaces, j)
+                let full = self.space_of(key, spaces, j) + " " + key.slice(key.find(":") + 1)
+                when known.has(full):
+                    self.fail(j, key + " and " + known[full] + " are the same attribute in <" + name + ">")
+                end
+                known[full] = key
             end
         end
         let el = XmlElement(name, attrs, [], self.space_of(name, spaces, j))
