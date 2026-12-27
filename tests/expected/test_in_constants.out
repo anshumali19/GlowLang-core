@@ -1,0 +1,5 @@
+true
+[true, true, false, true, false, true] [false, false, true, false, true, false] [false, false, false, true, true, false] [false, false, false, false, true, false]
+3 3000
+3 [2, 4] yes
+name 'missing_name' is not defined
