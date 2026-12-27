@@ -1,0 +1,64 @@
+# Lists around the sizes that are kept inside the list object (up to 4 and up
+# to 16 items): made, grown past them, shrunk, copied, and kept while garbage
+# is collected.
+
+func check(n):
+    let made = [i * 3 for i in range(40)][0:n]
+    let whole = made + []
+    made.push("new")
+    made[0] = "first"
+    let sum = 0
+    for each x in whole:
+        sum = sum + x
+    end
+    let last = made.pop()
+    let back = made.pop()
+    give back [n, len(made), len(whole), sum, last, back, made[0], whole[0]]
+end
+
+for each n in [2, 3, 4, 5, 6, 8, 15, 16, 17, 18, 33]:
+    show check(n)
+end
+
+# Literals, each grown by enough items to move it twice.
+func grow(xs):
+    every i from 1 to 40:
+        xs.push(i)
+    end
+    give back [len(xs), xs[0], xs[4], xs[len(xs) - 1]]
+end
+show grow([1, 2, 3, 4])
+show grow(["a", "b", "c", "d", "e"])
+show grow([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, "p"])
+show grow([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, "q"])
+
+# Kept lists hold texts made after them, through many collections.
+func keep():
+    let kept = []
+    every i from 0 to 2999:
+        let xs = [str(i), i, i + 1, i + 2, i + 3, i + 4]
+        when i % 3 == 0:
+            xs.push("tail " + str(i))
+        end
+        kept.push(xs)
+    end
+    every i from 0 to 2999:
+        kept[i][5] = "set " + str(i)
+    end
+    let junk = none
+    every i from 1 to 200000:
+        junk = [str(i), i, i, i, i]
+    end
+    let bad = 0
+    every i from 0 to 2999:
+        let xs = kept[i]
+        when xs[0] != str(i) or xs[5] != "set " + str(i):
+            bad = bad + 1
+        end
+        when i % 3 == 0 and xs[6] != "tail " + str(i):
+            bad = bad + 1
+        end
+    end
+    give back [bad, kept[2999], kept[2997]]
+end
+show keep()
