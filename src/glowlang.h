@@ -1498,6 +1498,7 @@ List* list_new(int sz);
 List* list_alloc(int sz, int stack);
 void list_free_storage(List *l);
 void list_push(List *l, Value val);
+List *list_joined(List *a, List *b);
 PackedArray* packed_array_new(PackedType type, int capacity);
 Value packed_array_get(PackedArray *pa, int idx);
 void packed_array_set(PackedArray *pa, int idx, Value v);

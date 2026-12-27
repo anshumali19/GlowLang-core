@@ -1177,11 +1177,7 @@ static Value num_mod(Value a, Value b) {
 Value jit_int_add(Value a, Value b) {
     if (GET_TYPE(a) == VAL_STRING || GET_TYPE(b) == VAL_STRING) return jit_bit_result(glow_string_concat(a, b));
     if (GET_TYPE(a) == VAL_LIST && GET_TYPE(b) == VAL_LIST) {
-        List *la = AS_LIST(a), *lb = AS_LIST(b);
-        List *rl = list_new(la->size + lb->size);
-        for (int i=0; i<la->size; i++) list_push(rl, la->items[i]);
-        for (int i=0; i<lb->size; i++) list_push(rl, lb->items[i]);
-        return value_list(rl);
+        return value_list(list_joined(AS_LIST(a), AS_LIST(b)));
     }
     if (!is_numeric(a) || !is_numeric(b)) return VAL_DEOPT_SENTINEL;
     return num_add(a, b);
@@ -2276,7 +2272,14 @@ Value jit_iter_next(Value vit) {
             GlowBuffer *b = AS_BUFFER(coll);
             if (it->index < b->count) return glow_buffer_at(b, it->index++);
         } else if (type == VAL_STRING) {
-            /* One character per step; it->index is a byte offset. */
+            /* One character per step; it->index is a byte offset. An ASCII
+               character that has its shared text already needs no more. */
+            GCString *g = (GCString*)(uintptr_t)(coll & MASK_PAYLOAD);
+            if (g && g->obj.type == OBJ_STRING && it->index < g->size) {
+                unsigned char c = (unsigned char)g->chars[it->index];
+                Value ch = c < 0x80 ? glow_vm->ascii_chars[c] : 0;
+                if (ch) { it->index++; return ch; }
+            }
             const char *s = AS_STRING(coll);
             size_t len = rope_length(coll);
             if ((size_t)it->index < len) {
@@ -3434,11 +3437,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
             goto l_DISPATCH;
         } else if (GET_TYPE(a) == VAL_LIST && GET_TYPE(b) == VAL_LIST) {
             pc->type = 5;
-            List *la = AS_LIST(a), *lb = AS_LIST(b);
-            List *rl = list_new(la->size + lb->size);
-            for (int i=0; i<la->size; i++) list_push(rl, la->items[i]);
-            for (int i=0; i<lb->size; i++) list_push(rl, lb->items[i]);
-            R(pc->r0) = value_list(rl);
+            R(pc->r0) = value_list(list_joined(AS_LIST(a), AS_LIST(b)));
             pc++;
             goto l_DISPATCH;
         } else {
