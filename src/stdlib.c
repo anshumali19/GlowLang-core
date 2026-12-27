@@ -6412,6 +6412,7 @@ static Value native_re_all(int argc, Value *args) {
 typedef struct {
     const GlowRegex *re; const char *text; const char *repl; size_t repl_len;
     ReBuf sb; int last; const char *err;
+    int plain;   /* the replacement has no backslash */
 } ReReplace;
 
 /* Appends the replacement for one match: \1..\99 and \g<name> / \g<1>
@@ -6419,6 +6420,7 @@ typedef struct {
 static int re_replace_one(void *ctx, const int *caps) {
     ReReplace *r = ctx;
     rb_add(&r->sb, r->text + r->last, (size_t)(caps[0] - r->last));
+    if (r->plain) { rb_add(&r->sb, r->repl, r->repl_len); r->last = caps[1]; return 0; }
     int ng = glow_regex_groups(r->re);
     for (const char *p = r->repl, *stop = p + r->repl_len; p < stop; p++) {
         if (*p != '\\' || !p[1]) { rb_add(&r->sb, p, 1); continue; }
@@ -6459,7 +6461,8 @@ static Value native_re_replace(int argc, Value *args) {
     if (!re_text_arg(args[1], "replace") || !re_text_arg(args[2], "replace")) return value_none();
     const char *text = AS_STRING(args[1]);
     int count = argc > 3 && GET_TYPE(args[3]) == VAL_INT ? (int)AS_INT(args[3]) : 0;
-    ReReplace r = { re, text, AS_STRING(args[2]), rope_length(args[2]), { NULL, 0, 0 }, 0, NULL };
+    ReReplace r = { re, text, AS_STRING(args[2]), rope_length(args[2]), { NULL, 0, 0 }, 0, NULL, 0 };
+    r.plain = !memchr(r.repl, '\\', r.repl_len);
     glow_regex_each(re, text, (int)rope_length(args[1]), count, re_replace_one, &r);
     if (r.err) { free(r.sb.p); pending_exception = value_string_copy(r.err); has_exception = 1; return value_none(); }
     rb_add(&r.sb, text + r.last, rope_length(args[1]) - (size_t)r.last);
