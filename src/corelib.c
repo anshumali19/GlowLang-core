@@ -1008,7 +1008,7 @@ static Value s_lines(int argc, Value *args) {
         Value p = l->items[i];
         size_t n = rope_length(p);
         if (n && AS_STRING(p)[n - 1] == '\r') {
-            l->items[i] = trim_impl(p, 0, 1);   /* allocates: l may be old by now */
+            l->items[i] = value_string_copy_len(AS_STRING(p), n - 1);   /* allocates: l may be old by now */
             gc_write_barrier_list(l, i);
         }
     }
