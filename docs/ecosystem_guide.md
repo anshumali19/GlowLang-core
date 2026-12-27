@@ -30,7 +30,7 @@ show csv.parse("name,age\nAda,36\n")     # [[name, age], [Ada, 36]]
 
 | For | Libraries |
 |---|---|
-| Web and services | `web`, `websocket`, `middleware`, `http_client`, `jwt`, `oauth`, `rest`, `schema`, `url` |
+| Web and services | `web`, `websocket`, `middleware`, `http_client`, `jwt`, `oauth`, `rest`, `msgpack`, `schema`, `url` |
 | Files and settings | `csv`, `toml`, `yaml`, `ini`, `xml`, `dotenv` |
 | Text | `re`, `template`, `markdown`, `textwrap`, `humanize`, `diff` |
 | Databases | `orm`, `db`, `postgres` |

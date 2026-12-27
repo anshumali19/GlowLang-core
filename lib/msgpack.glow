@@ -1,0 +1,449 @@
+# Wire integers are big endian. Keep binary and extension data in uint8 buffers.
+let _MP_DEPTH = 64
+let _MP_FIXED_EXT = {1: 0xd4, 2: 0xd5, 4: 0xd6, 8: 0xd7, 16: 0xd8}
+let _MP_ZERO = json.parse("\"\\u0000\"")
+
+blueprint MessageMap:
+    action init(pairs):
+        self.pairs = pairs
+    end
+end
+
+blueprint MessageExtension:
+    action init(code, data):
+        self.code = code
+        self.data = data
+    end
+end
+
+blueprint MessageTimestamp:
+    action init(seconds, nanoseconds = 0):
+        self.seconds = seconds
+        self.nanoseconds = nanoseconds
+    end
+end
+
+func _mp_uint8(b):
+    when type(b) != "buffer" or b.dtype != "uint8":
+        throw "msgpack: expected a uint8 buffer"
+    end
+end
+
+func _mp_range(x, low, high):
+    when type(x) != "int" or x < low or x > high:
+        throw "msgpack: integer outside " + str(low) + " to " + str(high)
+    end
+end
+
+# Walk one complete Unicode scalar at a time. Reject overlong encodings,
+# surrogates and bytes outside the range of Unicode on both paths.
+func _mp_utf8(data, i, finish, decode):
+    let parts = []
+    let chunks = []
+    while i < finish:
+        let x = data[i]
+        i = i + 1
+        let count = 0
+        let low = 0
+        when x >= 194 and x <= 223:
+            count = 1
+            low = 128
+            x = x % 32
+        eif x >= 224 and x <= 239:
+            count = 2
+            low = 2048
+            x = x % 16
+        eif x >= 240 and x <= 244:
+            count = 3
+            low = 65536
+            x = x % 8
+        eif x >= 128:
+            throw "msgpack: invalid UTF-8"
+        end
+        while count > 0:
+            when i >= finish or data[i] < 128 or data[i] > 191:
+                throw "msgpack: invalid UTF-8"
+            end
+            x = x * 64 + data[i] - 128
+            i = i + 1
+            count = count - 1
+        end
+        when x < low or (x >= 55296 and x <= 57343) or x > 1114111:
+            throw "msgpack: invalid UTF-8"
+        end
+        when decode:
+            parts.push(_MP_ZERO when x == 0 otherwise chr(x))
+            when len(parts) == 4096:
+                chunks.push(parts.join(""))
+                parts = []
+            end
+        end
+    end
+    chunks.push(parts.join(""))
+    return chunks.join("")
+end
+
+func _mp_float_bits(x):
+    when math.isnan(x):
+        return 0x7ff8000000000000
+    end
+    let sign = 0
+    when x < 0:
+        sign = 2 ** 63
+        x = -x
+    end
+    when math.isinf(x):
+        return sign + 0x7ff0000000000000
+    end
+    when x == 0:
+        return sign
+    end
+    let exponent = 1023
+    while x >= 2:
+        x = x / 2.0
+        exponent = exponent + 1
+    end
+    while x < 1 and exponent > 1:
+        x = x * 2.0
+        exponent = exponent - 1
+    end
+    return sign + (exponent - 1) * (2 ** 52) + int(x * (2 ** 52))
+end
+
+func _mp_float(bits, width, bias):
+    let unit = 2 ** width
+    let exponent = bits // unit
+    let sign = 1
+    when exponent > 2 * bias + 1:
+        sign = -1
+        exponent = exponent - 2 * (bias + 1)
+    end
+    let mantissa = bits % unit
+    when exponent == 2 * bias + 1:
+        return sign * math.inf when mantissa == 0 otherwise math.nan
+    end
+    let x = float(mantissa) / float(unit)
+    when exponent == 0:
+        exponent = 1
+    otherwise:
+        x = x + 1.0
+    end
+    exponent = exponent - bias
+    when exponent < 0:
+        return sign * x / float(2 ** (-exponent))
+    end
+    return sign * x * float(2 ** exponent)
+end
+
+blueprint MessageWriter:
+    action init():
+        self.data = []
+    end
+
+    action room(n):
+        # The output is assembled in a list, whose length is a signed int.
+        when len(self.data) + n > 2147483647:
+            throw "msgpack: output too large for a list"
+        end
+    end
+
+    action uint(x, width):
+        self.room(width)
+        let pos = len(self.data)
+        for each i in range(width):
+            self.data.push(0)
+        end
+        while width > 0:
+            width = width - 1
+            self.data[pos + width] = x % 256
+            x = x // 256
+        end
+    end
+
+    # Arrays and maps skip the one-byte length form.
+    action header(n, fixed, capacity, tag):
+        when n < capacity:
+            self.uint(fixed + n, 1)
+        eif n < 256 and capacity != 16:
+            self.uint(tag, 1)
+            self.uint(n, 1)
+        eif n < 65536:
+            self.uint(tag + 1, 1)
+            self.uint(n, 2)
+        otherwise:
+            self.uint(tag + 2, 1)
+            self.uint(n, 4)
+        end
+    end
+
+    action integer(x):
+        _mp_range(x, -(2 ** 63), 2 ** 64 - 1)
+        when x >= -32 and x < 128:
+            self.uint(x, 1)
+            return
+        end
+        let width = 1
+        let tag = 0xcc
+        let magnitude = x
+        when x < 0:
+            tag = 0xd0
+            magnitude = (-x - 1) * 2
+        end
+        while magnitude >= 256 ** width:
+            tag = tag + 1
+            width = width * 2
+        end
+        self.uint(tag, 1)
+        self.uint(x, width)
+    end
+
+    action timestamp(t):
+        let s = t.seconds
+        let ns = t.nanoseconds
+        _mp_range(s, -(2 ** 63), 2 ** 63 - 1)
+        _mp_range(ns, 0, 999999999)
+        when s >= 0 and s < 2 ** 32 and ns == 0:
+            self.uint(0xd6ff, 2)
+            self.uint(s, 4)
+        eif s >= 0 and s < 2 ** 34:
+            self.uint(0xd7ff, 2)
+            self.uint(ns * (2 ** 34) + s, 8)
+        otherwise:
+            self.uint(0xc70cff, 3)
+            self.uint(ns, 4)
+            self.uint(s, 8)
+        end
+    end
+
+    action raw(b):
+        self.room(len(b))
+        for each byte in b:
+            self.data.push(byte)
+        end
+    end
+
+    action put(x, depth):
+        when depth > _MP_DEPTH:
+            throw "msgpack: depth limit exceeded"
+        end
+        let kind = type(x)
+        when x is none:
+            self.uint(0xc0, 1)
+        eif kind == "bool":
+            self.uint(0xc3 when x otherwise 0xc2, 1)
+        eif kind == "int":
+            self.integer(x)
+        eif kind == "float":
+            self.uint(0xcb, 1)
+            self.uint(_mp_float_bits(x), 8)
+        eif kind == "string":
+            let n = x.byte_len()
+            self.header(n, 0xa0, 32, 0xd9)
+            self.room(n)
+            let bytes = x.bytes()
+            _mp_utf8(bytes, 0, n, false)
+            self.raw(bytes)
+        eif kind == "buffer":
+            _mp_uint8(x)
+            self.header(len(x), 0, 0, 0xc4)
+            self.raw(x)
+        eif kind == "list":
+            self.header(len(x), 0x90, 16, 0xdb)
+            for each item in x:
+                self.put(item, depth + 1)
+            end
+        eif kind == "dict":
+            self.header(len(x), 0x80, 16, 0xdd)
+            for each k in x.keys():
+                self.put(k, depth + 1)
+                self.put(x[k], depth + 1)
+            end
+        eif is_a(x, MessageMap):
+            when type(x.pairs) != "list":
+                throw "msgpack: expected a list of pairs"
+            end
+            self.header(len(x.pairs), 0x80, 16, 0xdd)
+            for each pair in x.pairs:
+                when type(pair) != "list" or len(pair) != 2:
+                    throw "msgpack: expected a key and value"
+                end
+                self.put(pair[0], depth + 1)
+                self.put(pair[1], depth + 1)
+            end
+        eif is_a(x, MessageTimestamp):
+            self.timestamp(x)
+        eif is_a(x, MessageExtension):
+            _mp_uint8(x.data)
+            _mp_range(x.code, -128, 127)
+            when x.code == -1:
+                throw "msgpack: type -1 is reserved for timestamps"
+            end
+            let n = len(x.data)
+            when _MP_FIXED_EXT.has(n):
+                self.uint(_MP_FIXED_EXT[n], 1)
+            otherwise:
+                self.header(n, 0, 0, 0xc7)
+            end
+            self.uint(x.code, 1)
+            self.raw(x.data)
+        otherwise:
+            throw "msgpack: unsupported " + kind
+        end
+    end
+end
+
+blueprint MessageReader:
+    action init(data):
+        self.data = data
+        self.pos = 0
+    end
+
+    action need(n):
+        when n > len(self.data) - self.pos:
+            throw "msgpack: truncated input"
+        end
+    end
+
+    action uint(n):
+        self.need(n)
+        let x = 0
+        while n > 0:
+            x = x * 256 + self.data[self.pos]
+            self.pos = self.pos + 1
+            n = n - 1
+        end
+        return x
+    end
+
+    action signed(n):
+        let x = self.uint(n)
+        let limit = 256 ** n
+        return x - limit when x >= limit // 2 otherwise x
+    end
+
+    action binary(n):
+        self.need(n)
+        let b = self.data.slice(self.pos, n)
+        self.pos = self.pos + n
+        return b
+    end
+
+    action text(n):
+        self.need(n)
+        let start = self.pos
+        self.pos = self.pos + n
+        return _mp_utf8(self.data, start, self.pos, true)
+    end
+
+    action extension(n):
+        let code = self.signed(1)
+        when code != -1:
+            return MessageExtension(code, self.binary(n))
+        end
+        let s = 0
+        let ns = 0
+        when n == 4:
+            s = self.uint(4)
+        eif n == 8:
+            let bits = self.uint(8)
+            s = bits % (2 ** 34)
+            ns = bits // (2 ** 34)
+        eif n == 12:
+            ns = self.uint(4)
+            s = self.signed(8)
+        otherwise:
+            throw "msgpack: invalid timestamp length"
+        end
+        _mp_range(ns, 0, 999999999)
+        return MessageTimestamp(s, ns)
+    end
+
+    action collection(n, mapping, depth):
+        let required = 2 * n when mapping otherwise n
+        # Even nil takes one byte. Check declared counts before building a container.
+        self.need(required)
+        let items = []
+        let keys = {}
+        let simple = mapping
+        while n > 0:
+            let x = self.read(depth + 1)
+            when mapping:
+                let y = self.read(depth + 1)
+                items.push([x, y])
+                when simple and type(x) == "string" and not keys.has(x):
+                    keys[x] = y
+                otherwise:
+                    simple = false
+                end
+            otherwise:
+                items.push(x)
+            end
+            n = n - 1
+        end
+        when simple:
+            return keys
+        end
+        return MessageMap(items) when mapping otherwise items
+    end
+
+    action read(depth):
+        when depth > _MP_DEPTH:
+            throw "msgpack: depth limit exceeded"
+        end
+        let tag = self.uint(1)
+        when tag < 0x80:
+            return tag
+        eif tag < 0x90:
+            return self.collection(tag - 0x80, true, depth)
+        eif tag < 0xa0:
+            return self.collection(tag - 0x90, false, depth)
+        eif tag < 0xc0:
+            return self.text(tag - 0xa0)
+        eif tag == 0xc0:
+            return none
+        eif tag == 0xc1:
+            throw "msgpack: reserved tag 0xc1"
+        eif tag <= 0xc3:
+            return tag == 0xc3
+        eif tag <= 0xc6:
+            return self.binary(self.uint(2 ** (tag - 0xc4)))
+        eif tag <= 0xc9:
+            return self.extension(self.uint(2 ** (tag - 0xc7)))
+        eif tag == 0xca:
+            return _mp_float(self.uint(4), 23, 127)
+        eif tag == 0xcb:
+            return _mp_float(self.uint(8), 52, 1023)
+        eif tag <= 0xcf:
+            return self.uint(2 ** (tag - 0xcc))
+        eif tag <= 0xd3:
+            return self.signed(2 ** (tag - 0xd0))
+        eif tag <= 0xd8:
+            return self.extension(2 ** (tag - 0xd4))
+        eif tag <= 0xdb:
+            return self.text(self.uint(2 ** (tag - 0xd9)))
+        eif tag <= 0xdf:
+            return self.collection(self.uint(2 when tag % 2 == 0 otherwise 4), tag >= 0xde, depth)
+        end
+        return tag - 256
+    end
+end
+
+func msgpack_encode(value):
+    let writer = MessageWriter()
+    writer.put(value, 0)
+    return buffer.from_list(writer.data, "uint8")
+end
+
+func msgpack_decode(data):
+    _mp_uint8(data)
+    let reader = MessageReader(data)
+    let value = reader.read(0)
+    when reader.pos != len(data):
+        throw "msgpack: trailing bytes"
+    end
+    return value
+end
+
+let msgpack = {"encode": msgpack_encode, "packb": msgpack_encode,
+    "decode": msgpack_decode, "unpackb": msgpack_decode,
+    "map": MessageMap, "extension": MessageExtension, "timestamp": MessageTimestamp}

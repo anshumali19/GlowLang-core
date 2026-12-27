@@ -137,6 +137,7 @@ This is a selection of commands and APIs. See the [language reference](../../doc
 | `log` | `log.debug`/`info`/`warn`/`error`, `log.child`, `log.set_level`, `log.set_format` |
 | `lru` | `lru.Cache(max_items = 1000, ttl = none)` |
 | `markdown` | `markdown.to_html(text)` |
+| `msgpack` | `msgpack.encode`, `decode`, `map`, `extension`, `timestamp` |
 | `middleware` | `MiddlewarePipeline`, `CORS`, `RateLimiter`, `Auth`, `Logger` |
 | `oauth` | `oauth.provider`, `oauth.google_service_token`, `OAuthClient` (PKCE + JWKS) |
 | `parallel` | `parallel.map`, `parallel.Pool` (workers on every CPU core) |

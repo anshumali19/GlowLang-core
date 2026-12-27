@@ -1,0 +1,111 @@
+import "msgpack"
+
+func bytes_of(items):
+    return buffer.from_list(items, "uint8")
+end
+
+func unpack(items):
+    return msgpack.unpackb(bytes_of(items))
+end
+
+func check_wire(value, items):
+    let data = msgpack.packb(value)
+    when str(data) != str(items) or str(msgpack.encode(unpack(items))) != str(items):
+        throw "wrong bytes for " + str(items)
+    end
+end
+
+check_wire(none, [192])
+check_wire(false, [194])
+check_wire(true, [195])
+check_wire(127, [127])
+check_wire(128, [204, 128])
+check_wire(256, [205, 1, 0])
+check_wire(65536, [206, 0, 1, 0, 0])
+check_wire(2 ** 64 - 1, [207, 255, 255, 255, 255, 255, 255, 255, 255])
+check_wire(-32, [224])
+check_wire(-33, [208, 223])
+check_wire(-129, [209, 255, 127])
+check_wire(-32769, [210, 255, 255, 127, 255])
+check_wire(-(2 ** 63), [211, 128, 0, 0, 0, 0, 0, 0, 0])
+check_wire(-3.25, [203, 192, 10, 0, 0, 0, 0, 0, 0])
+check_wire(5e-324, [203, 0, 0, 0, 0, 0, 0, 0, 1])
+show unpack([202, 63, 192, 0, 0]), unpack([202, 255, 128, 0, 0]), math.isnan(unpack([202, 127, 192, 0, 0]))
+show msgpack.decode(msgpack.encode(1e300)) == 1e300, msgpack.decode(msgpack.encode(math.inf)) == math.inf, math.isnan(msgpack.decode(msgpack.encode(math.nan)))
+check_wire("abc", [163, 97, 98, 99])
+check_wire(chr(233) + chr(8364) + chr(128512), [169, 195, 169, 226, 130, 172, 240, 159, 152, 128])
+check_wire(json.parse("\"a\\u0000b\""), [163, 97, 0, 98])
+check_wire(bytes_of([0, 255]), [196, 2, 0, 255])
+check_wire([1, 2, 3], [147, 1, 2, 3])
+check_wire({"a": 1}, [129, 161, 97, 1])
+check_wire(msgpack.map([[1, 2]]), [129, 1, 2])
+check_wire(msgpack.map([["a", 1], ["a", 2]]), [130, 161, 97, 1, 161, 97, 2])
+show unpack([128]), unpack([129, 1, 2]).pairs
+check_wire(msgpack.timestamp(1), [214, 255, 0, 0, 0, 1])
+check_wire(msgpack.timestamp(1, 1), [215, 255, 0, 0, 0, 4, 0, 0, 0, 1])
+check_wire(msgpack.timestamp(-1, 2), [199, 12, 255, 0, 0, 0, 2, 255, 255, 255, 255, 255, 255, 255, 255])
+check_wire(msgpack.extension(-2, bytes_of([4])), [212, 254, 4])
+for each n in [0, 1, 2, 3, 4, 8, 16, 31, 32, 255, 256, 65535, 65536]:
+    let text = "a" * n
+    let bin = buffer.zeros(n, "uint8")
+    let ext = msgpack.extension(7, bin)
+    let a = msgpack.encode(text)
+    let b = msgpack.encode(bin)
+    let c = msgpack.encode(ext)
+    show n, a[0], b[0], c[0], msgpack.decode(a) == text, len(msgpack.decode(b)), len(msgpack.decode(c).data)
+end
+for each n in [16, 65536]:
+    let xs = []
+    for each i in range(n):
+        xs.push(none)
+    end
+    let data = msgpack.encode(xs)
+    show data[0], len(msgpack.decode(data))
+end
+show unpack([222, 0, 0]), unpack([223, 0, 0, 0, 0])
+let many = []
+for each i in range(65536):
+    many.push([i, none])
+end
+let wide = msgpack.encode(msgpack.map(many))
+show wide[0], len(msgpack.decode(wide).pairs)
+let pairs = {}
+for each i in range(16):
+    pairs[str(i)] = i
+end
+show msgpack.encode(pairs)[0], msgpack.decode(msgpack.encode(pairs))["15"]
+
+for each bad in [[], [193], [1, 0], [207, 1], [219, 255, 255, 255, 255], [221, 255, 255, 255, 255], [161, 128], [162, 194, 32], [163, 224, 128, 128], [163, 237, 160, 128], [164, 244, 144, 128, 128], [212, 255, 1], [215, 255, 255, 255, 255, 255, 255, 255, 255, 255]]:
+    try:
+        show "accepted", unpack(bad)
+    catch e:
+        show e
+    end
+end
+let deep = 1
+for each i in range(64):
+    deep = [deep]
+end
+show len(msgpack.decode(msgpack.encode(deep)))
+let nested = []
+for each i in range(65):
+    nested.push(145)
+end
+nested.push(0)
+let large = buffer.zeros(1048577, "uint8")
+show len(msgpack.decode(msgpack.encode(large)))
+show len(msgpack.decode(msgpack.encode([many, many])))
+for each bad in [[], bytes_of(nested)]:
+    try:
+        show "accepted", msgpack.decode(bad)
+    catch e:
+        show e
+    end
+end
+for each bad in [[deep], 2 ** 64, -(2 ** 63) - 1, msgpack.timestamp(1, -1), msgpack.extension(-1, bytes_of([])), msgpack.map([[]]), msgpack.map(1), buffer.zeros(1, "float32"), msgpack.encode]:
+    try:
+        show "accepted", msgpack.encode(bad)
+    catch e:
+        show e
+    end
+end

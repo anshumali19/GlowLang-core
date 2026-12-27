@@ -2013,6 +2013,31 @@ using redis.connect("127.0.0.1", 6379) as r:
 end
 ```
 
+### MessagePack (`import "msgpack"`)
+
+`msgpack.encode(value)` (also `packb`) returns a uint8 buffer.
+`msgpack.decode(buffer)` (also `unpackb`) reads one value and rejects trailing
+bytes. Use `fs.write` to save a buffer. The [format specification](https://github.com/msgpack/msgpack/blob/master/spec.md)
+lists the byte codes.
+
+| Value | Representation |
+|---|---|
+| Nil, boolean, array | `none`, a boolean, or a list |
+| Integer | From -2^63 through 2^64 - 1. Other integers raise an error. |
+| Float | Reads 32 and 64 bits and writes 64 bits. A whole float can become an integer. Signed zero and NaN payloads are not preserved. |
+| String | UTF-8 text. Invalid sequences raise an error. |
+| Binary | A uint8 buffer. Decoded binary data shares storage with the input buffer. |
+| Map | A dict for distinct text keys. Otherwise `msgpack.map(pairs)` preserves keys and order in `.pairs`, a list of two-item lists. |
+| Extension | `msgpack.extension(code, data)` with a signed byte `.code` and a uint8 buffer `.data`. Code -1 is reserved for timestamps. |
+| Timestamp | `msgpack.timestamp(seconds, nanoseconds = 0)`. The fields are signed 64-bit `.seconds` since the Unix epoch and `.nanoseconds` from 0 through 999999999. |
+
+Both directions allow 64 levels below the root. Before reading a container,
+the decoder checks that the remaining bytes can hold at least one byte per
+value, including both keys and values in maps. It rejects truncated data,
+the reserved byte 0xc1 and invalid timestamps. Encoding uses a list of bytes,
+so output must fit in a GlowLang list. Limit input size before decoding
+untrusted files, since the resulting objects may need much more memory.
+
 ### JSON Schema (`import "schema"`)
 ```glow
 import "schema"
