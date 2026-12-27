@@ -3283,13 +3283,25 @@ static Value crypto_hmac_fail(const char *msg) {
     return value_none();
 }
 
-/* crypto.hmac(key, data, hash = "sha256", encoding = "hex"): an HMAC of the
-   whole of data (zero bytes included). hash is "sha1", "sha256", "sha384" or
-   "sha512" (SHA-1 only for services that still sign with it, like Twilio);
-   encoding is "hex", "base64" or "raw" (the bytes themselves). */
+static const unsigned char *hmac_input(Value v, size_t *length) {
+    if (GET_TYPE(v) == VAL_STRING) {
+        *length = rope_length(v);
+        return (const unsigned char*)AS_STRING(v);
+    }
+    if (!is_buffer(v) || AS_BUFFER(v)->dtype != BUF_UINT8) return NULL;
+    GlowBuffer *b = AS_BUFFER(v);
+    *length = (size_t)b->count;
+    return b->count ? b->data : (const unsigned char*)"";
+}
+
+/* crypto.hmac(key, data, hash = "sha256", encoding = "hex") reads the
+   exact bytes of each argument, including zeros and non-UTF-8 data. */
 static Value crypto_hmac_sha256(int argc, Value *args) {
-    if (argc < 2 || GET_TYPE(args[0]) != VAL_STRING || GET_TYPE(args[1]) != VAL_STRING)
-        return crypto_hmac_fail("needs a key and the data, both text");
+    size_t key_len, data_len;
+    const unsigned char *key = argc > 0 ? hmac_input(args[0], &key_len) : NULL;
+    const unsigned char *data = argc > 1 ? hmac_input(args[1], &data_len) : NULL;
+    if (!key || !data) return crypto_hmac_fail("key and data must be text or uint8 buffers");
+    if (key_len > INT_MAX) return crypto_hmac_fail("the key is too long");
     const EVP_MD *md_type = EVP_sha256();
     if (argc > 2 && GET_TYPE(args[2]) != VAL_NONE) {
         const char *h = GET_TYPE(args[2]) == VAL_STRING ? AS_STRING(args[2]) : "";
@@ -3309,8 +3321,7 @@ static Value crypto_hmac_sha256(int argc, Value *args) {
     }
     unsigned char md[EVP_MAX_MD_SIZE];
     unsigned int md_len = 0;
-    if (!HMAC(md_type, AS_STRING(args[0]), (int)rope_length(args[0]),
-              (const unsigned char*)AS_STRING(args[1]), rope_length(args[1]), md, &md_len)) {
+    if (!HMAC(md_type, key, (int)key_len, data, data_len, md, &md_len)) {
         return crypto_hmac_fail("the HMAC could not be computed");
     }
     if (enc == 2) return value_string_copy_len((const char*)md, md_len);

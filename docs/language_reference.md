@@ -2319,7 +2319,9 @@ range that names a pre-release of `2.0.0`. Also `semver.sort(versions)`,
 
 ### Crypto (`crypto.`)
 `sha256(data)`, `hmac(key, data)` / `hmac_sha256` (HMAC-SHA256), `blake3(data)`: hex digests
-of the whole string, including any zero bytes. `hmac(key, data, hash, encoding)` takes `hash`
+of the whole string, including any zero bytes. The HMAC key and data may each
+be text or a `uint8` buffer. Slices use only the selected bytes.
+`hmac(key, data, hash, encoding)` takes `hash`
 `"sha1"`, `"sha256"` (the default), `"sha384"` or `"sha512"` and `encoding` `"hex"` (the
 default), `"base64"` or `"raw"` (the bytes themselves); Twilio's webhooks, for example, are
 `crypto.hmac(token, data, "sha1", "base64")`. `random_bytes(n)` and `random_hex(n)`: n bytes
