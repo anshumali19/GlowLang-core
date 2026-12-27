@@ -44,10 +44,81 @@ static Value call_value(Value fn, int argc, Value *args) {
 }
 
 static Value list_value_copy(List *src) {
-    List *l = list_new(src->size > 0 ? src->size : 1);
-    Value v = value_list(l);
-    for (int i = 0; i < src->size; i++) list_push(l, src->items[i]);
-    return v;
+    int n = src->size;
+    List *l = list_new(n > 0 ? n : 1);
+    memcpy(l->items, src->items, sizeof(Value) * (size_t)n);   /* new, so young: no write barrier */
+    l->size = n;
+    return value_list(l);
+}
+
+/* Numbers that a double holds exactly and that < can order: not a big int, a
+   boolean or NaN. */
+static int plain_numbers(Value *keys, int n) {
+    for (int i = 0; i < n; i++)
+        if (!IS_INT(keys[i]) && (!IS_FLOAT_BITS(keys[i]) || keys[i] == CANON_NAN)) return 0;
+    return 1;
+}
+
+/* Whole numbers in the order of the doubles they stand for: they compare
+   faster. -0.0 and 0.0 are equal here too. */
+static int64_t number_key(Value v) {
+    double d = IS_INT(v) ? (double)AS_INT(v) : AS_FLOAT(v);
+    int64_t bits;
+    memcpy(&bits, &d, sizeof bits);
+    return bits >= 0 ? bits : INT64_MIN - bits;
+}
+
+/* Stable merge sort of items[0..n) by plain numbers, keys[0..n). Nobody can
+   guess which side comes next, so it is picked without a branch. Returns 0
+   when there is no memory for it. */
+static int sort_by_numbers(Value *items, Value *keys, int n) {
+    typedef struct { int64_t key; Value item; } Pair;
+    Pair *from = malloc(sizeof(Pair) * 2 * (size_t)n), *block = from;
+    if (!from) return 0;
+    Pair *to = from + n;
+    for (int i = 0; i < n; i++) {
+        from[i].key = number_key(keys[i]);
+        from[i].item = items[i];
+    }
+    for (int64_t width = 1; width < n; width *= 2) {
+        for (int64_t i = 0, k = 0; i < n; i = k) {
+            int64_t mid = i + width < n ? i + width : n, end = mid + width < n ? mid + width : n, j = mid;
+            if (mid < end && from[mid].key < from[mid - 1].key) {
+                /* Equal halves are merged from both ends at once, which the
+                   processor does side by side. Each end places half of the
+                   items, so neither runs out of a side. */
+                int equal = end - mid == width;
+                int64_t a = mid - 1, b = end - 1, last = end - 1;
+                while (equal ? k <= last : i < mid && j < end) {
+                    int64_t right = from[j].key < from[i].key;
+                    to[k++] = from[i + (j - i) * right];
+                    j += right;
+                    i += 1 - right;
+                    if (equal) {
+                        int64_t left = from[b].key < from[a].key;
+                        to[last--] = from[b + (a - b) * left];
+                        a -= left;
+                        b -= 1 - left;
+                    }
+                }
+                if (equal) { k = end; continue; }
+            }
+            /* What is left of one side, or both when they are in order. */
+            while (i < mid) to[k++] = from[i++];
+            while (j < end) to[k++] = from[j++];
+        }
+        Pair *t = from; from = to; to = t;
+    }
+    for (int i = 0; i < n; i++) items[i] = from[i].item;
+    free(block);
+    return 1;
+}
+
+/* Two sorted halves of texts that are in order need no merge. Not asked of
+   short ones, where it costs more than it saves, nor of lists, which < cannot
+   always order. */
+static inline int halves_in_order(Value *keys, int mid, int n) {
+    return n >= 16 && GET_TYPE(keys[0]) == VAL_STRING && glow_value_cmp(keys[mid], keys[mid - 1]) >= 0;
 }
 
 /* Stable merge sort of items[0..n) by glow_value_cmp, or by key values. */
@@ -56,6 +127,7 @@ static void merge_sort(Value *items, Value *keys, Value *tmp_i, Value *tmp_k, in
     int mid = n / 2;
     merge_sort(items, keys, tmp_i, tmp_k, mid);
     merge_sort(items + mid, keys + mid, tmp_i, tmp_k, n - mid);
+    if (halves_in_order(keys, mid, n)) return;
     int i = 0, j = mid, k = 0;
     while (i < mid && j < n) {
         if (glow_value_cmp(keys[j], keys[i]) < 0) { tmp_i[k] = items[j]; tmp_k[k++] = keys[j++]; }
@@ -73,6 +145,7 @@ static void merge_items(Value *items, Value *tmp, int n) {
     int mid = n / 2;
     merge_items(items, tmp, mid);
     merge_items(items + mid, tmp, n - mid);
+    if (halves_in_order(items, mid, n)) return;
     int i = 0, j = mid, k = 0;
     while (i < mid && j < n)
         tmp[k++] = glow_value_cmp(items[j], items[i]) < 0 ? items[j++] : items[i++];
@@ -103,6 +176,11 @@ static int sort_list(List *l, Value key_fn, int descending) {
     int n = l->size;
     if (n < 2) return 1;
     if (GET_TYPE(key_fn) == VAL_NONE) {
+        if (plain_numbers(l->items, n)) {
+            gc_list_moved(l, 0);
+            if (!sort_by_numbers(l->items, l->items, n)) { raise("out of memory"); return 0; }
+            goto sorted;
+        }
         if (!sort_comparable(l->items, n)) return 0;
         Value *tmp = malloc(sizeof(Value) * n);
         if (!tmp) { raise("out of memory"); return 0; }
@@ -125,12 +203,13 @@ static int sort_list(List *l, Value key_fn, int descending) {
         list_push(key_list, k);
     }
     memcpy(keys, key_list->items, sizeof(Value) * n);
-    if (!sort_comparable(keys, n)) {
+    int plain = plain_numbers(keys, n);
+    if (!plain && !sort_comparable(keys, n)) {
         free(keys); free(ti); free(tk);
         return 0;
     }
     gc_list_moved(l, 0);
-    merge_sort(l->items, keys, ti, tk, n);
+    if (!plain || !sort_by_numbers(l->items, keys, n)) merge_sort(l->items, keys, ti, tk, n);
     (void)key_list_v;   /* volatile: read here, so the keys stay alive until now */
     free(keys); free(ti); free(tk);
 sorted:
