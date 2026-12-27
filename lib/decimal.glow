@@ -1,0 +1,307 @@
+# decimal.glow — exact decimal numbers, for money and other amounts where
+# 0.1 + 0.2 must be 0.3.
+#
+#   import "decimal"
+#   let price = decimal.of("19.99")
+#   let total = price.multiply(3).plus("4.50")     64.47
+#   total.multiply("0.19").round(2)                12.25
+#   decimal.of("100.00").share(3)                  [33.34, 33.33, 33.33]
+#   total.more_than(50), total.equals("64.470")    true true
+#
+# Every method also takes text or a whole number where it takes a decimal, and
+# gives a new decimal: none changes the one it is called on. plus, minus and
+# multiply are always exact and keep the decimal places ("1.10" plus "2.20" is
+# 3.30). divide and round say how many places to keep. A float is refused: 0.1
+# is already not exactly 0.1 there, so write the number as text.
+import "re"
+
+let _DEC_NUMBER = re.compile("([+-]?)([0-9]*)(\\.([0-9]*))?([eE]([+-]?[0-9]{1,6}))?")
+# A text or an exponent longer than this is refused, so that a short text such
+# as "1e999999" from a stranger cannot take the memory.
+let _DEC_LONGEST = 4000
+let _DEC_WAYS = ["half_up", "half_even", "half_down", "up", "down", "ceiling", "floor"]
+
+func _dec_way(how):
+    let way = str(how).lower()
+    when way.starts_with("round_"):
+        way = way[6:]
+    end
+    when not (way in _DEC_WAYS):
+        throw "decimal: unknown rounding \"" + str(how) + "\", use one of " + _DEC_WAYS.join(", ")
+    end
+    return way
+end
+
+func _dec_places(places):
+    when type(places) != "int" or places < 0 or places > _DEC_LONGEST:
+        throw "decimal: the number of places must be a whole number from 0 to " + str(_DEC_LONGEST) + ", not " + str(places)
+    end
+    return places
+end
+
+# n / unit as a whole number (unit is above 0).
+func _dec_divide(n, unit, how):
+    let whole = abs(n) // unit
+    let twice = (abs(n) - whole * unit) * 2
+    let up = false
+    when twice == 0:
+        up = false
+    eif how == "half_up":
+        up = twice >= unit
+    eif how == "half_even":
+        up = twice > unit or (twice == unit and whole % 2 == 1)
+    eif how == "half_down":
+        up = twice > unit
+    eif how == "ceiling":
+        up = n > 0
+    eif how == "floor":
+        up = n < 0
+    otherwise:
+        up = how == "up"
+    end
+    when up:
+        whole = whole + 1
+    end
+    when n < 0:
+        return 0 - whole
+    end
+    return whole
+end
+
+func _dec_parse(text):
+    let m = none
+    when len(text) <= _DEC_LONGEST:
+        m = _DEC_NUMBER.fullmatch(text.trim())
+    end
+    when m == none or (m.group(2) ?? "") + (m.group(4) ?? "") == "":
+        let shown = text
+        when len(shown) > 40:
+            shown = shown[0:40] + "..."
+        end
+        throw "decimal: not a number: \"" + shown + "\""
+    end
+    let after = m.group(4) ?? ""
+    let digits = int((m.group(2) ?? "") + after)
+    let places = len(after) - int(m.group(6) ?? "0")
+    when abs(places) > _DEC_LONGEST:
+        throw "decimal: the exponent is too large: \"" + text.trim() + "\""
+    end
+    when places < 0:
+        digits = digits * 10 ** (0 - places)
+        places = 0
+    end
+    when m.group(1) == "-":
+        digits = 0 - digits
+    end
+    return ExactDecimal(digits, places)
+end
+
+func decimal_of(value):
+    when is_a(value, ExactDecimal):
+        return value
+    eif type(value) == "int":
+        return ExactDecimal(int(value), 0)
+    eif type(value) == "string":
+        return _dec_parse(value)
+    eif type(value) == "float":
+        throw "decimal: " + str(value) + " is a float, which is not exact; write it as text: \"" + str(value) + "\""
+    end
+    throw "decimal: needs text, a whole number or a decimal, not " + type(value)
+end
+
+# The number is digits / 10 ** places.
+blueprint ExactDecimal:
+    action init(digits, places):
+        self.digits = digits
+        self.places = places
+    end
+
+    # The digits with that many places, which must not be fewer.
+    action widened(places):
+        when places == self.places:
+            return self.digits
+        end
+        return self.digits * 10 ** (places - self.places)
+    end
+
+    action plus(other):
+        let b = decimal_of(other)
+        let places = max(self.places, b.places)
+        return ExactDecimal(self.widened(places) + b.widened(places), places)
+    end
+
+    action minus(other):
+        let b = decimal_of(other)
+        let places = max(self.places, b.places)
+        return ExactDecimal(self.widened(places) - b.widened(places), places)
+    end
+
+    action multiply(other):
+        let b = decimal_of(other)
+        return ExactDecimal(self.digits * b.digits, self.places + b.places)
+    end
+
+    # With places: exactly that many. Without: up to 28, and no zeros at the end.
+    action divide(other, places = none, how = "half_up"):
+        let b = decimal_of(other)
+        when b.digits == 0:
+            throw "decimal: division by zero"
+        end
+        let keep = _dec_places(places ?? 28)
+        let top = self.digits * 10 ** (keep + b.places)
+        let under = b.digits * 10 ** self.places
+        when under < 0:
+            top = 0 - top
+            under = 0 - under
+        end
+        let out = ExactDecimal(_dec_divide(top, under, _dec_way(how)), keep)
+        when places == none:
+            return out.trimmed()
+        end
+        return out
+    end
+
+    action round(places = 0, how = "half_up"):
+        let way = _dec_way(how)
+        when _dec_places(places) >= self.places:
+            return ExactDecimal(self.widened(places), places)
+        end
+        return ExactDecimal(_dec_divide(self.digits, 10 ** (self.places - places), way), places)
+    end
+
+    # Without the zeros at the end of its places: 2.50 gives 2.5.
+    action trimmed():
+        let digits = self.digits
+        let places = self.places
+        while places > 0 and digits % 10 == 0:
+            digits = digits // 10
+            places = places - 1
+        end
+        return ExactDecimal(digits, places)
+    end
+
+    # Splits the amount without losing a cent: into equal parts, or by a list of
+    # weights. What does not divide goes to the first parts, a unit each.
+    action share(parts):
+        let weights = parts
+        when type(parts) == "int" and parts > 0:
+            weights = [1] * parts
+        end
+        when type(weights) != "list" or len(weights) == 0:
+            throw "decimal: share needs a number of parts above 0 or a list of weights"
+        end
+        let all = 0
+        for each w in weights:
+            when type(w) != "int" or w < 0:
+                throw "decimal: a weight must be a whole number of 0 or more, not " + str(w)
+            end
+            all = all + w
+        end
+        when all == 0:
+            throw "decimal: the weights are all 0"
+        end
+        let amount = abs(self.digits)
+        let units = []
+        let left = amount
+        for each w in weights:
+            units.push(amount * w // all)
+            left = left - units[-1]
+        end
+        let out = []
+        for each i, w in weights:
+            let n = units[i]
+            when left > 0 and w > 0:
+                n = n + 1
+                left = left - 1
+            end
+            when self.digits < 0:
+                n = 0 - n
+            end
+            out.push(ExactDecimal(n, self.places))
+        end
+        return out
+    end
+
+    # -1, 0 or 1: smaller than, equal to or larger than other.
+    action compare(other):
+        let b = decimal_of(other)
+        let places = max(self.places, b.places)
+        let x = self.widened(places)
+        let y = b.widened(places)
+        when x < y:
+            return -1
+        end
+        when x > y:
+            return 1
+        end
+        return 0
+    end
+
+    action equals(other):
+        return self.compare(other) == 0
+    end
+
+    action less_than(other):
+        return self.compare(other) < 0
+    end
+
+    action more_than(other):
+        return self.compare(other) > 0
+    end
+
+    action negative():
+        return ExactDecimal(0 - self.digits, self.places)
+    end
+
+    action absolute():
+        return ExactDecimal(abs(self.digits), self.places)
+    end
+
+    action to_string():
+        let text = str(abs(self.digits))
+        when self.places > 0:
+            text = text.pad_start(self.places + 1, "0")
+            let at = len(text) - self.places
+            text = text[0:at] + "." + text[at:]
+        end
+        when self.digits < 0:
+            return "-" + text
+        end
+        return text
+    end
+
+    # The nearest float, for charts and other places that need no exact value.
+    action to_float():
+        return float(self.to_string())
+    end
+
+    # The names Python's decimal uses.
+    action add(other):
+        return self.plus(other)
+    end
+
+    action subtract(other):
+        return self.minus(other)
+    end
+
+    action quantize(like, rounding = "half_even"):
+        return self.round(decimal_of(like).places, rounding)
+    end
+
+    action normalize():
+        return self.trimmed()
+    end
+end
+
+func decimal_sum(items):
+    let total = ExactDecimal(0, 0)
+    for each x in items:
+        total = total.plus(x)
+    end
+    return total
+end
+
+let decimal = {"of": decimal_of, "sum": decimal_sum,
+    # The names Python's decimal uses.
+    "Decimal": decimal_of, "ROUND_HALF_UP": "half_up", "ROUND_HALF_EVEN": "half_even", "ROUND_HALF_DOWN": "half_down",
+    "ROUND_UP": "up", "ROUND_DOWN": "down", "ROUND_CEILING": "ceiling", "ROUND_FLOOR": "floor"}

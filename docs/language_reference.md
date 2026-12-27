@@ -2584,6 +2584,41 @@ positive integer. With k observations, the exclusive method places the first
 at 1/(k+1) and the last at k/(k+1), so cuts can fall outside the data.
 `"inclusive"` places them at zero and one. Both interpolate linearly.
 
+### Exact decimals (`import "decimal"`)
+```glow
+import "decimal"
+let price = decimal.of("19.99")
+let total = price.multiply(3).plus("4.50")
+show total, total.multiply("0.19").round(2)     # 64.47 12.25
+show decimal.of("100.00").share(3)              # [33.34, 33.33, 33.33]
+show total.more_than(50), total.equals("64.470")   # true true
+```
+For money and other amounts where `0.1 + 0.2` must be `0.3`.
+`decimal.of(value)` takes a text, a whole number or a decimal, and
+`decimal.sum(list)` adds a list of them. A float raises an error, because `0.1`
+is already not exact in it: write the number as text. Every method gives a new
+decimal and also takes a text or a whole number where it takes a decimal.
+There are no operators for decimals yet: `+` and `<` do not work on them.
+
+| Method | Gives |
+|---|---|
+| `plus(x)`, `minus(x)`, `multiply(x)` | the exact result; decimal places are kept, so `"1.10"` plus `"2.20"` is `3.30` |
+| `divide(x, places, how)` | the quotient with that many places; without `places`, up to 28 and no zeros at the end |
+| `round(places, how)` | the number with exactly that many places (0 if left out) |
+| `share(parts)` | a list that adds up to the number: that many equal parts, or parts by a list of whole-number weights. What is left goes to the first parts |
+| `compare(x)` | -1, 0 or 1; also `equals`, `less_than` and `more_than` |
+| `trimmed()`, `negative()`, `absolute()` | without zeros at the end, with the other sign, without a sign |
+| `to_string()`, `to_float()` | a text, or the nearest float |
+
+`how` is `"half_up"` (5 goes away from 0, the default), `"half_even"`,
+`"half_down"`, `"up"`, `"down"`, `"ceiling"` or `"floor"`. A text or a number of
+places above 4000 is refused.
+
+The names from Python's decimal work too: `decimal.Decimal`, `add`,
+`subtract`, `quantize`, `normalize` and `decimal.ROUND_HALF_UP` and the others.
+`quantize` rounds half to even unless told otherwise, as in Python. Unlike
+Python, results are not cut to 28 digits, and there is no infinity or NaN.
+
 ### WebSockets (`use "websocket"`)
 `websocket.connect(url, options)` opens a `ws://` or `wss://` connection;
 `websocket.serve(port, handler)` runs `handler(ws)` for each connection

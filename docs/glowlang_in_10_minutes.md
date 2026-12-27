@@ -235,7 +235,7 @@ the same with the typed int, float and bool functions compiled to C).
 `import "name"` loads a standard module: `csv`, `toml`, `yaml`, `ini`, `xml`,
 `dotenv`, `template`, `markdown`, `schema`, `url`, `log`, `lru`,
 `collections`, `semver`, `diff`, `cron`, `retry`, `textwrap`, `humanize`,
-`parallel`, `re`, `datetime` and more, each in the
+`parallel`, `re`, `datetime`, `decimal` and more, each in the
 [language reference](language_reference.md#18-standard-library).
 
 ```glow

@@ -117,6 +117,7 @@ This is a selection of commands and APIs. See the [language reference](../../doc
 | `csv` | `csv.parse`, `csv.parse_dicts`, `csv.stringify`, `csv.read`, `csv.read_dicts`, `csv.write` |
 | `datetime` | `datetime.now`, `utcnow`, `create`, `parse`, `from_timestamp`, `DateTime` |
 | `db` / `orm` | `Model` (`db.glow`); `ORM`, `Schema`, `Query`, `Migration`, `Transaction` (`orm.glow`) |
+| `decimal` | `decimal.of`, `decimal.sum` (exact numbers for money) |
 | `diff` | `diff.lines`, `diff.unified` (Myers linear-space diff) |
 | `dotenv` | `dotenv.load`, `dotenv.parse` |
 | `formatter` | `formatter.format`, `formatter.parses`, `formatter.format_checked` |
