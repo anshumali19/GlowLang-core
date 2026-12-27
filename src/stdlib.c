@@ -1505,7 +1505,7 @@ uint32_t glow_key_hash(const char *s, size_t len) {
 #define DICT_INLINE_CAP 4
 #define DICT_BLOCK_SIZE(cap) ((size_t)(cap) * 2 * sizeof(Value) + (size_t)(cap) * 2 * sizeof(int32_t))
 
-static void dict_set_block(Dict *d, void *block, int cap) {
+static inline void dict_set_block(Dict *d, void *block, int cap) {
     if (block != (void*)(d + 1)) {
         gc_note_external_storage(&d->obj);
         gc_count_outside((int64_t)DICT_BLOCK_SIZE(cap));
@@ -1703,6 +1703,22 @@ static GLOW_NOINLINE void instance_set_cached_miss(Instance *inst, const char *n
     }
     Value k = make_value(VAL_STRING, (uintptr_t)pc->cache[1].key);
     GCString *g = (GCString*)pc->cache[1].key;
+    /* A new object usually lacks the field, and its place in the index is free:
+       that one look shows both. */
+    int32_t *slot = d->used < d->capacity ? &d->index[g->key_hash & (uint32_t)(d->index_cap - 1)] : NULL;
+    if (slot && *slot == DICT_EMPTY) {
+        int at = d->used++;
+        *slot = at;
+        d->keys[at] = k;
+        d->values[at] = v;
+        d->size++;
+        if (d->size > inst->klass->field_hint) inst->klass->field_hint = d->size;
+        pc->cache[0].val = at + 1;
+        pc->cache[0].key = g;
+        gc_write_barrier((GCObject*)d, k);
+        gc_write_barrier((GCObject*)inst, v);
+        return;
+    }
     int s = d->capacity ? dict_find_text(d, g->chars, (size_t)g->size, g->key_hash) : -1;
     int e;
     if (s >= 0) {
@@ -2093,7 +2109,9 @@ Instance* instance_new(Class *k) {
     i->fields.obj.embedded = 1;
     i->fields.obj.block_ptr = i;
     i->fields.size = 0; i->fields.used = 0;
-    dict_set_block(&i->fields, &i->fields + 1, cap);
+    /* A call of its own for the usual size, which the compiler clears without a loop. */
+    if (cap == DICT_INLINE_CAP) dict_set_block(&i->fields, &i->fields + 1, DICT_INLINE_CAP);
+    else dict_set_block(&i->fields, &i->fields + 1, cap);
     k->instances_created++;
     return i;
 }
