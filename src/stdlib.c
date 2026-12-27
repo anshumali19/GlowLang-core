@@ -1710,15 +1710,19 @@ static int list_is_inline(List *l) { return (void*)l->items == (void*)(l + 1); }
 List* list_alloc(int sz, int stack) {
     if (sz < 0) sz = 0;
     List *l;
-    if (sz <= LIST_INLINE_MAX) {
-        if (sz < LIST_INLINE_CAP) sz = LIST_INLINE_CAP;
+    if (sz <= LIST_INLINE_CAP) {
+        sz = LIST_INLINE_CAP;
+        size_t bytes = sizeof(List) + sizeof(Value) * LIST_INLINE_CAP;
+        l = stack ? gc_alloc_stack(bytes, OBJ_LIST) : gc_alloc(bytes, OBJ_LIST);
+        l->items = (Value*)(l + 1);
+    } else if (sz <= LIST_INLINE_MAX) {
         size_t bytes = sizeof(List) + sizeof(Value) * (size_t)sz;
         l = stack ? gc_alloc_stack(bytes, OBJ_LIST) : gc_alloc(bytes, OBJ_LIST);
         l->items = (Value*)(l + 1);
         /* As with malloc'd items, a bigger list's items do not bring the next
            collection forward: counted, they made programs that keep and grow
            many such lists up to a third slower. */
-        if (sz > LIST_INLINE_CAP) glow_heap->threshold += sizeof(Value) * (size_t)sz;
+        glow_heap->threshold += sizeof(Value) * (size_t)sz;
     } else {
         l = stack ? gc_alloc_stack(sizeof(List), OBJ_LIST) : gc_alloc(sizeof(List), OBJ_LIST);
         l->items = calloc((size_t)sz, sizeof(Value));
