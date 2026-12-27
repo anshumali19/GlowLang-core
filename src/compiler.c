@@ -2206,6 +2206,43 @@ static int compile_walked(Node *coll, unsigned char *counts) {
     return compile_expr(call, -1);
 }
 
+/* reg = the count pieces joined as one text. Each piece is made text before
+   the next is worked out, as its to_string method may change what follows. */
+static void compile_join_text(Node **piece, int count, int reg) {
+    int base = next_free_reg, n = 0;
+    next_free_reg += count < JOIN_TEXT_MAX ? count : JOIN_TEXT_MAX;
+    for (int i = 0; i < count; i++) {
+        if (n == JOIN_TEXT_MAX) {
+            int at = bc_emit_reg(compiling_bc, OP_JOIN_TEXT, base, base, 0);
+            compiling_bc->code[at].arg = n;
+            n = 1;
+        }
+        compile_expr(piece[i], base + n);
+        if (piece[i]->type != NODE_STRING_LIT && piece[i]->type != NODE_FSTRING) bc_emit_reg(compiling_bc, OP_TO_TEXT, base + n, base + n, 0);
+        n++;
+    }
+    int at = bc_emit_reg(compiling_bc, OP_JOIN_TEXT, reg, base, 0);
+    compiling_bc->code[at].arg = n;
+    next_free_reg = reg_restore(base);
+}
+
+/* a + "text" + b + ... and "text" + a + b + ...: from the first text on every
+   + joins texts. Returns 0, having done nothing, for any other sum and for
+   two pieces. */
+static int compile_text_chain(Node *n, int reg) {
+    int count = 1, joined = 0;
+    for (Node *a = n; a->type == NODE_ADD; a = a->left) {
+        count++;
+        if (a->right->type == NODE_STRING_LIT || a->left->type == NODE_STRING_LIT || a->left->type == NODE_FSTRING) joined = count;
+    }
+    if (joined < 3) return 0;
+    Node **piece = arena_alloc(sizeof(Node*) * (size_t)joined);
+    for (int i = joined - 1; i > 0; i--, n = n->left) piece[i] = n->right;
+    piece[0] = n;
+    compile_join_text(piece, joined, reg);
+    return 1;
+}
+
 static int compile_expr(Node *n, int target_reg) {
     if (!n) {
         return -1;
@@ -2354,6 +2391,7 @@ static int compile_expr(Node *n, int target_reg) {
         case NODE_SHL:
         case NODE_SHR:
         case NODE_FLOORDIV: {
+            if (n->type == NODE_ADD && compile_text_chain(n, reg)) break;
             int left = compile_expr(n->left, -1);
             int right = compile_expr(n->right, -1);
             if (target_reg == -1) reg = next_free_reg++;
@@ -2599,10 +2637,10 @@ static int compile_expr(Node *n, int target_reg) {
             size_t len = strlen(str);
             char *lit = malloc(len + 1);
             size_t lit_len = 0;
-            /* acc is the text so far; -1 until the first piece. A leading
-               literal is the start itself; a leading expression is added
-               to "" so that it becomes text. */
-            int acc = -1;
+            int room = 2;
+            for (size_t k = 0; k < len; k++) if (str[k] == '{') room += 2;
+            Node **piece = arena_alloc(sizeof(Node*) * (size_t)room);
+            int count = 0;
             size_t i = 0;
             while (i <= len) {
                 int flush = (i == len);
@@ -2618,14 +2656,7 @@ static int compile_expr(Node *n, int target_reg) {
                 /* A literal run ends here. */
                 if (lit_len > 0) {
                     lit[lit_len] = '\0';
-                    if (acc < 0) {
-                        /* A register of its own: later pieces are added into it. */
-                        acc = next_free_reg++;
-                        compile_expr(newStringNode(intern_string(lit)), acc);
-                    } else {
-                        int lr = compile_expr(newStringNode(intern_string(lit)), -1);
-                        bc_emit_reg(compiling_bc, OP_ADD, acc, acc, lr);
-                    }
+                    piece[count++] = newStringNode(intern_string(lit));
                     lit_len = 0;
                 }
                 if (flush) break;
@@ -2680,13 +2711,13 @@ static int compile_expr(Node *n, int target_reg) {
                 free(spec);
                 free(src);
                 if (i < len) i++; /* skip '}' */
-                if (acc < 0) acc = compile_expr(newStringNode(intern_string("")), -1);
-                int er = compile_expr(e, -1);
-                bc_emit_reg(compiling_bc, OP_ADD, acc, acc, er);
+                piece[count++] = e;
             }
-            if (acc < 0) acc = compile_expr(newStringNode(intern_string("")), -1);
             free(lit);
-            bc_emit_reg(compiling_bc, OP_MOVE, reg, acc, 0);
+            if (count == 0) piece[count++] = newStringNode(intern_string(""));
+            if (count == 1 && piece[0]->type == NODE_STRING_LIT) { compile_expr(piece[0], reg); break; }
+            if (count == 1) { piece[count++] = piece[0]; piece[0] = newStringNode(intern_string("")); }
+            compile_join_text(piece, count, reg);
             break;
         }
         case NODE_LIST_LITERAL: {

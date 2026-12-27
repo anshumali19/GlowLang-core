@@ -536,6 +536,8 @@ Value jit_const_string(const char *s);
 Value jit_list_literal(Value *regs, int n);
 void jit_show(Value *regs, int n);
 Value jit_dict_literal(Value *regs, int n);
+Value jit_join_text(Value *regs, int n);
+Value jit_to_text(Value v);
 void jit_append(Value list, Value v);
 void jit_make_closure(Instruction *pc, Value *regs, int captures);
 Value jit_iter_start(Value coll);
@@ -635,7 +637,7 @@ typedef enum {
     OP_FILE_READ,
     OP_FILE_WRITE,
     OP_FILE_APPEND,
-    OP_FSTRING,
+    OP_JOIN_TEXT,   /* r0 = the arg pieces from r1 on, which OP_TO_TEXT made, as one text */
     OP_LIST_COMP,
     OP_THROW,
     OP_TRY_START,
@@ -688,6 +690,7 @@ typedef enum {
     OP_C_BODY,      /* return the result of C body ptr (a GlowCBody) on the
                        r1 parameters, whose GlowTypes are 2 bits each in arg (0 for a buffer),
                        as GlowType r2; carry on when it declines */
+    OP_TO_TEXT,     /* r0 = r1 as a text; a small int stays, OP_JOIN_TEXT writes it */
     OP_WHOLE,       /* r0 = the number r1 as a whole one, arg a LoopWhole; this and the next
                        only in the fast copies of loops (jit_loops.h) */
     OP_TO_FLOAT,    /* r0 = the number r1 as a float */
@@ -1678,6 +1681,8 @@ Value glow_str_char_at(Value v, int64_t char_index);
 Value value_char(const char *s, size_t len);
 Value rope_new(Value left, Value right);
 Value glow_string_concat(Value a, Value b);
+#define JOIN_TEXT_MAX 16
+Value glow_join_text(const Value *v, int n);   /* 2 to JOIN_TEXT_MAX pieces */
 const char* rope_flatten(Value v);
 Class* class_new(const char *name, Class *parent);
 Value class_get_method(Class *c, const char *name);

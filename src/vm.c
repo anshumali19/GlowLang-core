@@ -1586,14 +1586,14 @@ const char *op_names[] = {
     "MATH_FLOOR", "MATH_CEIL", "MATH_SQRT", "STR_UPPER", "STR_LOWER", "STR_TRIM",
     "STR_FIND", "STR_REPLACE", "STR_STARTSWITH", "STR_ENDSWITH", "STR_SPLIT",
     "LIST_PUSH", "LIST_POP", "LIST_INSERT", "LIST_REMOVE", "LIST_CONTAINS", "LIST_SORT",
-    "LIST_REVERSE", "FILE_READ", "FILE_WRITE", "FILE_APPEND", "FSTRING", "LIST_COMP",
+    "LIST_REVERSE", "FILE_READ", "FILE_WRITE", "FILE_APPEND", "JOIN_TEXT", "LIST_COMP",
     "THROW", "TRY_START", "TRY_END", "LAMBDA", "CALL_VALUE", "CLASS_DEF", "METHOD_DEF",
     "TRAIT_DEF", "USE_TRAIT", "GET_PROPERTY", "SET_PROPERTY", "SPAWN", "MOVE", "NOP",
     "TRACE_ENTER", "PACKED_ADD", "PACKED_SUB", "PACKED_MUL", "PACKED_LOAD", "PACKED_STORE",
     "PACKED_FUSED_MUL_ADD", "MATRIX_MUL", "USE_FILE", "ITER_START", "ITER_NEXT",
     "IN", "ADD_INT", "SUB_INT", "MUL_INT", "LT_INT", "GT_INT", "LTE_INT", "GTE_INT", "EQ_INT",
     "CALL_METHOD", "ITER_NEXT2", "BITAND", "BITOR", "BITXOR", "SHL", "SHR", "FLOORDIV", "BITNOT", "CHECK_UNPACK",
-    "YIELD", "CHECK_TYPE", "C_BODY"
+    "YIELD", "CHECK_TYPE", "C_BODY", "TO_TEXT"
 };
 
 void print_bytecode(Bytecode *bc) {
@@ -2237,6 +2237,9 @@ Value jit_list_literal(Value *regs, int n) {
     for (int i = 0; i < n; i++) list_push(l, regs[i]);
     return value_list(l);
 }
+
+Value jit_join_text(Value *regs, int n) { return jit_bit_result(glow_join_text(regs, n)); }
+Value jit_to_text(Value v) { return jit_bit_result(value_to_string_value(v)); }
 
 /* Keys at regs[2i], values at regs[2i+1]; non-string keys are skipped. */
 Value jit_dict_literal(Value *regs, int n) {
@@ -3159,7 +3162,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         &&l_OP_STR_UPPER, &&l_OP_STR_LOWER, &&l_OP_STR_TRIM, &&l_OP_STR_FIND, &&l_OP_STR_REPLACE, &&l_OP_STR_STARTSWITH, &&l_OP_STR_ENDSWITH, &&l_OP_STR_SPLIT,
         &&l_OP_LIST_PUSH, &&l_OP_LIST_POP, &&l_OP_LIST_INSERT, &&l_OP_LIST_REMOVE, &&l_OP_LIST_CONTAINS, &&l_OP_LIST_SORT, &&l_OP_LIST_REVERSE,
         &&l_OP_FILE_READ, &&l_OP_FILE_WRITE, &&l_OP_FILE_APPEND,
-        &&l_OP_FSTRING,
+        &&l_OP_JOIN_TEXT,
         &&l_OP_LIST_COMP,
         &&l_OP_THROW,
         &&l_OP_TRY_START, &&l_OP_TRY_END,
@@ -3193,7 +3196,8 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         &&l_OP_BITAND, &&l_OP_BITOR, &&l_OP_BITXOR, &&l_OP_SHL, &&l_OP_SHR, &&l_OP_FLOORDIV, &&l_OP_BITNOT, &&l_OP_CHECK_UNPACK,
         &&l_OP_YIELD,
         &&l_OP_CHECK_TYPE,
-        &&l_OP_C_BODY
+        &&l_OP_C_BODY,
+        &&l_OP_TO_TEXT
     };
 #endif
 
@@ -3311,7 +3315,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         case OP_FILE_READ: goto l_OP_FILE_READ; \
         case OP_FILE_WRITE: goto l_OP_FILE_WRITE; \
         case OP_FILE_APPEND: goto l_OP_FILE_APPEND; \
-        case OP_FSTRING: goto l_OP_FSTRING; \
+        case OP_JOIN_TEXT: goto l_OP_JOIN_TEXT; \
         case OP_LIST_COMP: goto l_OP_LIST_COMP; \
         case OP_THROW: goto l_OP_THROW; \
         case OP_TRY_START: goto l_OP_TRY_START; \
@@ -3360,6 +3364,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         case OP_YIELD: goto l_OP_YIELD; \
         case OP_CHECK_TYPE: goto l_OP_CHECK_TYPE; \
         case OP_C_BODY: goto l_OP_C_BODY; \
+        case OP_TO_TEXT: goto l_OP_TO_TEXT; \
     }
 
 #define DISPATCH() { \
@@ -4774,7 +4779,16 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     l_OP_FILE_READ: pc++; goto l_DISPATCH;
     l_OP_FILE_WRITE: pc++; goto l_DISPATCH;
     l_OP_FILE_APPEND: pc++; goto l_DISPATCH;
-    l_OP_FSTRING: pc++; goto l_DISPATCH;
+    l_OP_TO_TEXT: {
+        Value v = R(pc->r1);
+        if (!IS_INT(v)) { v = value_to_string_value(v); if (has_exception) goto l_OP_THROW; }
+        R(pc->r0) = v; pc++; goto l_DISPATCH;
+    }
+    l_OP_JOIN_TEXT: {
+        Value v = glow_join_text(&R(pc->r1), pc->arg);
+        if (has_exception) goto l_OP_THROW;
+        R(pc->r0) = v; pc++; goto l_DISPATCH;
+    }
     l_OP_LIST_COMP: pc++; goto l_DISPATCH;
     l_OP_LAMBDA:
         make_closure(pc, &vm_stack[base_reg], current_closure, pc->is_stack_alloc);

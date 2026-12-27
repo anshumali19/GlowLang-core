@@ -2507,6 +2507,34 @@ static void emit_text_order(JITBuffer *buf, const GCString *text, int op, int r0
     if (sense < 0) emit_mov_reg_rax(buf, r0);
 }
 
+/* R[r0] = R[r1] as a text. A text and a small int are taken as they are. */
+static void emit_to_text(JITBuffer *buf, int r0, int r1, int i) {
+    JumpList done = {0};
+    emit_mov_rax_reg(buf, r1);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                           // mov rdx, rax
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_u32(buf, 0x7ffb);                          // cmp edx, 0x7FFB (text)
+    emit_jcc_to(buf, 0x84, &done);
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_u32(buf, 0x7ff8);                          // cmp edx, 0x7FF8 (int)
+    emit_jcc_to(buf, 0x84, &done);
+    emit_mov_arg1_reg(buf, r1);
+    emit_mov_rax_imm64(buf, (uintptr_t)jit_to_text);
+    emit_call_rax(buf);
+    emit_deopt_check(buf, i);
+    jump_list_patch(buf, &done, buf->size);
+    emit_mov_reg_rax(buf, r0);
+}
+static void emit_join_text(JITBuffer *buf, const Instruction *pc, int i) {
+    jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xe2);                               // mov r10, r12
+    jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xc2); jit_emit_u32(buf, pc->r1 * 8); // add r10, r1*8
+    emit_mov_arg1_r10(buf);
+    emit_mov_arg2_imm64(buf, (uint64_t)pc->arg);
+    emit_mov_rax_imm64(buf, (uintptr_t)jit_join_text);
+    emit_call_rax(buf);
+    emit_deopt_check(buf, i);
+    emit_mov_reg_rax(buf, pc->r0);
+}
+
 /* In the x86 compile loops: the comparison at i, fused with the jump at
    i + 1 when jit_fusable_branch allows it (the jump is then done, so the
    loop moves past it). Uses the loop's buf, pc, i, offsets, jumps,
@@ -2666,7 +2694,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
             case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
-            case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA: case OP_CHECK_UNPACK:
+            case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA: case OP_CHECK_UNPACK: case OP_TO_TEXT: case OP_JOIN_TEXT:
                 break;
             default: jit_debug_skipped(bc, fe, "unsupported", pc->op); bc->jit_failed = 1; return;
         }
@@ -3038,6 +3066,8 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
+            case OP_TO_TEXT: emit_to_text(&buf, pc->r0, pc->r1, i); break;
+            case OP_JOIN_TEXT: emit_join_text(&buf, pc, i); break;
             case OP_LAMBDA:
                 emit_mov_arg1_imm64(&buf, (uintptr_t)orig_pc);
                 jit_emit_byte(&buf, 0x4d); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0xe2); // mov r10, r12
@@ -3204,7 +3234,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
-            case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA: case OP_CHECK_UNPACK:
+            case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA: case OP_CHECK_UNPACK: case OP_TO_TEXT: case OP_JOIN_TEXT:
                 break;
             default: jit_debug_skipped(bc, fe, "unsupported", pc->op); bc->jit_failed = 1; return;
         }
@@ -3571,6 +3601,8 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
+            case OP_TO_TEXT: emit_to_text(&buf, pc->r0, pc->r1, i); break;
+            case OP_JOIN_TEXT: emit_join_text(&buf, pc, i); break;
             case OP_LAMBDA:
                 emit_mov_arg1_imm64(&buf, (uintptr_t)orig_pc);
                 jit_emit_byte(&buf, 0x4d); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0xe2); // mov r10, r12
@@ -5030,7 +5062,7 @@ static int a64_supported(OpCode op) {
         case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
         case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
-        case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA: case OP_CHECK_UNPACK:
+        case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA: case OP_CHECK_UNPACK: case OP_TO_TEXT: case OP_JOIN_TEXT:
             return 1;
         default:
             return 0;
@@ -5394,6 +5426,29 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_addr_reg(A, 0, pc->r1);
                 a64_mov_imm(A, 1, (uint64_t)(pc->arg < 0 ? 0 : pc->arg));
                 a64_call(A, pc->op == OP_LIST_LITERAL ? (const void*)jit_list_literal : (const void*)jit_dict_literal);
+                a64_store_reg(A, 0, pc->r0);
+                break;
+            case OP_TO_TEXT: {   /* a text and a small int are taken as they are */
+                a64_load_reg(A, 0, pc->r1);
+                a64_emit(A, a64_lsr_imm(9, 0, 48));
+                a64_emit(A, a64_movz_w(10, 0x7FFB));
+                a64_emit(A, a64_cmp(9, 10));
+                uint32_t text = a64_bcond_fwd(A, A64_EQ);
+                a64_emit(A, a64_movz_w(10, 0x7FF8));
+                a64_emit(A, a64_cmp(9, 10));
+                uint32_t whole = a64_bcond_fwd(A, A64_EQ);
+                a64_call(A, (const void*)jit_to_text);
+                a64_deopt_check(A, i);
+                a64_link_here(A, text);
+                a64_link_here(A, whole);
+                a64_store_reg(A, 0, pc->r0);
+                break;
+            }
+            case OP_JOIN_TEXT:
+                a64_addr_reg(A, 0, pc->r1);
+                a64_mov_imm(A, 1, (uint64_t)pc->arg);
+                a64_call(A, (const void*)jit_join_text);
+                a64_deopt_check(A, i);
                 a64_store_reg(A, 0, pc->r0);
                 break;
             case OP_LAMBDA:
