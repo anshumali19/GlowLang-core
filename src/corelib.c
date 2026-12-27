@@ -748,8 +748,13 @@ static GLOW_NOINLINE Value replace_text(Value *args, size_t first) {
         }
         at[hits++] = (int)(p - s);
     }
+    size_t size = n - hits * fl + hits * tl;
+    if (size > INT_MAX) {
+        if (at != few) free(at);
+        return raise("replace(): the text would be too long");
+    }
     char *out;
-    Value r = value_string_alloc(n - hits * fl + hits * tl, &out);
+    Value r = value_string_alloc(size, &out);
     s = AS_STRING(args[0]);
     const char *to = AS_STRING(args[2]);
     const char *p = s, *end = s + n;

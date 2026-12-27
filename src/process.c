@@ -70,14 +70,6 @@ static Value proc_error(const char *fmt, ...) {
     return value_none();
 }
 
-static Value string_n(const char *s, size_t n) {
-    GCString *gs = gc_alloc(sizeof(GCString) + n + 1, OBJ_STRING);
-    gs->size = (int)n;
-    if (n) memcpy(gs->chars, s, n);
-    gs->chars[n] = '\0';
-    return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
-}
-
 static int is_str(Value v) { return GET_TYPE(v) == VAL_STRING && (v & MASK_PAYLOAD); }
 
 static int is_number(Value v) { return GET_TYPE(v) == VAL_INT || GET_TYPE(v) == VAL_FLOAT; }
@@ -677,8 +669,8 @@ static Value process_run(int argc, Value *args) {
 
     Dict *d = dict_new(8);
     dict_set(d, "code", value_int((int64_t)(int32_t)code));
-    dict_set(d, "stdout", string_n(out.buf.p, out.buf.n));
-    dict_set(d, "stderr", string_n(er.buf.p, er.buf.n));
+    dict_set(d, "stdout", value_string_copy_len(out.buf.p, out.buf.n));
+    dict_set(d, "stderr", value_string_copy_len(er.buf.p, er.buf.n));
     dict_set(d, "ok", value_bool(code == 0 && !timed_out));
     dict_set(d, "timed_out", value_bool(timed_out));
     buf_free(&out.buf); buf_free(&er.buf);
@@ -1017,8 +1009,8 @@ static Value process_run(int argc, Value *args) {
     int code = exit_code(st);
     Dict *d = dict_new(8);
     dict_set(d, "code", value_int(code));
-    dict_set(d, "stdout", string_n(out.p, out.n));
-    dict_set(d, "stderr", string_n(er.p, er.n));
+    dict_set(d, "stdout", value_string_copy_len(out.p, out.n));
+    dict_set(d, "stderr", value_string_copy_len(er.p, er.n));
     dict_set(d, "ok", value_bool(code == 0 && !timed_out));
     dict_set(d, "timed_out", value_bool(timed_out));
     buf_free(&out); buf_free(&er);
@@ -1229,8 +1221,8 @@ static Value read_common(int argc, Value *args, const char *fn, int all) {
     char *s = read_line_c(p, timeout, all, &n, &timed);
     glow_gil_acquire();
     if (timed) return proc_error("%s: timed out after %g seconds", fn, timeout);
-    if (!s) return all ? string_n("", 0) : value_none();
-    Value v = string_n(s, n);
+    if (!s) return all ? value_string_copy_len("", 0) : value_none();
+    Value v = value_string_copy_len(s, n);
     free(s);
     return v;
 }

@@ -791,34 +791,40 @@ Value value_from_double(double d) {
 }
 
 
+/* A text's size is an int. Without this check a longer one kept only the low
+   32 bits of its length. */
+static GLOW_NOINLINE void text_too_long(void) {
+    pending_exception = value_string_copy("The text would be too long: a text holds at most 2 GB");
+    has_exception = 1;
+}
+
 Value value_string_copy(const char *s) {
-    if (!s) s = "";
-    size_t len = strlen(s);
-    GCString *gs = gc_alloc(sizeof(GCString) + len + 1, OBJ_STRING);
-    gs->size = (int)len;
-    /* memcpy is already vectorised by the C runtime for whatever the CPU
-       supports; hand-written AVX2 here made every build require AVX2. */
-    memcpy(gs->chars, s, len + 1);
-    return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
+    return value_string_copy_len(s, s ? strlen(s) : 0);
 }
 
 /* Build a GCString directly from a length-delimited span (which need not be
    NUL-terminated), allocating the string once. Lets callers that already know
-   the length (slice, split, JSON keys) avoid a temp malloc + second copy. */
+   the length (slice, split, JSON keys) avoid a temp malloc + second copy.
+   Raises an error and gives an empty text when len is over INT_MAX. */
 Value value_string_copy_len(const char *s, size_t len) {
     if (!s) { s = ""; len = 0; }
+    if (__builtin_expect(len > INT_MAX, 0)) { text_too_long(); len = 0; }
     GCString *gs = gc_alloc(sizeof(GCString) + len + 1, OBJ_STRING);
     gs->size = (int)len;
+    /* memcpy is already vectorised by the C runtime for whatever the CPU
+       supports; hand-written AVX2 here made every build require AVX2. */
     memcpy(gs->chars, s, len);
     gs->chars[len] = '\0';
     return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
 }
 
 /* A new string of len bytes (plus the terminator) for the caller to fill:
-   *chars points at its buffer. */
+   *chars points at its buffer. Raises an error when len is over INT_MAX; the
+   buffer is there all the same, for callers that fill it without looking. */
 Value value_string_alloc(size_t len, char **chars) {
+    if (len > INT_MAX) text_too_long();
     GCString *gs = gc_alloc(sizeof(GCString) + len + 1, OBJ_STRING);
-    gs->size = (int)len;
+    gs->size = len > INT_MAX ? 0 : (int)len;
     gs->chars[len] = '\0';
     *chars = gs->chars;
     return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
