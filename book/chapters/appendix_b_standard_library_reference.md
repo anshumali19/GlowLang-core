@@ -140,6 +140,7 @@ This is a selection of commands and APIs. See the [language reference](../../doc
 | `msgpack` | `msgpack.encode`, `decode`, `map`, `extension`, `timestamp` |
 | `middleware` | `MiddlewarePipeline`, `CORS`, `RateLimiter`, `Auth`, `Logger` |
 | `oauth` | `oauth.provider`, `oauth.google_service_token`, `OAuthClient` (PKCE + JWKS) |
+| `one_time` | `one_time.key`, `code`, `check`, `counter_code`, `check_counter` |
 | `parallel` | `parallel.map`, `parallel.Pool` (workers on every CPU core) |
 | `postgres` | `postgres.connect`, `postgres.ident`, `postgres.error_code`, `PgConnection` |
 | `razorpay` / `sheets` / `sms` / `whatsapp` | Service clients (Razorpay orders/webhooks, Google Sheets, Twilio/MSG91 SMS, WhatsApp Cloud API) |

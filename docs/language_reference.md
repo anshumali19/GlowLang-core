@@ -2317,6 +2317,33 @@ minor), `1.2.3 - 2.0.0`, parts separated by spaces that must all hold, and
 range that names a pre-release of `2.0.0`. Also `semver.sort(versions)`,
 `semver.max_satisfying(versions, range)` and `semver.bump(version, part)`.
 
+### One-time codes (`import "one_time"`)
+
+`one_time.key()` makes a random 20-byte key and returns it as 32 Base32
+characters. Keep this secret. All calls take an unpadded Base32 key
+(letters and digits 2 to 7, ignoring case and spaces) or a uint8 buffer.
+The decoded key must contain at least 16 bytes.
+
+- `one_time.code(key, seconds, digits, step, hash)`, also `totp`, returns
+  a [time-based code](https://www.rfc-editor.org/rfc/rfc6238.html) as text.
+  Seconds default to the current Unix time. The step defaults to 30 seconds.
+- `one_time.check(key, code, seconds, digits, step, hash, drift)` returns a
+  boolean. Drift defaults to 1, checking the current, previous and next time
+  steps. Use 0 to accept the current step only. Each candidate is compared
+  with `crypto.equal` even if another already matched.
+- `one_time.counter_code(key, counter, digits, hash)`, also `hotp`, uses an
+  [unsigned 64-bit counter](https://www.rfc-editor.org/rfc/rfc4226.html).
+  `one_time.check_counter(key, code, counter, digits, hash)` checks that counter.
+
+Pass codes as text to keep leading zeros. Digits may be 6 (default), 7 or 8.
+The hash is `"sha1"` (default), `"sha256"` or `"sha512"`.
+
+The library stores no state. Limit attempts per account. To prevent reuse,
+check each allowed step with `check_counter` and atomically record the matching
+step per key before accepting. Reject steps at or below the last accepted
+step. For counter codes, advance the stored counter atomically on success.
+
+
 ### Crypto (`crypto.`)
 `sha256(data)`, `hmac(key, data)` / `hmac_sha256` (HMAC-SHA256), `blake3(data)`: hex digests
 of the whole string, including any zero bytes. The HMAC key and data may each
