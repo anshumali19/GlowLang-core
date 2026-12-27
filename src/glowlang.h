@@ -1255,8 +1255,9 @@ typedef struct GlowHeap {
     GCObject *gcv_parent;
     GCStats stats;                      /* GLOW_GC_STATS=1 */
     /* The last non-ASCII string position looked up (glow_str_byte_offset).
-       The collector resets it, as the string may be freed. */
-    struct { GCString *g; int64_t ch; size_t byte; } str_cursor;
+       The collector resets it, as the string may be freed. [1] is for texts over
+       256 bytes: looking at a short text in between does not lose their place. */
+    struct StrCursor { GCString *g; int64_t ch; size_t byte; } str_cursor[2];
 } GlowHeap;
 extern THREAD_LOCAL GlowHeap *glow_heap;
 /* A new, empty heap, for a worker (worker.c). */
@@ -1623,7 +1624,7 @@ Value value_string_copy_of(Value s);
    sequence counts as one character, so no input is lost. */
 size_t glow_utf8_step(const char *s, size_t i, size_t n);
 const char *glow_find_bytes(const char *p, const char *end, const char *needle, size_t m);
-int64_t glow_text_find(Value s, Value sub);
+int64_t glow_text_find(Value s, Value sub, size_t from);
 size_t glow_utf8_count(const char *s, size_t n);
 int64_t glow_str_len(Value v);
 size_t glow_str_byte_offset(Value v, int64_t char_index);

@@ -1323,7 +1323,7 @@ static Value s_cut_at(int argc, Value *args) {
     if (!arg_is(argc, args, 1, VAL_STRING) || rope_length(args[1]) == 0) return raise("cut_at() needs a separator that is not empty");
     List *l = list_new(3);
     Value r = value_list(l);
-    int64_t at = glow_text_find(args[0], args[1]);
+    int64_t at = glow_text_find(args[0], args[1], 0);
     if (at < 0) {
         list_push(l, args[0]);
         list_push(l, value_string_copy(""));

@@ -325,7 +325,7 @@ Indexing pure-ASCII text is constant-time, and walking any string with
 | `s.trim()` (`strip`), `s.trim_start()`, `s.trim_end()` | Whitespace removed; `s.trim("-=")` removes those characters instead |
 | `s.replace(old, new)` | Every occurrence replaced |
 | `s.contains(x)`, `s.starts_with(x)`, `s.ends_with(x)` | `true` / `false` |
-| `s.find(x)`, `s.find_last(x)` | Position of the first or last `x` (in characters), or `-1` |
+| `s.find(x)`, `s.find_last(x)` | Position of the first or last `x` (in characters), or `-1`; `s.find(x, start)` looks from position `start` on (from the end when negative) |
 | `s.count(x)` | Number of non-overlapping occurrences, or zero if `x` is empty |
 | `s.split(sep)`, `s.lines()` | List of parts; `s.split()` with no separator gives the words (split at any spaces, tabs and new lines, none empty) |
 | `s.cut_at(sep)` | `[before, sep, after]` at the first `sep`: `"host:80".cut_at(":")` is `["host", ":", "80"]`; without a `sep` in it, `[s, "", ""]` |
