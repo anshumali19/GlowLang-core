@@ -2,7 +2,7 @@
 
 **From First Script to Production Systems — and Inside the Register VM**
 
-*Covers GlowLang 1.17.3*
+*Covers GlowLang 1.17.4*
 
 ---
 
