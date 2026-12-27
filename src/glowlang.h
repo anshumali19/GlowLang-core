@@ -1635,6 +1635,7 @@ int glow_energy_report(void);
 void glow_prof_enter(struct FuncEntry *fe, int depth);
 void glow_prof_leave(struct FuncEntry *fe, int depth);
 Value native_len(int argc, Value *args);
+FuncEntry *glow_class_method(Class *k, const char *name);
 Value native_int(int argc, Value *args);
 Value math_sqrt(int argc, Value *args);
 Value math_floor(int argc, Value *args);
