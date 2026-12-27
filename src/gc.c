@@ -718,7 +718,14 @@ static void gc_trace_object(GCObject *obj) {
             for (int i = 0; i < g->nregs; i++) mark_value(g->regs[i]);
             break;
         }
-        case OBJ_SET: mark_value(((GlowSet*)obj)->map); break;
+        case OBJ_SET: {
+            GlowSet *s = (GlowSet*)obj;
+            for (int i = 0; i < s->used; i++) {
+                if (i + GC_PREFETCH_AHEAD < s->used) GC_PREFETCH_VALUE(s->entries[i + GC_PREFETCH_AHEAD].item);
+                mark_value(s->entries[i].item);
+            }
+            break;
+        }
         case OBJ_DICT: {
             Dict *d = (Dict*)obj;
             for (int i=0; i<d->capacity; i++) {
@@ -807,6 +814,7 @@ static void process_grey_stack(void) {
 static void gc_free_object_payload(GCObject *unmarked) {
     if (unmarked->type == OBJ_LIST) list_free_storage((List*)unmarked);
     else if (unmarked->type == OBJ_DICT) dict_free_storage((Dict*)unmarked);
+    else if (unmarked->type == OBJ_SET) free(((GlowSet*)unmarked)->entries);
     else if (unmarked->type == OBJ_GENERATOR) { free(((Generator*)unmarked)->regs); }
     else if (unmarked->type == OBJ_LOCK) glow_lock_destroy((GlowLock*)unmarked);
     else if (unmarked->type == OBJ_TCP) glow_tcp_destroy((GlowTcp*)unmarked);
@@ -858,6 +866,7 @@ static void gc_check_skipped(GCObject *o) {
         case OBJ_LIST: { List *l = (List*)o; owns = l->items && (void*)l->items != (void*)(l + 1); break; }
         case OBJ_DICT: { Dict *d = (Dict*)o; owns = d->keys && (void*)d->keys != (void*)(d + 1); break; }
         case OBJ_INSTANCE: { Dict *d = &((Instance*)o)->fields; owns = d->keys && (void*)d->keys != (void*)(d + 1); break; }
+        case OBJ_SET: owns = ((GlowSet*)o)->entries != NULL; break;
         case OBJ_BUFFER: owns = ((GlowBuffer*)o)->memory != 0; break;
         default: owns = gc_type_always_final((ObjType)o->type); break;
     }

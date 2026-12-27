@@ -1,0 +1,87 @@
+# What a set takes as the same item, and its order, over many changes.
+let big = 10 ** 20
+let nan = 1e400 - 1e400
+show {1, 1.0, true, "1", 0, -0.0, false, none, "", "n"}
+show {big, 1e20, big + 1}, 2 ** 60 in {2.0 ** 60}, 2.0 ** 60 + 0 in {2 ** 60}, 2 ** 53 in {2.0 ** 53}, 2 ** 63 in {2.0 ** 63}, -(2 ** 63) in {2 ** 63}
+show len({nan, nan}), nan in {nan}, 1e400 in {1e400}, -1e400 in {1e400}, {0.1, 0.1 + 0.2, 0.3}
+show len({"a" + chr(0) + "b", "a" + chr(0) + "c", "a"}), "ab" in {"a" + "b"}, "" in {""}
+let joined = "x"
+for each i in range(50):
+    joined = joined + "yz"
+end
+show joined in {"x" + "yz" * 50}, [1] in {1}, {} in {1}, set() in {1}
+func f():
+    return 1
+end
+show f in {f}, len({f, f, 1})
+
+# Against a dict, over adds and removes: the same items in the same order.
+let state = 7
+func pick(n):
+    state = (state * 1103515245 + 12345) % 2147483648
+    return state // 65536 % n
+end
+func check(kinds):
+    let s = set()
+    let d = {}
+    for each i in range(20000):
+        let n = pick(300)
+        let x = kinds[n % len(kinds)](n)
+        let k = type(x) + str(x)
+        when pick(3) == 0:
+            s.discard(x)
+            when d.has(k):
+                d.remove(k)
+            end
+        otherwise:
+            s.add(x)
+            d[k] = d.get(k, x)
+        end
+        when len(s) != len(d) or (x in s) != d.has(k):
+            throw "differs at " + str(i)
+        end
+    end
+    let want = [d[k] for each k in d]
+    let walked = [x for each x in s]
+    return s.to_list() == want and walked == want and s == set(want) and s.copy().to_list() == want
+end
+show check([lambda(n):
+    return n
+end]), check([lambda(n):
+    return "k" + str(n)
+end, lambda(n):
+    return n + 0.5
+end, lambda(n):
+    return big + n
+end, lambda(n):
+    return -n
+end])
+
+# Growing, clearing, and items that only the set refers to.
+let many = set()
+for each i in range(100000):
+    many.add("item " + str(i))
+end
+show len(many), "item 99999" in many, "item 100000" in many, many.to_list()[70000]
+many.clear()
+show many, "item 1" in many, len(many | {1})
+let kept = 0
+for each i in range(300):
+    let t = set(range(1000))
+    kept = kept + len(t)
+end
+show kept
+for each bad in [[1], {"a": 1}, {1}]:
+    try:
+        {2}.add(bad)
+    catch e:
+        show e
+    end
+end
+let g = {1, 2, 3}
+for each x in g:
+    when x < 6:
+        g.add(x + 3)
+    end
+end
+show g

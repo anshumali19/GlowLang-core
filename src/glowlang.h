@@ -157,11 +157,15 @@ typedef struct GCObject {
     size_t sz;
 } GCObject;
 
-/* A set: map is a dict from a key that identifies each item (equal items,
-   such as 1 and 1.0, share one) to the item itself, in insertion order. */
+/* A set's items in the order they were added, each with its hash, and an index
+   of 2 * capacity slots (a power of two) that finds an item by its hash. All
+   are in one block outside the heap; an empty set has none. */
+typedef struct { Value item; uint32_t hash; int32_t live; } SetEntry;   /* live: 0 once removed */
 typedef struct GlowSet {
     GCObject obj;
-    Value map;
+    int size, used, capacity;           /* live items, entries taken (live or removed), entries there are */
+    SetEntry *entries;
+    int32_t *index;
 } GlowSet;
 
 /* A lock for threads (threads.lock(); methods in corelib.c). The flag and
@@ -1500,6 +1504,11 @@ Value native_type(int argc, Value *args);
 const char *glow_type_name(Value v);
 /* Sets (corelib.c). */
 #define AS_SET(v) ((GlowSet*)(uintptr_t)((v) & MASK_PAYLOAD))
+/* The entry number of the first item from entry i on, or -1. */
+static inline int glow_set_next(const GlowSet *s, int i) {
+    while (i < s->used && !s->entries[i].live) i++;
+    return i < s->used ? i : -1;
+}
 static inline int is_set(Value v) { return GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_SET; }
 /* Locks (corelib.c). */
 static inline int is_lock(Value v) { return GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_LOCK; }
