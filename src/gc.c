@@ -105,7 +105,7 @@ static void gc_mark_value(Value v);
    more alive, collecting this often costs more than the caches save. */
 #define GC_SMALL_NURSERY ((size_t)4 * 1024 * 1024)
 #define GC_LITTLE ((size_t)256 * 1024)
-#define GC_HEAP_INIT { .threshold = GC_MIN_THRESHOLD, .major_threshold = (size_t)32 * 1024 * 1024, .epoch = 1 }
+#define GC_HEAP_INIT { .threshold = GC_MIN_THRESHOLD, .major_threshold = (size_t)32 * 1024 * 1024, .outside_limit = GC_OUTSIDE, .epoch = 1 }
 static GlowHeap gc_main_heap = GC_HEAP_INIT;
 THREAD_LOCAL GlowHeap *glow_heap = &gc_main_heap;
 
@@ -703,9 +703,13 @@ static void gc_trace_object(GCObject *obj) {
         case OBJ_LIST: {
             List *l = (List*)obj;
             int n = l->size;
+            const Value *v = l->items;
             for (int i = 0; i < n; i++) {
-                if (i + GC_PREFETCH_AHEAD < n) GC_PREFETCH_VALUE(l->items[i + GC_PREFETCH_AHEAD]);
-                mark_value(l->items[i]);
+                /* Whole numbers refer to nothing: pass over four of them at a time. */
+                while (i + 4 <= n && !(((v[i] ^ MASK_NAN) | (v[i + 1] ^ MASK_NAN) | (v[i + 2] ^ MASK_NAN) | (v[i + 3] ^ MASK_NAN)) >> 48)) i += 4;
+                if (i == n) break;
+                if (i + GC_PREFETCH_AHEAD < n) GC_PREFETCH_VALUE(v[i + GC_PREFETCH_AHEAD]);
+                mark_value(v[i]);
             }
             break;
         }
@@ -1001,6 +1005,7 @@ static void gc_mark_precise_roots(void (*mark_root)(Value)) {
    collecting only fully, once the heap has doubled. */
 static void gc_set_next_threshold(void) {
     glow_heap->allocated_at_last_gc = glow_heap->allocated;
+    glow_heap->outside_limit = glow_heap->outside + (glow_heap->outside > GC_OUTSIDE ? glow_heap->outside : GC_OUTSIDE);
     if (gc_stress) { glow_heap->threshold = glow_heap->allocated + 64 * 1024; return; }
     if (gc_generational) {
         size_t alive = glow_heap->allocated + glow_heap->external + (size_t)vm_stack_top * sizeof(Value);
@@ -1508,6 +1513,7 @@ void gc_heap_adopt(GlowHeap *from) {
     h->allocated += from->allocated;
     h->footprint += used;
     h->external += from->external;
+    h->outside += from->outside;
     free(from->block_index.addr);
     free(from->large_index.addr);
     free(from);

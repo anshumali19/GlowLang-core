@@ -1238,6 +1238,9 @@ typedef struct GlowHeap {
        this, not the bytes that survived, decides when to run a major one. */
     size_t footprint;
     size_t external;                    /* bytes of the shared memory its buffers use */
+    /* Bytes that lists and dicts hold outside the heap (gc_count_outside), and
+       how many start a collection: allocated does not count them. */
+    int64_t outside, outside_limit;
     size_t major_threshold;
     size_t old_bytes;                   /* bytes that survived (estimate between majors) */
     size_t live_bytes;                  /* bytes marked by the current collection */
@@ -1277,6 +1280,15 @@ typedef struct GlowHeap {
     struct StrCursor { GCString *g; int64_t ch; size_t byte; } str_cursor[2];
 } GlowHeap;
 extern THREAD_LOCAL GlowHeap *glow_heap;
+/* A list or dict got (or, below 0, gave back) this many bytes outside the
+   heap. When they have doubled since the last collection, and grown by
+   GC_OUTSIDE, the next object made starts one. */
+#define GC_OUTSIDE ((int64_t)256 * 1024 * 1024)
+static inline void gc_count_outside(int64_t bytes) {
+    GlowHeap *h = glow_heap;
+    h->outside += bytes;
+    if (h->outside > h->outside_limit) h->threshold = 0;
+}
 /* A new, empty heap, for a worker (worker.c). */
 GlowHeap *gc_heap_new(void);
 /* Moves every object of transfer heap `from` into glow_heap, as young
