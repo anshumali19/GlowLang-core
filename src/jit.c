@@ -325,6 +325,17 @@ static FuncEntry *jit_method_target(const Instruction *pc) {
     return fe && fe->body && !fe->rest_param && !fe->body->captures && pc->arg <= fe->param_count && fe->param_count < 16 ? fe : NULL;
 }
 
+/* What an OP_CALL_METHOD without a direct call goes through:
+   jit_call_builtin_method, which is quicker for the built-in methods of
+   strings, lists and dicts, or jit_call_method_helper, which knows every kind.
+   NULL when the call has not run yet: the code then chooses by the receiver. */
+static const void *jit_method_helper(const Instruction *pc) {
+    void *none = (void*)-1, *kind = pc->cache[2].key;
+    if (pc->cache[0].key != none || (kind != none && (uintptr_t)kind > 0xFFFF) || (pc->ptr && strcmp((const char*)pc->ptr, "type") == 0))
+        return (const void*)jit_call_method_helper;
+    return kind != none ? (const void*)jit_call_builtin_method : NULL;
+}
+
 /* Both tiers make the same code, unless something it depends on has changed in
    between: an instruction's kind (the interpreter turns LT into LT_INT), the
    type of buffer it has seen, a function or method it calls, a global being
@@ -349,6 +360,7 @@ static uint64_t jit_code_inputs(const Bytecode *bc) {
                 const FuncEntry *t = p->op == OP_CALL_METHOD ? jit_method_target(p) : p->ptr ? func_get((const char *)p->ptr) : NULL;
                 MIX((uintptr_t)t);
                 if (t && p->op == OP_CALL_METHOD) MIX((uintptr_t)p->cache[0].key);
+                if (p->op == OP_CALL_METHOD) MIX((uintptr_t)jit_method_helper(p));
                 if (t && t->body && t->body->count <= LOOP_CALLEE)   /* may be written into a loop */
                     for (int k = 0; k < t->body->count; k++) { MIX(t->body->code[k].op); MIX(t->body->code[k].type); }
                 if (t) { MIX((uintptr_t)t->body); MIX(t->param_count * 4 + (t->rest_param ? 2 : 0) + (t->nested ? 1 : 0)); }
@@ -978,6 +990,21 @@ static uint32_t emit_simple_case(JITBuffer *buf, const FuncEntry *fe, const Inst
     uint32_t done = buf->size; jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
     for (int k = 0; k < 2; k++) *(uint32_t*)&buf->code[other[k] + 2] = buf->size - (other[k] + 6);
     return done;
+}
+
+/* Call what jit_method_helper names, with the arguments in place. */
+static void emit_method_helper_call(JITBuffer *buf, const Instruction *pc) {
+    const void *fn = jit_method_helper(pc);
+    if (fn) emit_mov_rax_imm64(buf, (uintptr_t)fn);
+    else {
+        emit_mov_rax_reg(buf, pc->r1);
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe8); jit_emit_byte(buf, 0x30); // shr rax, 48
+        jit_emit_byte(buf, 0x3d); jit_emit_u32(buf, 0x7ffe);                                                    // cmp eax, 0x7FFE (object)
+        emit_mov_rax_imm64(buf, (uintptr_t)jit_call_method_helper);
+        emit_mov_r10_imm64(buf, (uintptr_t)jit_call_builtin_method);
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x45); jit_emit_byte(buf, 0xc2); // cmovne rax, r10
+    }
+    emit_call_rax(buf);
 }
 
 /* A call that stays in compiled code. `self` is a function calling itself
@@ -2542,8 +2569,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 jit_emit_byte(&buf, 0x49); jit_emit_byte(&buf, 0x81); jit_emit_byte(&buf, 0xc2); jit_emit_u32(&buf, pc->r2 * 8); // add r10, pc->r2 * 8
                 emit_mov_arg4_r10(&buf);
                 emit_mov_arg5_imm64(&buf, (uintptr_t)orig_pc);
-                emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_method_helper);
-                emit_call_rax(&buf);
+                emit_method_helper_call(&buf, orig_pc);
                 emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
                 emit_exception_check(&buf, i);
@@ -3063,8 +3089,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 jit_emit_byte(&buf, 0x49); jit_emit_byte(&buf, 0x81); jit_emit_byte(&buf, 0xc2); jit_emit_u32(&buf, pc->r2 * 8);
                 emit_mov_arg4_r10(&buf);
                 emit_mov_arg5_imm64(&buf, (uintptr_t)orig_pc);
-                emit_mov_rax_imm64(&buf, (uintptr_t)jit_call_method_helper);
-                emit_call_rax(&buf);
+                emit_method_helper_call(&buf, orig_pc);
                 emit_deopt_check(&buf, i);
                 emit_mov_reg_rax(&buf, pc->r0);
                 emit_exception_check(&buf, i);
@@ -3519,6 +3544,20 @@ static void a64_addr_reg(A64 *a, int rd, int reg) {
 
 static void a64_call(A64 *a, const void *fn) {
     a64_mov_imm(a, 16, (uintptr_t)fn);
+    a64_emit(a, a64_blr(16));
+}
+
+/* As emit_method_helper_call. */
+static void a64_method_helper_call(A64 *a, const Instruction *pc) {
+    const void *fn = jit_method_helper(pc);
+    if (fn) { a64_call(a, fn); return; }
+    a64_load_reg(a, 9, pc->r1);
+    a64_emit(a, a64_lsr_imm(9, 9, 48));
+    a64_emit(a, a64_movz_w(10, 0x7FFE));   /* an object */
+    a64_emit(a, a64_cmp(9, 10));
+    a64_mov_imm(a, 16, (uintptr_t)jit_call_method_helper);
+    a64_mov_imm(a, 11, (uintptr_t)jit_call_builtin_method);
+    a64_emit(a, a64_csel(16, 16, 11, A64_EQ));
     a64_emit(a, a64_blr(16));
 }
 
@@ -4639,7 +4678,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_mov_imm(A, 2, (uint64_t)pc->arg);
                 a64_addr_reg(A, 3, pc->r2);
                 a64_mov_imm(A, 4, (uintptr_t)orig_pc);
-                a64_call(A, (const void*)jit_call_method_helper);
+                a64_method_helper_call(A, orig_pc);
                 a64_deopt_check(A, i);
                 a64_store_reg(A, 0, pc->r0);
                 a64_exception_check(A, i);

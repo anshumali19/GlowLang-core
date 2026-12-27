@@ -1865,7 +1865,8 @@ const char *glow_suggest_method(Value v, const char *name) {
 /* glow_builtin_method with a cache in the calling instruction (pc may be
    NULL). cache[2] holds the built-in found for a string, list or dict
    receiver; the name is fixed per instruction, so the receiver kind is the
-   whole key. cache[3] holds a dict and the entry number where `name` was
+   whole key: METHOD_KIND of a string, list or dict, an address below for the
+   other kinds. Compiled code reads it too (jit_call_builtin_method). cache[3] holds a dict and the entry number where `name` was
    found (a module function such as math.sqrt); it is reused while that
    entry still holds `name`. The compiler interns method names, so
    comparing key pointers is enough, and a stale dict address can only ever
@@ -1873,7 +1874,7 @@ const char *glow_suggest_method(Value v, const char *name) {
    A callable dict member wins over a built-in of the same name (fs.remove,
    os.exit) and is returned in *member (and NULL); so is a
    non-callable member when there is no built-in by that name. */
-static const char kind_string, kind_list, kind_dict, kind_set, kind_lock, kind_tcp, kind_buffer;
+static const char kind_set, kind_lock, kind_tcp, kind_buffer;
 
 static int is_callable_obj(Value m) {
     if (GET_TYPE(m) != VAL_OBJECT || !(m & MASK_PAYLOAD)) return 0;
@@ -1881,7 +1882,7 @@ static int is_callable_obj(Value m) {
     return ot == OBJ_NATIVE_FUNC || ot == OBJ_CLOSURE || ot == OBJ_BOUND_METHOD || ot == OBJ_CLASS;
 }
 
-static NativeFuncPtr cached_find(Instruction *pc, const char *kind, const MethodEntry *t, const char *name) {
+static NativeFuncPtr cached_find(Instruction *pc, const void *kind, const MethodEntry *t, const char *name) {
     if (pc && pc->cache[2].key == kind) return (NativeFuncPtr)pc->cache[2].val;
     NativeFuncPtr fn = find_method(t, name);
     if (fn && pc) { pc->cache[2].key = (void*)kind; pc->cache[2].val = (intptr_t)fn; }
@@ -1905,8 +1906,8 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, Instruction *pc, Val
     *member = value_none();
     if (!name) return NULL;
     switch (GET_TYPE(v)) {
-        case VAL_STRING: return (v & MASK_PAYLOAD) ? cached_find(pc, &kind_string, string_methods, name) : NULL;
-        case VAL_LIST: return cached_find(pc, &kind_list, list_methods, name);
+        case VAL_STRING: return (v & MASK_PAYLOAD) ? cached_find(pc, METHOD_KIND(v), string_methods, name) : NULL;
+        case VAL_LIST: return cached_find(pc, METHOD_KIND(v), list_methods, name);
         case VAL_DICT: {
             Dict *d = AS_DICT(v);
             intptr_t e = pc ? pc->cache[3].val - 1 : -1;
@@ -1922,7 +1923,7 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, Instruction *pc, Val
                 if (e >= 0 && pc) { pc->cache[3].key = (void*)d; pc->cache[3].val = e + 1; }
             }
             if (e >= 0 && is_callable_obj(d->values[e])) { *member = d->values[e]; return NULL; }
-            NativeFuncPtr fn = cached_find(pc, &kind_dict, dict_methods, name);
+            NativeFuncPtr fn = cached_find(pc, METHOD_KIND(v), dict_methods, name);
             if (!fn && e >= 0) *member = d->values[e];
             return fn;
         }
