@@ -1,0 +1,34 @@
+# How much may be allocated before the next collection: 4 MB while the program
+# keeps almost nothing, 32 MB when it keeps more. (GLOWLANG_GC_STRESS=1 collects
+# every 64 KB.)
+use os
+
+let stress = os.getenv("GLOWLANG_GC_STRESS") == "1"
+
+# Allocates until a collection has set a new limit.
+func room():
+    let i = os.gc_info()
+    let before = i["threshold"]
+    while i["threshold"] == before:
+        i = os.gc_info()
+    end
+    give back (i["threshold"] - i["allocated"]) / 1048576
+end
+
+func about(x, mb):
+    give back stress or (x > mb - 1 and x <= mb)
+end
+
+show "little kept:", about(room(), 4)
+let kept = [[i, i] for i in range(20000)]
+show "more kept:", about(room(), 32)
+show len(kept)
+
+# Short-lived values between collections, and one that stays.
+let first = ["stays"]
+let t = 0
+every i from 1 to 300000:
+    let p = [i, 2, str(i)]
+    t = t + len(p)
+end
+show t, first
