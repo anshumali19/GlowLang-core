@@ -2261,11 +2261,6 @@ Value jit_iter_next(Value vit) {
         Iterator *it = (Iterator*)obj;
         Value coll = it->iterable;
         int type = GET_TYPE(coll);
-        /* A generator's step runs GlowLang code that may raise. Compiled
-           code leaves the loop to the interpreter before anything has
-           happened (it redoes this instruction), and the interpreter steps
-           the generator itself (OP_ITER_NEXT). */
-        if (glow_is_generator(coll)) return VAL_DEOPT_SENTINEL;
         if (type == VAL_LIST) {
             List *l = AS_LIST(coll);
             if (it->index < l->size) return l->items[it->index++];
@@ -2289,6 +2284,12 @@ Value jit_iter_next(Value vit) {
                 it->index = (int64_t)next;
                 return value_char(s + start, next - start);
             }
+        } else if (glow_is_generator(coll)) {
+            /* A generator's step runs GlowLang code that may raise. Compiled
+               code leaves the loop to the interpreter before anything has
+               happened (it redoes this instruction), and the interpreter steps
+               the generator itself (OP_ITER_NEXT). */
+            return VAL_DEOPT_SENTINEL;
         }
     } else if (obj->type == OBJ_COUNTER) {
         Counter *c = (Counter*)obj;

@@ -1,0 +1,9 @@
+true
+[] [] []
+[0, 2, 4, 6] [2, 4]
+[1, 2, 3] 6
+["a", "b", "d", "z"]
+[["1", "none"], ["k"], ["a", "é"], ["0", "1"], ["7"], []]
+Division by zero Cannot apply '//' to int and string
+true
+60000 0 59999
