@@ -329,7 +329,7 @@ static FuncEntry *jit_method_target(const Instruction *pc) {
    between: an instruction's kind (the interpreter turns LT into LT_INT), the
    type of buffer it has seen, a function or method it calls, a global being
    declared, or the global that a call or an == looks at. This is all of that in one number. 0 when the tiers always
-   differ: x86-64 calls the function itself another way (x86_direct_cell). */
+   differ: they call the function itself another way (x86_direct_cell, a64_direct_cell). */
 static uint64_t jit_code_inputs(const Bytecode *bc) {
     uint64_t h = 1469598103934665603ULL;
 #define MIX(x) (h = (h ^ (uint64_t)(x)) * 1099511628211ULL, h ^= h >> 29)
@@ -414,6 +414,30 @@ static void jit_variables(const Bytecode *bc, const FuncEntry *fe, int *start, i
 static int jit_direct_target(const Instruction *pc, const FuncEntry *target) {
     return pc->op == OP_CALL && !pc->is_method && target && target->body && !target->rest_param && !target->body->captures &&
            pc->arg == target->param_count && target->param_count <= 16;
+}
+
+/* Offsets into JitThreadState (glowlang.h). */
+#define JTS_STACK 0
+#define JTS_TOP 8
+#define JTS_SIZE 16
+#define JTS_FRAMES_LEN 24
+#define JTS_FRAMES 32
+#define JTS_EXC 40
+#define JTS_MACHINE 48
+#define JTS_MACHINE_EARLY 56
+#define JTS_HALF 64
+
+/* Does this code make direct calls, so that its frame needs the thread
+   state? Self-calls count only at function entry (in OSR code they are side
+   exits). */
+static int jit_wants_state(const Bytecode *bc, const FuncEntry *fe, int osr_mode) {
+    for (int k = 0; k < bc->count; k++) {
+        const Instruction *p = &bc->code[k];
+        if (p->op == OP_CALL_SELF_FAST && fe && fe->body && !osr_mode) return 1;
+        if (p->op == OP_CALL && p->ptr && jit_direct_target(p, func_get((const char*)p->ptr))) return 1;
+        if (jit_method_target(p)) return 1;
+    }
+    return 0;
 }
 
 /* A function often begins with its simple case, such as
@@ -618,17 +642,6 @@ static THREAD_LOCAL int x86_self_call_count = 0;
 static THREAD_LOCAL int x86_loop_slots = 0;
 #define X86_LOOP_SLOT(k) ((uint8_t)(0x100 - JIT_STATE_SLOT - 16 * ((k) + 1)))
 _Static_assert(JIT_STATE_SLOT + 16 * JIT_LOOP_SLOTS <= 128, "a slot's displacement is one byte");
-/* Offsets into JitThreadState (glowlang.h). */
-#define JTS_STACK 0
-#define JTS_TOP 8
-#define JTS_SIZE 16
-#define JTS_FRAMES_LEN 24
-#define JTS_FRAMES 32
-#define JTS_EXC 40
-#define JTS_MACHINE 48
-#define JTS_MACHINE_EARLY 56
-#define JTS_HALF 64
-
 /* The part of the prologue that saves registers and makes the frame; every
    entry into a function's code builds this same frame, so one epilogue
    serves them all. Only code with loops uses rbx, r14 and r15 (x86_pins);
@@ -1165,19 +1178,6 @@ static uint32_t emit_direct_entry(JITBuffer *buf, uint32_t resume) {
         if (p + 4 <= buf->size) *(uint32_t*)&buf->code[p] = (uint32_t)((int32_t)at - (int32_t)(p + 4));
     }
     return at;
-}
-
-/* Does this code make direct calls, so that its frame needs the thread
-   state? Self-calls count only at function entry (in OSR code they are side
-   exits). */
-static int jit_wants_state(const Bytecode *bc, const FuncEntry *fe, int osr_mode) {
-    for (int k = 0; k < bc->count; k++) {
-        const Instruction *p = &bc->code[k];
-        if (p->op == OP_CALL_SELF_FAST && fe && fe->body && !osr_mode) return 1;
-        if (p->op == OP_CALL && p->ptr && jit_direct_target(p, func_get((const char*)p->ptr))) return 1;
-        if (jit_method_target(p)) return 1;
-    }
-    return 0;
 }
 
 typedef struct { uint32_t at[16]; int n; } JumpList;
@@ -3433,6 +3433,8 @@ extern int jit_exception_pending(void);
 
 #define A64_REGS 19   /* x19: Value *R */
 #define A64_PCIDX 20  /* x20: int *pc_idx */
+#define A64_STATE 21  /* x21, x22: only in code that makes direct calls (a64_direct_call) */
+#define A64_OLD_TOP 22
 
 static uint8_t *a64_code_alloc(size_t size) {
 #if defined(__APPLE__)
@@ -3518,18 +3520,31 @@ static void a64_call(A64 *a, const void *fn) {
     a64_emit(a, a64_blr(16));
 }
 
+/* As x86_direct and x86_direct_cell. The entry for direct calls lies before
+   the body, at a64_direct_at. */
+static THREAD_LOCAL int a64_direct = 0;
+static THREAD_LOCAL void **a64_direct_cell = NULL;
+static THREAD_LOCAL uint32_t a64_direct_at = 0;
 /* The slots of JitLoops lie above the saved registers: data at [sp + this], count after it. */
 static THREAD_LOCAL int a64_loop_slots = 0;
-#define A64_LOOP_SLOT(k) (32 + 16 * (k))
-static void a64_prologue(A64 *a) {
+#define A64_LOOP_SLOT(k) (32 + 16 * (a64_direct + (k)))
+static void a64_push_frame(A64 *a) {
     a64_emit(a, a64_stp_pre(29, 30, A64_SP, -A64_LOOP_SLOT(a64_loop_slots)));
     a64_emit(a, a64_mov_from_sp(29));
     a64_emit(a, a64_stp(19, 20, A64_SP, 16));
+    if (a64_direct) a64_emit(a, a64_stp(A64_STATE, A64_OLD_TOP, A64_SP, 32));
+}
+static void a64_prologue(A64 *a) {
+    a64_push_frame(a);
     a64_emit(a, a64_mov_reg(A64_REGS, 0));
     a64_emit(a, a64_mov_reg(A64_PCIDX, 1));
+    if (!a64_direct) return;
+    a64_call(a, (const void*)jit_thread_state);
+    a64_emit(a, a64_mov_reg(A64_STATE, 0));
 }
 /* Restores the caller's registers; x0-x16 are left as they are. */
 static void a64_pop_frame(A64 *a) {
+    if (a64_direct) a64_emit(a, a64_ldp(A64_STATE, A64_OLD_TOP, A64_SP, 32));
     a64_emit(a, a64_ldp(19, 20, A64_SP, 16));
     a64_emit(a, a64_ldp_post(29, 30, A64_SP, A64_LOOP_SLOT(a64_loop_slots)));
 }
@@ -3574,6 +3589,13 @@ static void a64_zero_registers(A64 *a, int start, int end) {
     if (start >= end) return;
     a64_mov_imm(a, 0, value_none());
     for (int i = start; i < end; i++) a64_store_reg(a, 0, i);
+}
+
+/* rd = the frame that a direct call puts at the old vm_stack_top. */
+static void a64_frame_at_old_top(A64 *a, int rd) {
+    a64_emit(a, a64_ldr(14, A64_STATE, JTS_STACK));
+    a64_emit(a, a64_lsl_imm(rd, A64_OLD_TOP, 3));
+    a64_emit(a, a64_add(rd, 14, rd));
 }
 
 /* x0 = R[r1], x1 = R[r2], both checked to be inline ints and sign-extended
@@ -4127,6 +4149,132 @@ static uint32_t a64_simple_case(A64 *a, const FuncEntry *fe, const Instruction *
     return done;
 }
 
+/* The ARM64 emit_direct_call: the same steps and the same slow path, which the
+   caller emits right after this. x21 is the thread state in every function
+   that makes direct calls, so a callee takes it over as it is; x22 is the
+   vm_stack_top to go back to, x12 the callee's entry, x0 the new frame. */
+static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruction *orig_pc, int i, int self) {
+    Bytecode *body = fe->body;
+    A64Jumps slow = {{0}, 0};
+    uint32_t simple = 0;
+    int method = pc->op == OP_CALL_METHOD, frame = body->local_count + (self ? 4 : 16);
+    if (method) {
+        a64_load_reg(a, 0, pc->r1);
+        a64_emit(a, a64_lsr_imm(9, 0, 48));
+        a64_emit(a, a64_movz_w(10, 0x7FFE));   /* an object */
+        a64_emit(a, a64_cmp(9, 10));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, a64_ubfx(0, 0, 0, 48));
+        a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(0, 0));
+        a64_emit(a, a64_ldrb(9, 0, offsetof(GCObject, type)));
+        a64_emit(a, a64_cmp_imm(9, OBJ_INSTANCE));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, a64_ldr(9, 0, offsetof(Instance, klass)));
+        a64_emit(a, a64_ldr(9, 9, offsetof(Class, id)));
+        a64_mov_imm(a, 10, (uintptr_t)orig_pc->cache[0].key);
+        a64_emit(a, a64_cmp(9, 10));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+    }
+    if (!self) {
+        a64_mov_imm(a, 9, (uintptr_t)&fe->body);
+        a64_emit(a, a64_ldr(9, 9, 0));
+        a64_mov_imm(a, 10, (uintptr_t)body);
+        a64_emit(a, a64_cmp(9, 10));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));   /* redefined */
+        simple = a64_simple_case(a, fe, pc);
+        a64_mov_imm(a, 12, (uintptr_t)&body->direct_entry);
+        a64_emit(a, a64_ldr(12, 12, 0));
+        a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(12, 0));   /* not compiled yet */
+    }
+    a64_emit(a, a64_ldr(11, A64_STATE, JTS_TOP));
+    a64_emit(a, a64_ldr_w(A64_OLD_TOP, 11, 0));
+    a64_mov_imm(a, 13, (uint64_t)(method ? pc->r2 + frame : frame));
+    if (method) {   /* it runs where its arguments are; the caller's frame may end later */
+        a64_emit(a, a64_ldr(14, A64_STATE, JTS_STACK));
+        a64_emit(a, a64_sub(14, A64_REGS, 14));
+        a64_emit(a, a64_asr_imm(14, 14, 3));
+        a64_emit(a, a64_add(13, 13, 14));
+        a64_emit(a, a64_cmp(13, A64_OLD_TOP));
+        a64_emit(a, a64_csel(13, 13, A64_OLD_TOP, A64_GE));
+    } else a64_emit(a, a64_add(13, 13, A64_OLD_TOP));
+    a64_emit(a, a64_add_imm(14, 13, 512));
+    a64_emit(a, a64_ldr(10, A64_STATE, method ? JTS_HALF : JTS_SIZE));
+    a64_emit(a, a64_cmp(14, 10));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_GE));   /* VM stack nearly full */
+    a64_emit(a, a64_mov_from_sp(9));
+    a64_emit(a, a64_ldr(10, A64_STATE, method ? JTS_MACHINE_EARLY : JTS_MACHINE));
+    a64_emit(a, a64_cmp(9, 10));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_LO));   /* machine stack nearly full */
+    a64_emit(a, a64_ldr(15, A64_STATE, JTS_FRAMES_LEN));
+    a64_emit(a, a64_ldr_w(9, 15, 0));
+    a64_emit(a, a64_sub_imm(10, 9, 1));
+    a64_mov_imm(a, 14, GLOW_MAX_CALLS - 1);
+    a64_emit(a, a64_cmp(10, 14));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_HS));   /* 1 <= length < GLOW_MAX_CALLS */
+
+    a64_emit(a, a64_str_w(13, 11, 0));   /* vm_stack_top = the frame's end */
+    if (method) {
+        a64_zero_registers(a, pc->r2 + 1 + pc->arg, pc->r2 + 1 + fe->param_count);   /* arguments not given */
+        a64_addr_reg(a, 0, pc->r2);
+    } else {
+        a64_frame_at_old_top(a, 0);
+        for (int k = 0; k < fe->param_count; k++) {
+            a64_load_reg(a, 10, pc->r2 + k);
+            a64_emit(a, a64_str(10, 0, (uint32_t)k * 8));
+        }
+    }
+    a64_emit(a, a64_ldr(10, A64_STATE, JTS_FRAMES));
+    a64_emit(a, a64_lsl_imm(14, 9, 4));   /* 16 bytes a frame */
+    a64_emit(a, a64_add(10, 10, 14));
+    if (!self) {
+        a64_mov_imm(a, 14, (uintptr_t)orig_pc);   /* the caller's entry: its call site */
+        a64_emit(a, a64_stp(14, A64_XZR, 10, -8));
+    }
+    a64_mov_imm(a, 13, (uintptr_t)fe);
+    a64_mov_imm(a, 14, self ? (uintptr_t)body->code : 0);
+    a64_emit(a, a64_stp(13, 14, 10, 0));   /* frame.fe, frame.pc */
+    a64_emit(a, a64_add_imm(9, 9, 1));
+    a64_emit(a, a64_str_w(9, 15, 0));
+
+    if (!self) a64_emit(a, a64_blr(12));
+    else if (a64_direct_cell) {
+        a64_mov_imm(a, 12, (uintptr_t)a64_direct_cell);
+        a64_emit(a, a64_ldr(12, 12, 0));
+        a64_emit(a, a64_blr(12));
+    } else a64_emit(a, a64_bl((int32_t)a64_direct_at - (int32_t)a64_here(a)));
+
+    a64_emit(a, a64_ldr(15, A64_STATE, JTS_FRAMES_LEN));
+    a64_emit(a, a64_ldr_w(9, 15, 0));
+    a64_emit(a, a64_sub_imm(9, 9, 1));
+    a64_emit(a, a64_str_w(9, 15, 0));
+    a64_mov_imm(a, 9, VAL_DEOPT_SENTINEL);
+    a64_emit(a, a64_cmp(0, 9));
+    uint32_t fine = a64_bcond_fwd(a, A64_NE);
+    /* The callee left compiled code: the interpreter completes it. */
+    if (method) a64_addr_reg(a, 1, pc->r2); else a64_frame_at_old_top(a, 1);
+    a64_mov_imm(a, 0, (uintptr_t)fe);
+    a64_emit(a, a64_mov_reg(2, A64_PCIDX));
+    a64_emit(a, a64_mov_reg(3, A64_OLD_TOP));
+    a64_call(a, (const void*)jit_direct_finish);
+    uint32_t finished = a64_b_fwd(a);
+    a64_link_here(a, fine);
+    a64_emit(a, a64_ldr(9, A64_STATE, JTS_TOP));
+    a64_emit(a, a64_str_w(A64_OLD_TOP, 9, 0));
+    a64_link_here(a, finished);
+    /* As on x86-64, only a self-call leaves with an error pending before it stores a result. */
+    if (!self) a64_store_reg(a, 0, pc->r0);
+    a64_emit(a, a64_ldr(9, A64_STATE, JTS_EXC));
+    a64_emit(a, a64_ldr_w(9, 9, 0));
+    uint32_t no_error = a64_here(a); a64_emit(a, a64_cbz_w(9, 0));
+    a64_side_exit(a, i);
+    a64_link_here(a, no_error);
+    if (self) a64_store_reg(a, 0, pc->r0);
+    if (simple) a64_link_here(a, simple);
+    uint32_t done = a64_b_fwd(a);
+    a64_jumps_link_here(a, &slow);
+    return done;
+}
+
 /* As the x86 emit_jit_int_cmp_ex: with sense >= 0 the comparison is fused
    with the conditional jump after it (see jit_fusable_branch). Inverting
    an A64 condition flips its low bit; for the float conditions below the
@@ -4297,8 +4445,21 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
     A64 a = {code, 0, size, 0};
     A64 *A = &a;
 
+    unsigned char *targets = jit_jump_targets(bc);
+    int counts = jit_counts_rounds(bc, &loops, targets);
+    int has_entry = !osr && fe && fe->body;
     a64_loop_slots = loops.nslots;
+    a64_direct = jit_wants_state(bc, fe, osr);
+    /* Better code may follow: then a call of itself goes through the function's cell. */
+    a64_direct_cell = has_entry && bc == fe->body && (mode == A64_BASELINE || counts) ? &bc->direct_entry : NULL;
     a64_prologue(A);
+    if (has_entry) {   /* a direct call has the registers in x0; x20 stays the caller's, which looks at it after the call */
+        uint32_t skip = a64_b_fwd(A);
+        a64_direct_at = a64_here(A);
+        a64_push_frame(A);
+        a64_emit(A, a64_mov_reg(A64_REGS, 0));
+        a64_link_here(A, skip);
+    }
     int vars, temps;
     jit_variables(bc, fe, &vars, &temps);
     if (!osr) a64_zero_registers(A, temps, bc->local_count);
@@ -4308,8 +4469,6 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
     uint32_t *offsets = calloc((size_t)bc->count + 1, sizeof(uint32_t));
     JitJump *jumps = calloc((size_t)bc->count * 7 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to four, its fast copy three */
     int njumps = 0;
-    unsigned char *targets = jit_jump_targets(bc);
-    jit_counts_rounds(bc, &loops, targets);
 
     for (int i = 0; i < bc->count; i++) {
         a64_loop_fills(A, &loops, i);
@@ -4435,21 +4594,25 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             case OP_CALL_SELF_FAST:
                 if (fe && !osr) {
                     uint32_t simple = a64_simple_case(A, fe, pc);
+                    int direct = has_entry && !fe->body->captures;
+                    uint32_t done = direct ? a64_direct_call(A, fe, pc, NULL, i, 1) : 0;
                     a64_mov_imm(A, 0, (uintptr_t)fe);
                     a64_addr_reg(A, 1, pc->r2);
                     a64_call(A, (const void*)jit_self_call_direct);
                     a64_deopt_check(A, i);
                     a64_store_reg(A, 0, pc->r0);
+                    if (direct) a64_link_here(A, done);
                     if (simple) a64_link_here(A, simple);
                 } else {
                     a64_side_exit(A, i);
                 }
                 break;
             case OP_CALL: case OP_CALL_VALUE: {
-                /* Always through the runtime helpers (see the x86 backend). */
                 FuncEntry *target_fe = (pc->op == OP_CALL) ? func_get((const char*)pc->ptr) : NULL;
                 uint32_t len_done;
                 int len_fast = a64_len_fast(A, pc, i, targets, &len_done);
+                int direct = a64_direct && jit_direct_target(pc, target_fe);
+                uint32_t direct_done = direct ? a64_direct_call(A, target_fe, pc, orig_pc, i, 0) : 0;
                 a64_addr_reg(A, 2, pc->r2);
                 a64_mov_imm(A, 3, (uintptr_t)orig_pc);
                 a64_mov_imm(A, 1, (uint64_t)pc->arg);
@@ -4461,9 +4624,12 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_store_reg(A, 0, pc->r0);
                 a64_exception_check(A, i);
                 if (len_fast) a64_link_here(A, len_done);
+                if (direct) a64_link_here(A, direct_done);
                 break;
             }
-            case OP_CALL_METHOD:
+            case OP_CALL_METHOD: {
+                FuncEntry *method = a64_direct ? jit_method_target(orig_pc) : NULL;
+                uint32_t direct_done = method ? a64_direct_call(A, method, pc, orig_pc, i, 0) : 0;
                 a64_load_reg(A, 0, pc->r1);
                 a64_mov_imm(A, 1, (uintptr_t)pc->ptr);
                 a64_mov_imm(A, 2, (uint64_t)pc->arg);
@@ -4473,7 +4639,9 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_deopt_check(A, i);
                 a64_store_reg(A, 0, pc->r0);
                 a64_exception_check(A, i);
+                if (method) a64_link_here(A, direct_done);
                 break;
+            }
             case OP_TAIL_CALL: {
                 if (osr) { a64_side_exit(A, i); break; }
                 FuncEntry *target_fe = pc->ptr ? func_get((const char*)pc->ptr) : NULL;
@@ -4669,8 +4837,10 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
         bc->baseline_jit_code = code; bc->baseline_jit_size = size; bc->baseline_jit_offsets = offsets;
         bc->jit_tier = JIT_TIER_BASELINE;
         bc->jit_inputs = jit_code_inputs(bc);
+        if (has_entry && bc == fe->body && !bc->jit_code) bc->direct_entry = code + a64_direct_at;
     } else {
         bc->jit_code = code; bc->jit_size = size;
+        if (has_entry && (bc == fe->body || !fe->body->direct_entry)) fe->body->direct_entry = code + a64_direct_at;
         free(offsets);
     }
 }
