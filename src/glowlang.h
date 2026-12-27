@@ -498,6 +498,7 @@ extern JitThreadState *jit_thread_state(void);
 extern Value jit_direct_finish(struct FuncEntry *fe, Value *frame, int *pc_idx, int old_top);
 extern Value vm_call_jit_direct(void *code, struct FuncEntry *fe, struct Closure *c, int callee_base, int *deopt_pc, int *frame_base);
 extern Value jit_call_method_helper(Value obj, const char *n, int argc, Value *args, struct Instruction *pc);
+extern Value jit_call_builtin_method(Value obj, const char *n, int argc, Value *args, struct Instruction *pc);
 extern Value jit_get_property_helper(Value o, const char *n, struct Instruction *pc);
 extern Value jit_set_property_helper(Value o, const char *n, Value v, struct Instruction *pc);
 extern Value packed_array_get_jit(Value v_pa, Value v_idx);
@@ -1103,6 +1104,8 @@ struct Dict {
     int32_t *index;
 };
 #define DICT_EMPTY   (-1)
+/* A key is a flat string; its hash is kept in it (GCString.key_hash). */
+#define DICT_KEY_HASH(d, e) (((GCString*)(uintptr_t)((d)->keys[e] & MASK_PAYLOAD))->key_hash)
 #define DICT_REMOVED (-2)
 
 /* An instance's fields are a dict embedded in the instance (properties
@@ -1683,6 +1686,9 @@ Value bound_method_new(Value inst, FuncEntry *fe);
 Value bound_native_method_new(Value inst, NativeFuncPtr native_m);
 /* Core library (corelib.c): built-in list/string/dict methods and globals. */
 NativeFuncPtr glow_builtin_method(Value v, const char *name);
+/* The kind of a string, list or dict in an instruction's cache[2]: its type
+   number, which is too small to be an address. */
+#define METHOD_KIND(v) ((void*)(uintptr_t)GET_TYPE(v))
 NativeFuncPtr glow_method_lookup(Value v, const char *name, struct Instruction *pc, Value *member);
 int glow_is_builtin_method_name(const char *name);
 void glow_corelib_init(void);

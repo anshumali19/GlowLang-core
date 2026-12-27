@@ -1,0 +1,97 @@
+# A call to a built-in method remembers what it found. Every change of the
+# receiver between two rounds of a loop must still be seen.
+func size(x):
+    return x.len()
+end
+func ask(d, k):
+    return d.has(k)
+end
+func mine(k):
+    return "mine " + str(k)
+end
+let total = 0
+let kinds = ["abc", [1, 2], {"a": 1}, "", [], {}]
+for each i in range(6000):
+    total = total + size(kinds[i % 6])
+end
+show total
+
+# A function stored in the dict comes before the built-in method, from the
+# moment it is stored until it is removed.
+let d = {"a": 1}
+let seen = {}
+for each i in range(3000):
+    when i == 1000:
+        d["has"] = mine
+    end
+    when i == 2000:
+        d.remove("has")
+    end
+    let r = str(ask(d, "a"))
+    seen[r] = seen.get(r, 0) + 1
+end
+show seen
+# Any other value under that name does not.
+d["has"] = 5
+show ask(d, "a"), ask(d, "b"), ask(d, "has")
+d["has"] = none
+show ask(d, "a")
+# A dict that has grown and lost keys.
+for each i in range(100):
+    d["k" + str(i)] = i
+end
+for each i in range(99):
+    d.remove("k" + str(i))
+end
+show ask(d, "k99"), ask(d, "k5")
+
+# An object with a method of the same name.
+blueprint Box:
+    action init(n):
+        self.n = n
+    end
+    action len():
+        return self.n
+    end
+end
+let mix = [Box(7), "ab", set([1, 2, 3]), [1]]
+total = 0
+for each i in range(4000):
+    total = total + size(mix[i % 4])
+end
+show total
+
+# A built-in that calls back into compiled code, inside another one.
+func double(x):
+    return x * 2
+end
+func rows(l):
+    return l.map(double).filter(lambda(x):
+        return [x, x].map(double).len() == 2 and x > 2
+    end)
+end
+let out = []
+for each i in range(2000):
+    out = rows([1, 2, 3])
+end
+show out
+
+# Errors name the line of the call and leave the program usable.
+func bad(l):
+    return l.map(5)
+end
+let errors = 0
+for each i in range(2000):
+    try:
+        bad([1])
+    catch e:
+        errors = errors + 1
+    end
+end
+show errors
+try:
+    size(5)
+catch e:
+    show e
+end
+show size("still fine")

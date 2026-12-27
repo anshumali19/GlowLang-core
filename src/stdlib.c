@@ -694,6 +694,37 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
     return final_res;
 }
 
+/* 0 when d may hold something callable under a key with hash h: that comes
+   before a built-in method of the same name. */
+static inline int dict_uses_builtin(const Dict *d, uint32_t h) {
+    if (d->capacity == 0) return 1;
+    uint32_t mask = (uint32_t)(d->index_cap - 1);
+    for (uint32_t s = h & mask;; s = (s + 1) & mask) {
+        int32_t e = d->index[s];
+        if (e == DICT_EMPTY) return 1;
+        if (e >= 0 && GET_TYPE(d->values[e]) == VAL_OBJECT && DICT_KEY_HASH(d, e) == h) return 0;
+    }
+}
+
+/* A method call from compiled code that has not met an object: a built-in of
+   a string, list or dict that it found last time (see glow_method_lookup)
+   runs from here. */
+Value jit_call_builtin_method(Value obj, const char *n, int argc, Value *args, Instruction *pc) {
+    extern THREAD_LOCAL Instruction *g_dbg_pc;
+    extern THREAD_LOCAL int vm_stack_top;
+    if (pc->cache[2].key != METHOD_KIND(obj) || !(obj & MASK_PAYLOAD) || !pc->is_method || argc > 254 ||
+        (GET_TYPE(obj) == VAL_DICT && !(pc->cache[1].key == n && dict_uses_builtin(AS_DICT(obj), (uint32_t)pc->cache[1].val))))
+        return jit_call_method_helper(obj, n, argc, args, pc);
+    if (call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
+    g_dbg_pc = pc;
+    int old_top = vm_stack_top, top = (int)(args - vm_stack) + 256;
+    if (top > old_top) vm_stack_top = top;
+    args[0] = obj;
+    Value res = ((NativeFuncPtr)pc->cache[2].val)(argc + 1, args);
+    vm_stack_top = old_top;
+    return res;
+}
+
 Value packed_array_get_jit(Value v_pa, Value v_idx) {
     if (GET_TYPE(v_pa) != VAL_OBJECT || GET_OBJ_TYPE(v_pa) != OBJ_PACKED_ARRAY) return value_none();
     PackedArray *pa = AS_PACKED_ARRAY(v_pa);
@@ -1518,9 +1549,6 @@ Dict* dict_alloc(int sz, int stack) {
 }
 
 Dict* dict_new(int sz) { return dict_alloc(sz, 0); }
-
-/* A key is a flat string; its hash is kept in it (GCString.key_hash). */
-#define DICT_KEY_HASH(d, e) (((GCString*)(uintptr_t)((d)->keys[e] & MASK_PAYLOAD))->key_hash)
 
 /* The index slot holding the key with the len bytes at k (hash h), or -1. The
    same text can be two string objects, so a pointer match is only a quick
