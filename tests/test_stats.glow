@@ -1,0 +1,46 @@
+import "stats"
+
+let xs = [4, 1, 3, 2]
+show stats.mean(xs), stats.median(xs), stats.median([5, 1, 2])
+show stats.quantiles(xs), stats.quantiles(xs, 4, "inclusive"), xs
+show stats.quantiles([7]), stats.quantiles([1, 2], 1)
+show stats.mode([4, 2, 2, 4]), stats.mode([1, 2.5, 2.5])
+show stats.mean([1e16, 1, -1e16]) == 1 / 3
+show stats.mean([0.1, 0.2, 0.3]), stats.mean([1.5, 2, 0.25])
+let big = 2 ** 80
+let offset = [big, big + 1, big + 2]
+show stats.mean(offset) - big, stats.variance(offset), stats.deviation(offset)
+show stats.stdev([1, 2, 3]), stats.population_variance([1, 3]), stats.pvariance([3])
+show stats.population_deviation([1, 3]), stats.pstdev([1])
+show stats.correlation(xs, xs), stats.correlation(offset, [4, 2, 0])
+show stats.linear_fit(offset, [big + 1, big + 2, big + 3])
+show stats.linear_regression([1, 2], [3, 3])
+show stats.linear_fit([0.5, 1.5], [1, 4])
+show stats.pstdev([-1e200, 1e200]) == 1e200, stats.pstdev([-1e-200, 1e-200]) == 1e-200
+for each args in [[stats.mean, []], [stats.mode, "a"], [stats.mean, [1, "a"]], [stats.mean, [math.nan]], [stats.median, [math.inf]], [stats.variance, [1]]]:
+    try:
+        show args[0](args[1])
+    catch e:
+        show e
+    end
+end
+for each args in [[stats.quantiles, xs, 0], [stats.correlation, xs, [1, 2]], [stats.correlation, xs, [2, 2, 2, 2]], [stats.linear_fit, [2, 2], [1, 2]]]:
+    try:
+        show args[0](args[1], args[2])
+    catch e:
+        show e
+    end
+end
+try:
+    show stats.quantiles(xs, 2, "other")
+catch e:
+    show e
+end
+show stats.mean([5e-324, 0]), stats.mean([5e-324, 5e-324, 0]) == 5e-324
+show stats.mean([5e-324, 0, 0]), stats.mean([1e300, 1e300]) == 1e300
+show stats.mean([0.5, 1e-200, -0.5]) == 1e-200 / 3
+show stats.quantiles([2, 4]), stats.correlation([1, 2, 3], [1, 0, 1])
+show stats.mean([1.0, 1.0000000000000002]) == 1.0
+show stats.mean([1.0000000000000002, 1.0000000000000004]) == 1.0000000000000004
+show stats.stdev([1, 2]), stats.correlation([1, 2, 3], [1, 3, 2])
+show stats.pstdev([0, 5e-324]), stats.pstdev([0, 1e-323]) == 5e-324
