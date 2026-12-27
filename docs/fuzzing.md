@@ -56,7 +56,7 @@ Without a sanitizer, the same inputs leave GlowLang's own memory flat.
 
 ## File formats: `make fuzz-formats`
 
-`tools/fuzz/formats.glow` fuzzes the TOML, YAML, CSV and INI readers in
+`tools/fuzz/formats.glow` fuzzes the TOML, YAML, CSV, INI and XML readers in
 `lib/`, which are written in GlowLang. It takes valid files and changes
 them at random: it inserts syntax characters, deletes, repeats and cuts
 pieces, and splices in parts of other files. For each input the reader

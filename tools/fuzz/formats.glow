@@ -1,4 +1,4 @@
-# Fuzzes the TOML, YAML, CSV and INI readers in lib/ by changing valid files
+# Fuzzes the TOML, YAML, CSV, INI and XML readers in lib/ by changing valid files
 # at random. For every input a reader must either return a value or raise its
 # own error ("toml: ..."); any other error is a bug in the reader. A value it
 # returns must come back the same through stringify and parse again.
@@ -11,6 +11,7 @@ use "lib/toml.glow"
 use "lib/yaml.glow"
 use "lib/csv.glow"
 use "lib/ini.glow"
+use "lib/xml.glow"
 
 let SEEDS = {
     "toml": [
@@ -33,14 +34,20 @@ let SEEDS = {
     "ini": [
         "[server]\nhost = example.com\nport = 8080\n\n[client]\n; comment\nname: me\n",
         "top = 1\n[a b]\nk=v\n# c\nempty =\n"
+    ],
+    "xml": [
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE a>\n<a b='1' c=\"&lt;x&gt;\">\n <d>t &amp; u</d><!-- no --><d/>\n</a>\n",
+        "<r xmlns='http://a' xmlns:p='http://b'><p:x p:y='z'>one<b>two</b>three</p:x><![CDATA[<raw> & ]]></r>",
+        "<é>&#65;&#x1F600;&#13;&quot;&apos;<?note x?>\r\n<i a='\t'></i></é>"
     ]
 }
 
-let PARSE = {"toml": toml.parse, "yaml": yaml.parse, "csv": csv.parse, "ini": ini.parse}
-let DUMP = {"toml": toml.stringify, "yaml": yaml.stringify, "csv": csv.stringify, "ini": ini.stringify}
+let PARSE = {"toml": toml.parse, "yaml": yaml.parse, "csv": csv.parse, "ini": ini.parse, "xml": xml.parse}
+let DUMP = {"toml": toml.stringify, "yaml": yaml.stringify, "csv": csv.stringify, "ini": ini.stringify, "xml": xml.stringify}
 let PIECES = ["\"", "'", "[", "]", "{", "}", "=", ":", ",", ";", "#", "\n", "\r\n", "\t", " ", "  ",
     "-", ".", "0", "9", "e", "+", "_", "\\", "\\u", "|", ">", "&", "*", "!", "?", "%", "~",
-    "\"\"\"", "'''", "[[", "]]", "- ", ": ", "x", "é", "\u0000", "1979-05-27", "inf", "nan", "true"]
+    "\"\"\"", "'''", "[[", "]]", "- ", ": ", "x", "é", "\u0000", "1979-05-27", "inf", "nan", "true",
+    "<", "</", "/>", "<a>", "</a>", "<!--", "-->", "--", "<![CDATA[", "]]>", "<?", "?>", "&amp;", "&#", "/", " a='1'", " xmlns:p='q'"]
 
 let current = ""
 let current_format = ""
@@ -90,7 +97,8 @@ func mutate(text, seeds):
     return text
 end
 
-# a == b, except that nan equals nan (TOML and YAML can hold it).
+# a == b, except that nan equals nan (TOML and YAML can hold it) and that
+# two XML elements are equal when they hold the same.
 func same(a, b):
     when type(a) == "float" and type(b) == "float" and a != a and b != b:
         return true
@@ -114,6 +122,8 @@ func same(a, b):
             end
         end
         return true
+    eif is_a(a, XmlElement) and is_a(b, XmlElement):
+        return a.name == b.name and a.space == b.space and a.attrs == b.attrs and same(a.children, b.children)
     end
     return type(a) == type(b) and a == b
 end
@@ -152,7 +162,7 @@ end
 func fuzz_formats(seed, count):
     random_seed(seed)
     let found = []
-    for each format in ["toml", "yaml", "csv", "ini"]:
+    for each format in ["toml", "yaml", "csv", "ini", "xml"]:
         current_format = format
         let seeds = SEEDS[format]
         for each k in range(count):

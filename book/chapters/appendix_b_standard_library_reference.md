@@ -153,4 +153,5 @@ This is a selection of commands and APIs. See the [language reference](../../doc
 | `url` | `url.parse`, `url.build`, `url.join`, `url.encode`, `url.decode`, `url.query`, `url.parse_query` |
 | `web` | `Server`, `Router`, `Request`, `Response`, `MiddlewareChain`, `serve_static`, `WebClient` |
 | `websocket` | `websocket.connect`, `websocket.accept`, `websocket.serve`, `WebSocket` |
+| `xml` | `xml.parse`, `xml.read`, `xml.element`, `xml.stringify`, `xml.write`, `xml.escape` (XML 1.0, UTF-8) |
 | `yaml` | `yaml.parse`, `yaml.read`, `yaml.stringify`, `yaml.write` |

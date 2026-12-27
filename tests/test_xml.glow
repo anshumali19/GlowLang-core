@@ -1,0 +1,127 @@
+# xml.parse, stringify, read and write (lib/xml.glow).
+import "xml"
+
+show "--- parse"
+let doc = xml.parse("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE shop SYSTEM \"a>b.dtd\">\n<!-- first -->\n<shop open='yes'>\n  <item id=\"7\" note='a \"b\" &lt;c&gt;&#x20;&amp;'>Tea &amp; <b>milk</b>!</item>\n  <item id = \"8\"\n    note=\"x\ty\"/>\n  <list><item>deep é😀</item></list>\n</shop >\n<?after x?>\n")
+show doc.name, doc.attrs, len(doc.find_all("item")), len(doc.search("item"))
+let tea = doc.find("item")
+show tea.text(), tea.get("id"), tea.get("note"), tea.get("price"), tea.get("price", 0)
+show tea.children[0], tea.children[1].name, tea.children[2], type(tea.children)
+show doc.find_all("item")[1].attrs, doc.find("list/item").text(), doc.find("list/none"), doc.find("x/y")
+show xml.parse("<a>1<!-- no -->2<![CDATA[<3> & ]]]]>4<?p?>&#65;&#x1F600;&apos;&quot;</a>").children
+show xml.parse("<a>x\r\ny\rz&#13;</a>").text().bytes()
+show xml.parse(chr(65279) + "<é1.x-y/>").name, xml.parse("<a></a>").children, xml.parse("<a> </a>").children
+
+for each head in ["<?xml version='1.0'?>", "<?xml version = \"1.1\" encoding = 'us-ascii' standalone=\"yes\" ?>", "<!DOCTYPE a PUBLIC \"-//W3C//DTD X 1.0//EN\" 'http://x/>' >", "<?x?><?x y?>"]:
+    show xml.parse(head + "<a/>").name
+end
+
+show xml.parse("<a·b/>").name, xml.parse("<a xmlns:p='u' xmlns:q='v' p:b='1' q:b='2' b='3'/>").attrs
+
+show "--- name spaces"
+let svg = xml.parse("<root xmlns='http://a' xmlns:s='http://s'><s:rect xml:lang='en'/><in xmlns=''><s:x xmlns:s='http://t'/></in><s:y/></root>")
+show svg.space, svg.children[0].name, svg.children[0].space, json.stringify(svg.children[1].space), svg.search("s:x")[0].space, svg.find("s:y").space
+
+show "--- the names Python uses"
+let py = xml.fromstring("<a><b>1</b><b>2</b></a>")
+py.append(xml.element("c"))
+show len(py.findall("b")), xml.tostring(py)
+
+show "--- write"
+let order = xml.element("order", {"id": 7, "who": "\"A\" & <B>\n\tC"})
+let line = order.add(xml.element("line", {}, ["2 < 3 ]]>", 4, 0.5]))
+order.add(xml.element("empty"))
+order.add(xml.element("list")).add(xml.element("x"))
+show xml.stringify(order)
+show xml.stringify(order, 2)
+show order
+let again = xml.parse(xml.stringify(order))
+show xml.stringify(again) == xml.stringify(order), again.get("who") == order.get("who")
+show xml.stringify(xml.parse(xml.stringify(order, 4))) == xml.stringify(order), xml.stringify(xml.parse(xml.stringify(order, 4)), 2) == xml.stringify(order, 2)
+let text = "<a>one <b>two</b>\n three</a>"
+show xml.stringify(xml.parse(text), 2) == text, xml.escape("<\"&\">\r")
+let path = "test_xml_tmp.xml"
+try:
+    xml.write(path, order, 2)
+    show fs.read(path).starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<order "), xml.stringify(xml.read(path), 2) == xml.stringify(order, 2)
+    try:
+        xml.read("no_such_file.xml")
+    catch e:
+        show e
+    end
+    try:
+        xml.write("no_such_folder/a.xml", order)
+    catch e:
+        show e
+    end
+finally:
+    fs.remove(path)
+end
+
+show "--- not well formed"
+let zero = json.parse("\"\\u0000\"")
+let bad = ["", "  ", "hello", "<a>", "<a/><b/>", "<a/>x", "x<a/>", "<a></b>", "</a>", "<a><b></a></b>", "\n\n<a\n>&nope;</a>",
+    "<a>&</a>", "<a>& b;</a>", "<a>&#0;</a>", "<a>&#xD800;</a>", "<a>&#99999999999;</a>", "<a>&#x;</a>", "<a>&#-65;</a>", "<a>]]></a>", "<a>\n1 < 2</a>",
+    "<1/>", "< a/>", "<a b/>", "<a b=/>", "<a b=c/>", "<a b='1' b='2'/>", "<a b='1'c='2'/>", "<a b='<'/>", "<a b='1", "<a b", "<a", "<", "<a / >", "<a/ b='1'/>",
+    "<a><!-- x -- y --></a>", "<a><!-- x", "<a><!-- x ---></a>", "<a><![CDATA[x</a>", "<![CDATA[x]]><a/>", "<a><!x></a>", "<a><!DOCTYPE a></a>",
+    "<!DOCTYPE a><!DOCTYPE a><a/>", "<!DOCTYPE a [<!ENTITY x 'y'>]><a>&x;</a>", "<!DOCTYPE a", " <?xml version='1.0'?><a/>", "<?xml version='1.0' encoding='UTF-16'?><a/>",
+    "<?xml version='1.0'", "<? x?><a/>", "<?x/?><a/>", "<?x:y?><a/>", "<a:/>", "<:a/>", "<p:x xmlns:p='q' p:-y='1'/>", "<a xmlns:xmlns='b'/>", "<a xmlns:xml='b'/>", "<!DOCTYPE :a><a/>", "<·/>", "<×/>", "<a xmlns:p='u' xmlns:q='u' p:b='1' q:b='2'/>", "<p:a:b xmlns:p='q'/>", "<??><a/>", "<?xml?><a/>", "<?xml version='2.0'?><a/>", "<?xml version='1.0\"?><a/>", "<?xml encoding='UTF-8' version='1.0'?><a/>", "<?xml version='1.0' standalone='maybe'?><a/>", "<!DOCTYPE><a/>", "<!DOCTYPE a b><a/>", "<!DOCTYPE a PUBLIC 'x'><a/>", "<p:a/>", "<a p:b='1'/>", "<a xmlns:p=''/>", "<a>" + zero + "</a>", "<a>\n" + chr(7) + "</a>", 5]
+for each t in bad:
+    try:
+        xml.parse(t)
+        show "allowed", json.stringify(t)
+    catch e:
+        show e
+    end
+end
+func make(k):
+    choose k:
+        case 0:
+            return xml.stringify(xml.element("a b"))
+        case 1:
+            return xml.stringify(xml.element("a", {"1": "x"}))
+        case 2:
+            return xml.stringify(xml.element("a", {}, [chr(1)]))
+        case 3:
+            return xml.element("a", {}, [none])
+        case 4:
+            return xml.stringify("a")
+    end
+end
+for each k in range(5):
+    try:
+        show "allowed", make(k)
+    catch e:
+        show e
+    end
+end
+
+show "--- depth and size"
+func nested(n):
+    let open = []
+    let close = []
+    for each i in range(n):
+        open.push("<a>")
+        close.push("</a>")
+    end
+    return open.join("") + close.join("")
+end
+let deep = xml.parse(nested(500))
+show len(deep.search("a")), xml.stringify(deep) == nested(500).replace("<a></a>", "<a/>")
+try:
+    xml.parse(nested(501))
+catch e:
+    show e
+end
+# A reader that starts again from the beginning for every part takes minutes here.
+let many = []
+for each i in range(20000):
+    many.push("<é a='" + str(i) + "' b=\">\">&amp;é</é>")
+end
+let wide = xml.parse("<r>" + many.join("\n") + "</r>")
+show len(wide.find_all("é")), wide.find_all("é")[19999].get("a"), len(wide.text())
+let attrs = []
+for each i in range(20000):
+    attrs.push("a" + str(i) + "='" + str(i) + ">'")
+end
+show len(xml.parse("<r " + attrs.join(" ") + "/>").attrs)
