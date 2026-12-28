@@ -41,6 +41,15 @@ let cache = fs.join(dir, ".glow_pkg", ".cache", "hello_1.0.0.glow")
 server.route("/hello.glow", lambda(req):
     return served["text"]
 end)
+let redirects = {"sent": 0, "followed": 0}
+server.route("/redirect.glow", lambda(req, res):
+    redirects["sent"] = redirects["sent"] + 1
+    res.redirect(base + "/target.glow")
+end)
+server.route("/target.glow", lambda(req):
+    redirects["followed"] = redirects["followed"] + 1
+    return served["text"]
+end)
 # A copy of the registry in a folder: its index, one package, and a
 # SHA256SUMS signed with the test key of tests/test_gdu_release.glow.
 func file_url(path):
@@ -106,6 +115,11 @@ try:
         r = gdu_run(["add", "--url", addr + "/sample.glow"])
         show r[0], fs.read(fs.join(dir, "Glow.deps")).contains(addr + "/sample.glow")
     end
+
+    # A failed download also checks the registry. Keep that fallback local.
+    deps("redirect@1.0.0 (" + base + "/redirect.glow)\n")
+    r = gdu_run(["install"], reg)
+    show r[0], redirects["sent"], redirects["followed"]
 
     show "--- install and lock"
     deps("hello@1.0.0 (" + url + ")\n")
