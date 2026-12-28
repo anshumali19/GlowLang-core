@@ -460,6 +460,14 @@ static inline int str_cmp(Value a, Value b) {
     return (la > lb) - (la < lb);
 }
 
+/* Most texts that differ differ in length or in the first byte: no call for those. */
+static inline int str_same(Value a, Value b) {
+    size_t la, lb;
+    if (a == b) return 1;
+    const char *sa = str_bytes(a, &la), *sb = str_bytes(b, &lb);
+    return la == lb && sa[0] == sb[0] && memcmp(sa, sb, la) == 0;
+}
+
 static int string_equal_simd(const char *s1, size_t l1, const char *s2, size_t l2) {
     if (s1 == s2) return 1;
     if (!s1 || !s2) return 0;
@@ -1204,15 +1212,15 @@ Value jit_int_lt(Value a, Value b) { if (BOTH_STRINGS(a, b)) return value_bool(s
 Value jit_int_gt(Value a, Value b) { if (BOTH_STRINGS(a, b)) return value_bool(str_cmp(a, b) > 0); if (!values_comparable(a, b)) return VAL_DEOPT_SENTINEL; return value_bool(value_cmp(a, b) > 0); }
 Value jit_int_lte(Value a, Value b) { if (BOTH_STRINGS(a, b)) return value_bool(str_cmp(a, b) <= 0); if (!values_comparable(a, b)) return VAL_DEOPT_SENTINEL; return value_bool(!either_nan(a, b) && value_cmp(a, b) <= 0); }
 Value jit_int_gte(Value a, Value b) { if (BOTH_STRINGS(a, b)) return value_bool(str_cmp(a, b) >= 0); if (!values_comparable(a, b)) return VAL_DEOPT_SENTINEL; return value_bool(!either_nan(a, b) && value_cmp(a, b) >= 0); }
-Value jit_int_eq(Value a, Value b)  { return value_bool(val_eq(a, b)); }
+Value jit_int_eq(Value a, Value b)  { if (BOTH_STRINGS(a, b)) return value_bool(str_same(a, b)); return value_bool(val_eq(a, b)); }
 
 /* Generic value comparison helpers for JIT (non-specialized paths). */
 Value jit_val_lt(Value a, Value b) { if (BOTH_STRINGS(a, b)) return value_bool(str_cmp(a, b) < 0); if (!values_comparable(a, b)) return VAL_DEOPT_SENTINEL; return value_bool(value_cmp(a, b) < 0); }
 Value jit_val_gt(Value a, Value b) { if (BOTH_STRINGS(a, b)) return value_bool(str_cmp(a, b) > 0); if (!values_comparable(a, b)) return VAL_DEOPT_SENTINEL; return value_bool(value_cmp(a, b) > 0); }
 Value jit_val_lte(Value a, Value b) { if (BOTH_STRINGS(a, b)) return value_bool(str_cmp(a, b) <= 0); if (!values_comparable(a, b)) return VAL_DEOPT_SENTINEL; return value_bool(!either_nan(a, b) && value_cmp(a, b) <= 0); }
 Value jit_val_gte(Value a, Value b) { if (BOTH_STRINGS(a, b)) return value_bool(str_cmp(a, b) >= 0); if (!values_comparable(a, b)) return VAL_DEOPT_SENTINEL; return value_bool(!either_nan(a, b) && value_cmp(a, b) >= 0); }
-Value jit_val_eq(Value a, Value b)  { return value_bool(val_eq(a, b)); }
-Value jit_val_neq(Value a, Value b) { return value_bool(!val_eq(a, b)); }
+Value jit_val_eq(Value a, Value b)  { if (BOTH_STRINGS(a, b)) return value_bool(str_same(a, b)); return value_bool(val_eq(a, b)); }
+Value jit_val_neq(Value a, Value b) { if (BOTH_STRINGS(a, b)) return value_bool(!str_same(a, b)); return value_bool(!val_eq(a, b)); }
 
 
 pthread_mutex_t gc_mutex = PTHREAD_MUTEX_INITIALIZER;

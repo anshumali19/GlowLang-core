@@ -277,6 +277,17 @@ static int jit_bits_right(const Bytecode *bc, int i) {
     return v == value_none() || (v & ~(Value)1) == value_bool(0);
 }
 
+/* How many bytes of a text compiled code compares by itself. */
+#define TEXT_CMP_INLINE 8
+/* The text on the right of the == or != at i, when it always is the literal
+   loaded just before; else NULL. The literal is never freed. */
+static const GCString *jit_text_right(const Bytecode *bc, int i, const unsigned char *targets) {
+    const Instruction *p = &bc->code[i];
+    if (!targets || i < 1 || targets[i] || p[-1].op != OP_CONST_STRING || p[-1].r0 != p->r2 || p->r1 == p->r2) return NULL;
+    if (p->op != OP_EQ && p->op != OP_EQ_INT && p->op != OP_NEQ) return NULL;
+    return (const GCString*)(uintptr_t)(jit_const_string((const char*)p[-1].ptr) & MASK_PAYLOAD);
+}
+
 /* The constant on the right of instruction i, when it always is the whole
    number loaded just before and fits in an instruction shifted up 16 bits;
    else NULL. */
@@ -2397,13 +2408,67 @@ static void emit_jit_int_cmp_ex(JITBuffer *buf, int op, int r0, int r1, int r2, 
     *(uint32_t*)(buf->code + jmp_done + 1) = (uint32_t)(done_pos - (jmp_done + 5));
 }
 
+/* R[r1] == text, or != with neq, for a literal text (jit_text_right). Only
+   another text can be equal. Its length and first eight bytes are compared
+   here; slow_fn compares the rest, and texts that are not flat. sense and
+   target are as in emit_jit_int_cmp_ex. */
+static void emit_text_cmp(JITBuffer *buf, const GCString *text, int neq, int r0, int r1, int r2, uintptr_t slow_fn, int sense, int target,
+                          JitJump *jumps, int *njumps) {
+    JumpList equal = {0}, unequal = {0}, call = {0};
+    emit_mov_rax_reg(buf, r1);
+    emit_mov_rcx_imm64(buf, make_value(VAL_STRING, (uintptr_t)text));
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xc8);                               // cmp rax, rcx
+    emit_jcc_to(buf, 0x84, &equal);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                               // mov rdx, rax
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30);     // shr rdx, 48
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_u32(buf, 0x7ffb);                              // cmp edx, 0x7FFB (text)
+    emit_jcc_to(buf, 0x85, &unequal);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe0); jit_emit_byte(buf, 0x10);     // shl rax, 16
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xe8); jit_emit_byte(buf, 0x10);     // shr rax, 16
+    emit_jcc_to(buf, 0x84, &call);                                                                              // jz: the empty text without an object
+    jit_emit_byte(buf, 0x80); jit_emit_byte(buf, 0x78); jit_emit_byte(buf, (uint8_t)offsetof(GCObject, type)); jit_emit_byte(buf, OBJ_STRING); // cmp byte [rax + type], OBJ_STRING
+    emit_jcc_to(buf, 0x85, &call);
+    jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0x78); jit_emit_byte(buf, (uint8_t)offsetof(GCString, size)); jit_emit_u32(buf, (uint32_t)text->size); // cmp dword [rax + size], size
+    emit_jcc_to(buf, 0x85, &unequal);
+    for (int k = 0; k < text->size && k < TEXT_CMP_INLINE; ) {
+        int left = text->size - k, w = left >= 4 ? 4 : left >= 2 ? 2 : 1;
+        if (w == 2) jit_emit_byte(buf, 0x66);
+        jit_emit_byte(buf, w == 1 ? 0x80 : 0x81); jit_emit_byte(buf, 0x78); jit_emit_byte(buf, (uint8_t)(offsetof(GCString, chars) + k)); // cmp [rax + chars + k], the literal's bytes
+        for (int b = 0; b < w; b++) jit_emit_byte(buf, (uint8_t)text->chars[k + b]);
+        emit_jcc_to(buf, 0x85, &unequal);
+        k += w;
+    }
+    if (text->size <= TEXT_CMP_INLINE) emit_jmp_to(buf, &equal);
+    jump_list_patch(buf, &call, buf->size);
+    emit_call_binop_helper(buf, r1, r2, slow_fn);
+    if (sense >= 0) {
+        jit_emit_byte(buf, 0xa8); jit_emit_byte(buf, 0x01);                                                     // test al, 1
+        emit_jcc_to_instr(buf, sense ? 0x85 : 0x84, target, jumps, njumps);
+    }
+    uint32_t called = emit_jmp_fwd(buf);
+    /* The answer that jumps comes first and the other one falls through. */
+    int first_equal = sense >= 0 ? sense != neq : 1;
+    jump_list_patch(buf, first_equal ? &equal : &unequal, buf->size);
+    if (sense < 0) emit_mov_rax_imm64(buf, value_bool(!neq));
+    uint32_t over = emit_jmp_fwd(buf);
+    if (sense >= 0) { jumps[*njumps].instr_idx = target; jumps[*njumps].patch_pos = over + 1; (*njumps)++; }
+    jump_list_patch(buf, first_equal ? &unequal : &equal, buf->size);
+    if (sense < 0) { emit_mov_rax_imm64(buf, value_bool(neq)); emit_jmp_here(buf, over); }
+    emit_jmp_here(buf, called);
+    if (sense < 0) emit_mov_reg_rax(buf, r0);
+}
+
 /* In the x86 compile loops: the comparison at i, fused with the jump at
    i + 1 when jit_fusable_branch allows it (the jump is then done, so the
    loop moves past it). Uses the loop's buf, pc, i, offsets, jumps,
    jump_count, targets and cmp_fn. */
 #define EMIT_CMP_MAYBE_FUSED(cmp_op) do { \
         int sense_ = jit_fusable_branch(bc, i, targets), bits_ = jit_bits_right(bc, i); \
-        if (sense_ >= 0) { \
+        const GCString *text_ = jit_text_right(bc, i, targets); \
+        if (text_) { \
+            emit_text_cmp(&buf, text_, pc->op == OP_NEQ, pc->r0, pc->r1, pc->r2, cmp_fn, sense_, sense_ >= 0 ? bc->code[i + 1].arg : 0, jumps, &jump_count); \
+            if (sense_ >= 0) { i++; offsets[i] = buf.size; } \
+        } else if (sense_ >= 0) { \
             emit_jit_int_cmp_ex(&buf, (cmp_op), pc->r0, pc->r1, pc->r2, jit_small_right(bc, i, targets), cmp_fn, i, bits_, sense_, bc->code[i + 1].arg, jumps, &jump_count); \
             i++; \
             offsets[i] = buf.size; \
@@ -4779,11 +4844,66 @@ static void a64_int_cmp(A64 *a, int op, int r0, int r1, int r2, const void *slow
     a64_int_cmp_ex(a, op, r0, r1, r2, slow_fn, i, bits, -1, 0, NULL, NULL);
 }
 
+/* As emit_text_cmp. */
+static void a64_text_cmp(A64 *a, const GCString *text, int neq, int r0, int r1, int r2, const void *slow_fn, int sense, int target,
+                         JitJump *jumps, int *njumps) {
+    A64Jumps equal = {{0}, 0}, unequal = {{0}, 0}, call = {{0}, 0};
+    a64_load_reg(a, 0, r1);
+    a64_mov_imm(a, 1, make_value(VAL_STRING, (uintptr_t)text));
+    a64_emit(a, a64_cmp(0, 1));
+    a64_jumps_add(&equal, a64_bcond_fwd(a, A64_EQ));
+    a64_emit(a, a64_lsr_imm(9, 0, 48));
+    a64_emit(a, a64_movz_w(10, 0x7FFB));   /* a text */
+    a64_emit(a, a64_cmp(9, 10));
+    a64_jumps_add(&unequal, a64_bcond_fwd(a, A64_NE));
+    a64_emit(a, a64_ubfx(9, 0, 0, 48));
+    a64_emit(a, a64_cmp_imm(9, 0));
+    a64_jumps_add(&call, a64_bcond_fwd(a, A64_EQ));   /* the empty text without an object */
+    a64_emit(a, a64_ldrb(10, 9, offsetof(GCObject, type)));
+    a64_emit(a, a64_cmp_imm(10, OBJ_STRING));
+    a64_jumps_add(&call, a64_bcond_fwd(a, A64_NE));
+    a64_emit(a, a64_ldr_w(10, 9, offsetof(GCString, size)));
+    a64_mov_imm(a, 11, (uint64_t)text->size);
+    a64_emit(a, a64_cmp(10, 11));
+    a64_jumps_add(&unequal, a64_bcond_fwd(a, A64_NE));
+    for (int k = 0; k < text->size && k < TEXT_CMP_INLINE; ) {
+        int w = text->size - k >= 4 ? 4 : 1;
+        uint32_t bytes = (unsigned char)text->chars[k];
+        if (w == 4) memcpy(&bytes, text->chars + k, 4);
+        a64_emit(a, w == 4 ? a64_ldr_w(10, 9, offsetof(GCString, chars) + k) : a64_ldrb(10, 9, offsetof(GCString, chars) + k));
+        a64_mov_imm(a, 11, bytes);
+        a64_emit(a, a64_cmp(10, 11));
+        a64_jumps_add(&unequal, a64_bcond_fwd(a, A64_NE));
+        k += w;
+    }
+    if (text->size <= TEXT_CMP_INLINE) a64_jumps_add(&equal, a64_b_fwd(a));
+    a64_jumps_link_here(a, &call);
+    a64_call_binop(a, r1, r2, slow_fn);
+    if (sense >= 0) {
+        a64_emit(a, sense ? a64_tbz(0, 0, 8) : a64_tbnz(0, 0, 8));
+        jumps[*njumps].instr_idx = target; jumps[*njumps].patch_pos = a64_b_fwd(a); (*njumps)++;
+    }
+    uint32_t called = a64_b_fwd(a);
+    int first_equal = sense >= 0 ? sense != neq : 1;
+    a64_jumps_link_here(a, first_equal ? &equal : &unequal);
+    if (sense < 0) a64_mov_imm(a, 0, value_bool(!neq));
+    uint32_t over = a64_b_fwd(a);
+    if (sense >= 0) { jumps[*njumps].instr_idx = target; jumps[*njumps].patch_pos = over; (*njumps)++; }
+    a64_jumps_link_here(a, first_equal ? &unequal : &equal);
+    if (sense < 0) { a64_mov_imm(a, 0, value_bool(neq)); a64_link_here(a, over); }
+    a64_link_here(a, called);
+    if (sense < 0) a64_store_reg(a, 0, r0);
+}
+
 /* The x86 EMIT_CMP_MAYBE_FUSED for a64_compile's loop (A, bc, pc, i, fn,
    offsets, jumps, njumps, targets). */
 #define A64_CMP_MAYBE_FUSED(cmp_op) do { \
         int sense_ = jit_fusable_branch(bc, i, targets), bits_ = jit_bits_right(bc, i); \
-        if (sense_ >= 0) { \
+        const GCString *text_ = jit_text_right(bc, i, targets); \
+        if (text_) { \
+            a64_text_cmp(A, text_, pc->op == OP_NEQ, pc->r0, pc->r1, pc->r2, fn, sense_, sense_ >= 0 ? bc->code[i + 1].arg : 0, jumps, &njumps); \
+            if (sense_ >= 0) { i++; offsets[i] = a64_here(A); } \
+        } else if (sense_ >= 0) { \
             a64_int_cmp_ex(A, (cmp_op), pc->r0, pc->r1, pc->r2, fn, i, bits_, sense_, bc->code[i + 1].arg, jumps, &njumps); \
             i++; \
             offsets[i] = a64_here(A); \
