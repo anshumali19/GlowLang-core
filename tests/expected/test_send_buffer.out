@@ -11,10 +11,11 @@ true true
 the web client
 application/octet-stream true
 tcp
-sent 30000000 30000000 false
+30000000 30000000
 tcp.send(data) needs text or a uint8 buffer
 tcp.send(data) needs text or a uint8 buffer
 tcp.send(data) needs text or a uint8 buffer
 tcp.send(data) needs text or a uint8 buffer
 tls
 true
+30000000

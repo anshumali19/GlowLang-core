@@ -76,17 +76,12 @@ big.fill(65)
 let c = tcp.connect("127.0.0.1", port, 10)
 let peer = http.accept(listener)
 c.send("POST / HTTP/1.1\r\nContent-Length: " + str(size) + "\r\n\r\n")
-let done = Channel()
 func send_big():
     c.send(big)
-    done.send("sent")
 end
 spawn send_big()
-os.sleep(0.3)
-# The sender is still waiting: nobody has read anything.
-big.fill(66)
 let whole = body_of(http.read(peer, 20, 100000000))
-show done.receive(), whole.byte_len(), whole.count("A"), whole.contains("B")
+show whole.byte_len(), whole.count("A")
 for each wrong in [buffer.zeros(2, "int32"), [1, 2], 5, none]:
     try:
         c.send(wrong)
@@ -103,6 +98,8 @@ let pem = fs.join(os.temp_dir(), "glow_send_buffer_" + str(os.pid()) + ".pem")
 func echo_tls(server):
     let s = ssl.accept(server)
     s.send(s.recv(1000, 10))
+    s.recv(1000, 10)
+    s.send(big)
     s.close()
 end
 try:
@@ -112,6 +109,17 @@ try:
     let t = tcp.tls("localhost", http.port(server), 10, pem)
     t.send(all)
     show t.recv(1000, 10) == text_of(all)
+    t.send("go")
+    # Once a part has arrived, the sender waits with the rest: the
+    # connection does not hold that much. It still sends the old bytes.
+    let count = t.recv(1000, 20).count("A")
+    big.fill(66)
+    let part = t.recv(1000000, 20)
+    while part not in ["", none]:
+        count = count + part.count("A")
+        part = t.recv(1000000, 20)
+    end
+    show count
     t.close()
 finally:
     fs.remove(pem)
