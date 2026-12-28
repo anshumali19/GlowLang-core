@@ -111,7 +111,8 @@ numbers, numbers with a fraction, texts, bools, `none`, lists, dicts, buffers,
 objects, methods and small functions. Each function is first called with the
 usual kinds of values, so that the JIT compiles it for these, and then with
 surprises: another kind, a number at the limit, a joined text, an object of
-another class.
+another class. One program in ten has a function with 80 to 400 more
+statements, so that the compiler's arrays grow while it works.
 
 ```bash
 make fuzz-jit                   # one minute
@@ -122,9 +123,8 @@ python3 tools/fuzz/jit.py --glow bin/glowlang_ubsan --seed 1234 --count 1  # one
 The build under test reports memory errors and undefined behaviour, and makes
 the fast copy of a loop at once instead of after 10,000 rounds. A third of the
 programs also run under GC stress with the heap checked at each collection. A
-program whose outputs differ fails the run and is saved as
-`fuzz-jit-SEED.glow`, without the lines that are not needed to show the
-difference. CI runs it for 2 minutes on every push.
+program that crashes, or whose outputs differ, fails the run and is saved as
+`fuzz-jit-SEED.glow`, without the lines that are not needed to show it. CI runs it for 2 minutes on every push.
 
 To see how much it notices, it was run on older versions with known bugs and
 on builds with one check of the x86-64 fast loops removed. It found the wrong
