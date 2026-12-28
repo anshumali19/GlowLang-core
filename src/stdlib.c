@@ -941,6 +941,7 @@ int64_t glow_str_len(Value v) {
     if (o->type == OBJ_ROPE && ((RopeNode*)o)->nchars1) return ((RopeNode*)o)->nchars1 - 1;
     GCString *g = str_flat_object(v);
     if (!g->nchars1) g->nchars1 = (int)glow_utf8_count(g->chars, (size_t)g->size) + 1;
+    if (o->type == OBJ_ROPE) ((RopeNode*)o)->nchars1 = g->nchars1;   /* so what is joined to it is counted too */
     return g->nchars1 - 1;
 }
 
@@ -970,6 +971,17 @@ Value glow_str_flat_ascii(Value v) {
     GCString *g = str_flat_object(v);
     if (!g->nchars1) g->nchars1 = (int)glow_utf8_count(g->chars, (size_t)g->size) + 1;
     return g->nchars1 == g->size + 1 ? make_value(VAL_STRING, (uint64_t)(uintptr_t)g) : 0;
+}
+
+/* The same for a loop that only reads the length: a joined text stays joined
+   when its characters are counted. The loop reads GCString.size, which is the
+   length of a RopeNode too. */
+_Static_assert(offsetof(GCString, size) == offsetof(RopeNode, length), "compiled loops read either");
+Value glow_str_counted_ascii(Value v) {
+    if (!glow_str_len(v)) return glow_str_flat_ascii(v);
+    RopeNode *rn = (RopeNode*)(uintptr_t)(v & MASK_PAYLOAD);
+    if (rn->obj.type != OBJ_ROPE) return glow_str_flat_ascii(v);
+    return (size_t)rn->nchars1 == rn->length + 1 ? v : 0;
 }
 
 /* Record that a new flat string is pure ASCII, sparing the count. */

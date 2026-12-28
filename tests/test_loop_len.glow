@@ -1,0 +1,101 @@
+# Loops that ask for the length of a text that grows between them. Only the
+# length is needed, so the text must not be put in one piece each time.
+func page(piece, rows, cells):
+    let out = piece
+    let n = 0
+    every r from 1 to rows:
+        out = out + piece + r
+        every c from 1 to cells:
+            when len(out) % 7 == c % 7:
+                n = n + 1
+            end
+        end
+    end
+    return [len(out), n, out[0:3], out[-3:]]
+end
+
+func mixed(piece, rows):
+    let out = piece
+    let seen = 0
+    every r from 1 to rows:
+        out = out + piece
+        let other = out
+        every c from 0 to 19:
+            when out[c] == piece[0] and len(other) > c and ord(out) > 64:
+                seen = seen + len(out)
+            end
+            when other == piece or other != out:
+                seen = seen + 1
+            end
+        end
+    end
+    return [len(out), seen]
+end
+
+func swap(a, b, rounds):
+    let t = 0
+    every i from 1 to rounds:
+        t = t + len(a)
+        let c = a
+        a = b
+        b = c
+    end
+    return t
+end
+
+let long = "0123456789" * 40
+let wide = "né" * 200
+every k from 1 to 40:
+    page("ab", 3, 40)
+    mixed("abcdefghij", 3)
+    swap("a", long + long, 30)
+end
+for each piece in ["row ", "é ", long, wide, long + wide]:
+    show page(piece, 300, 40)
+end
+show mixed("abcdefghij", 200), mixed(long, 50), mixed("Zé" + long, 50)
+show swap(long + long, "é" + long, 1001), swap("", long + "x", 1001), swap("", "", 1001)
+
+# The copy that is measured is read as well, now or in the next round.
+func kept(piece, rows):
+    let out = piece
+    let n = 0
+    every r from 1 to rows:
+        out = out + piece
+        let last = out
+        every c from 0 to 25:
+            let copy = out
+            n = n + len(copy) % 5
+            when copy[c] == last[c % 3]:
+                n = n + 1
+            end
+            last = copy
+            let size = len(last)
+            when last[size - 1 - c] == "j":
+                n = n + size
+            end
+        end
+    end
+    return n
+end
+every k from 1 to 40:
+    kept("abcdefghijklmnopqrstuvwxyz", 3)
+end
+show kept("abcdefghijklmnopqrstuvwxyz", 300), kept(long, 60), kept("é" + long, 30)
+
+# 200 MB if it were put in one piece.
+func grow(rounds):
+    let s = long
+    let n = 0
+    every k from 1 to rounds:
+        s = s + s
+        every c from 1 to 40:
+            n = n + len(s) % 3
+        end
+    end
+    return [len(s), n]
+end
+every k from 1 to 60:
+    grow(4)
+end
+show grow(19), os.gc_info()["allocated"] < 50000000

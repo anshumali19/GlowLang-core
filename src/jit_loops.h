@@ -25,10 +25,11 @@
    tells what the value is.
 
    A text is read by character as fast as a list when it is ASCII and in one
-   piece (LoopPlan.walked); the way in puts its pieces together. Each
-   character then is one of the shared texts of glow_vm->ascii_chars. Where
-   both texts are such ones (LoopPlan.chars), they are equal when they are the
-   same object.
+   piece (LoopPlan.walked); the way in puts its pieces together, but not when
+   the loop only asks for the length (not in LoopPlan.read). Each character
+   then is one of the shared texts of glow_vm->ascii_chars. Where both texts
+   are such ones (LoopPlan.chars), they are equal when they are the same
+   object.
 
    A field of an object is read and written at the place where the ordinary
    code found it last (Instruction.cache). That it is there is checked before
@@ -113,6 +114,7 @@ typedef struct {
     uint64_t written;                   /* variables the copy writes */
     uint64_t given, made;               /* LV_NUM variables that may get a value as it is, and those that may get one the copy calculated */
     uint64_t walked, chars;             /* LV_TEXT variables whose length or characters are read, and those that only get shared characters */
+    uint64_t read;                      /* LV_TEXT variables used for more than their length */
     uint64_t apart[LOOP_VARS];          /* variables needed at the same time */
     unsigned char *run;                 /* per instruction of the loop, from head */
     unsigned char *at;                  /* per register or global: 1 + its variable, or 0 */
@@ -947,6 +949,28 @@ static int loop_char(const Instruction *p) {
     return s[0] && !(s[0] & 0x80) && !s[1] && jit_const_string(s) == value_char(s, 1);
 }
 
+/* Does instruction i only ask for the length of what it reads? So does a copy
+   on its way to len that nothing reads after that: it is never made (LATE_COPY). */
+static int loop_only_length(LoopPlan *l, int i) {
+    uint64_t copies = 0;
+    for (int copy = -1; i <= l->end && l->run[i - l->head] == LR_FAST; i++) {
+        const Instruction *p = &l->bc->code[i];
+        LoopOp o;
+        loop_op(l, i, &o);
+        int w = o.w < 0 ? -1 : loop_var(l, o.w, 0);
+        if (copy >= 0 && p->op == OP_LOAD_VAR && !(copies & loop_bit(w))) continue;   /* the function len */
+        if (copy >= 0 && (o.n != 1 || loop_var(l, o.r[0], 0) != copy)) return 0;
+        if (p->op == OP_LEN) {
+            while (++i <= l->end && l->start && l->start[i] != i) {}   /* up to there the ordinary code may still make the call */
+            return !(copies & l->live[i]);
+        }
+        if (!o.moves || w < 0) return 0;
+        copy = w;
+        copies |= loop_bit(w);
+    }
+    return 0;
+}
+
 /* Plans the copy of the loop from head to end, with the small functions it
    calls written in (widen: 2 with l->more, 1 without) or not; 0 when it gets none. */
 static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end, int widen, int floats) {
@@ -1006,6 +1030,7 @@ static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targe
             if (l->run[i - head] != LR_FAST) continue;
             loop_op(l, i, &o);
             int w = o.w < 0 ? -1 : loop_var(l, o.w, 0), from = o.n ? loop_var(l, o.r[0], 0) : -1, text = from >= 0 && l->kind[from] == LV_TEXT;
+            for (int k = 0; k < o.n && !loop_only_length(l, i); k++) l->read |= loop_bit(loop_var(l, o.r[k], 0));
             if (text && (p->op == OP_INDEX || p->op == OP_LEN || (o.moves && (walked & loop_bit(w))))) l->walked |= loop_bit(from);
             if (w < 0 || l->kind[w] != LV_TEXT) continue;
             if (o.moves ? !(chars & loop_bit(from)) : p->op == OP_CONST_STRING ? !loop_char(p) : !(p->op == OP_CHR || (p->op == OP_INDEX && text))) l->chars &= ~loop_bit(w);

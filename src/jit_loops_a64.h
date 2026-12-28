@@ -577,7 +577,7 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         lc_load(b, 0, l->reg[v]);
         lc_is(b, 0, LV_TEXT);
         lc_jump(c, A64_NE, NO_COPY, 0);
-        a64_call(b, (const void *)glow_str_flat_ascii);
+        a64_call(b, (const void *)(l->read & loop_bit(v) ? glow_str_flat_ascii : glow_str_counted_ascii));
         a64_emit(b, a64_cmp_imm(0, 0));
         lc_jump(c, A64_EQ, NO_COPY, 0);
         lc_store(b, 0, l->reg[v]);
