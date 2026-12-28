@@ -89,8 +89,9 @@ if (-not $deps) {
 
 $sources = 'main.c', 'glowlang.tab.c', 'lex.yy.c', 'lsp.c', 'arena.c', 'jit.c', 'opt.c', 'compiler.c',
            'vm.c', 'gc.c', 'stdlib.c', 'bigint.c', 'regex.c', 'corelib.c', 'process.c', 'ffi.c', 'datetime.c', 'blake3.c', 'websocket.c', 'embed.c', 'worker.c', 'perms.c', 'fswatch.c', 'cgen.c', 'buffer.c' | ForEach-Object { "src\$_" }
-# Newer zlib versions name the static library zs.lib, older ones zlib.lib.
-$zlib = "$deps\lib\zs.lib", "$deps\lib\zlib.lib" | Where-Object { Test-Path $_ } | Select-Object -First 1
+# vcpkg has named the static zlib zlib.lib, zs.lib and libzs.lib.
+$zlib = 'zlib.lib', 'zs.lib', 'libzs.lib' | ForEach-Object { "$deps\lib\$_" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $zlib) { throw "The static zlib library is not in $deps\lib." }
 $libs = "$deps\lib\libssl.lib", "$deps\lib\libcrypto.lib", "$deps\lib\sqlite3.lib", $zlib,
         'ws2_32.lib', 'crypt32.lib', 'advapi32.lib', 'user32.lib', 'shell32.lib', 'dbghelp.lib'
 $objDir = "build_win\obj-$Compiler" + $(if ($DebugBuild) { '-debug' } else { '' }) + $(if ($Asan) { '-asan' } else { '' })
