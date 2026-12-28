@@ -1,0 +1,12 @@
+stored true
+sha256 true
+hmac true
+sign true
+verify true
+record true
+password bytes true true
+hash true
+encoding true
+algorithm true true true
+type true
+curve true

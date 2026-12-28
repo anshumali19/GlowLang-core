@@ -2387,6 +2387,8 @@ secrets in constant time. `uuid4()`: a random UUID. For signing messages, see `l
 threads run while it works). `password_check(pw, stored)`: whether `pw` matches such a hash,
 compared in constant time; anything not in that form gives `false`. `lib/crypto.glow` has
 them as `hash.password(pw)` and `hash.check_password(pw, stored)`.
+Passwords may contain zero bytes. A stored record containing one never matches.
+Algorithm names, HMAC encodings, JWK key types and curve names reject zero bytes.
 
 ### Threads (`threads.`)
 `join_all()` waits for every spawned thread; `active()` counts the ones still running.

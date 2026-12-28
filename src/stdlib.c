@@ -3301,6 +3301,12 @@ static Value crypto_hmac_fail(const char *msg) {
     return value_none();
 }
 
+/* Algorithm names and stored password records are text fields, unlike
+   the binary inputs to hashes and signatures. */
+static int crypto_has_nul(Value v) {
+    return GET_TYPE(v) == VAL_STRING && (v & MASK_PAYLOAD) && memchr(AS_STRING(v), 0, rope_length(v));
+}
+
 static const unsigned char *text_or_uint8_bytes(Value v, size_t *length) {
     if (GET_TYPE(v) == VAL_STRING) {
         *length = rope_length(v);
@@ -3362,6 +3368,7 @@ static Value crypto_hmac_sha256(int argc, Value *args) {
     if (key_len > INT_MAX) return crypto_hmac_fail("the key is too long");
     const EVP_MD *md_type = EVP_sha256();
     if (argc > 2 && GET_TYPE(args[2]) != VAL_NONE) {
+        if (crypto_has_nul(args[2])) return crypto_hmac_fail("the hash name contains a NUL character");
         const char *h = GET_TYPE(args[2]) == VAL_STRING ? AS_STRING(args[2]) : "";
         if (strcasecmp(h, "sha1") == 0) md_type = EVP_sha1();
         else if (strcasecmp(h, "sha256") == 0) md_type = EVP_sha256();
@@ -3371,6 +3378,7 @@ static Value crypto_hmac_sha256(int argc, Value *args) {
     }
     int enc = 0;   /* 0 hex, 1 base64, 2 raw */
     if (argc > 3 && GET_TYPE(args[3]) != VAL_NONE) {
+        if (crypto_has_nul(args[3])) return crypto_hmac_fail("the encoding contains a NUL character");
         const char *e = GET_TYPE(args[3]) == VAL_STRING ? AS_STRING(args[3]) : "";
         if (strcasecmp(e, "hex") == 0) enc = 0;
         else if (strcasecmp(e, "base64") == 0) enc = 1;
@@ -3465,15 +3473,17 @@ static Value crypto_equal(int argc, Value *args) {
    matches one. PBKDF2-HMAC-SHA256 with 600000 iterations (OWASP's 2023
    figure) takes a few hundred milliseconds, so other threads run meanwhile. */
 #define PW_ITERATIONS 600000
-static int pw_derive(const char *pw, size_t pwlen, const char *salt, long iter, unsigned char out[32]) {
-    char *p = malloc(pwlen + 1), *s = strdup(salt);
-    if (!p || !s) { free(p); free(s); return 0; }
+static int pw_derive(const char *pw, size_t pwlen, const char *salt, size_t saltlen,
+                     long iter, unsigned char out[32]) {
+    /* Both callers keep salt on their own stack while the GIL is released. */
+    char *p = malloc(pwlen + 1);
+    if (!p) return 0;
     memcpy(p, pw, pwlen); p[pwlen] = 0;
     glow_gil_release();
-    int ok = PKCS5_PBKDF2_HMAC(p, (int)pwlen, (unsigned char*)s, (int)strlen(s), (int)iter, EVP_sha256(), 32, out) == 1;
+    int ok = PKCS5_PBKDF2_HMAC(p, (int)pwlen, (const unsigned char*)salt, (int)saltlen, (int)iter, EVP_sha256(), 32, out) == 1;
     glow_gil_acquire();
     OPENSSL_cleanse(p, pwlen);
-    free(p); free(s);
+    free(p);
     return ok;
 }
 
@@ -3490,8 +3500,8 @@ static Value crypto_password_hash(int argc, Value *args) {
         has_exception = 1;
         return value_none();
     }
-    EVP_EncodeBlock((unsigned char*)salt, raw, sizeof(raw));
-    if (!pw_derive(AS_STRING(args[0]), rope_length(args[0]), salt, PW_ITERATIONS, dk)) {
+    int saltlen = EVP_EncodeBlock((unsigned char*)salt, raw, sizeof(raw));
+    if (saltlen <= 0 || !pw_derive(AS_STRING(args[0]), rope_length(args[0]), salt, (size_t)saltlen, PW_ITERATIONS, dk)) {
         pending_exception = value_string_copy("crypto.password_hash: hashing failed");
         has_exception = 1;
         return value_none();
@@ -3509,10 +3519,11 @@ static Value crypto_password_check(int argc, Value *args) {
     char salt[128], h64[128];
     long iter = 0;
     /* Anything not in the expected form simply does not match. */
-    if (strncmp(stored, "pbkdf2_sha256$", 14) != 0 || rope_length(args[1]) > 300) return value_bool(0);
+    if (rope_length(args[1]) > 300 || crypto_has_nul(args[1]) ||
+        strncmp(stored, "pbkdf2_sha256$", 14) != 0) return value_bool(0);
     if (sscanf(stored + 14, "%ld$%127[^$]$%127s", &iter, salt, h64) != 3 || iter < 1 || iter > 10000000) return value_bool(0);
     unsigned char dk[32];
-    if (!pw_derive(AS_STRING(args[0]), rope_length(args[0]), salt, iter, dk)) return value_bool(0);
+    if (!pw_derive(AS_STRING(args[0]), rope_length(args[0]), salt, strlen(salt), iter, dk)) return value_bool(0);
     char mine[48];
     EVP_EncodeBlock((unsigned char*)mine, dk, 32);
     OPENSSL_cleanse(dk, sizeof(dk));
@@ -6024,7 +6035,8 @@ static Value crypto_sha256_b64url_native(int argc, Value *args) {
 
 typedef struct { const char *name; int kind; const EVP_MD *(*md)(void); int ec_bytes; const char *curve; } JwsAlg;
 /* kind: 1 HMAC, 2 RSA PKCS#1 v1.5, 3 ECDSA */
-static const JwsAlg *jws_alg(const char *name) {
+static const JwsAlg *jws_alg(const char *name, size_t len) {
+    if (memchr(name, 0, len)) return NULL;
     static const JwsAlg algs[] = {
         { "HS256", 1, EVP_sha256, 0, NULL }, { "HS384", 1, EVP_sha384, 0, NULL }, { "HS512", 1, EVP_sha512, 0, NULL },
         { "RS256", 2, EVP_sha256, 0, NULL }, { "RS384", 2, EVP_sha384, 0, NULL }, { "RS512", 2, EVP_sha512, 0, NULL },
@@ -6079,7 +6091,7 @@ static Value crypto_sign_native(int argc, Value *args) {
     const char *alg, *key, *data; size_t an, kn, dn;
     if (argc < 3 || !str_arg(args[0], &alg, &an) || !str_arg(args[1], &key, &kn) || !str_arg(args[2], &data, &dn))
         return jws_fail("sign", "needs (alg, key, data) as text");
-    const JwsAlg *a = jws_alg(alg);
+    const JwsAlg *a = jws_alg(alg, an);
     if (!a) return jws_fail("sign", "unsupported algorithm (use HS256/384/512, RS256/384/512, ES256 or ES384)");
     unsigned char sig[1024];
     size_t sl = sizeof(sig);
@@ -6126,7 +6138,7 @@ static Value crypto_verify_native(int argc, Value *args) {
     const char *alg, *key, *data, *sig64; size_t an, kn, dn, sn;
     if (argc < 4 || !str_arg(args[0], &alg, &an) || !str_arg(args[1], &key, &kn) || !str_arg(args[2], &data, &dn) || !str_arg(args[3], &sig64, &sn))
         return jws_fail("verify", "needs (alg, key, data, signature) as text");
-    const JwsAlg *a = jws_alg(alg);
+    const JwsAlg *a = jws_alg(alg, an);
     if (!a) return jws_fail("verify", "unsupported algorithm (use HS256/384/512, RS256/384/512, ES256 or ES384)");
     size_t sigl = 0;
     unsigned char *sig = b64_decode(sig64, sn, &sigl);
@@ -6185,6 +6197,9 @@ static Value crypto_jwk_to_pem_native(int argc, Value *args) {
     Dict *d = AS_DICT(args[0]);
     Value kty = dict_get(d, "kty");
     if (GET_TYPE(kty) != VAL_STRING) return jws_fail("jwk_to_pem", "the JWK has no kty");
+    Value crv = dict_get(d, "crv");
+    if (crypto_has_nul(kty) || crypto_has_nul(crv))
+        return jws_fail("jwk_to_pem", "the key type or curve contains a NUL character");
     EVP_PKEY *k = NULL;
     EVP_PKEY_CTX *pc = NULL;
     OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
@@ -6204,7 +6219,6 @@ static Value crypto_jwk_to_pem_native(int argc, Value *args) {
             pc = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
         }
     } else if (strcmp(AS_STRING(kty), "EC") == 0) {
-        Value crv = dict_get(d, "crv");
         const char *group = NULL; size_t len = 0;
         if (GET_TYPE(crv) == VAL_STRING && strcmp(AS_STRING(crv), "P-256") == 0) { group = "prime256v1"; len = 32; }
         else if (GET_TYPE(crv) == VAL_STRING && strcmp(AS_STRING(crv), "P-384") == 0) { group = "secp384r1"; len = 48; }
@@ -6244,7 +6258,7 @@ static Value crypto_jwk_to_pem_native(int argc, Value *args) {
 static Value crypto_generate_keypair_native(int argc, Value *args) {
     const char *alg; size_t an;
     if (argc < 1 || !str_arg(args[0], &alg, &an)) return jws_fail("generate_keypair", "needs an algorithm such as RS256 or ES256");
-    const JwsAlg *a = jws_alg(alg);
+    const JwsAlg *a = jws_alg(alg, an);
     if (!a || a->kind == 1) return jws_fail("generate_keypair", "use RS256, RS384, RS512, ES256 or ES384 (HS algorithms use crypto.random_token(32) as the secret)");
     EVP_PKEY *k = NULL;
     if (a->kind == 2) {
