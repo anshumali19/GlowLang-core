@@ -1,0 +1,33 @@
+# A search goes straight to the first byte a match can start with. These
+# patterns start in ways where that byte is easy to get wrong.
+import "re"
+
+func at(pattern, text):
+    let out = []
+    for each m in re.finditer(pattern, text):
+        out.push(str(m.start) + ":" + m.text)
+    end
+    show pattern, out
+end
+
+at("b", "abcb")
+at("a*b", "xxaab b")
+at("a*", "ba")
+at("(a|b)c", "ac bc cc")
+at("(?:a|)c", "ac c")
+at("(a)?(b)?c", "abc bc c")
+at("[^a]b", "ab éb bb")
+at("\\W", "aé-")
+at("\\bcat", "concat cat")
+at("b|$", "abc")
+at("^b", "ab")
+at("a|^b", "ba")
+at("(?i)k", "Kk")
+at("é", "eéé")
+at("[é-ü]+", "eéüe🚀")
+at("🚀x", "🚀🚀x")
+at("zebra", "no such word")
+at("x", "")
+show re.replace("o", "foo boo", "0"), re.replace("o", "foo boo", "0", 3), re.replace("(o)", "foo", "<\\1>")
+let long = "-" * 5000 + "é" * 5000 + "7"
+show re.find("\\d", long).start, re.find("7", long).start

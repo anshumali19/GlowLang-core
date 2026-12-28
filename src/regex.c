@@ -476,6 +476,9 @@ struct GlowRegex {
     char **names;
     int anchored;               /* the program starts with ^ */
     int *split_id; int nsplit;  /* failure memo index of each SPLIT */
+    int has_first;              /* every match starts with a byte marked in first */
+    int only;                   /* the one such byte when it is ASCII, or -1 */
+    unsigned char first[256];
 };
 typedef struct GlowRegex GlowRegex;
 
@@ -503,6 +506,15 @@ static int rx_exec(RxMatcher *m, int from, int *caps) {
     m->ntouched = 0;
     for (int start = from; start <= len; start = start < len ? rx_next(text, start, len) : len + 1) {
         if (re->anchored && start > 0) break;
+        if (re->has_first) {   /* go straight to the next place where a match can start */
+            if (re->only >= 0) {
+                const char *hit = start < len ? memchr(text + start, re->only, (size_t)(len - start)) : NULL;
+                start = hit ? (int)(hit - text) : len;
+            } else {
+                while (start < len && !re->first[(unsigned char)text[start]]) start = rx_next(text, start, len);
+            }
+            if (start == len) break;
+        }
         for (int i = 0; i < ncap; i++) caps[i] = -1;
         int sp = 0;
         m->stack[sp].pc = 0; m->stack[sp].pos = start; sp++;
@@ -586,6 +598,33 @@ static void rx_compiler_free(RxCompiler *rc, int keep_program) {
     }
 }
 
+/* Finds the bytes a match can start with, by following the program up to the
+   first thing that takes a character. A pattern that can match nothing, or
+   that starts with any character, is left without. */
+static void rx_find_first(GlowRegex *re) {
+    char *seen = calloc((size_t)re->nprog, 1);
+    int *todo = malloc(sizeof(int) * (size_t)re->nprog), n = 0, ok = seen && todo;
+    if (ok) { todo[n++] = 0; seen[0] = 1; }
+    while (ok && n > 0) {
+        int pc = todo[--n], next[2] = { pc + 1, -1 };
+        const RxInst *in = &re->prog[pc];
+        if (in->op == RX_ANY || in->op == RX_MATCH) { ok = 0; break; }
+        if (in->op == RX_CHAR) { re->first[in->c] = 1; continue; }
+        if (in->op == RX_SET) {   /* a byte from 0x80 on is part of a longer character: let the matcher look */
+            for (int c = 0; c < 256; c++) if (c >= 0x80 || set_has(&re->sets[in->x], c)) re->first[c] = 1;
+            continue;
+        }
+        if (in->op == RX_JMP || in->op == RX_SPLIT) next[0] = in->x;
+        if (in->op == RX_SPLIT) next[1] = in->y;
+        for (int k = 0; k < 2; k++) if (next[k] >= 0 && !seen[next[k]]) { seen[next[k]] = 1; todo[n++] = next[k]; }
+    }
+    free(seen); free(todo);
+    re->has_first = ok; re->only = -1;
+    int count = 0, last = 0;
+    for (int c = 0; c < 256; c++) if (re->first[c]) { count++; last = c; }
+    if (count == 1 && last < 0x80) re->only = last;
+}
+
 /* Compiles pattern; returns NULL (with a message in err) if it is invalid. */
 GlowRegex *glow_regex_compile(const char *pattern, char *err, size_t errlen) {
     RxCompiler rc;
@@ -612,6 +651,7 @@ GlowRegex *glow_regex_compile(const char *pattern, char *err, size_t errlen) {
     re->split_id = malloc(sizeof(int) * (size_t)rc.nprog);
     for (int i = 0; i < rc.nprog; i++) re->split_id[i] = rc.prog[i].op == RX_SPLIT ? re->nsplit++ : -1;
     rx_compiler_free(&rc, 1);
+    if (!re->anchored) rx_find_first(re);
     return re;
 }
 
