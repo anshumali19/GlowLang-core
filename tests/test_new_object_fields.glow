@@ -1,0 +1,99 @@
+# The first store of a field, in objects that get their fields in different orders.
+class Mixed:
+    func init(kind, v):
+        when kind % 3 == 0:
+            self.a = v
+            self.b = v + 1
+        eif kind % 3 == 1:
+            self.b = v + 1
+            self.a = v
+        otherwise:
+            self.a = v
+            self.a = v * 2
+            self.b = v + 1
+        end
+        self.c = str(v)
+    end
+end
+
+class Wide extends Mixed:
+    func init(v):
+        super.init(v, v)
+        self.d = [v]
+        self.e = v
+        self.f = v
+        self.g = v
+        self.b = "again"
+    end
+end
+
+class Empty:
+end
+
+func many(n):
+    let total = 0
+    let kept = []
+    every i from 1 to n:
+        let m = Mixed(i, i)
+        total = total + m.a + m.b + len(m.c)
+        let w = Wide(i)
+        total = total + w.d[0] + w.e + w.f + w.g + len(w.b)
+        let e = Empty()
+        when i % 2 == 0:
+            e.x = i
+        end
+        e.y = i
+        e.x = i + 1
+        total = total + e.x + e.y
+        when i % 1000 == 0:
+            kept.push(m)
+            kept.push(w)
+            m.late = e
+        end
+    end
+    show total
+    return kept
+end
+
+# Names whose places in the small table can fall together, in every order.
+class Bag:
+end
+func store(o, name, v):
+    when name == 0:
+        o.aa = v
+    eif name == 1:
+        o.ab = v
+    eif name == 2:
+        o.ba = v
+    eif name == 3:
+        o.x1 = v
+    otherwise:
+        o.x2 = v
+    end
+end
+func orders():
+    let sum = 0
+    for each first in range(5):
+        for each step in range(1, 5):
+            let o = Bag()
+            for each k in range(5):
+                store(o, (first + k * step) % 5, k)
+            end
+            for each k in range(5):
+                store(o, (first + k * step) % 5, k + 10)
+            end
+            sum = sum * 3 % 1000003 + o.aa + o.ab * 2 + o.ba * 3 + o.x1 * 4 + o.x2 * 5
+        end
+    end
+    return sum
+end
+
+let kept = many(3000)
+for each o in kept:
+    show o.a, o.b, o.c
+end
+let last = 0
+for each r in range(200):
+    last = orders()
+end
+show last
