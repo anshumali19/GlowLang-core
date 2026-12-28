@@ -1,0 +1,126 @@
+# tcp.send and http.request send the bytes of a uint8 buffer as they are.
+import "web"
+import "sync"
+let listener = http.listen(0)
+let port = http.port(listener)
+let base = "http://127.0.0.1:" + str(port)
+let seen = Channel()
+
+func body_of(raw):
+    return raw[raw.find("\r\n\r\n") + 4:]
+end
+
+func header(raw, name):
+    for each line in raw[:raw.find("\r\n\r\n")].split("\r\n"):
+        when line.lower().starts_with(name.lower() + ": "):
+            return line[len(name) + 2:]
+        end
+    end
+    return "missing"
+end
+
+# Answers count requests with status and hands each one to the test.
+func serve(count, status, extra):
+    every i from 1 to count:
+        let c = http.accept(listener)
+        seen.send(http.read(c, 20, 100000000))
+        http.send(c, "HTTP/1.1 " + status + "\r\n" + extra + "Content-Length: 0\r\n\r\n")
+        http.close(c)
+    end
+end
+
+# The bytes of text or of a uint8 buffer, as text.
+func text_of(data):
+    return gzip.unpack(gzip.pack(data))
+end
+
+let all = buffer.zeros(256, "uint8")
+for each i in range(256):
+    all[i] = i
+end
+let packed = gzip.pack("hello " * 1000)
+
+show "http.request"
+spawn serve(5, "200 OK", "")
+for each data in [all, all.slice(65, 3), buffer.zeros(0, "uint8"), packed, "plain text"]:
+    http.request("POST", base + "/", {"body": data, "timeout": 10})
+    let raw = seen.receive()
+    let got = body_of(raw)
+    show header(raw, "Content-Length"), got.byte_len(), got == text_of(data)
+    when data == packed:
+        show gzip.unpack(got) == "hello " * 1000
+    end
+end
+
+show "a redirect sends them again"
+spawn serve(1, "307 Temporary Redirect", "Location: /again\r\n")
+func post_all():
+    http.request("POST", base + "/", {"body": all, "timeout": 10})
+end
+spawn post_all()
+show body_of(seen.receive()) == text_of(all)
+serve(1, "200 OK", "")
+let second = seen.receive()
+show second.starts_with("POST /again "), body_of(second) == text_of(all)
+
+show "the web client"
+spawn serve(1, "200 OK", "")
+WebClient().post(base + "/", all)
+let posted = seen.receive()
+show header(posted, "Content-Type"), body_of(posted) == text_of(all)
+
+show "tcp"
+let size = 30000000
+let big = buffer.zeros(size, "uint8")
+big.fill(65)
+let c = tcp.connect("127.0.0.1", port, 10)
+let peer = http.accept(listener)
+c.send("POST / HTTP/1.1\r\nContent-Length: " + str(size) + "\r\n\r\n")
+func send_big():
+    c.send(big)
+end
+spawn send_big()
+let whole = body_of(http.read(peer, 20, 100000000))
+show whole.byte_len(), whole.count("A")
+for each wrong in [buffer.zeros(2, "int32"), [1, 2], 5, none]:
+    try:
+        c.send(wrong)
+    catch e:
+        show e
+    end
+end
+c.close()
+http.close(peer)
+
+show "tls"
+use "tests/modules/tls_pem.glow"
+let pem = fs.join(os.temp_dir(), "glow_send_buffer_" + str(os.pid()) + ".pem")
+func echo_tls(server):
+    let s = ssl.accept(server)
+    s.send(s.recv(1000, 10))
+    s.recv(1000, 10)
+    s.send(big)
+    s.close()
+end
+try:
+    fs.write(pem, make_pem())
+    let server = ssl.listen(0, pem, pem)
+    spawn echo_tls(server)
+    let t = tcp.tls("localhost", http.port(server), 10, pem)
+    t.send(all)
+    show t.recv(1000, 10) == text_of(all)
+    t.send("go")
+    # Once a part has arrived, the sender waits with the rest: the
+    # connection does not hold that much. It still sends the old bytes.
+    let count = t.recv(1000, 20).count("A")
+    big.fill(66)
+    let part = t.recv(1000000, 20)
+    while part not in ["", none]:
+        count = count + part.count("A")
+        part = t.recv(1000000, 20)
+    end
+    show count
+    t.close()
+finally:
+    fs.remove(pem)
+end

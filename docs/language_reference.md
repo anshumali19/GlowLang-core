@@ -1883,6 +1883,14 @@ let r = http.request("GET", "https://example.com/", {"timeout": 10})
 show r["status"], len(r["body"])
 ```
 
+The `"body"` option is text or a uint8 buffer, whose bytes are sent as they
+are. This sends a compressed body:
+```glow
+http.request("POST", "https://example.com/", {
+    "headers": {"Content-Encoding": "gzip"},
+    "body": gzip.pack("a long report")})
+```
+
 ### TCP (`tcp.`)
 `tcp.connect(host, port, seconds)` opens a plain TCP connection, a value of
 type `tcp`, and raises an error when the host cannot be found or does not
@@ -1912,7 +1920,7 @@ The connection has these methods:
 | Method | What it does |
 |---|---|
 | `start_tls(seconds, ca_file)` | upgrade this plain connection to verified TLS |
-| `send(text)` | sends all of `text`, waiting while the other side is slow to take it |
+| `send(data)` | sends all of `data`, text or a uint8 buffer, waiting while the other side is slow to take it. Changing the buffer meanwhile does not change what is sent |
 | `recv(max_bytes, seconds)` | what has arrived, at most `max_bytes` (default 65536, at most 1 MB a call); `""` once the other side has closed the connection; `none` when `seconds` pass with nothing. Without `seconds` it waits as long as it takes |
 | `close()` | closes it; closing it again does nothing |
 
