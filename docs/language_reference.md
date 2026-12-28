@@ -1968,6 +1968,9 @@ key keeps its last value).
 (a list of row dicts), `step_query(db, sql, params)` (rows one at a time for `for each`),
 `last_insert_id(db)`, `changes(db)`, `close(db)`.
 
+`open` requires a text path. A zero byte in the path or SQL text raises an
+error before any statement runs. Text bound through `params` keeps zero bytes.
+
 Put values in SQL as placeholders and pass them in `params`: a list for `?`
 (`sqlite.query(db, "SELECT * FROM users WHERE name = ?", [name])`) or a dict for `:name`.
 They are bound, never parsed as SQL, so they cannot inject SQL. Never build SQL by joining
@@ -2280,6 +2283,10 @@ gives `"1st"`, `"12th"`, `"23rd"`. `humanize.slug(text)` gives lower-case
 plain (`é` is `e`, `ß` is `ss`); text in other scripts gives `""`.
 
 ### OS (`os.`)
+
+Environment names and values passed to the OS must not contain a zero byte.
+`os.getenv`, `os.setenv` and `os.unsetenv` raise an error for such arguments.
+
 `time()`, `format_time(format, t)` (local time, with the format codes of `datetime` below; an unknown code raises an error), `sleep(ms)` (fractions allowed; releases the GIL), `system(cmd)`,
 `exit(code)`, `gc_info()` (a dict: this thread's heap's `allocated` bytes and the `threshold` for its next collection, `shared`, the bytes of `buffer.shared` memory its buffers use, `outside`, the bytes that the items of longer lists and dicts take, and `system_blocks`, how many 1 MB GC blocks all heaps together have taken from the system rather than reused).
 Scripts: `args` (the arguments after the program file), `script` (its path),
@@ -2307,6 +2314,10 @@ written; an unquoted value ends at ` #` and loses its outer spaces. A value
 cannot span several lines.
 
 ### Files (`fs.`)
+
+A zero byte in a path or file name raises an error, including in a module
+with limited permissions. File contents can contain any bytes.
+
 `read(path)`, `write(path, data)`, `append(path, data)`, `exists(path)`,
 `is_file(path)`, `is_dir(path)`, `remove(path)`, `remove_all(path)`
 (a directory and everything in it), `mkdir(path)`, `mkdirs(path)` (with

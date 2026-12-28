@@ -409,6 +409,7 @@ static int watcher_wait(Watcher *w, double ms, PathList *out) {
 
 static Value fs_watch(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return fsw_fail("fs.watch: give the folder to watch");
+    if (!glow_check_os_text(args[0], "fs.watch")) return value_none();
     const char *root = AS_STRING(args[0]);
     Watcher *w = calloc(1, sizeof *w);
     if (!w || !(w->root = strdup(root))) { free(w); return fsw_fail("fs.watch: out of memory"); }

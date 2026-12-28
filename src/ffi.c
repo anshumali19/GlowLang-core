@@ -324,7 +324,8 @@ static Value lib_symbol_native(int argc, Value *args);
 
 /* ffi.open(path): load a library. */
 static Value ffi_open(int argc, Value *args) {
-    if (argc < 1 || !is_str(args[0]) || !AS_STRING(args[0])[0]) return ffi_error("ffi.open: expected a library name or path");
+    if (argc < 1 || !is_str(args[0]) || !rope_length(args[0])) return ffi_error("ffi.open: expected a library name or path");
+    if (!glow_check_os_text(args[0], "ffi.open")) return value_none();
     const char *path = AS_STRING(args[0]);
     void *h;
 #ifdef _WIN32

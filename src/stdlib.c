@@ -2940,6 +2940,7 @@ static Value native_os_gc_info(int argc, Value *args) {
 static Value os_exit(int argc, Value *args) { exit(argc > 0 ? AS_INT(args[0]) : 0); return value_none(); }
 static Value os_system(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_int(-1);
+    if (!glow_check_os_text(args[0], "os.system")) return value_none();
     const char *cmd = AS_STRING(args[0]);
     /* Keep our buffered output ahead of the child's, and let other GlowLang
        threads run while the command executes. */
@@ -4504,7 +4505,8 @@ static const char *tcp_tls_options(const char *host, double secs, Value file, co
     if (GET_TYPE(file) != VAL_NONE) {
         if (GET_TYPE(file) != VAL_STRING) return "tcp: ca_file must be a file name";
         *ca = AS_STRING(file);
-        if (!**ca || strlen(*ca) != rope_length(file)) return "tcp: invalid CA file name";
+        if (glow_text_has_nul(file)) return "tcp: CA file name contains a NUL character";
+        if (!**ca) return "tcp: invalid CA file name";
         if (!glow_perm_reaches(PERM_READ, *ca)) return "tcp: permission denied for the CA file";
     }
     return NULL;
@@ -6677,6 +6679,7 @@ static SSL_CTX *ssl_ctx = NULL;
 static void ssl_init_native() { SSL_library_init(); OpenSSL_add_all_algorithms(); SSL_load_error_strings(); ssl_ctx = SSL_CTX_new(TLS_server_method()); }
 static Value ssl_listen(int argc, Value *args) {
     if (argc < 3 || !IS_INT(args[0]) || GET_TYPE(args[1]) != VAL_STRING || GET_TYPE(args[2]) != VAL_STRING) return value_int(-1);
+    if (!glow_check_os_text(args[1], "ssl.listen") || !glow_check_os_text(args[2], "ssl.listen")) return value_none();
     int64_t port = AS_INT(args[0]); const char *cert = AS_STRING(args[1]), *key = AS_STRING(args[2]);
     pthread_mutex_lock(&tls_ctx_mutex);
     if (!ssl_ctx) ssl_init_native();
@@ -7193,9 +7196,12 @@ static int sqlite_authorize(void *unused, int action, const char *file, const ch
     return glow_perm_reaches(PERM_READ, file) && glow_perm_reaches(PERM_WRITE, file) ? SQLITE_OK : SQLITE_DENY;
 }
 
+static Value sqlite_error(const char *what, const char *msg);
+
 static Value native_sqlite_open(int argc, Value *args) {
     if (argc >= 2 && GET_TYPE(args[0]) == VAL_DICT) { argc--; args++; }
-    if (argc < 1) return value_none();
+    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return sqlite_error("open", "expected a text path");
+    if (!glow_check_os_text(args[0], "sqlite.open")) return value_none();
     sqlite3 *db;
     const char *path = AS_STRING(args[0]);
     if (sqlite3_open(path, &db) != SQLITE_OK) return value_none();
@@ -7316,12 +7322,21 @@ Value glow_sqlite_row(void *stmt) {
     return rv;
 }
 
+/* SQLite stops at the first zero even when given the full SQL length.
+   Values bound to placeholders have their own lengths and may contain zeros. */
+static const char *sqlite_sql_arg(int argc, Value *args, const char *fn) {
+    if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) sqlite_error(fn, "expected SQL text");
+    else if (glow_text_has_nul(args[1])) sqlite_error(fn, "SQL text contains a NUL character");
+    else return AS_STRING(args[1]);
+    return NULL;
+}
+
 static Value native_sqlite_exec(int argc, Value *args) {
     if (argc >= 2 && GET_TYPE(args[0]) == VAL_DICT && GET_TYPE(args[1]) == VAL_OBJECT) { argc--; args++; }
     sqlite3 *db = sqlite_db_arg(argc, args, "exec");
     if (!db) return value_none();
-    if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return sqlite_error("exec", "expected SQL text");
-    const char *sql = AS_STRING(args[1]);
+    const char *sql = sqlite_sql_arg(argc, args, "exec");
+    if (!sql) return value_none();
     Value params = argc >= 3 ? args[2] : value_none();
     if (GET_TYPE(params) == VAL_NONE) {
         /* No values: may run several statements separated by ';'. */
@@ -7348,9 +7363,10 @@ static Value native_sqlite_step_query(int argc, Value *args) {
     if (argc >= 2 && GET_TYPE(args[0]) == VAL_DICT && GET_TYPE(args[1]) == VAL_OBJECT) { argc--; args++; }
     sqlite3 *db = sqlite_db_arg(argc, args, "step_query");
     if (!db) return value_none();
-    if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return sqlite_error("step_query", "expected SQL text");
+    const char *sql = sqlite_sql_arg(argc, args, "step_query");
+    if (!sql) return value_none();
     sqlite3_stmt *res;
-    if (sqlite3_prepare_v2(db, AS_STRING(args[1]), -1, &res, 0) != SQLITE_OK) return sqlite_error("step_query", sqlite3_errmsg(db));
+    if (sqlite3_prepare_v2(db, sql, -1, &res, 0) != SQLITE_OK) return sqlite_error("step_query", sqlite3_errmsg(db));
     /* It runs where the rows are read, which may be outside the limits of
        this code: a limited module cannot leave a VACUUM INTO for the program. */
     if (sqlite3_column_count(res) == 0 && !sqlite3_stmt_readonly(res) && !glow_perm_reaches(PERM_WRITE, NULL)) {
@@ -7369,9 +7385,10 @@ static Value native_sqlite_query(int argc, Value *args) {
     if (argc >= 2 && GET_TYPE(args[0]) == VAL_DICT && GET_TYPE(args[1]) == VAL_OBJECT) { argc--; args++; }
     sqlite3 *db = sqlite_db_arg(argc, args, "query");
     if (!db) return value_none();
-    if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return sqlite_error("query", "expected SQL text");
+    const char *sql = sqlite_sql_arg(argc, args, "query");
+    if (!sql) return value_none();
     sqlite3_stmt *res;
-    if (sqlite3_prepare_v2(db, AS_STRING(args[1]), -1, &res, 0) != SQLITE_OK) return sqlite_error("query", sqlite3_errmsg(db));
+    if (sqlite3_prepare_v2(db, sql, -1, &res, 0) != SQLITE_OK) return sqlite_error("query", sqlite3_errmsg(db));
     if (!sqlite_bind_params(res, argc >= 3 ? args[2] : value_none(), "query")) { sqlite3_finalize(res); return value_none(); }
     List *rows = list_new(8);
     Value rows_v = value_list(rows);
@@ -8506,7 +8523,8 @@ static Value math_vec2_dist(int argc, Value *args) {
 }
 
 static Value native_os_getenv(int argc, Value *args) {
-    if (argc < 1) return value_none();
+    if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_none();
+    if (!glow_check_os_text(args[0], "os.getenv")) return value_none();
     char *v = getenv(AS_STRING(args[0]));
     return v ? value_string_copy(v) : value_none();
 }

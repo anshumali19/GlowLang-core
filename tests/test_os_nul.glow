@@ -1,0 +1,92 @@
+# The OS sees C strings. Reject a zero byte before an operation can affect
+# the shorter name, including when permission checks run first.
+let zero = json.parse("\"\\u0000\"")
+let key = "GLOW_TEST_NUL_" + str(os.pid())
+let bad = key + zero + "suffix"
+let dir = fs.join(os.temp_dir(), "glow_os_nul_" + str(os.pid()))
+let path = fs.join(dir, "a")
+let cut = path + zero + ".txt"
+
+func rejects(f, name):
+    try:
+        f()
+    catch e:
+        return e.contains(name) and e.contains("NUL")
+    end
+    return false
+end
+
+fs.mkdirs(dir)
+try:
+    os.setenv(key, "before")
+    show "get", rejects(lambda():
+        os.getenv(bad)
+    end, "getenv")
+    show "set", rejects(lambda():
+        os.setenv(bad, "other")
+    end, "setenv"), rejects(lambda():
+        os.setenv(key, bad)
+    end, "setenv")
+    show "unset", rejects(lambda():
+        os.unsetenv(bad)
+    end, "unsetenv"), os.getenv(key) == "before"
+    show "binary", fs.write(path, bad), fs.read(path) == bad
+    for each name in ["read", "stat", "size", "exists", "is_dir", "is_file", "list", "readdir", "basename", "remove"]:
+        show name, rejects(lambda():
+            fs[name](cut)
+        end, name)
+    end
+    show "write", rejects(lambda():
+        fs.write(cut, "must not change")
+    end, "write"), fs.read(path) == bad
+    show "mkdir", rejects(lambda():
+        fs.mkdir(fs.join(dir, "folder") + zero)
+    end, "mkdir")
+    show "join", rejects(lambda():
+        fs.join(dir, bad)
+    end, "join")
+    show "watch", rejects(lambda():
+        fs.watch(cut)
+    end, "watch")
+    show "copy", rejects(lambda():
+        fs.copy(path, cut)
+    end, "copy")
+    use "tests/modules/perm_limited.glow" with ["env:" + key, "read:" + dir]
+    show "limited", rejects(lambda():
+        lim_read(cut)
+    end, "read"), rejects(lambda():
+        lim_env(bad)
+    end, "getenv")
+    show "limited database", rejects(lambda():
+        lim_db(":memory:" + zero + "tail")
+    end, "open")
+    show "limited copy", rejects(lambda():
+        lim_copy("outside-grant", cut)
+    end, "copy")
+    show "grant", rejects(lambda():
+        use "tests/modules/perm_wide.glow" with ["env:" + bad]
+    end, "permission")
+finally:
+    os.unsetenv(key)
+    fs.remove_all(dir)
+end
+
+let env = {}
+env[bad] = "test"
+for each opt in [{"cwd": bad}, {"env": env}, {"env": {"TEST": bad}}, {"stdout": "pipe" + zero}]:
+    show "options", rejects(lambda():
+        process.run(["glow_nul_missing_program"], opt)
+    end, "process.run")
+end
+show "find", rejects(lambda():
+    process.find(bad)
+end, "find")
+show "command", rejects(lambda():
+    process.run("echo" + zero + "x")
+end, "process.run")
+show "system", rejects(lambda():
+    os.system(zero + "unused")
+end, "system")
+
+let child = process.run([process.executable, "run", "tests/modules/os_nul_io.glow"], {"input": bad})
+show "streams", child["code"] == 0, child["stdout"] == bad, child["stderr"] == bad

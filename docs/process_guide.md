@@ -4,6 +4,11 @@
 shell commands, or another GlowLang program. It works the same on Windows,
 Linux and macOS. No `import` is needed.
 
+Commands, program names, arguments, working directories and environment
+names and values cannot contain a zero byte. An error names the function
+that received one. `os.read_stdin()`, `os.write()`, `os.ewrite()` and
+`os.eprint()` preserve zero bytes in text.
+
 | Function | What it does |
 |---|---|
 | `process.run(cmd, opts)` | Run a program to the end and return its output |

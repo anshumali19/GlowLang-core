@@ -865,7 +865,7 @@ extern THREAD_LOCAL const GlowPerms *glow_compiling_perms;
 /* Limits a spawned thread carries from the code that spawned it. */
 extern THREAD_LOCAL const GlowPerms **glow_thread_perms;
 extern THREAD_LOCAL int glow_thread_perms_count;
-int glow_perm_allowed(const GlowPermRule *rule, int argc, Value *args);
+int glow_perm_allowed(const GlowPermRule *rule, const char *fn, int argc, Value *args);
 int glow_perm_reaches(int kind, const char *what);
 const GlowPerms *glow_perms_from_list(Value list, const char *module, const GlowPerms *parent);
 const GlowPerms *glow_perms_parse(const char *const *entries, int n, const char *module,
@@ -991,7 +991,7 @@ struct NativeFunc {
 extern THREAD_LOCAL NativeFunc *glow_current_native;
 static inline Value glow_call_native(NativeFunc *nf, int argc, Value *args) {
     if (__builtin_expect(glow_perms_active, 0) && nf->perm &&
-        !glow_perm_allowed(nf->perm, argc, args))
+        !glow_perm_allowed(nf->perm, nf->name, argc, args))
         return value_none();
     NativeFunc *saved = glow_current_native;
     glow_current_native = nf;
@@ -1730,6 +1730,10 @@ int glow_is_socket(Value v);   /* an int that is an open socket, not a file */
 void glow_worker_init(void);
 /* process module (process.c): run and talk to other programs. */
 void glow_process_init(void);
+static inline int glow_text_has_nul(Value v) {
+    return GET_TYPE(v) == VAL_STRING && (v & MASK_PAYLOAD) && memchr(AS_STRING(v), 0, rope_length(v));
+}
+int glow_check_os_text(Value v, const char *fn);
 void glow_fswatch_register(Dict *fs);   /* fs.watch, fs.changes, fs.unwatch (fswatch.c) */
 /* ffi module (ffi.c): call functions in C libraries. */
 void glow_ffi_init(void);

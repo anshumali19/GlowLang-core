@@ -1,0 +1,3 @@
+let data = os.read_stdin()
+os.write(data)
+os.ewrite(data)
