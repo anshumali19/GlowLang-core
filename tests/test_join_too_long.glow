@@ -36,3 +36,21 @@ catch e:
     show "plus:", e
 end
 show len(s)
+
+# Stop exactly at the byte limit without flattening the tree.
+let edge = "x"
+for each i in range(30):
+    edge = join(join(edge, edge), "x")
+end
+show len(edge)
+try:
+    join(edge, "x")
+catch e:
+    show "append:", e
+end
+try:
+    join("x", edge)
+catch e:
+    show "prepend:", e
+end
+show len(edge)
