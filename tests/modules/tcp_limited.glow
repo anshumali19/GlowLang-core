@@ -1,0 +1,7 @@
+func limited_tls(host, port, ca):
+    return tcp.tls(host, port, 1, ca)
+end
+
+func limited_upgrade(conn):
+    return conn.start_tls(1)
+end

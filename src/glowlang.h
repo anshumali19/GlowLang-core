@@ -185,8 +185,9 @@ typedef struct GlowTcp {
     GCObject obj;
     intptr_t sock;
     double wait;               /* seconds a reply may take (redis); 0: no limit */
-    void *ssl;                 /* the TLS session (ssl.accept), or NULL */
-    int busy;                  /* a thread is using ssl without the GIL */
+    void *ssl;                 /* the TLS session, or NULL */
+    int busy;                  /* a TLS operation is in progress */
+    int plain_io;              /* plain operations that must finish before TLS */
     char where[272];           /* "host:port", for printing */
 } GlowTcp;
 
@@ -1540,6 +1541,7 @@ Value glow_lock_release(int argc, Value *args);
 void glow_lock_destroy(GlowLock *l);         /* called by the GC */
 /* TCP connections (stdlib.c). */
 static inline int is_tcp(Value v) { return GET_TYPE(v) == VAL_OBJECT && (v & MASK_PAYLOAD) && GET_OBJ_TYPE(v) == OBJ_TCP; }
+Value glow_tcp_start_tls(int argc, Value *args);
 Value glow_tcp_send(int argc, Value *args);
 Value glow_tcp_recv(int argc, Value *args);
 Value glow_tcp_close(int argc, Value *args);

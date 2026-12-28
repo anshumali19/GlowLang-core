@@ -1887,10 +1887,30 @@ show r["status"], len(r["body"])
 type `tcp`, and raises an error when the host cannot be found or does not
 answer within `seconds` (default 10). It sends and receives text as it is,
 with no protocol on top: for a protocol GlowLang has no client for, or a test
-that talks to a server byte by byte. Its methods:
+that talks to a server byte by byte.
+
+`tcp.tls(host, port, seconds, ca_file)` connects and starts TLS before
+returning a `tcp`. The connection and handshake each have their own
+timeout in seconds (default 10). The certificate must be trusted and match
+the host. For an IP address it must list that address. A DNS name is sent
+as the TLS server name. An IP address is not sent.
+
+`conn.start_tls(seconds, ca_file)` upgrades a plain `tcp.connect` connection
+in place and returns it. It checks the original host. For STARTTLS, read
+and check the complete positive reply first. Reject extra bytes in that
+reply before upgrading. The connection closes if unread plaintext remains
+on the socket, verification fails or the handshake times out. Do not
+continue in plaintext after an error.
+
+Both calls use system trust by default. A PEM `ca_file` replaces system
+trust for this connection only. A limited module needs `net:HOST` for
+both calls and read permission for a supplied file.
+
+The connection has these methods:
 
 | Method | What it does |
 |---|---|
+| `start_tls(seconds, ca_file)` | upgrade this plain connection to verified TLS |
 | `send(text)` | sends all of `text`, waiting while the other side is slow to take it |
 | `recv(max_bytes, seconds)` | what has arrived, at most `max_bytes` (default 65536, at most 1 MB a call); `""` once the other side has closed the connection; `none` when `seconds` pass with nothing. Without `seconds` it waits as long as it takes |
 | `close()` | closes it; closing it again does nothing |

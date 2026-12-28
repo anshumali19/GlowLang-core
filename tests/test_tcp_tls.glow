@@ -1,0 +1,197 @@
+use "tests/modules/tls_pem.glow"
+let pem = fs.join(os.temp_dir(), "glow_tcp_tls_" + str(os.pid()) + ".pem")
+let listener = -1
+let port = 0
+func serve_tls():
+    every i from 1 to 4:
+        let c = ssl.accept(listener)
+        when c is not none:
+            c.send(c.recv(100, 5))
+            c.close()
+        end
+    end
+end
+
+func fails(f, reason):
+    try:
+        f()
+    catch e:
+        return e.contains(reason)
+    end
+    return false
+end
+
+func exchange(c):
+    show type(c), fails(lambda():
+        c.start_tls()
+    end, "already")
+    show fails(lambda():
+        redis.get(c, "x")
+    end, "TLS")
+    c.send("hello")
+    show c.recv(100, 5)
+    c.close()
+end
+func accept_rejected():
+    let peer = ssl.accept(listener)
+    when peer is not none:
+        peer.close()
+    end
+end
+
+try:
+    fs.write(pem, make_pem())
+    listener = ssl.listen(0, pem, pem)
+    port = http.port(listener)
+    spawn serve_tls()
+    exchange(tcp.tls("localhost", port, 5, pem))
+    let plain = tcp.connect("localhost", port)
+    exchange(plain.start_tls(5, pem))
+    # A custom trust store must not change the default or skip the IP check.
+    show fails(lambda():
+        tcp.tls("localhost", port, 5)
+    end, "certificate")
+    let wrong = tcp.connect("127.0.0.1", port)
+    show fails(lambda():
+        wrong.start_tls(5, pem)
+    end, "certificate")
+    show fails(lambda():
+        wrong.send("plain")
+    end, "closed")
+    threads.join_all()
+    http.close(listener)
+    for each cert in [make_pem("other.invalid"), make_pem("localhost", true)]:
+        fs.write(pem, cert)
+        listener = ssl.listen(0, pem, pem)
+        port = http.port(listener)
+        spawn accept_rejected()
+        show fails(lambda():
+            tcp.tls("localhost", port, 5, pem)
+        end, "certificate")
+        threads.join_all()
+        http.close(listener)
+    end
+finally:
+    fs.remove(pem)
+end
+
+let server = http.listen(0)
+let p = http.port(server)
+let client = tcp.connect("127.0.0.1", p)
+let peer = http.accept(server)
+http.send(peer, "OKextra")
+show client.recv(2, 5)
+show fails(lambda():
+    client.start_tls(1)
+end, "pending")
+show fails(lambda():
+    client.recv(1, 0)
+end, "closed")
+http.close(peer)
+
+# A peer that never answers the handshake.
+let quiet = tcp.connect("127.0.0.1", p)
+let idle = http.accept(server)
+show fails(lambda():
+    quiet.start_tls(0.2)
+end, "timed out")
+show fails(lambda():
+    quiet.send("plain")
+end, "closed")
+http.close(idle)
+# Wait for the ClientHello so the other thread is in the handshake.
+let shared = tcp.connect("127.0.0.1", p)
+let remote = http.accept(server)
+func upgrading():
+    try:
+        shared.start_tls(10)
+    catch e:
+        show e.contains("handshake")
+    end
+end
+spawn upgrading()
+show net_fast.poll_fast(remote, 5000)
+show fails(lambda():
+    shared.send("plain")
+end, "another thread")
+show fails(lambda():
+    shared.start_tls()
+end, "busy")
+show fails(lambda():
+    shared.recv(1, 0)
+end, "another thread")
+show fails(lambda():
+    shared.close()
+end, "another thread")
+http.close(remote)
+threads.join_all()
+show fails(lambda():
+    shared.recv(1, 0)
+end, "closed")
+shared.close()
+
+# The ClientHello proves that the peek has already finished.
+let late = tcp.connect("127.0.0.1", p)
+let delayed = http.accept(server)
+func send_late():
+    when net_fast.poll_fast(delayed, 5000):
+        http.send(delayed, "plaintext after hello")
+    end
+end
+spawn send_late()
+show fails(lambda():
+    late.start_tls(10)
+end, "handshake failed")
+threads.join_all()
+http.close(delayed)
+show fails(lambda():
+    late.send("plain")
+end, "closed")
+
+use "tests/modules/tcp_limited.glow" with ["net:127.0.0.1"]
+show fails(lambda():
+    limited_tls("localhost", p, none)
+end, "permission denied")
+show fails(lambda():
+    limited_tls("127.0.0.1", p, pem)
+end, "permission denied")
+let outside = tcp.connect("localhost", p)
+show fails(lambda():
+    limited_upgrade(outside)
+end, "permission denied")
+show fails(lambda():
+    outside.send("no")
+end, "closed")
+let invalid = tcp.connect("127.0.0.1", p)
+show fails(lambda():
+    invalid.start_tls(0)
+end, "seconds")
+show fails(lambda():
+    invalid.send("plain")
+end, "closed")
+show fails(lambda():
+    invalid.start_tls()
+end, "closed")
+let db = redis.connect("127.0.0.1", p)
+show fails(lambda():
+    db.start_tls()
+end, "plain TCP")
+db.close()
+show fails(lambda():
+    tcp.tls("localhost", p, 1, false)
+end, "ca_file")
+let bad_file = tcp.connect("127.0.0.1", p)
+show fails(lambda():
+    bad_file.start_tls(5, "tests/test_tcp_tls.glow")
+end, "CA file")
+show fails(lambda():
+    bad_file.send("plain")
+end, "closed")
+http.close(server)
+show fails(lambda():
+    tcp.tls("", 443)
+end, "host")
+show fails(lambda():
+    tcp.tls("localhost", 443, 0)
+end, "seconds")
+os.verify_gc()
