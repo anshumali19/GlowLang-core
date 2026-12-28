@@ -1328,6 +1328,14 @@ void print_bytecode(Bytecode *bc);
 void glow_check_names(const Bytecode *main_bc);
 extern int quiet_parse;   /* set: syntax errors are not printed */
 void print_error_trace(Value exception);
+typedef struct {
+    FILE *file;
+    const char *data;
+    size_t left;
+} DiagnosticSource;
+void glow_pack_main_source(const char *name, const char *data, size_t len);
+int diagnostic_open(DiagnosticSource *src, const char *name);
+int diagnostic_read(DiagnosticSource *src, char *buf, size_t cap);
 void print_error_line(const char *file, int line);
 void print_stack_trace(void);
 /* Where an error was raised: the innermost calls, as names and lines. Most
