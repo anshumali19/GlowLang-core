@@ -1,0 +1,378 @@
+# SMTP submission. Build the whole message before opening a connection.
+use "datetime"
+use "re"
+
+func _mail_keys(options, allowed):
+    when type(options) != "dict":
+        throw "mail: expected a dict"
+    end
+    for each key in options.keys():
+        when not (key in allowed):
+            throw "mail: unsupported option " + str(key)
+        end
+    end
+end
+
+func _mail_header(s):
+    when type(s) != "string":
+        throw "mail: invalid header"
+    end
+    for each c in s:
+        let b = ord(c)
+        when b < 32 or (b >= 127 and b <= 159) or b == 8232 or b == 8233:
+            throw "mail: invalid header"
+        end
+    end
+end
+
+func mail_address(email, name = ""):
+    _mail_header(email)
+    _mail_header(name)
+    let parts = email.split("@")
+    when len(parts) != 2 or len(parts[0]) > 64 or len(email) > 254 or email.contains("..") or email.starts_with(".") or email.contains(".@"):
+        throw "mail: invalid address"
+    end
+    when re.fullmatch("[A-Za-z0-9.!#$%&'*+/=?^_{}|~-]+", parts[0]) == none:
+        throw "mail: invalid address"
+    end
+    for each label in parts[1].split("."):
+        when len(label) > 63 or label.starts_with("-") or label.ends_with("-") or re.fullmatch("[a-zA-Z0-9-]+", label) == none:
+            throw "mail: invalid domain"
+        end
+    end
+    return {"email": email, "name": name}
+end
+
+func mail_file(name, data):
+    _mail_header(name)
+    when name == "" or name.byte_len() > 255 or type(data) != "buffer" or data.dtype != "uint8":
+        throw "mail: need a file name and uint8 buffer"
+    end
+    return {"name": name, "data": data}
+end
+
+# Each encoded word must fit on a line and end at a character boundary.
+func _mail_words(s):
+    let words = []
+    let chunk = ""
+    for each c in s:
+        when chunk.byte_len() + c.byte_len() > 42:
+            words.push("=?UTF-8?B?" + crypto.base64(chunk) + "?=")
+            chunk = ""
+        end
+        chunk = chunk + c
+    end
+    when chunk != "":
+        words.push("=?UTF-8?B?" + crypto.base64(chunk) + "?=")
+    end
+    return "\r\n ".join(words)
+end
+
+func _mail_box(item):
+    when type(item) == "string":
+        return mail_address(item)
+    end
+    _mail_keys(item, ["name", "email"])
+    return mail_address(item["email"], item.get("name", ""))
+end
+
+func _mail_display(box):
+    when box["name"] == "":
+        return box["email"]
+    end
+    return _mail_words(box["name"]) + " <" + box["email"] + ">"
+end
+
+func _mail_base64(data):
+    let b = crypto.base64(data)
+    let lines = []
+    let i = 0
+    while i < len(b):
+        lines.push(b[i:i+76])
+        i = i + 76
+    end
+    return "\r\n".join(lines)
+end
+
+func _mail_body(kind, body):
+    when type(body) != "string":
+        throw "mail: expected a text body"
+    end
+    let s = body.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+    let header = "Content-Type: text/" + kind + "; charset=UTF-8\r\nContent-Transfer-Encoding: "
+    let encode = false
+    for each line in s.split("\r\n"):
+        when line.byte_len() > 998 or re.match("[^ -~]", line):
+            encode = true
+            stop
+        end
+    end
+    when not encode:
+        return header + "7bit\r\n\r\n" + s
+    end
+    return header + "base64\r\n\r\n" + _mail_base64(s)
+end
+
+func _mail_parts(kind, parts):
+    let boundary = "glow-" + crypto.random_hex(16)
+    let mark = "\r\n--" + boundary
+    return "Content-Type: multipart/" + kind + "; boundary=\"" + boundary + "\"\r\n" + mark + "\r\n" + (mark + "\r\n").join(parts) + mark + "--"
+end
+
+func _mail_content(msg):
+    let bodies = []
+    when "text" in msg:
+        bodies.push(_mail_body("plain", msg["text"]))
+    end
+    when "html" in msg:
+        bodies.push(_mail_body("html", msg["html"]))
+    end
+    when len(bodies) == 0:
+        throw "mail: need text or html"
+    end
+    let body = bodies[0]
+    when len(bodies) == 2:
+        body = _mail_parts("alternative", bodies)
+    end
+    let files = msg.get("files", [])
+    when type(files) != "list":
+        throw "mail: files must be a list"
+    end
+    when len(files) == 0:
+        return body
+    end
+    let parts = [body]
+    for each item in files:
+        _mail_keys(item, ["name", "data"])
+        let f = mail_file(item["name"], item["data"])
+        parts.push("Content-Type: application/octet-stream\r\nContent-Disposition: attachment;\r\n filename*=UTF-8''" + http.url_encode(f["name"]) + "\r\nContent-Transfer-Encoding: base64\r\n\r\n" + _mail_base64(f["data"]))
+    end
+    return _mail_parts("mixed", parts)
+end
+
+func _mail_message(msg):
+    _mail_keys(msg, ["from", "to", "cc", "bcc", "subject", "text", "html", "files"])
+    let sender = _mail_box(msg["from"])
+    let headers = ["From: " + _mail_display(sender)]
+    let recipients = []
+    for each key in ["to", "cc", "bcc"]:
+        let items = msg.get(key, [])
+        when type(items) != "list":
+            items = [items]
+        end
+        let names = []
+        for each item in items:
+            let box = _mail_box(item)
+            recipients.push(box["email"])
+            when key != "bcc":
+                names.push(_mail_display(box))
+            end
+        end
+        when len(names) > 0:
+            headers.push(key[0].upper() + key[1] + ": " + ",\r\n ".join(names))
+        end
+    end
+    when len(recipients) == 0:
+        throw "mail: need a recipient"
+    end
+    let subject = msg.get("subject", "")
+    _mail_header(subject)
+    headers.push("Subject: " + _mail_words(subject))
+    headers.push("Date: " + datetime.utcnow().format("%a, %d %b %Y %H:%M:%S +0000"))
+    let domain = sender["email"].split("@")[1]
+    headers.push("Message-ID: <" + crypto.random_hex(16) + "@" + domain + ">")
+    headers.push("MIME-Version: 1.0")
+    headers.push(_mail_content(msg))
+    let wire = "\r\n".join(headers).replace("\r\n.", "\r\n..")
+    when not wire.ends_with("\r\n"):
+        wire = wire + "\r\n"
+    end
+    return [sender["email"], recipients, wire + ".\r\n"]
+end
+
+# No command pipelining. In particular, never accept a second plaintext
+# reply along with the server's permission to start TLS.
+func _mail_reply(c, timeout):
+    let deadline = os.time() + timeout
+    let pending = ""
+    let code = ""
+    let lines = []
+    while len(lines) < 64:
+        while not pending.contains("\n"):
+            let left = deadline - os.time()
+            when left <= 0 or pending.byte_len() >= 512:
+                throw "mail: timeout or overlong SMTP line"
+            end
+            let piece = c.recv(512, left)
+            when piece == none or piece == "":
+                throw "mail: timeout or closed connection"
+            end
+            pending = pending + piece
+        end
+        let pos = pending.find("\n")
+        let line = pending[:pos+1]
+        pending = pending[pos+1:]
+        when line.byte_len() > 512 or not line.ends_with("\r\n"):
+            throw "mail: invalid SMTP line"
+        end
+        line = line[:-2]
+        when not re.match("^[2-5][0-9][0-9]([- ][ -~]*)?$", line):
+            throw "mail: invalid SMTP reply"
+        end
+        when code == "":
+            code = line[:3]
+        eif code != line[:3]:
+            throw "mail: inconsistent reply codes"
+        end
+        lines.push(line[4:])
+        when len(line) == 3 or line[3] == " ":
+            when pending != "":
+                throw "mail: extra reply data"
+            end
+            return [code, lines]
+        end
+    end
+    throw "mail: too many reply lines"
+end
+
+func _mail_expect(c, timeout, expected):
+    let reply = _mail_reply(c, timeout)
+    when reply[0] != expected:
+        # A server can echo credentials in its reply.
+        throw "mail: unexpected SMTP status " + reply[0]
+    end
+    return reply[1]
+end
+
+func _mail_hello(c, timeout):
+    c.send("EHLO [127.0.0.1]\r\n")
+    let lines = _mail_expect(c, timeout, "250")
+    let caps = {}
+    for each line in lines[1:]:
+        let words = line.upper().split(" ")
+        caps[words[0]] = words[1:]
+    end
+    return caps
+end
+
+func _mail_login(c, timeout, auth, user, password):
+    when "PLAIN" in auth:
+        let raw = [0] + user.bytes() + [0] + password.bytes()
+        let token = crypto.base64(buffer.from_list(raw, "uint8"))
+        c.send("AUTH PLAIN " + token + "\r\n")
+    eif "LOGIN" in auth:
+        c.send("AUTH LOGIN\r\n")
+        _mail_expect(c, timeout, "334")
+        c.send(crypto.base64(user) + "\r\n")
+        _mail_expect(c, timeout, "334")
+        c.send(crypto.base64(password) + "\r\n")
+    otherwise:
+        throw "mail: no supported login method"
+    end
+    _mail_expect(c, timeout, "235")
+end
+
+func _mail_deliver(c, timeout, envelope, password):
+    c.send("MAIL FROM:<" + envelope[0] + ">\r\n")
+    _mail_expect(c, timeout, "250")
+    let refused = []
+    let encoded = none
+    for each addr in envelope[1]:
+        c.send("RCPT TO:<" + addr + ">\r\n")
+        let reply = _mail_reply(c, timeout)
+        let code = reply[0]
+        when code == "421":
+            throw "mail: server closing connection"
+        eif code[0] == "4" or code[0] == "5":
+            let reason = " ".join(reply[1])
+            when password != none:
+                when encoded == none:
+                    encoded = crypto.base64(password)
+                end
+                reason = reason.replace(encoded, "[redacted]").replace(password, "[redacted]")
+            end
+            refused.push({"email": addr, "code": int(code), "reason": reason})
+        eif not (code in ["250", "251", "252"]):
+            throw "mail: unexpected recipient status " + code
+        end
+    end
+    when len(refused) == len(envelope[1]):
+        throw "mail: all recipients refused: " + str(refused[0]["code"]) + " " + refused[0]["reason"]
+    end
+    c.send("DATA\r\n")
+    _mail_expect(c, timeout, "354")
+    c.send(envelope[2])
+    _mail_expect(c, timeout, "250")
+    # Once accepted, a failed QUIT must not make the caller resend.
+    try:
+        c.send("QUIT\r\n")
+    catch closed:
+        return refused
+    end
+    return refused
+end
+
+func mail_send(server, message):
+    _mail_keys(server, ["host", "mode", "port", "user", "password", "timeout", "ca_file"])
+    let mode = server.get("mode", "tls")
+    let host = server["host"]
+    when type(host) != "string" or host == "" or type(mode) != "string":
+        throw "mail: expected a host and mode"
+    end
+    let port = 465
+    when mode == "local":
+        when host == "localhost":
+            host = "127.0.0.1"
+        end
+        when host != "127.0.0.1" and host != "::1":
+            throw "mail: local mode requires loopback"
+        end
+        port = 25
+    eif mode == "starttls":
+        port = 587
+    eif mode != "tls":
+        throw "mail: unsupported mode"
+    end
+    let user = server.get("user")
+    let password = server.get("password")
+    when "user" in server or "password" in server:
+        when type(user) != "string" or type(password) != "string" or user == "" or password == "" or 0 in user.bytes() or 0 in password.bytes():
+            throw "mail: need a user and password"
+        end
+    end
+    let timeout = server.get("timeout", 10)
+    when not (type(timeout) in ["int", "float"]) or timeout <= 0:
+        throw "mail: expected a positive timeout"
+    end
+    let ca = server.get("ca_file")
+    port = server.get("port", port)
+    let envelope = _mail_message(message)
+    let c = none
+    when mode == "tls":
+        c = tcp.tls(host, port, timeout, ca)
+    otherwise:
+        c = tcp.connect(host, port, timeout)
+    end
+    try:
+        _mail_expect(c, timeout, "220")
+        let caps = _mail_hello(c, timeout)
+        when mode == "starttls":
+            when not ("STARTTLS" in caps):
+                throw "mail: STARTTLS not offered"
+            end
+            c.send("STARTTLS\r\n")
+            _mail_expect(c, timeout, "220")
+            c.start_tls(timeout, ca)
+            caps = _mail_hello(c, timeout)
+        end
+        when user != none:
+            _mail_login(c, timeout, caps.get("AUTH", []), user, password)
+        end
+        return _mail_deliver(c, timeout, envelope, password)
+    finally:
+        c.close()
+    end
+end
+
+let mail = {"send": mail_send, "send_message": mail_send, "address": mail_address,
+    "file": mail_file}

@@ -2015,6 +2015,45 @@ show yaml.stringify({"name": "shop", "ports": [80, 443], "debug": "no"})
 # debug: "no"
 ```
 
+### Sending mail (`mail.`)
+
+Use `mail.send(server, message)` or `mail.send_message(server, message)` to
+submit a message over SMTP. The result is `[]` when the server accepts all
+recipients. Otherwise it lists the rejected recipients, each a dict with
+`email`, numeric `code` and the server's `reason`. If the server refuses
+everyone, the call raises an error with the first refusal code and reason
+before sending the body. Each message gets a fresh Message-ID. Acceptance
+does not guarantee delivery.
+
+```glow
+use "mail"
+
+func send_note(server):
+    let note = {"from": mail.address("a@example.com", "José"),
+                "to": "b@example.com", "subject": "Shopping",
+                "text": "Buy tea", "html": "<b>Buy tea</b>"}
+    return mail.send(server, note)
+end
+```
+
+Pass a server dict with `host` and, for password login, both `user` and
+`password`. Login uses PLAIN or LOGIN when advertised. The default `mode`
+is `"tls"` (TLS from the start, port 465). Use `"starttls"` for port 587.
+Both check the certificate and host. A failed upgrade ends the connection.
+Set `port` to change the port, `timeout` for the connection, handshake and
+each reply (seconds, default 10), or `ca_file` for a PEM trust file.
+For a local test only, `"local"` allows plaintext on `127.0.0.1`, `::1` or
+`localhost` (uses 127.0.0.1), default port 25. This includes the password.
+
+Give `from` as an ASCII email address or `mail.address(email, name)`.
+Each of `to`, `cc` and `bcc` takes one address or a list. Supply at least one
+recipient. Only the envelope includes Bcc recipients. Names and `subject`
+can use Unicode. Headers and file names cannot contain line breaks.
+Include `text`, `html` or both. For attachments, set `files` to a list of
+`mail.file(name, data)` with a uint8 buffer for each file. Files use
+`application/octet-stream`. Unknown keys raise an error. The library does
+not support OAuth login, reading mail, quoted mailbox addresses or SMTPUTF8.
+
 ### Redis (`redis.`)
 `redis.connect(host, port, seconds)` opens a connection, a `tcp` value (so
 `close()` and `using` work on it), and raises an error when the server cannot
