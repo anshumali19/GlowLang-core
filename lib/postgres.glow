@@ -79,6 +79,10 @@ end
 
 # postgres://user:password@host:port/database?sslmode=require&...
 func _pg_parse_url(url):
+    # Check before percent decoding and converting port and timeout to numbers.
+    if url.contains("%00") or 0 in url.bytes():
+        _pg_fail("the connection URL contains a NUL character")
+    end
     let rest = ""
     if url.starts_with("postgresql://"):
         rest = url[13:]
@@ -94,7 +98,7 @@ func _pg_parse_url(url):
             if pair != "":
                 let eq = pair.find("=")
                 if eq < 0:
-                    _pg_fail("bad option in the connection URL: " + pair)
+                    _pg_fail("bad option in the connection URL")
                 end
                 let key = _pg_unquote(pair[:eq])
                 let value = _pg_unquote(pair[eq + 1:])

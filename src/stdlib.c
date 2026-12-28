@@ -5464,6 +5464,24 @@ static char *pg_opt_str(Dict *o, const char *key, const char *dflt) {
 static Value pg_connect_native(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_DICT) return pg_fail("pg.connect needs a dict of options");
     Dict *d = AS_DICT(args[0]);
+    /* Reject incomplete C strings before copying options or opening a socket.
+       Never put option contents into the error, even for malformed keys. */
+    for (int i = 0; i < d->capacity; i++) {
+        Value key = d->keys[i];
+        if (GET_TYPE(key) == VAL_NONE) continue;
+        if (glow_text_has_nul(key)) return pg_fail("a connection option name contains a NUL character");
+        if (glow_text_has_nul(d->values[i])) {
+            /* A malformed URL can put private text in an unknown option name. */
+            static const char *const names[] = {
+                "host", "port", "user", "password", "database", "application_name",
+                "sslmode", "connect_timeout", "timeout"
+            };
+            for (size_t j = 0; j < sizeof(names) / sizeof(names[0]); j++)
+                if (strcmp(DICT_KEY_TEXT(key), names[j]) == 0)
+                    return pg_fail("connection option %s contains a NUL character", names[j]);
+            return pg_fail("a connection option contains a NUL character");
+        }
+    }
     PgOpts o;
     memset(&o, 0, sizeof(o));
     char *host = pg_opt_str(d, "host", "localhost");
