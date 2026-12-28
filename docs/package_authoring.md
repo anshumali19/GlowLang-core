@@ -24,7 +24,9 @@ custom_lib@1.2.3 (https://example.com/custom_lib.glow)
 
 A name may hold letters, digits, `_` and `-` only, and a URL must be
 `https://` (or `http://127.0.0.1` / `http://localhost`, for a registry on
-your own machine). gdu stops with an error on any other line, since these
+your own machine). A local port must contain only digits. Leave user names
+and passwords out of the URL. Redirects must use HTTPS.
+gdu stops with an error on any other line, since these
 values become file names and download addresses. Downloads run `curl`
 directly, never through a shell.
 

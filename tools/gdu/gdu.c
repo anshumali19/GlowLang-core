@@ -254,9 +254,20 @@ static int valid_version(const char *s) {
 /* https, or plain http to this machine (a local registry or a test). No
    spaces, quotes or backslashes, so it stays one argument on Windows too. */
 static int valid_url(const char *s) {
-    int local = (strncmp(s, "http://127.0.0.1", 16) == 0 || strncmp(s, "http://localhost", 16) == 0) &&
-                (s[16] == ':' || s[16] == '/');
-    if (strncmp(s, "https://", 8) != 0 && !local) return 0;
+    if (strncmp(s, "https://", 8) == 0) {
+        const char *host = s + 8;
+        size_t len = strcspn(host, "/?#");
+        if (!len || *host == ':' || memchr(host, '@', len)) return 0;
+    } else {
+        if (strncmp(s, "http://127.0.0.1", 16) && strncmp(s, "http://localhost", 16)) return 0;
+        const char *end = s + 16;
+        if (*end == ':') {
+            end++;
+            if (!isdigit((unsigned char)*end)) return 0;
+            while (isdigit((unsigned char)*end)) end++;
+        }
+        if (*end && *end != '/') return 0;
+    }
     for (; *s; s++)
         if (*s <= ' ' || *s >= 127 || *s == '"' || *s == '\\' || *s == '\'') return 0;
     return 1;
@@ -641,9 +652,11 @@ static int run_tool(char *const argv[]) {
 #endif
 }
 
-/* -L because release downloads redirect to a storage host. */
+/* A release can redirect to a storage host. The local HTTP exception
+   applies only to the address we checked, not to a redirect target. */
 static int download_within(const char *url, const char *path, const char *max_seconds) {
-    char *argv[] = {"curl", "-sfL", "--max-time", (char *)max_seconds, "-o", (char *)path, (char *)url, NULL};
+    char *argv[] = {"curl", "-sfL", "--proto-redir", "=https", "--max-time",
+                    (char *)max_seconds, "-o", (char *)path, (char *)url, NULL};
     return run_tool(argv);
 }
 
