@@ -2637,7 +2637,8 @@ static Value native_pairs_flat(int argc, Value *args) {
     Value coll = args[0];
     /* A generator is stepped by the loop itself (OP_ITER_NEXT2), which
        numbers its values as they come: it may never end. */
-    if (glow_is_generator(coll)) return coll;
+    if (glow_is_generator(coll) ||
+        (GET_TYPE(coll) == VAL_OBJECT && (coll & MASK_PAYLOAD) && GET_OBJ_TYPE(coll) == OBJ_COUNTER)) return coll;
     if (GET_TYPE(coll) == VAL_LIST) {
         List *l = AS_LIST(coll);
         List *out = list_new(l->size * 2 + 2);
@@ -8693,6 +8694,7 @@ static Value native_glow_range(int argc, Value *args) {
     if (start < -most || start >= most || step < -most || step >= most || stop < -most || stop >= most) return native_range(argc - 1, args + 1);
     Counter *c = gc_alloc(sizeof(Counter), OBJ_COUNTER);
     c->next = start * 65536; c->stop = stop * 65536; c->step = step * 65536;
+    c->index = 0;
     return make_value(VAL_OBJECT, (uintptr_t)c);
 }
 /* A call with very many ...spread or name = value arguments:

@@ -280,7 +280,9 @@ class Gen:
             self.names["int"] += [i, i]
         else:
             over, of = r.choice([*[(f"range({r.choice([rounds, 'len(s)', f'0, {rounds}, 3', f'{rounds}, 0, -1', 'n % 40', 'm % 50, 9, -2'])})", "int")] * 4, ("xs + xs", "int"), ("xs", "int"), ("ys", "float"), ("ts + ts", "text"), ("s", "text"), ("gs", "bool")])
-            self.put(ind, f"for each {i} in {over}:")
+            at = f"{i}_at" if r.random() < 0.3 else ""
+            self.put(ind, f"for each {at and at + ', '}{i} in {over}:")
+            self.names["int"] += [at, at] if at else []
             self.names[of] += [i, i]
         start = len(self.lines)
         self.block(ind + 1, depth + 1, r.choice([1, 2, 5]))

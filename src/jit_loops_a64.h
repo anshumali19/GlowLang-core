@@ -488,6 +488,15 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             a64_emit(b, a64_str(0, 2, (uint32_t)(p->cache[0].val - 1) * 8));
             lc_settle(c, live, -1);
             return;
+        case OP_ITER_INDEX:
+            lc_load(b, 0, l->reg[lc_source(c, v[0])]);
+            a64_emit(b, a64_ubfx(0, 0, 0, 48));
+            a64_emit(b, a64_ldr(1, 0, offsetof(Counter, index)));
+            a64_emit(b, a64_add_imm(2, 1, 1));
+            a64_emit(b, a64_str(2, 0, offsetof(Counter, index)));
+            a64_emit(b, a64_lsl_imm(0, 1, 16));
+            lc_set_int(c, live, w);
+            return;
         case OP_ITER_NEXT:
             lc_load(b, 0, l->reg[lc_source(c, v[0])]);
             a64_emit(b, a64_ubfx(0, 0, 0, 48));

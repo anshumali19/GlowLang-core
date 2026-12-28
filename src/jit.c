@@ -2776,7 +2776,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
             case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
             case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
             case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING: case OP_CHECK_TYPE:
-            case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
+            case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_INDEX: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
             case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA: case OP_CHECK_UNPACK: case OP_TO_TEXT: case OP_JOIN_TEXT:
@@ -3178,7 +3178,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_ITER_NEXT: {
-                uint32_t have = emit_iter_next_fast(&buf, pc->r1, -1);
+                uint32_t have = pc->type == ITER_NUMBERED ? 0 : emit_iter_next_fast(&buf, pc->r1, -1);
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_arg2_imm64(&buf, (uintptr_t)orig_pc);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_next);
@@ -3188,10 +3188,16 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x39); jit_emit_byte(&buf, 0xc8); // cmp rax, rcx
                 jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x84);                          // je: the loop is over
                 jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++;
-                emit_jmp_here(&buf, have);
+                if (pc->type != ITER_NUMBERED) emit_jmp_here(&buf, have);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             }
+            case OP_ITER_INDEX:
+                emit_mov_arg1_reg(&buf, pc->r1);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_index);
+                emit_call_rax(&buf);
+                emit_mov_reg_rax(&buf, pc->r0);
+                break;
             case OP_ITER_NEXT2: {
                 uint32_t have = emit_iter_next_fast(&buf, pc->r1, pc->r2);
                 emit_mov_arg1_reg(&buf, pc->r1);
@@ -3317,7 +3323,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
             case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
             case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING: case OP_CHECK_TYPE:
-            case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
+            case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_INDEX: case OP_ITER_NEXT:
             case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
             case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA: case OP_CHECK_UNPACK: case OP_TO_TEXT: case OP_JOIN_TEXT:
@@ -3714,7 +3720,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             case OP_ITER_NEXT: {
-                uint32_t have = emit_iter_next_fast(&buf, pc->r1, -1);
+                uint32_t have = pc->type == ITER_NUMBERED ? 0 : emit_iter_next_fast(&buf, pc->r1, -1);
                 emit_mov_arg1_reg(&buf, pc->r1);
                 emit_mov_arg2_imm64(&buf, (uintptr_t)orig_pc);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_next);
@@ -3724,10 +3730,16 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x39); jit_emit_byte(&buf, 0xc8); // cmp rax, rcx
                 jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x84);                          // je: the loop is over
                 jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++;
-                emit_jmp_here(&buf, have);
+                if (pc->type != ITER_NUMBERED) emit_jmp_here(&buf, have);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
             }
+            case OP_ITER_INDEX:
+                emit_mov_arg1_reg(&buf, pc->r1);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_index);
+                emit_call_rax(&buf);
+                emit_mov_reg_rax(&buf, pc->r0);
+                break;
             case OP_ITER_NEXT2: {
                 uint32_t have = emit_iter_next_fast(&buf, pc->r1, pc->r2);
                 emit_mov_arg1_reg(&buf, pc->r1);
@@ -5146,7 +5158,7 @@ static int a64_supported(OpCode op) {
         case OP_LOAD_LOCAL: case OP_STORE_LOCAL:
         case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
         case OP_MOD: case OP_POW: case OP_NEG: case OP_CONST_STRING: case OP_CHECK_TYPE:
-        case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT:
+        case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_INDEX: case OP_ITER_NEXT:
         case OP_NOT: case OP_IN: case OP_SLICE: case OP_SKIP: case OP_STOP: case OP_ITER_NEXT2:
             case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
         case OP_SHOW: case OP_THROW: case OP_APPEND: case OP_LAMBDA: case OP_CHECK_UNPACK: case OP_TO_TEXT: case OP_JOIN_TEXT:
@@ -5559,7 +5571,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_store_reg(A, 0, pc->r0);
                 break;
             case OP_ITER_NEXT: {
-                uint32_t have = a64_iter_next_fast(A, pc->r1, -1);
+                uint32_t have = pc->type == ITER_NUMBERED ? 0 : a64_iter_next_fast(A, pc->r1, -1);
                 a64_load_reg(A, 0, pc->r1);
                 a64_mov_imm(A, 1, (uintptr_t)orig_pc);
                 a64_call(A, (const void*)jit_iter_next);
@@ -5568,10 +5580,15 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_emit(A, a64_cmp(0, 9));
                 a64_emit(A, a64_b_cond(A64_NE, 8));   /* not over: skip the exit */
                 jumps[njumps].instr_idx = pc->arg; jumps[njumps].patch_pos = a64_b_fwd(A); njumps++;
-                a64_link_here(A, have);
+                if (pc->type != ITER_NUMBERED) a64_link_here(A, have);
                 a64_store_reg(A, 0, pc->r0);
                 break;
             }
+            case OP_ITER_INDEX:
+                a64_load_reg(A, 0, pc->r1);
+                a64_call(A, (const void*)jit_iter_index);
+                a64_store_reg(A, 0, pc->r0);
+                break;
             case OP_ITER_NEXT2: {
                 uint32_t have = a64_iter_next_fast(A, pc->r1, pc->r2);
                 a64_load_reg(A, 0, pc->r1);

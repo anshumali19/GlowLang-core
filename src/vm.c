@@ -2271,6 +2271,12 @@ Value jit_iter_next(Value vit, Instruction *pc) {
         int type = GET_TYPE(coll);
         if (type == VAL_LIST) {
             List *l = AS_LIST(coll);
+            if (pc->type == ITER_NUMBERED) {
+                /* A shadowed range produced a snapshot of key/value pairs. */
+                if (it->index + 1 >= l->size) return JIT_ITER_DONE;
+                it->index += 2;
+                return l->items[it->index - 1];
+            }
             if (it->index < l->size) return l->items[it->index++];
         } else if (type == VAL_DICT) {
             Dict *d = AS_DICT(coll);
@@ -2517,6 +2523,16 @@ static int gen_save(Bytecode *bc, Value *R, Instruction *next) {
     /* An old generator now holds young values. */
     gc_write_barrier((GCObject*)g, value_none());
     return 1;
+}
+
+/* Only reached after a successful numbered step. A shadowed range
+   can return a generator or any collection that __pairs_flat snapshots. */
+Value jit_iter_index(Value vit) {
+    GCObject *obj = (GCObject*)(uintptr_t)(vit & MASK_PAYLOAD);
+    if (obj->type == OBJ_COUNTER) return value_int(((Counter*)obj)->index++);
+    Iterator *it = (Iterator*)obj;
+    if (GET_TYPE(it->iterable) == VAL_LIST) return AS_LIST(it->iterable)->items[it->index - 2];
+    return value_int(it->index++);
 }
 
 /* `for each a, b in x` walks a flat list [a0, b0, a1, b1, ...] that
@@ -3198,7 +3214,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         &&l_OP_YIELD,
         &&l_OP_CHECK_TYPE,
         &&l_OP_C_BODY,
-        &&l_OP_TO_TEXT
+        &&l_OP_TO_TEXT, &&l_OP_ITER_INDEX
     };
 #endif
 
@@ -3365,6 +3381,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         case OP_YIELD: goto l_OP_YIELD; \
         case OP_CHECK_TYPE: goto l_OP_CHECK_TYPE; \
         case OP_C_BODY: goto l_OP_C_BODY; \
+        case OP_ITER_INDEX: goto l_OP_ITER_INDEX; \
         case OP_TO_TEXT: goto l_OP_TO_TEXT; \
     }
 
@@ -4911,6 +4928,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         if (pc->arg < 0 || pc->arg >= bc->count) { pending_exception = value_string_copy("ITER_NEXT jump out of bounds"); has_exception = 1; goto l_OP_THROW; }
         pc = bc->code + pc->arg; DISPATCH();
     }
+    l_OP_ITER_INDEX: R(pc->r0) = jit_iter_index(R(pc->r1)); pc++; goto l_DISPATCH;
     l_OP_ITER_NEXT2: {
         Value _vit2 = R(pc->r1);
         Iterator *_it2 = (GET_TYPE(_vit2) == VAL_OBJECT && (_vit2 & MASK_PAYLOAD) && GET_OBJ_TYPE(_vit2) == OBJ_ITERATOR) ? (Iterator*)(uintptr_t)(_vit2 & MASK_PAYLOAD) : NULL;

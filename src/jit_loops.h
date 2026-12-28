@@ -412,6 +412,9 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_SET_PROPERTY:
             o->n = 2; o->r[0] = p->r0; o->r[1] = p->r1; o->rkind[0] = LV_OBJECT;
             return loop_field(l, p);
+        case OP_ITER_INDEX:
+            o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_COUNTER;
+            return 1;
         case OP_ITER_NEXT:
             if (p->arg >= l->head && p->arg <= l->end) return 0;   /* its end is the loop's */
             o->w = p->r0; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_ITER;

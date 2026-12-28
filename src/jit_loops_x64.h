@@ -600,6 +600,14 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             X(b, "\x48\x89"); x_at(b, RAX, RDX, (int)(p->cache[0].val - 1) * 8);   /* mov [rdx + at*8], rax */
             lc_settle(c, live, -1);
             return;
+        case OP_ITER_INDEX:
+            lc_load(b, RAX, l->reg[lc_source(c, v[0])]);
+            x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
+            x_mem(b, 0x8b, RCX, RAX, offsetof(Counter, index));
+            X(b, "\x48\xff"); x_at(b, 0, RAX, offsetof(Counter, index));   /* inc qword [rax + index] */
+            lc_mov(b, RAX, RCX); x_shift(b, X_SHL, RAX, 16);
+            lc_set_int(c, live, w);
+            return;
         case OP_ITER_NEXT:
             lc_load(b, RAX, l->reg[lc_source(c, v[0])]);
             x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
