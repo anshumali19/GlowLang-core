@@ -2260,8 +2260,9 @@ Value jit_iter_start(Value coll) {
 }
 
 /* The next item of a for-each loop, or JIT_ITER_DONE. The interpreter's
-   OP_ITER_NEXT uses it too. */
-Value jit_iter_next(Value vit) {
+   OP_ITER_NEXT uses it too. When a generator raises an error, the answer is
+   VAL_DEOPT_SENTINEL; pc is the loop's line for the stack trace. */
+Value jit_iter_next(Value vit, Instruction *pc) {
     if (GET_TYPE(vit) != VAL_OBJECT || !(vit & MASK_PAYLOAD)) return JIT_ITER_DONE;
     GCObject *obj = (GCObject*)(uintptr_t)(vit & MASK_PAYLOAD);
     if (obj->type == OBJ_ITERATOR) {
@@ -2299,11 +2300,10 @@ Value jit_iter_next(Value vit) {
                 return value_char(s + start, next - start);
             }
         } else if (glow_is_generator(coll)) {
-            /* A generator's step runs GlowLang code that may raise. Compiled
-               code leaves the loop to the interpreter before anything has
-               happened (it redoes this instruction), and the interpreter steps
-               the generator itself (OP_ITER_NEXT). */
-            return VAL_DEOPT_SENTINEL;
+            int done;
+            call_stack[call_stack_ptr - 1].pc = pc;
+            Value v = glow_gen_resume((Generator*)(uintptr_t)(coll & MASK_PAYLOAD), &done);
+            return has_exception ? VAL_DEOPT_SENTINEL : done ? JIT_ITER_DONE : v;
         }
     } else if (obj->type == OBJ_COUNTER) {
         Counter *c = (Counter*)obj;
@@ -4898,18 +4898,8 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         pc++; goto l_DISPATCH;
     }
     l_OP_ITER_NEXT: {
-        Value next;
-        Value _vit = R(pc->r1);
-        Iterator *_it = (GET_TYPE(_vit) == VAL_OBJECT && (_vit & MASK_PAYLOAD) && GET_OBJ_TYPE(_vit) == OBJ_ITERATOR) ? (Iterator*)(uintptr_t)(_vit & MASK_PAYLOAD) : NULL;
-        if (_it && glow_is_generator(_it->iterable)) {
-            int _done;
-            call_stack[my_frame_idx].pc = pc;
-            next = glow_gen_resume((Generator*)(uintptr_t)(_it->iterable & MASK_PAYLOAD), &_done);
-            if (has_exception) goto l_OP_THROW;
-            if (_done) next = JIT_ITER_DONE;
-        } else {
-            next = jit_iter_next(_vit);
-        }
+        Value next = jit_iter_next(R(pc->r1), pc);
+        if (next == VAL_DEOPT_SENTINEL) goto l_OP_THROW;
         if (next != JIT_ITER_DONE) { R(pc->r0) = next; pc++; goto l_DISPATCH; }
         if (pc->arg < 0 || pc->arg >= bc->count) { pending_exception = value_string_copy("ITER_NEXT jump out of bounds"); has_exception = 1; goto l_OP_THROW; }
         pc = bc->code + pc->arg; DISPATCH();

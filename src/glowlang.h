@@ -541,7 +541,7 @@ Value jit_to_text(Value v);
 void jit_append(Value list, Value v);
 void jit_make_closure(Instruction *pc, Value *regs, int captures);
 Value jit_iter_start(Value coll);
-Value jit_iter_next(Value it);
+Value jit_iter_next(Value it, Instruction *pc);
 extern Value jit_int_lt(Value a, Value b);
 extern Value jit_int_gt(Value a, Value b);
 extern Value jit_int_lte(Value a, Value b);
