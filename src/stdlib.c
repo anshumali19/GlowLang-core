@@ -254,7 +254,7 @@ GLOW_PLAIN_LOOPS Value jit_call_helper(FuncEntry *fe, int argc, Value *args, Ins
 /* Compiled code calling a function with a ...rest parameter: pack a copy of
    the arguments here (the buffer lives only on this path, so ordinary calls
    keep their small stack frames) and make the call. */
-static __attribute__((noinline)) Value jit_call_rest(FuncEntry *fe, int argc, Value *args, Instruction *pc) {
+static GLOW_NOINLINE Value jit_call_rest(FuncEntry *fe, int argc, Value *args, Instruction *pc) {
     Value packed[256];
     int n = argc > 256 ? 256 : argc;
     for (int i = 0; i < n; i++) packed[i] = args[i];
@@ -265,7 +265,7 @@ static __attribute__((noinline)) Value jit_call_rest(FuncEntry *fe, int argc, Va
 static Value call_nested_function(FuncEntry *fe, Closure *c, int argc, Value *args, Instruction *pc);
 /* Call fe with closure c, or NULL when it captured nothing. captures: that of
    its body when c is given; a constant, so that ordinary calls test it once. */
-GLOW_PLAIN_LOOPS static inline __attribute__((always_inline)) Value call_function(FuncEntry *fe, int captures, Closure *c, int argc, Value *args, Instruction *pc) {
+GLOW_PLAIN_LOOPS GLOW_INLINE Value call_function(FuncEntry *fe, int captures, Closure *c, int argc, Value *args, Instruction *pc) {
       if (pc && call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
       if (glow_stack_low()) {
           pending_exception = value_string_copy("Maximum recursion depth exceeded");
@@ -350,7 +350,7 @@ GLOW_PLAIN_LOOPS static inline __attribute__((always_inline)) Value call_functio
       }
 return value_none();
 }
-GLOW_PLAIN_LOOPS static __attribute__((noinline)) Value call_nested_function(FuncEntry *fe, Closure *c, int argc, Value *args, Instruction *pc) {
+GLOW_PLAIN_LOOPS static GLOW_NOINLINE Value call_nested_function(FuncEntry *fe, Closure *c, int argc, Value *args, Instruction *pc) {
     return call_function(fe, 1, c, argc, args, pc);
 }
 GLOW_PLAIN_LOOPS Value jit_call_helper(FuncEntry *fe, int argc, Value *args, Instruction *pc) {
@@ -500,7 +500,7 @@ static Value jit_construct(Class *k, int argc, Value *args, Instruction *pc) {
    machine stack for each level of a recursion. Like that function, leaves a
    call with extra arguments for a ...rest parameter to the interpreter. The
    caller has put pc in its frame. */
-GLOW_PLAIN_LOOPS __attribute__((noinline)) Value jit_call_closure(Closure *c, int argc, Value *args, Instruction *pc) {
+GLOW_PLAIN_LOOPS GLOW_NOINLINE Value jit_call_closure(Closure *c, int argc, Value *args, Instruction *pc) {
     if (!c->body) return value_none();
     if (c->body->owner && c->body->owner->rest_param && pc) return VAL_DEOPT_SENTINEL;
     if (argc > c->param_count) { glow_arity_error(c->body->owner ? c->body->owner->name : "function", argc, c->param_count); return value_none(); }
@@ -8616,7 +8616,7 @@ static FuncEntry *callee_function(Value f) {
 }
 /* A function's name for messages: "area" rather than "Shape::area". Only
    errors use it, so it is kept out of the hot code. */
-static __attribute__((cold, noinline)) const char *callee_label(FuncEntry *fe, Value f) {
+static GLOW_COLD const char *callee_label(FuncEntry *fe, Value f) {
     if (fe && fe->name && fe->name[0] == '@') return fe->name + 1;   /* decorated */
     if (fe && fe->name) {
         const char *c = strstr(fe->name, "::");

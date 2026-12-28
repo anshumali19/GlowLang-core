@@ -74,7 +74,7 @@ typedef struct { int64_t key; Value item; } SortPair;
 
 /* Merges the sorted from[i..mid) and from[mid..end) into the same places of
    to. Nobody can guess which side comes next, so it is picked without a branch. */
-static inline __attribute__((always_inline)) void merge_two(const SortPair *from, SortPair *to, int64_t i, int64_t mid, int64_t end) {
+GLOW_INLINE void merge_two(const SortPair *from, SortPair *to, int64_t i, int64_t mid, int64_t end) {
     int64_t j = mid, k = i;
     if (mid < end && from[mid].key < from[mid - 1].key) {
         /* Equal halves are merged from both ends at once, which the processor

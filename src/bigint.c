@@ -6,6 +6,16 @@
 #include <stdio.h>
 #include <math.h>
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+/* The number of zero bits above the highest set bit; x is not 0. */
+static int __builtin_clz(uint32_t x) {
+    unsigned long at;
+    _BitScanReverse(&at, x);
+    return 31 - (int)at;
+}
+#endif
+
 static BigInt* bigint_alloc(int nlimbs, int neg) {
     if (nlimbs < 1) nlimbs = 1;
     BigInt *b = (BigInt*)gc_alloc(sizeof(BigInt) + (size_t)nlimbs * sizeof(uint32_t), OBJ_BIGINT);
