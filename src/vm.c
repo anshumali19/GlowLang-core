@@ -2065,7 +2065,7 @@ static Bytecode *compile_module(const char *text, const char *file, const GlowPe
 /* ---- glowlang check: names that nothing defines ----
    Nothing runs. A name counts as defined when any code of the program or of a
    module it uses stores it, anywhere: a warning is then a mistake. */
-typedef struct { int slot, line; const char *file; } NameUse;
+typedef struct { int slot, line; const char *file; int use; } NameUse;   /* use: in `use name`, a trait or a module */
 typedef struct {
     unsigned char *known; int nslots;            /* per global slot */
     NameUse *uses; int nuses;
@@ -2086,9 +2086,10 @@ static void check_code(NameCheck *c, const Bytecode *bc, int program) {
         const Instruction *p = &bc->code[i];
         if (p->op == OP_STORE_VAR || p->op == OP_STORE_LET) check_know(c, p->arg);
         else if (p->op == OP_CLASS_DEF || p->op == OP_TRAIT_DEF) check_know(c, global_get_slot((const char*)p->ptr));
-        else if (p->op == OP_LOAD_VAR && program) {
+        else if ((p->op == OP_LOAD_VAR || p->op == OP_USE_TRAIT) && program) {
+            int use = p->op == OP_USE_TRAIT;
             c->uses = realloc(c->uses, sizeof(NameUse) * (size_t)(c->nuses + 1));
-            c->uses[c->nuses++] = (NameUse){ p->arg, p->line, p->file };
+            c->uses[c->nuses++] = (NameUse){ use ? global_get_slot((const char*)p->ptr) : p->arg, p->line, p->file, use };
         } else if (p->op == OP_USE_FILE && p->ptr) {
             int k = 0;
             while (k < c->nmods && (c->mods[k].importer != p->file || strcmp(c->mods[k].path, (const char*)p->ptr) != 0)) k++;
@@ -2146,8 +2147,12 @@ void glow_check_names(const Bytecode *main_bc) {
             const NameUse *u = &c.uses[i];
             if (u->slot < c.nslots && c.known[u->slot]) continue;
             if (i && u[-1].slot == u->slot && u[-1].line == u->line) continue;
-            const char *name = glow_vm->globals.names[u->slot], *near_name = glow_closest(name, cands, n);
-            fprintf(stderr, "Warning: %s:%d: name '%s' is not defined", u->file ? u->file : "?", u->line, name);
+            const char *name = glow_vm->globals.names[u->slot], *file;
+            char err[512];
+            char *text = u->use ? module_text(name, u->file, &file, err, sizeof err) : NULL;
+            if (text) { free(text); continue; }   /* a module in a file, as in lib/ */
+            const char *near_name = glow_closest(name, cands, n);
+            fprintf(stderr, "Warning: %s:%d: %s '%s' is not defined", u->file ? u->file : "?", u->line, u->use ? "module or trait" : "name", name);
             if (near_name) fprintf(stderr, "; did you mean '%s'?", near_name);
             fputc('\n', stderr);
         }
