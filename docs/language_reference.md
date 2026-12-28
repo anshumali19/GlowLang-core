@@ -2373,6 +2373,9 @@ than allowed. For a larger file, pass a higher integer byte limit as the
 second argument, up to 2147483647. Zero allows only empty output.
 
 ### Crypto (`crypto.`)
+`base64(data, url = false)` encodes text or a `uint8` buffer, including zero bytes.
+A slice encodes only its selected bytes. Pass `true` for unpadded base64url.
+
 `sha256(data)`, `hmac(key, data)` / `hmac_sha256` (HMAC-SHA256), `blake3(data)`: hex digests
 of the whole string, including any zero bytes. The HMAC key and data may each
 be text or a `uint8` buffer. Slices use only the selected bytes.

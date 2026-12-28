@@ -1,0 +1,20 @@
+let data = buffer.from_list([9, 251, 255, 0, 1, 8], "uint8")
+let part = data.slice(1, 4)
+show crypto.base64(part)
+show crypto.base64(part, true)
+show crypto.base64(buffer.zeros(0, "uint8")) == ""
+let zero = json.parse("\"\\u0000\"")
+show crypto.base64("a" + zero + "b")
+show crypto.base64("a" + zero, true)
+for each bad in [buffer.zeros(2, "int32"), 42, none]:
+    try:
+        show crypto.base64(bad)
+    catch e:
+        show e
+    end
+end
+try:
+    show crypto.base64()
+catch e:
+    show e
+end
