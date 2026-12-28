@@ -1,0 +1,20 @@
+http.request
+256 256 true
+3 3 true
+0 0 true
+53 53 true
+true
+10 10 true
+a redirect sends them again
+true
+true true
+the web client
+application/octet-stream true
+tcp
+sent 30000000 30000000 false
+tcp.send(data) needs text or a uint8 buffer
+tcp.send(data) needs text or a uint8 buffer
+tcp.send(data) needs text or a uint8 buffer
+tcp.send(data) needs text or a uint8 buffer
+tls
+true

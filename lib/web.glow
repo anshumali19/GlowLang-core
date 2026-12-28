@@ -1128,6 +1128,9 @@ blueprint WebClient:
         if data != none:
             if type(data) == "dict" or type(data) == "list":
                 body_str = json.stringify(data)
+            eif type(data) == "buffer" and data.dtype == "uint8":
+                body_str = data
+                headers["Content-Type"] = "application/octet-stream"
             else:
                 body_str = str(data)
             end

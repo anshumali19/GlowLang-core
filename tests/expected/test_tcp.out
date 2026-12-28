@@ -25,4 +25,4 @@ tcp.connect: seconds must be a number above 0
 tcp.connect: the host name is too long
 tcp.recv: max_bytes must be 1 or more
 tcp.recv: seconds must be a number of 0 or more
-tcp.send(text) needs text
+tcp.send(data) needs text or a uint8 buffer

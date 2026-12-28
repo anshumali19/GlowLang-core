@@ -4675,10 +4675,16 @@ static int tcp_tls_busy(GlowTcp *t) {
 Value glow_tcp_send(int argc, Value *args) {
     GlowTcp *t = AS_TCP(args[0]);
     if (t->sock < 0) return tcp_fail("tcp.send: the connection is closed");
-    if (argc < 2 || GET_TYPE(args[1]) != VAL_STRING) return tcp_fail("tcp.send(text) needs text");
-    const char *p = AS_STRING(args[1]);
-    size_t total = rope_length(args[1]), sent = 0;
+    size_t total = 0, sent = 0;
+    const char *p = argc > 1 ? (const char*)text_or_uint8_bytes(args[1], &total) : NULL;
+    if (!p) return tcp_fail("tcp.send(data) needs text or a uint8 buffer");
     if (tcp_tls_busy(t)) return value_none();
+    char *copy = NULL;
+    if (GET_TYPE(args[1]) != VAL_STRING) {   /* other threads can change a buffer while this one waits */
+        copy = malloc(total + 1);
+        if (!copy) return tcp_fail("tcp.send: out of memory");
+        p = memcpy(copy, p, total);
+    }
     if (t->ssl) t->busy = 1; else t->plain_io++;
     glow_gil_release();
     if (t->ssl) {
@@ -4688,7 +4694,8 @@ Value glow_tcp_send(int argc, Value *args) {
     } else sent = tcp_send_all((http_sock_t)t->sock, p, total);
     glow_gil_acquire();
     if (t->ssl) t->busy = 0; else t->plain_io--;
-    if (sent < total) return tcp_fail("tcp.send: the connection failed before all of the text was sent");
+    free(copy);
+    if (sent < total) return tcp_fail("tcp.send: the connection failed before all of the data was sent");
     return value_none();
 }
 
@@ -4906,7 +4913,8 @@ static int http_exchange(const HttpUrl *u, const char *method, const char *extra
     if (body && body_len) hb_add(&req, body, body_len);
     size_t sent = 0;
     while (sent < req.n) {
-        int w = ssl ? SSL_write(ssl, req.p + sent, (int)(req.n - sent)) : send(s, req.p + sent, (int)(req.n - sent), 0);
+        int part = req.n - sent < 1 << 30 ? (int)(req.n - sent) : 1 << 30;   /* both take an int */
+        int w = ssl ? SSL_write(ssl, req.p + sent, part) : send(s, req.p + sent, part, 0);
         if (w <= 0) break;
         sent += (size_t)w;
     }
@@ -5000,7 +5008,8 @@ static Value http_request_native(int argc, Value *args) {
             }
         }
         v = dict_get(o, "body");
-        if (GET_TYPE(v) == VAL_STRING) { body_len = rope_length(v); body = malloc(body_len + 1); memcpy(body, AS_STRING(v), body_len); body[body_len] = '\0'; }
+        const unsigned char *bytes = text_or_uint8_bytes(v, &body_len);
+        if (bytes) { body = malloc(body_len + 1); memcpy(body, bytes, body_len); body[body_len] = '\0'; }
         else if (GET_TYPE(v) != VAL_NONE) { char *s = value_to_new_cstring(v); body = s; body_len = s ? strlen(s) : 0; }
     }
     if (!has_ua) { const char *ua = "User-Agent: GlowLang\r\n"; hb_add(&hdrs, ua, strlen(ua)); }
