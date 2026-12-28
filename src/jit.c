@@ -107,7 +107,8 @@ static void jit_debug_compiled(Bytecode *bc, FuncEntry *fe, const char *tier, co
     if (glow_jit_debug) fprintf(stderr, "[jit] %s: %s (%zu bytes)\n", tier, name, bytes);
     if (dump_dir && code) {
         char path[1024];
-        snprintf(path, sizeof path, "%s/%s.%s.bin", dump_dir, name, tier);
+        int n = snprintf(path, sizeof path, "%s/%s.%s.bin", dump_dir, name, tier);
+        if (n < 0 || (size_t)n >= sizeof path) return;
         for (char *p = path + strlen(dump_dir) + 1; *p; p++) if (*p == ':' || *p == '/' || *p == '\\') *p = '_';
         FILE *f = fopen(path, "wb");
         if (f) { fwrite(code, 1, bytes, f); fclose(f); }
