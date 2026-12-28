@@ -10,4 +10,4 @@ GlowLang logos are the names and marks of the creators and may not be used as
 the name of modified or unrelated products.
 
 This product links to third-party libraries under their own licenses,
-including OpenSSL (Apache License 2.0) and SQLite (public domain).
+including OpenSSL (Apache License 2.0), SQLite (public domain) and zlib (zlib License).

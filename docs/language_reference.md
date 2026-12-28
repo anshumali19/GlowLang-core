@@ -842,11 +842,12 @@ The downloads include them; in a source checkout the CMake build puts them
 there (on Linux, `make lib` does too). It also needs a C compiler:
 - Linux: `cc` (or the one `CC` names), with the OpenSSL and SQLite
   development libraries (`libssl-dev` and `libsqlite3-dev` on Debian and
-  Ubuntu).
+  Ubuntu). The Linux download includes zlib in the runtime archive.
+  Building that archive from source needs `zlib1g-dev`.
 - macOS: `cc` (or the one `CC` names) from the Xcode command line tools
   (`xcode-select --install`). The library already holds OpenSSL.
 - Windows: `clang-cl` (or the one `CC` names) from LLVM, with the Visual
-  Studio C++ build tools. The library already holds OpenSSL and SQLite.
+  Studio C++ build tools. The library already holds OpenSSL, SQLite and zlib.
 
 The Microsoft Store install does not include the library.
 
@@ -2343,6 +2344,25 @@ check each allowed step with `check_counter` and atomically record the matching
 step per key before accepting. Reject steps at or below the last accepted
 step. For counter codes, advance the stored counter atomically on success.
 
+
+### Gzip (`gzip.`)
+
+`gzip.pack(data, level)` returns a uint8 buffer. The optional level is an
+integer from 0 (store without compression) to 9, with 6 as the default.
+The header has no file name and a timestamp of zero. The same input and
+level give the same bytes with the same zlib version. Use `fs.write` to
+save the buffer. `gzip.compress` is another name for `gzip.pack`.
+
+`gzip.unpack(data, limit)` returns text with the original bytes, including
+zeros. Both functions accept text or a uint8 buffer. `gzip.decompress` is
+another name for `gzip.unpack`. Concatenated members are read together.
+Incomplete data, invalid checksums or lengths, and trailing bytes raise
+an error. Empty input is invalid, but a gzip member may decode to zero bytes.
+
+The optional limit counts output bytes across all members. It defaults to
+64 MiB (67108864 bytes). A size limit error means the output is larger
+than allowed. For a larger file, pass a higher integer byte limit as the
+second argument, up to 2147483647. Zero allows only empty output.
 
 ### Crypto (`crypto.`)
 `sha256(data)`, `hmac(key, data)` / `hmac_sha256` (HMAC-SHA256), `blake3(data)`: hex digests

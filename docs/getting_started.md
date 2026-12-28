@@ -59,17 +59,18 @@ Ensure your system has the following installed:
 | `bison` | 3.5+ | Parser generator |
 | `libssl-dev` | 1.1+ | OpenSSL bindings (crypto, HTTPS) |
 | `libsqlite3-dev` | 3.30+ | SQLite database support |
+| `zlib1g-dev` | | gzip compression |
 | `make` | 4.0+ | Build automation |
 
 ### Install on Ubuntu/Debian
 ```bash
 sudo apt update
-sudo apt install gcc flex bison libssl-dev libsqlite3-dev make
+sudo apt install gcc flex bison libssl-dev libsqlite3-dev zlib1g-dev make
 ```
 
 ### Install on Fedora/RHEL
 ```bash
-sudo dnf install gcc flex bison openssl-devel sqlite-devel make
+sudo dnf install gcc flex bison openssl-devel sqlite-devel zlib-devel zlib-static make
 ```
 
 ### Install on macOS

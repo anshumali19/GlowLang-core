@@ -68,12 +68,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y flex bison libsqlite3-dev libssl-dev gcc cmake
+          sudo apt-get install -y flex bison libsqlite3-dev libssl-dev zlib1g-dev gcc cmake
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install openssl@3 flex bison coreutils
+          brew install openssl@3 zlib flex bison coreutils
           echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
           echo "$(brew --prefix flex)/bin" >> $GITHUB_PATH
 
@@ -89,7 +89,7 @@ jobs:
             if ($i -eq 4) { Write-Error "winflexbison3 could not be installed"; exit 1 }
             Start-Sleep -Seconds (20 * $i)
           }
-          vcpkg install openssl:x64-windows-static sqlite3:x64-windows-static
+          vcpkg install openssl:x64-windows-static sqlite3:x64-windows-static zlib:x64-windows-static
 
       # OpenSSL is linked statically so the binaries do not need it installed.
       - name: Build (Linux)
@@ -98,11 +98,13 @@ jobs:
           cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DOPENSSL_USE_STATIC_LIBS=TRUE
           cmake --build build --config Release --parallel
 
+          if readelf -d bin/glowlang | grep -F 'libz.so'; then exit 1; fi
+
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
           cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DOPENSSL_USE_STATIC_LIBS=TRUE \
-                -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+                -DZLIB_ROOT="$(brew --prefix zlib)" -DZLIB_LIBRARY="$(brew --prefix zlib)/lib/libz.a" -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
           cmake --build build --config Release --parallel
 
       - name: Build (Windows)

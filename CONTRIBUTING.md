@@ -24,7 +24,7 @@ file to change, and most have a small test that fails today. Your job is to make
 On Ubuntu or Debian, WSL included:
 
 ```bash
-sudo apt-get install gcc make flex bison libsqlite3-dev libssl-dev
+sudo apt-get install gcc make flex bison libsqlite3-dev libssl-dev zlib1g-dev
 git clone https://github.com/<your-name>/GlowLang-core && cd GlowLang-core    # your fork
 make                                  # builds bin/glowlang
 echo 'show "hello"' > hello.glow

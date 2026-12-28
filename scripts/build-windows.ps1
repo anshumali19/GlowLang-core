@@ -12,7 +12,7 @@
      switch, and its build is 5-16% faster on most benchmarks; the release
      and CI builds use it too (CMake -T ClangCL). If Windows Smart App
      Control blocks a fresh unsigned clang-cl build from running, use
-     -Compiler msvc. OpenSSL and SQLite are linked statically from vcpkg
+     -Compiler msvc. OpenSSL, SQLite and zlib are linked statically from vcpkg
      (x64-windows-static), so the executable needs no DLLs. A .pdb is written
      next to the executable so crash reports can name functions.
   4. Signs the result with scripts\sign-windows.ps1 (skip with -NoSign).
@@ -82,14 +82,17 @@ $candidates = if ($VcpkgRoot) { @($VcpkgRoot) } else {
     @($env:VCPKG_ROOT, (Join-Path (Split-Path -Parent $root) 'vcpkg'), (Join-Path $env:USERPROFILE 'Desktop\vcpkg')) | Where-Object { $_ }
 }
 $deps = $candidates | ForEach-Object { Join-Path $_ 'installed\x64-windows-static' } |
-    Where-Object { Test-Path (Join-Path $_ 'include\openssl\ssl.h') } | Select-Object -First 1
+    Where-Object { (Test-Path (Join-Path $_ 'include\openssl\ssl.h')) -and (Test-Path (Join-Path $_ 'include\zlib.h')) } | Select-Object -First 1
 if (-not $deps) {
-    throw "Static OpenSSL/SQLite not found (looked in: $($candidates -join ', ')). Run: vcpkg install openssl:x64-windows-static sqlite3:x64-windows-static, or pass -VcpkgRoot."
+    throw "Static OpenSSL/SQLite/zlib not found (looked in: $($candidates -join ', ')). Run: vcpkg install openssl:x64-windows-static sqlite3:x64-windows-static zlib:x64-windows-static, or pass -VcpkgRoot."
 }
 
 $sources = 'main.c', 'glowlang.tab.c', 'lex.yy.c', 'lsp.c', 'arena.c', 'jit.c', 'opt.c', 'compiler.c',
            'vm.c', 'gc.c', 'stdlib.c', 'bigint.c', 'regex.c', 'corelib.c', 'process.c', 'ffi.c', 'datetime.c', 'blake3.c', 'websocket.c', 'embed.c', 'worker.c', 'perms.c', 'fswatch.c', 'cgen.c', 'buffer.c' | ForEach-Object { "src\$_" }
-$libs = "$deps\lib\libssl.lib", "$deps\lib\libcrypto.lib", "$deps\lib\sqlite3.lib",
+# vcpkg has named the static zlib zlib.lib, zs.lib and libzs.lib.
+$zlib = 'zlib.lib', 'zs.lib', 'libzs.lib' | ForEach-Object { "$deps\lib\$_" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $zlib) { throw "The static zlib library is not in $deps\lib." }
+$libs = "$deps\lib\libssl.lib", "$deps\lib\libcrypto.lib", "$deps\lib\sqlite3.lib", $zlib,
         'ws2_32.lib', 'crypt32.lib', 'advapi32.lib', 'user32.lib', 'shell32.lib', 'dbghelp.lib'
 $objDir = "build_win\obj-$Compiler" + $(if ($DebugBuild) { '-debug' } else { '' }) + $(if ($Asan) { '-asan' } else { '' })
 New-Item -ItemType Directory -Force $objDir | Out-Null

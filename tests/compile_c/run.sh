@@ -38,4 +38,12 @@ if [ -z "$exe" ] && grep -qw fma /proc/cpuinfo 2>/dev/null; then
 fi
 check_program tests/test_buffer_params.glow tests/compile_c/expected_buffers.txt
 check_program tests/compile_c/writes.glow tests/compile_c/expected_writes.txt
+# Exchange binary data with the system gzip in both directions.
+if command -v gzip >/dev/null; then
+    gzip -nc tests/gdu_release/archive > "$tmp/input.gz" || exit 1
+    echo 'fs.write("output.gz", gzip.pack(gzip.unpack(fs.read("input.gz"))))' > "$tmp/codec.glow"
+    "$glow" build --c "$tmp/codec.glow" -o "$tmp/codec$exe" || exit 1
+    (cd "$tmp" && "./codec$exe" && gzip -dc output.gz > decoded) || exit 1
+    cmp tests/gdu_release/archive "$tmp/decoded" || exit 1
+fi
 echo "build --c: ok"

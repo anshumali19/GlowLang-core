@@ -1,0 +1,69 @@
+# The first member comes from Python gzip.compress with mtime=0.
+let member = buffer.from_list([31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 115, 100, 248, 15, 0, 104, 209, 27, 163, 3, 0, 0, 0], "uint8")
+let raw = buffer.from_list([65, 0, 255], "uint8")
+let text = gzip.unpack(member, 3)
+show text.byte_len(), crypto.hmac("key", text) == crypto.hmac("key", raw)
+let packed = gzip.pack(raw)
+show type(packed), packed.dtype, packed[3], packed[4], packed[5], packed[6], packed[7]
+show packed.to_list() == gzip.compress(text, 6).to_list()
+show gzip.decompress(packed) == text
+show gzip.unpack(gzip.pack(buffer.zeros(0, "uint8")), 0) == ""
+
+func failure(f):
+    try:
+        f()
+    catch e:
+        return str(e)
+    end
+    return "unexpected success"
+end
+
+let path = fs.join(os.temp_dir(), "glow_gzip_" + str(os.pid()) + ".gz")
+try:
+    fs.write(path, member)
+    let stream = fs.read(path)
+    fs.write(path, gzip.pack(""))
+    let empty = fs.read(path)
+    show gzip.unpack(stream + empty + stream + empty, 6) == text + text
+    show failure(lambda(): gzip.unpack(stream + stream, 5))
+    show failure(lambda(): gzip.unpack(stream + "x"))
+    fs.write(path, member.slice(0, len(member) - 1))
+    let truncated = fs.read(path)
+    show failure(lambda(): gzip.unpack(stream + truncated))
+finally:
+    fs.remove(path)
+end
+
+show failure(lambda(): gzip.unpack(""))
+show failure(lambda(): gzip.unpack(member.slice(0, len(member) - 1)))
+for each offset in [8, 4]:
+    let damaged = gzip.pack("abc")
+    damaged[len(damaged) - offset] = 123
+    show failure(lambda(): gzip.unpack(damaged))
+end
+for each invalid in [-1, 10, 1.5, true, "6"]:
+    show failure(lambda(): gzip.pack("abc", invalid))
+end
+for each invalid in [-1, 2147483648, 1.5, true]:
+    show failure(lambda(): gzip.unpack(member, invalid))
+end
+show failure(lambda(): gzip.pack(buffer.zeros(1, "int32")))
+show failure(lambda(): gzip.unpack(1))
+show failure(lambda(): gzip.pack())
+show failure(lambda(): gzip.unpack(member, 3, 0))
+
+let large = "0123456789" * 100000
+for each level in [0, 1, 6, 9]:
+    show gzip.unpack(gzip.pack(large, level), 1000000) == large
+end
+show failure(lambda(): gzip.unpack(gzip.pack(large), 999999))
+
+let shared_data = gzip.pack(large, 0)
+let results = {}
+func reader(id):
+    results[id] = gzip.unpack(shared_data) == large and gzip.unpack(gzip.pack(large)) == large
+end
+spawn reader(1)
+spawn reader(2)
+threads.join_all()
+show results[1], results[2]

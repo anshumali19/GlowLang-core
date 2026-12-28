@@ -25,12 +25,13 @@ cmake --build build --config Release --target glowlang_embed
 
 When linking your host program against `libglowlang`, link the same system
 libraries as `glowlang` itself:
-- Linux: `-lm -lpthread -lssl -lcrypto -lsqlite3 -ldl`
-- macOS: `-lm -lpthread -lsqlite3 -framework CoreServices`, with the
+- Linux: `-lm -lpthread -lssl -lcrypto -lsqlite3 -ldl` (the library holds zlib)
+- macOS: `-lm -lpthread -lsqlite3 -lz -framework CoreServices`, with the
   `bin/libglowlang.a` the full build (`cmake --build build`) makes, which
   holds OpenSSL
-- Windows (MSVC / `clang-cl` with static vcpkg OpenSSL and SQLite):
-  `libssl.lib libcrypto.lib sqlite3.lib ws2_32.lib crypt32.lib advapi32.lib user32.lib shell32.lib dbghelp.lib`
+- Windows (MSVC / `clang-cl` with static vcpkg OpenSSL, SQLite and zlib):
+  `libssl.lib libcrypto.lib sqlite3.lib libzs.lib ws2_32.lib crypt32.lib advapi32.lib user32.lib shell32.lib dbghelp.lib`
+  (older vcpkg versions call `libzs.lib` `zs.lib` or `zlib.lib`)
 
 ## Example
 

@@ -11,6 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libfl-dev \
     libsqlite3-dev \
     libssl-dev \
+    zlib1g-dev \
     libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
@@ -29,6 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     libsqlite3-0 \
     libssl3 \
+    zlib1g \
     curl \
     && rm -rf /var/lib/apt/lists/*
 

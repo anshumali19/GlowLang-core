@@ -17,7 +17,7 @@ if(MSVC)
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /STACK:536870912,4194304")
     # Statically link the MSVC C runtime so the shipped .exe has no VCRUNTIME140
     # dependency. Combined with the x64-windows-static vcpkg triplet (OpenSSL +
-    # SQLite as static libs) this produces a single self-contained binary that
+    # SQLite + zlib as static libs) this produces a single self-contained binary that
     # runs on a clean Windows machine with no external DLLs. Requires CMP0091
     # (NEW as of CMake 3.15) for CMAKE_MSVC_RUNTIME_LIBRARY to take effect.
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -87,6 +87,14 @@ if(APPLE)
     set(OPENSSL_USE_STATIC_LIBS TRUE)
 endif()
 find_package(OpenSSL REQUIRED)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # FindZLIB only gained ZLIB_USE_STATIC_LIBS in CMake 3.24.
+    find_library(ZLIB_LIBRARY NAMES libz.a)
+    if(NOT ZLIB_LIBRARY MATCHES "[.]a$")
+        message(FATAL_ERROR "Linux builds need libz.a (zlib1g-dev)")
+    endif()
+endif()
+find_package(ZLIB REQUIRED)
 # vcpkg's own SQLite package tells its Release and Debug libraries apart.
 # CMake's FindSQLite3 finds one file, and with Visual Studio (a multi-config
 # generator) vcpkg searches its debug folder first, so Release builds got the
@@ -163,6 +171,7 @@ target_link_libraries(glowlang_embed PUBLIC
     Threads::Threads
     OpenSSL::SSL   # and OpenSSL::Crypto, which it links after itself
     ${GLOW_SQLITE}
+    ZLIB::ZLIB
     ${CMAKE_DL_LIBS}
 )
 if(CUDAToolkit_FOUND)
@@ -179,6 +188,11 @@ if(NOT MSVC)
     endif()
     add_custom_command(TARGET glowlang_embed POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/glowlang_embed.h ${CMAKE_SOURCE_DIR}/bin/)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_custom_command(TARGET glowlang_embed POST_BUILD
+            COMMAND sh "${CMAKE_SOURCE_DIR}/scripts/embed-zlib.sh" "${CMAKE_AR}"
+                    $<TARGET_FILE:glowlang_embed> "${ZLIB_LIBRARY}" VERBATIM)
+    endif()
     if(APPLE)
         # fs.watch uses FSEvents.
         target_link_libraries(glowlang_embed PUBLIC "-framework CoreServices")
@@ -201,20 +215,23 @@ if(MSVC)
     target_link_libraries(glowlang PRIVATE delayimp)
     target_sources(glowlang PRIVATE src/windows.manifest)
     # `glowlang build --c` links libglowlang.lib, found next to glowlang.exe
-    # with glowlang_embed.h. It holds OpenSSL and SQLite as well, so the
+    # with glowlang_embed.h. It holds OpenSSL, SQLite and zlib as well, so the
     # Windows download can build programs without vcpkg.
     add_custom_command(TARGET glowlang POST_BUILD
         COMMAND ${CMAKE_AR} /NOLOGO /OUT:$<TARGET_FILE_DIR:glowlang>/libglowlang.lib
                 $<TARGET_FILE:glowlang_embed> $<TARGET_FILE:OpenSSL::SSL>
-                $<TARGET_FILE:OpenSSL::Crypto> $<TARGET_FILE:${GLOW_SQLITE}>
+                $<TARGET_FILE:OpenSSL::Crypto> $<TARGET_FILE:${GLOW_SQLITE}> $<TARGET_FILE:ZLIB::ZLIB>
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/glowlang_embed.h $<TARGET_FILE_DIR:glowlang>)
 elseif(APPLE)
+    if(ZLIB_LIBRARY MATCHES "[.]a$")
+        set(GLOW_MAC_ZLIB "${ZLIB_LIBRARY}")
+    endif()
     # The runtime and OpenSSL in one bin/libglowlang.a, as on Windows, so the
     # macOS download builds programs without Homebrew's OpenSSL. SQLite and
     # CoreServices come with macOS.
     add_custom_command(TARGET glowlang POST_BUILD
         COMMAND libtool -static -no_warning_for_no_symbols -o ${CMAKE_SOURCE_DIR}/bin/libglowlang.a
-                $<TARGET_FILE:glowlang_embed> $<TARGET_FILE:OpenSSL::SSL> $<TARGET_FILE:OpenSSL::Crypto>)
+                $<TARGET_FILE:glowlang_embed> $<TARGET_FILE:OpenSSL::SSL> $<TARGET_FILE:OpenSSL::Crypto> ${GLOW_MAC_ZLIB})
 endif()
 
 # A small C library tests/ffi_abi_test.glow calls through the FFI, built next
