@@ -1,0 +1,76 @@
+# Compiled code calls functions that end by calling another function. On
+# Windows the values such a call keeps were once left where C code may write.
+func even(n):
+    when n == 0:
+        return "even"
+    end
+    return odd(n - 1)
+end
+func odd(n):
+    when n == 0:
+        return "odd"
+    end
+    return even(n - 1)
+end
+
+func twice(x):
+    when x < 0:
+        return 0
+    end
+    let y = x + x
+    return y
+end
+func pass_on(x):
+    let y = x + 1
+    return twice(y)
+end
+
+func make(k):
+    func inner(x):
+        let y = x + k
+        return twice(y)
+    end
+    return inner
+end
+
+# A loop keeps where each of up to four buffers is in the same frame.
+func four_buffers(a, b, c, d, f):
+    let total = 0
+    for i in range(len(a)):
+        a[i] = b[i] + c[i]
+        d[i] = a[i] + pass_on(b[i]) + f(c[i])
+        total = total + d[i] + a[i] + b[i] + c[i]
+    end
+    return total
+end
+
+func numbers(n, step):
+    let out = buffer.zeros(n, "int32")
+    for i in range(n):
+        out[i] = i * step
+    end
+    return out
+end
+
+let f = make(5)
+let g = make(7)
+let sum = 0
+for i in range(3000):
+    sum = sum + pass_on(i) + f(i) - g(i)
+end
+show sum
+show even(10001), even(10000)
+let total = 0
+for i in range(200):
+    total = total + four_buffers(numbers(100, 1), numbers(100, 2), numbers(100, 3), numbers(100, 4), f)
+end
+show total
+# What the values must be, worked out without the calls.
+let want = 0
+for i in range(100):
+    let b = i * 2
+    let c = i * 3
+    want = want + (b + c + 2 * (b + 1) + 2 * (c + 5)) + (b + c) + b + c
+end
+show total == want * 200
+show sum == 3000 * 2999 + 3000 * 2 - 3000 * 4
