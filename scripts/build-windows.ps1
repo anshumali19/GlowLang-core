@@ -114,7 +114,7 @@ if ($Compiler -eq 'clang') {
     if ($Asan) { $flags += '-fsanitize=address' }
 } else {
     $cc = 'cl.exe'
-    $flags = $common + $opt + @('/w')
+    $flags = $common + $opt + @('/w', '/std:c11')
 }
 
 Write-Host "Compiling with $cc"

@@ -89,8 +89,12 @@ static inline int glow_int_to_text(int64_t i, char *out) {
    does not pay for the registers the rare one needs. */
 #if defined(__GNUC__) || defined(__clang__)
 #define GLOW_NOINLINE __attribute__((noinline))
+#define GLOW_COLD __attribute__((cold, noinline))   /* only errors come here */
+#define GLOW_INLINE static inline __attribute__((always_inline))
 #else
 #define GLOW_NOINLINE __declspec(noinline)
+#define GLOW_COLD __declspec(noinline)
+#define GLOW_INLINE static __forceinline
 #endif
 
 /* ================================================================
