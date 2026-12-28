@@ -1,0 +1,7 @@
+[7, 5, 1, [70, [7, 8, 2, 7, 8, 3], 14, 1, 10], "base 7", [7, 8, 9], 9, "Division by zero", "Base.first() takes 1 argument but 3 were given", "super: Middle and the classes it extends have no method 'nothing'"]
+true
+[7, 5, 1, [70, [7, 8, 2, 7, 8, 3], 14, 1, 10], "base 7", [7, 8, 9], 9, "Division by zero", "Base.first() takes 1 argument but 3 were given", "super: Middle and the classes it extends have no method 'nothing'"]
+-1498500
+-499500
+Maximum recursion depth exceeded
+-1496500

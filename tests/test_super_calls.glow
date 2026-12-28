@@ -1,0 +1,170 @@
+# Compiled code calls a parent's method directly.
+class Base:
+    func init(x, y = 5):
+        self.x = x
+        self.y = y ?? 5
+    end
+    func add(a, b = 2):
+        return [self.x, a, b]
+    end
+    func first(a):
+        when a < 2:
+            return a
+        end
+        return self.x + a
+    end
+    func fail(a):
+        throw "base " + str(a)
+    end
+    func late(a):
+        return a / 0
+    end
+    func down(n):
+        when n == 0:
+            return self.x
+        end
+        return self.down(n - 1)
+    end
+    func many(...rest):
+        return rest
+    end
+end
+class Middle extends Base:
+    func add(a, b = 3):
+        return super.add(a) + super.add(a, b)
+    end
+end
+class Child extends Middle:
+    func init(x):
+        super.init(x)
+        self.z = 1
+    end
+    func add(a):
+        let before = a * 10
+        let r = super.add(a + 1)
+        return [before, r, super.first(a), super.first(1), super.down(3)]
+    end
+    func down(n):
+        return super.down(n) + 1
+    end
+    func fail(a):
+        try:
+            super.fail(a)
+        catch e:
+            return e
+        end
+    end
+    func late(a):
+        return super.late(a)
+    end
+    func many(a):
+        return super.many(a, a + 1, a + 2)
+    end
+    func nested(a):
+        return super.first(len([super.first(when_big(a)), a]))
+    end
+    func too_many():
+        return super.first(1, 2, 3)
+    end
+    func missing():
+        return super.nothing()
+    end
+end
+func when_big(a):
+    let t = 0
+    for each i in range(3):
+        when i < a:
+            t = t + i
+        end
+    end
+    return t
+end
+func round_of(i):
+    let c = Child(i)
+    let out = [c.x, c.y, c.z, c.add(i), c.fail(i), c.many(i), c.nested(i)]
+    try:
+        c.late(i)
+    catch e:
+        out.push(str(e))
+    end
+    try:
+        c.too_many()
+    catch e:
+        out.push(str(e))
+    end
+    try:
+        c.missing()
+    catch e:
+        out.push(str(e))
+    end
+    return out
+end
+show round_of(7)
+let same = true
+every r from 1 to 3000:
+    when round_of(7) != round_of(7) or round_of(r)[0] != r or round_of(r)[3][1] != [r, r + 1, 2, r, r + 1, 3]:
+        same = false
+    end
+end
+show same
+show round_of(7)
+
+# A class that is made again: calls go to the new parent.
+let total = 0
+func values(n):
+    let made = Low()
+    let t = 0
+    every i from 1 to n:
+        t = t + made.value(i)
+    end
+    return t
+end
+every r from 1 to 3:
+    class Up:
+        func value(a):
+            return a
+        end
+    end
+    class Low extends Up:
+        func value(a):
+            return super.value(a) + 1
+        end
+    end
+    total = total + values(1000)
+end
+show total
+class Up:
+    func value(a):
+        return 0 - a
+    end
+end
+show values(1000)
+
+# Too deep: the usual error, also through super.
+class Deep:
+    func go(n):
+        return self.go(n + 1)
+    end
+end
+class Deeper extends Deep:
+    func go(n):
+        return super.go(n + 1)
+    end
+end
+try:
+    Deeper().go(0)
+catch e:
+    show e
+end
+func trace():
+    let c = Child(1)
+    c.late(3)
+end
+every r from 1 to 2000:
+    try:
+        trace()
+    catch e:
+        total = total + 1
+    end
+end
+show total

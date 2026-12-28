@@ -459,6 +459,39 @@ static int jit_calls_function(const Bytecode *bc, int i) {
     return GET_OBJ_TYPE(v) == OBJ_CLOSURE || (GET_OBJ_TYPE(v) == OBJ_BOUND_METHOD && AS_BOUND_METHOD(v)->method);
 }
 
+/* A call of a parent's method, super.m(args). It is compiled as the built-in
+   __glow_super(Parent, "m", self, args...), so self and the arguments lie side by side. */
+typedef struct {
+    FuncEntry *fe;       /* the method */
+    Value parent;        /* the class that the first argument must be */
+    Instruction call;    /* the call of the method itself, marked as OP_CALL_VALUE: self is its first argument */
+} JitSuper;
+
+/* The last instruction before i that writes register r, or NULL. */
+static const Instruction *jit_writer_before(const Bytecode *bc, int i, int r) {
+    while (--i >= 0) {
+        OpTouch t;
+        op_touch(&bc->code[i], &t);
+        if (t.w == r) return &bc->code[i];
+    }
+    return NULL;
+}
+
+/* Is instruction i such a call that can be a direct one? The code checks that
+   the parent is still the same class; the methods of a class never change. */
+static int jit_super_target(const Bytecode *bc, int i, JitSuper *s) {
+    const Instruction *p = &bc->code[i];
+    if (p->op != OP_CALL || !p->ptr || p->arg < 3 || strcmp((const char *)p->ptr, "__glow_super") != 0) return 0;
+    const Instruction *parent = jit_writer_before(bc, i, p->r2), *name = jit_writer_before(bc, i, p->r2 + 1);
+    if (!parent || parent->op != OP_LOAD_VAR || parent->arg < 0 || parent->arg >= glow_vm->globals.count || !name || name->op != OP_CONST_STRING) return 0;
+    s->parent = glow_vm->globals.values[parent->arg];
+    if (GET_TYPE(s->parent) != VAL_OBJECT || !(s->parent & MASK_PAYLOAD) || GET_OBJ_TYPE(s->parent) != OBJ_CLASS) return 0;
+    s->fe = glow_class_method(AS_CLASS(s->parent), (const char *)name->ptr);
+    s->call = *p;
+    s->call.op = OP_CALL_VALUE; s->call.r2 += 2; s->call.arg -= 2;
+    return s->fe && s->fe->body && !s->fe->rest_param && !s->fe->body->captures && s->call.arg <= s->fe->param_count + 1 && s->fe->param_count < 16;
+}
+
 /* Does this code make direct calls, so that its frame needs the thread
    state? Self-calls count only at function entry (in OSR code they are side
    exits). */
@@ -467,7 +500,8 @@ static int jit_wants_state(const Bytecode *bc, const FuncEntry *fe, int osr_mode
         const Instruction *p = &bc->code[k];
         if (p->op == OP_CALL_SELF_FAST && fe && fe->body && !osr_mode) return 1;
         if (p->op == OP_CALL && p->ptr && jit_direct_target(p, func_get((const char*)p->ptr))) return 1;
-        if (jit_method_target(p) || jit_calls_function(bc, k)) return 1;
+        JitSuper super;
+        if (jit_method_target(p) || jit_calls_function(bc, k) || jit_super_target(bc, k, &super)) return 1;
     }
     return 0;
 }
@@ -484,10 +518,11 @@ typedef struct {
 } JitSimpleCase;
 
 /* Does the call pc of fe have a simple case that needs no call? Only when
-   all the arguments are given. A method has its object before them. */
+   all the arguments are given. A method has its object before them. Not looked
+   for in a call of a parent's method (jit_super_target). */
 static int jit_simple_case(const Instruction *pc, const FuncEntry *fe, JitSimpleCase *c) {
     const Bytecode *body = fe->body;
-    if (!body || body->captures || body->exception_count || fe->rest_param || pc->arg != fe->param_count || body->count < 5) return 0;
+    if (!body || body->captures || body->exception_count || fe->rest_param || pc->op == OP_CALL_VALUE || pc->arg != fe->param_count || body->count < 5) return 0;
     const Instruction *p = body->code;
     int params = fe->param_count + (pc->op == OP_CALL_METHOD);
     if (p[0].op != OP_CONST_INT || p[0].r0 < params || p[0].arg < -32768 || p[0].arg > 32767) return 0;
@@ -1030,7 +1065,8 @@ static void emit_method_helper_call(JITBuffer *buf, const Instruction *pc) {
 /* A call that stays in compiled code. `self` is a function calling itself
    (OP_CALL_SELF_FAST); otherwise the callee is another function, known when
    this code is compiled, or a method (OP_CALL_METHOD): then the object must be
-   of the class that the call site saw last; or, with fe NULL, whatever function
+   of the class that the call site saw last; or a parent's method (the call of a
+   JitSuper); or, with fe NULL, whatever function
    or closure the called value is (jit_calls_function). The steps are those of the helper that used to
    make the call (jit_self_call_direct or jit_call_helper), done inline: a
    fresh frame above vm_stack_top with the arguments copied in (a method runs
@@ -1050,7 +1086,7 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
     Bytecode *body = fe ? fe->body : NULL;
     uint32_t slow[18], simple = 0; int nslow = 0;
     int slack = self ? 4 : 16, method = pc->op == OP_CALL_METHOD, value = !fe;
-    int args = value ? pc->arg : fe->param_count;
+    int args = value ? pc->arg : fe->param_count + (pc->op == OP_CALL_VALUE);   /* a parent's method has self as its first */
     if (method) {
         emit_mov_rax_reg(buf, pc->r1);
         jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                           // mov rdx, rax
@@ -1272,6 +1308,18 @@ static void emit_self_call_direct(JITBuffer *buf, FuncEntry *fe, Instruction *pc
         *(uint32_t*)&buf->code[jmp_done + 1] = buf->size - (jmp_done + 5);
     }
     if (simple) *(uint32_t*)&buf->code[simple + 1] = buf->size - (simple + 5);
+}
+
+/* The direct call of a parent's method. Returns the jump over the slow path, as emit_direct_call does. */
+static uint32_t emit_super_call(JITBuffer *buf, JitSuper *s, Instruction *orig_pc, int i) {
+    gc_register_constant_root(s->parent);   /* so that its address is never another object's */
+    emit_mov_rax_reg(buf, orig_pc->r2);
+    emit_mov_rcx_imm64(buf, s->parent);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xc8);                           // cmp rax, rcx
+    uint32_t slow = buf->size; jit_emit_byte(buf, 0x0f); jit_emit_byte(buf, 0x85); jit_emit_u32(buf, 0);    // jne slow
+    uint32_t done = emit_direct_call(buf, s->fe, &s->call, orig_pc, i, 0);
+    *(uint32_t*)&buf->code[slow + 2] = buf->size - (slow + 6);
+    return done;
 }
 
 /* The entry a direct call uses, placed after the function's code so that
@@ -2674,7 +2722,9 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 uint32_t len_done;
                 int len_fast = emit_len_fast(&buf, pc, i, targets, &len_done);
                 int direct_fast = x86_direct && (jit_direct_target(pc, target_fe) || jit_calls_function(bc, i));
-                uint32_t direct_done = direct_fast ? emit_direct_call(&buf, target_fe, pc, orig_pc, i, 0) : 0;
+                JitSuper super;
+                int super_fast = !direct_fast && x86_direct && jit_super_target(bc, i, &super);
+                uint32_t direct_done = super_fast ? emit_super_call(&buf, &super, orig_pc, i) : direct_fast ? emit_direct_call(&buf, target_fe, pc, orig_pc, i, 0) : 0;
                 jit_emit_byte(&buf, 0x4d); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0xe2); // mov r10, r12
                 jit_emit_byte(&buf, 0x49); jit_emit_byte(&buf, 0x81); jit_emit_byte(&buf, 0xc2); jit_emit_u32(&buf, pc->r2 * 8); // add r10, r2*8
                 emit_mov_arg4_imm64(&buf, (uintptr_t)orig_pc);
@@ -2698,7 +2748,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 emit_mov_reg_rax(&buf, pc->r0);
                 emit_exception_check(&buf, i);
                 if (len_fast) emit_jmp_here(&buf, len_done);
-                if (direct_fast) *(uint32_t*)&buf.code[direct_done + 1] = buf.size - (direct_done + 5);
+                if (direct_fast || super_fast) *(uint32_t*)&buf.code[direct_done + 1] = buf.size - (direct_done + 5);
                 break;
             }
             case OP_CALL_METHOD: {
@@ -3204,7 +3254,9 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 uint32_t len_done;
                 int len_fast = emit_len_fast(&buf, pc, i, targets, &len_done);
                 int direct_fast = x86_direct && (jit_direct_target(pc, target_fe) || jit_calls_function(bc, i));
-                uint32_t direct_done = direct_fast ? emit_direct_call(&buf, target_fe, pc, orig_pc, i, 0) : 0;
+                JitSuper super;
+                int super_fast = !direct_fast && x86_direct && jit_super_target(bc, i, &super);
+                uint32_t direct_done = super_fast ? emit_super_call(&buf, &super, orig_pc, i) : direct_fast ? emit_direct_call(&buf, target_fe, pc, orig_pc, i, 0) : 0;
                 jit_emit_byte(&buf, 0x4d); jit_emit_byte(&buf, 0x89); jit_emit_byte(&buf, 0xe2); // mov r10, r12
                 jit_emit_byte(&buf, 0x49); jit_emit_byte(&buf, 0x81); jit_emit_byte(&buf, 0xc2); jit_emit_u32(&buf, pc->r2 * 8); // add r10, r2*8
                 emit_mov_arg4_imm64(&buf, (uintptr_t)orig_pc);
@@ -3228,7 +3280,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_reg_rax(&buf, pc->r0);
                 emit_exception_check(&buf, i);
                 if (len_fast) emit_jmp_here(&buf, len_done);
-                if (direct_fast) *(uint32_t*)&buf.code[direct_done + 1] = buf.size - (direct_done + 5);
+                if (direct_fast || super_fast) *(uint32_t*)&buf.code[direct_done + 1] = buf.size - (direct_done + 5);
                 break;
             }
             case OP_CALL_METHOD: {
@@ -4458,7 +4510,7 @@ static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruct
     A64Jumps slow = {{0}, 0};
     uint32_t simple = 0;
     int method = pc->op == OP_CALL_METHOD, value = !fe, frame = (value ? 0 : body->local_count) + (self ? 4 : 16);
-    int args = value ? pc->arg : fe->param_count;
+    int args = value ? pc->arg : fe->param_count + (pc->op == OP_CALL_VALUE);   /* a parent's method has self as its first */
     if (value) {   /* x5 = its function, x6 = the closure (0 for a function that is not one), x7 = its code */
         a64_load_reg(a, 0, pc->r1);
         a64_emit(a, a64_lsr_imm(9, 0, 48));
@@ -4633,6 +4685,18 @@ static uint32_t a64_direct_call(A64 *a, FuncEntry *fe, Instruction *pc, Instruct
     if (simple) a64_link_here(a, simple);
     uint32_t done = a64_b_fwd(a);
     a64_jumps_link_here(a, &slow);
+    return done;
+}
+
+/* The direct call of a parent's method (emit_super_call). */
+static uint32_t a64_super_call(A64 *a, JitSuper *s, Instruction *orig_pc, int i) {
+    gc_register_constant_root(s->parent);   /* so that its address is never another object's */
+    a64_load_reg(a, 9, orig_pc->r2);
+    a64_mov_imm(a, 10, s->parent);
+    a64_emit(a, a64_cmp(9, 10));
+    uint32_t slow = a64_bcond_fwd(a, A64_NE);
+    uint32_t done = a64_direct_call(a, s->fe, &s->call, orig_pc, i, 0);
+    a64_link_here(a, slow);
     return done;
 }
 
@@ -4974,7 +5038,9 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 uint32_t len_done;
                 int len_fast = a64_len_fast(A, pc, i, targets, &len_done);
                 int direct = a64_direct && (jit_direct_target(pc, target_fe) || jit_calls_function(bc, i));
-                uint32_t direct_done = direct ? a64_direct_call(A, target_fe, pc, orig_pc, i, 0) : 0;
+                JitSuper super;
+                int super_fast = !direct && a64_direct && jit_super_target(bc, i, &super);
+                uint32_t direct_done = super_fast ? a64_super_call(A, &super, orig_pc, i) : direct ? a64_direct_call(A, target_fe, pc, orig_pc, i, 0) : 0;
                 a64_addr_reg(A, 2, pc->r2);
                 a64_mov_imm(A, 3, (uintptr_t)orig_pc);
                 a64_mov_imm(A, 1, (uint64_t)pc->arg);
@@ -4986,7 +5052,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_store_reg(A, 0, pc->r0);
                 a64_exception_check(A, i);
                 if (len_fast) a64_link_here(A, len_done);
-                if (direct) a64_link_here(A, direct_done);
+                if (direct || super_fast) a64_link_here(A, direct_done);
                 break;
             }
             case OP_CALL_METHOD: {
