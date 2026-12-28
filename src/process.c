@@ -2129,6 +2129,7 @@ static char *join2(const char *a, const char *b) {
     return p;
 }
 
+#ifdef _WIN32
 static int remove_entry(const char *dir, const char *name, int is_dir, void *ctx) {
     (void)is_dir;
     char *full = join2(dir, name);
@@ -2139,7 +2140,6 @@ static int remove_entry(const char *dir, const char *name, int is_dir, void *ctx
 
 static int remove_path(const char *p) {
     int kind = path_kind(p);
-#ifdef _WIN32
     wchar_t *w = to_wide(p);
     DWORD a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
     int ok = 1;
@@ -2155,18 +2155,60 @@ static int remove_path(const char *p) {
     }
     free(w);
     return ok;
-#else
-    struct stat st;
-    if (lstat(p, &st) != 0) return 1;
-    if (S_ISDIR(st.st_mode)) {
-        int ok = 1;
-        each_entry(p, remove_entry, &ok);
-        return rmdir(p) == 0 && ok;
-    }
-    (void)kind;
-    return unlink(p) == 0;
-#endif
 }
+#else
+/* Keep each parent open while walking its children. A renamed entry cannot
+   redirect the walk through a new link under the same name. */
+static int remove_at(int parent, const char *name) {
+    if (unlinkat(parent, name, 0) == 0 || errno == ENOENT) return 1;
+    if (errno != EISDIR && errno != EPERM) return 0;
+    int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == EACCES) return unlinkat(parent, name, AT_REMOVEDIR) == 0;
+        return errno == ENOENT;
+    }
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return 0; }
+    int ok = 1;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) { if (errno) ok = 0; break; }
+        const char *child = entry->d_name;
+        if (!strcmp(child, ".") || !strcmp(child, "..")) continue;
+        if (!remove_at(fd, child)) ok = 0;
+    }
+    closedir(dir);
+    return ok && (unlinkat(parent, name, AT_REMOVEDIR) == 0 || errno == ENOENT);
+}
+
+static int remove_path(const char *p) {
+    /* A trailing slash would force the kernel to resolve a final link. */
+    char *path = strdup(p);
+    if (!path) return 0;
+    size_t n = strlen(path);
+    while (n && path[n - 1] == '/') path[--n] = '\0';
+    char *slash = strrchr(path, '/');
+    const char *name = slash ? slash + 1 : path;
+    int ok = 0;
+    if (*name && strcmp(name, ".") && strcmp(name, "..")) {
+        if (slash) *slash = '\0';
+        int flags = O_DIRECTORY | O_CLOEXEC;
+#ifdef O_PATH
+        flags |= O_PATH;
+#elif defined(O_SEARCH)
+        flags |= O_SEARCH;
+#else
+        flags |= O_RDONLY;
+#endif
+        int parent = slash ? open(*path ? path : "/", flags) : AT_FDCWD;
+        ok = (parent == AT_FDCWD || parent >= 0) ? remove_at(parent, name) : errno == ENOENT;
+        if (parent >= 0) close(parent);
+    }
+    free(path);
+    return ok;
+}
+#endif
 
 /* fs.remove_all(path): deletes a file, or a directory and everything in
    it (links inside are removed, not followed). A missing path is fine. A

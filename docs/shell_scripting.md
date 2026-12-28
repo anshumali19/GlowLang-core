@@ -153,7 +153,7 @@ reachable as `shell.sh`, `shell.run`, `shell.ok`, `shell.lines`, `shell.pipe`,
 | `fs.exists`, `fs.is_file`, `fs.is_dir` | What is at a path. |
 | `fs.copy(src, dst)`, `fs.move(src, dst)` | dst may be a directory to copy or move into; `move` renames directories too. |
 | `fs.mkdirs(path)` | Creates a directory and its parents (`mkdir -p`). |
-| `fs.remove(path)`, `fs.remove_all(path)` | A file or empty directory; or a directory and everything in it (links inside are removed, not followed; a filesystem root is refused). |
+| `fs.remove(path)`, `fs.remove_all(path)` | A file or empty directory; or a directory and everything in it (links inside are removed without following them). On Linux and macOS a trailing slash on a link also removes only the link. A filesystem root is refused. |
 | `fs.glob(pattern)` | Matching paths, sorted: `*`, `?`, `[abc]`, `[a-z]` within a name, `**` for any number of directories. Names starting with `.` are only matched by a pattern starting with `.`. |
 | `fs.walk(dir)` | Every file below dir, sorted. |
 | `fs.join(a, b, ...)`, `fs.basename`, `fs.dirname`, `fs.extension`, `fs.abspath` | Path pieces. `join` uses `/`, which Windows accepts. |
