@@ -2766,6 +2766,11 @@ static Value native_glow_params(int argc, Value *args) {
     if (ot == OBJ_CLOSURE) return value_int(AS_CLOSURE(args[0])->param_count);
     return value_none();
 }
+/* How many places i, i + step, ... there are before stop. */
+static int64_t slice_count(int64_t i, int64_t stop, int64_t step) {
+    if (step > 0) return i < stop ? (stop - i - 1) / step + 1 : 0;
+    return i > stop ? (i - stop - 1) / -step + 1 : 0;
+}
 static Value slice_fail(const char *msg) { pending_exception = value_string_copy(msg); has_exception = 1; return value_none(); }
 static Value native_glow_slice(int argc, Value *args) {
     if (argc < 4) return slice_fail("slice: bad call");
@@ -2779,12 +2784,25 @@ static Value native_glow_slice(int argc, Value *args) {
         List *l = AS_LIST(obj);
         int64_t len = l->size;
         int64_t i = slice_clamp(a, ga, len, step, 1), stop = slice_clamp(b, gb, len, step, 0);
-        List *out = list_new(4);
+        int64_t n = slice_count(i, stop, step);
+        List *out = list_new((int)n);
         Value result = value_list(out);
-        for (; step > 0 ? i < stop : i > stop; i += step) list_push(out, l->items[i]);
+        for (int64_t k = 0; k < n; k++, i += step) out->items[k] = l->items[i];   /* new, so young: no write barrier */
+        out->size = (int)n;
         return result;
     }
     if (GET_TYPE(obj) == VAL_STRING) {
+        Value ascii = glow_str_flat_ascii(obj);
+        if (ascii) {
+            const char *from = AS_STRING(ascii);
+            int64_t size = (int64_t)rope_length(ascii);
+            int64_t i = slice_clamp(a, ga, size, step, 1), left = slice_count(i, slice_clamp(b, gb, size, step, 0), step);
+            char *to;
+            Value r = value_string_alloc((size_t)left, &to);
+            for (; left > 0; left--, i += step) *to++ = from[i];
+            glow_str_mark_ascii(r);
+            return r;
+        }
         const char *p = (obj & MASK_PAYLOAD) ? AS_STRING(obj) : "";
         size_t n = (obj & MASK_PAYLOAD) ? rope_length(obj) : 0;
         /* Byte offset of each character, so walking is by characters. */
@@ -2849,8 +2867,7 @@ static Value native_glow_slice_set(int argc, Value *args) {
         for (int64_t k = 0; k < tail; k++) list_push(l, rest[k]);
         free(rest);
     } else {
-        int64_t count = 0;
-        for (int64_t k = i; step > 0 ? k < stop : k > stop; k += step) count++;
+        int64_t count = slice_count(i, stop, step);
         if (count != m) {
             free(items);
             snprintf(msg, sizeof msg, "cannot assign %lld item%s to a slice of %lld place%s", (long long)m, m == 1 ? "" : "s", (long long)count, count == 1 ? "" : "s");

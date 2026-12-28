@@ -1340,6 +1340,24 @@ func hot():
     return total
 end
 same("in a hot loop", hot(), 12000)
+# ASCII text has a way of its own: each slice must match the same slice of its characters.
+let t = "abcdef"
+let whole = ["a", "b", "c", "d", "e", "f"]
+let edges = [none, -9, -6, -1, 0, 1, 5, 6, 9]
+let wrong = 0
+for each a in edges:
+    for each b in edges:
+        for each c in [-9, -6, -2, -1, 1, 2, 5, 6, 9]:
+            if t[a:b:c] != whole[a:b:c].join("") or len(t[a:b:c]) != len(whole[a:b:c]):
+                wrong = wrong + 1
+            end
+        end
+    end
+end
+same("ASCII slices", wrong, 0)
+same("joined text", ("abc" + "x" * 300)[2::-1], "cba")
+same("empty text", ""[::-1], "")
+same("zero byte", json.stringify(json.parse("\"a\\u0000b\"")[::-1]), "\"b\\u0000a\"")
 show "passed: " + str(passed) + "   failed: " + str(failed)
 if failed > 0:
     os.exit(1)
