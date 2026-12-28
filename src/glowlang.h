@@ -295,8 +295,10 @@ typedef struct {
    whole numbers; the loop is over when next is stop. */
 typedef struct {
     GCObject obj;
-    int64_t next, stop, step;
+    int64_t next, stop, step, index;
 } Counter;
+
+enum { ITER_NUMBERED = 2 };  /* OP_ITER_NEXT followed by OP_ITER_INDEX */
 
 /* What calling a function that contains `yield` returns. The function's body
    runs in the interpreter a piece at a time (glow_gen_resume): each `yield`
@@ -547,6 +549,7 @@ void jit_append(Value list, Value v);
 void jit_make_closure(Instruction *pc, Value *regs, int captures);
 Value jit_iter_start(Value coll);
 Value jit_iter_next(Value it, Instruction *pc);
+Value jit_iter_index(Value it);
 extern Value jit_int_lt(Value a, Value b);
 extern Value jit_int_gt(Value a, Value b);
 extern Value jit_int_lte(Value a, Value b);
@@ -696,6 +699,7 @@ typedef enum {
                        r1 parameters, whose GlowTypes are 2 bits each in arg (0 for a buffer),
                        as GlowType r2; carry on when it declines */
     OP_TO_TEXT,     /* r0 = r1 as a text; a small int stays, OP_JOIN_TEXT writes it */
+    OP_ITER_INDEX,  /* r0 = position of the value just taken from r1, or its key */
     OP_WHOLE,       /* r0 = the number r1 as a whole one, arg a LoopWhole; this and the next
                        only in the fast copies of loops (jit_loops.h) */
     OP_TO_FLOAT,    /* r0 = the number r1 as a float */
@@ -740,7 +744,7 @@ struct Instruction {
     unsigned char cache_next;
     long exec_count;
     unsigned short r0, r1, r2;
-    unsigned char type; // 0=Unknown, 1=Int, 2=Float, 3=String, 4=Bool; OP_ITER_NEXT: 1 = may step a Counter
+    unsigned char type; // 0=Unknown, 1=Int, 2=Float, 3=String, 4=Bool; OP_ITER_NEXT: 1 = range, 2 = numbered range
     unsigned char is_stack_alloc;
     unsigned char is_method;
     int line;

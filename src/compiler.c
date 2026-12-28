@@ -77,8 +77,7 @@ Node* newStringNode(const char *s) { Node *n = node_new(NODE_STRING_LIT); n->nam
 Node* newVarNode(const char *s) { Node *n = node_new(NODE_VAR); n->name = s; return n; }
 Node* newAssignNode(const char *s, Node *e) { Node *n = node_new(NODE_ASSIGN); n->name = s; n->left = e; return n; }
 Node* newBinOp(NodeType t, Node *l, Node *r) { Node *n = node_new(t); n->left = l; n->right = r; return n; }
-/* `for each a, b in coll:` iterates pairs(coll) — [index, item] for lists
-   and strings, [key, value] for dicts — and unpacks each pair. */
+/* A pair loop binds a key and value for dicts, an index and item otherwise. */
 Node* newPairLoopNode(const char *a, const char *b, Node *coll, Node *body) {
     static int pair_count = 0;
     char buf[48];
@@ -88,8 +87,7 @@ Node* newPairLoopNode(const char *a, const char *b, Node *coll, Node *body) {
     const char *pv2 = intern_string(buf);
     Node **args = malloc(sizeof(Node*));
     args[0] = coll;
-    /* A for-each with two hidden loop variables (second_name set): each
-       pass takes two values from the flat list __pairs_flat(coll) built. */
+    /* Keep the two results separate from names assigned in the body. */
     Node *loop = node_new(NODE_FOR_EACH);
     loop->name = pv;
     loop->second_name = pv2;
@@ -533,7 +531,7 @@ static void analyze_escapes(Bytecode *bc) {
     free(escapes);
 }
 
-static int compile_walked(Node *coll, unsigned char *counts);
+static int compile_walked(Node *expr, int pair, unsigned char *counts);
 static int compile_expr(Node *n, int target_reg);
 
 #if 0
@@ -1596,7 +1594,7 @@ static void compile_stmt(Node *n) {
         }
         case NODE_FOR_EACH: {
             unsigned char counts;
-            int coll_reg = compile_walked(n->left, &counts);
+            int coll_reg = compile_walked(n->left, n->second_name != NULL, &counts);
 
             // 1. Ensure loop variable is local and get its register
             if (compiling_func && get_local_reg(n->name) == -1) {
@@ -1631,7 +1629,13 @@ static void compile_stmt(Node *n) {
                of its own. */
             int val_reg = var_reg != -1 && !name_type(n->name) ? var_reg : next_free_reg++;
             int val2_reg = !n->second_name ? 0 : var2_reg != -1 && !name_type(n->second_name) ? var2_reg : next_free_reg++;
-            int jf_idx = bc_emit_reg(compiling_bc, n->second_name ? OP_ITER_NEXT2 : OP_ITER_NEXT, val_reg, iter_reg, val2_reg);
+            int jf_idx;
+            if (counts == ITER_NUMBERED) {
+                jf_idx = bc_emit_reg(compiling_bc, OP_ITER_NEXT, val2_reg, iter_reg, 0);
+                bc_emit_reg(compiling_bc, OP_ITER_INDEX, val_reg, iter_reg, 0);
+            } else {
+                jf_idx = bc_emit_reg(compiling_bc, n->second_name ? OP_ITER_NEXT2 : OP_ITER_NEXT, val_reg, iter_reg, val2_reg);
+            }
             compiling_bc->code[jf_idx].type = counts;
 
             if (val_reg != var_reg) emit_store_name(n->name, val_reg, OP_STORE_VAR);
@@ -2195,15 +2199,25 @@ static void compile_stmt(Node *n) {
 /* Compiles the collection of a for-each loop. A call of range goes through
    __glow_range, which gives something that counts instead of a list: the loop
    is all that ever sees it. *counts is set for the OP_ITER_NEXT of the loop. */
-static int compile_walked(Node *coll, unsigned char *counts) {
+static int compile_walked(Node *expr, int pair, unsigned char *counts) {
+    /* newPairLoopNode wraps the source in __pairs_flat. Look through it
+       for the range call, retaining the wrapper for a user-defined range. */
+    Node *coll = pair ? expr->call_args[0] : expr;
     int n = coll->call_arg_count;
     *counts = coll->type == NODE_CALL_EXPR && coll->left->type == NODE_VAR && strcmp(coll->left->name, "range") == 0 && n >= 1 && n <= 3;
-    if (!*counts) return compile_expr(coll, -1);
+    if (!*counts) return compile_expr(expr, -1);
     Node **args = arena_alloc(sizeof(Node*) * (size_t)(n + 1));
     args[0] = coll->left;
     memcpy(args + 1, coll->call_args, sizeof(Node*) * (size_t)n);
     Node *call = newCallExprNode(newVarNode(intern_string("__glow_range")), args, n + 1);
     call->line = coll->line;
+    if (pair) {
+        Node **source = arena_alloc(sizeof(Node*));
+        source[0] = call;
+        call = newCallExprNode(expr->left, source, 1);
+        call->line = expr->line;
+        *counts = ITER_NUMBERED;
+    }
     return compile_expr(call, -1);
 }
 
@@ -2736,7 +2750,7 @@ static int compile_expr(Node *n, int target_reg) {
 
             // 1. Compile the collection/iterable first (e.g. n->left)
             unsigned char counts;
-            int coll_reg = compile_walked(n->left, &counts);
+            int coll_reg = compile_walked(n->left, 0, &counts);
 
             // 2. Allocate the destination list literal register (which is `reg`)
             int idx_list = bc_emit(compiling_bc, OP_LIST_LITERAL, 0, 0);

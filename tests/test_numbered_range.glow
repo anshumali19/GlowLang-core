@@ -1,0 +1,95 @@
+# Index and value must be independent of the loop body, even after warmup.
+func walk(a, b, step):
+    let i = -1
+    let x = -2
+    let s = 0
+    for each i, x in range(a, b, step):
+        s = s + i * 3 + x
+    end
+    return [i, x, s]
+end
+every r from 1 to 400:
+    when walk(10, 1010, 2) != [499, 1008, 628750]:
+        throw "wrong position or value"
+    end
+end
+show walk(2, 2, 1), walk(4, 5, 3), walk(10, -2, -3)
+show walk(140737488355325, 140737488355327, 1)
+show walk(-140737488355328, -140737488355326, 1)
+
+func nested(n):
+    let s = 0
+    for each i, x in range(1, n):
+        when i == 2:
+            skip
+        end
+        when i == 5:
+            stop
+        end
+        for each j, y in range(x):
+            s = s + i + j + x + y
+            j = 77
+            y = 88
+        end
+        x = 90
+        i = 99
+    end
+    return [s, i, x]
+end
+show nested(8)
+func capture():
+    let out = []
+    for each i, x in range(5, 12, 2):
+        let read = lambda(): [i, x]
+        out.push(read())
+        i = -1
+        x = 0
+    end
+    return out
+end
+show capture()
+let order = []
+func arg(n):
+    order.push(n)
+    return n
+end
+for each pos, val in range(arg(2), arg(5), arg(2)):
+    show pos, val
+end
+show order
+try:
+    show walk(1, 2, 0)
+catch e:
+    show e
+end
+try:
+    show walk("x", 1, 1)
+catch e:
+    show e
+end
+
+func first(n):
+    for each i, x in range(n):
+        return [i, x]
+    end
+end
+# A direct loop can stop before a list of this size would be possible.
+show first(100000001)
+func items(n):
+    yield n
+    yield none
+end
+func collect(range):
+    let out = []
+    for each k, v in range(7):
+        out.push([k, v])
+    end
+    return out
+end
+every r from 1 to 300:
+    collect(range)
+end
+show collect(lambda(n): {"key": n})
+show collect(lambda(n): [n, n+1])
+show collect(items)
+show collect(lambda(n): "ab")

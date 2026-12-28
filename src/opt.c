@@ -64,7 +64,7 @@ void op_touch(const Instruction *p, OpTouch *t) {
         case OP_INDEX: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_IN:
             t->w = p->r0; t->n = 2; t->r[0] = p->r1; t->r[1] = p->r2;
             return;
-        case OP_BITNOT: case OP_LEN: case OP_WHOLE: case OP_SELF: case OP_MATH_SQRT: case OP_TO_FLOAT: case OP_ORD: case OP_CHR: case OP_ITER_START: case OP_GET_PROPERTY: case OP_TO_TEXT:
+        case OP_BITNOT: case OP_LEN: case OP_WHOLE: case OP_SELF: case OP_MATH_SQRT: case OP_TO_FLOAT: case OP_ORD: case OP_CHR: case OP_ITER_START: case OP_ITER_INDEX: case OP_GET_PROPERTY: case OP_TO_TEXT:
         case OP_ITER_NEXT: case OP_ITER_NEXT2:   /* writes nothing when it jumps, as the loop is over: see loop_live */
             t->w = p->r0; t->n = 1; t->r[0] = p->r1;
             return;
@@ -123,7 +123,7 @@ int op_may_write(const Instruction *p, int r) {
             return 0;
         case OP_LOAD_VAR: case OP_INDEX: case OP_SLICE: case OP_IN: case OP_GET_PROPERTY: case OP_CHECK_TYPE:
         case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR: case OP_FLOORDIV: case OP_BITNOT:
-        case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT: case OP_TO_TEXT: case OP_JOIN_TEXT:
+        case OP_LIST_LITERAL: case OP_DICT_LITERAL: case OP_ITER_START: case OP_ITER_NEXT: case OP_ITER_INDEX: case OP_TO_TEXT: case OP_JOIN_TEXT:
             return p->r0 == r;
         case OP_ITER_NEXT2: return p->r0 == r || p->r2 == r;
         case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: case OP_CALL_SELF_FAST:
