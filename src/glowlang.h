@@ -1122,6 +1122,7 @@ struct Instance {
 };
 void dict_init(Dict *d, int sz);
 Dict* dict_alloc(int sz, int stack);
+Dict* dict_copied(const Dict *src);
 void dict_free_storage(Dict *d);
 
 struct Closure {

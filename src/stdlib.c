@@ -1615,6 +1615,26 @@ static void dict_grow(Dict *d) {
     for (int e=0; e<n; e++) dict_index_insert(d, e, DICT_KEY_HASH(d, e));
 }
 
+/* A new dict with the entries of src, in order. */
+Dict* dict_copied(const Dict *src) {
+    int cap = src->capacity, whole = src->used == src->size && cap >= DICT_INLINE_CAP && cap <= 4 * (src->size + DICT_INLINE_CAP);
+    Dict *d = dict_new(whole ? cap : 2 * src->size);   /* new, so young: no write barrier */
+    if (whole) {
+        /* Nothing was removed and it is not mostly empty: the same slots and index. */
+        memcpy(d->keys, src->keys, DICT_BLOCK_SIZE(cap));
+        d->used = d->size = src->size;
+        return d;
+    }
+    for (int i = 0; i < src->used; i++) {
+        if (GET_TYPE(src->keys[i]) == VAL_NONE) continue;
+        int e = d->used++;
+        d->keys[e] = src->keys[i]; d->values[e] = src->values[i];
+        dict_index_insert(d, e, DICT_KEY_HASH(d, e));
+    }
+    d->size = d->used;
+    return d;
+}
+
 /* Add key, a flat string with its key_hash set, which d does not have. */
 static void dict_append(Dict *d, Value key, Value val) {
     gc_write_barrier((GCObject*)d, key);
