@@ -10,7 +10,7 @@ when os.platform == "windows" or process.find("python3") == none:
     os.eprint("skipped: needs a Unix terminal and python3")
     show "ok"
 otherwise:
-    for each mode in ["new", "compact"]:
+    for each mode in ["new", "compact", "linked"]:
         let r = process.run(["python3", "tests/tools/repl_pty_check.py", process.executable, mode], {"timeout": 120})
         let got = r["stdout"].replace("\r\n", "\n").strip().split("\n")
         when got != want or r["code"] != 0:

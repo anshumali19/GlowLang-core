@@ -991,12 +991,11 @@ static void repl_hist_add(const char *s) {
 /* History can contain private commands. Check the open file before
    changing its mode or truncating it, including history from older releases. */
 static FILE *repl_hist_open(int append) {
-    int fd = open(repl_hist_path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK |
-                  (append ? O_APPEND : 0), 0600);
+    int fd = open(repl_hist_path, O_WRONLY | O_CREAT | (append ? O_APPEND : 0), 0600);
     if (fd < 0) return NULL;
     struct stat st;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
-        st.st_nlink == 1 && (!(st.st_mode & 077) || fchmod(fd, 0600) == 0) &&
+    if (fstat(fd, &st) == 0 && st.st_uid == geteuid() &&
+        (!(st.st_mode & 077) || fchmod(fd, 0600) == 0) &&
         (append || ftruncate(fd, 0) == 0)) {
         FILE *f = fdopen(fd, append ? "a" : "w");
         if (f) return f;

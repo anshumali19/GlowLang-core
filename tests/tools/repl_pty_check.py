@@ -13,6 +13,12 @@ if "compact" in sys.argv:
     with open(history, "w") as f:
         f.write("old\n" * 1001)
     os.chmod(history, 0o644)
+if "linked" in sys.argv:
+    target = os.path.join(home, "commands")
+    with open(target, "w"):
+        pass
+    os.chmod(target, 0o644)
+    os.symlink(target, history)
 pid, fd = pty.fork()
 if pid == 0:
     os.umask(0)
@@ -71,5 +77,7 @@ if "compact" in sys.argv:
     lines = lines[1:]
 for line in lines:
     print("history:", line)
+if "linked" in sys.argv and not os.path.islink(history):
+    print("history link was replaced")
 if os.stat(history).st_mode & 0o077:
     print("history is not private")
