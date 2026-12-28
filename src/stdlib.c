@@ -1185,6 +1185,27 @@ rope:
     return rope_new(a, b);
 }
 
+/* The pieces joined as glow_string_concat would from left to right, but a
+   short result is built at once, without the texts in between. */
+Value glow_join_text(const Value *v, int n) {
+    char num[JOIN_TEXT_MAX][24];
+    const char *p[JOIN_TEXT_MAX];
+    size_t len[JOIN_TEXT_MAX], total = 0;
+    int flat = 0;
+    while (flat < n && concat_piece(v[flat], num[flat], &p[flat], &len[flat])) total += len[flat++];
+    if (flat < n || total > CONCAT_FLAT_MAX) {
+        Value r = v[0];
+        for (int i = 1; i < n && !has_exception; i++) r = glow_string_concat(r, v[i]);
+        return r;
+    }
+    GCString *gs = gc_alloc(sizeof(GCString) + total + 1, OBJ_STRING);
+    gs->size = (int)total;
+    char *to = gs->chars;
+    for (int i = 0; i < n; i++) { memcpy(to, p[i], len[i]); to += len[i]; }
+    *to = '\0';
+    return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
+}
+
 static uint32_t hash_string(const char *s);
 
 /* Insert an existing slot into the open-addressed name->slot index.

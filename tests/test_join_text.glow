@@ -1,0 +1,139 @@
+# Sums that contain a text and f-strings, joined in one step: every kind of
+# piece, short and long results, and the order in which pieces are worked out.
+let log = []
+let count = 0
+class Loud:
+    func init(name):
+        self.name = name
+        self.items = [1]
+    end
+    func to_string():
+        count = count + 1
+        self.items.push(count)
+        log.push(self.name)
+        return "<" + self.name + ">"
+    end
+end
+class Bad:
+    func to_string():
+        throw "no text"
+    end
+end
+func note(x):
+    log.push(str(x))
+    count = count + 10
+    return x
+end
+func pieces(a, b, c):
+    let r = []
+    r.push(a + ": " + b + " " + c)
+    r.push("[" + a + "," + b + "," + c + "]")
+    r.push(f"{a}: {b} {c}")
+    r.push(f"{a}{b}{c}")
+    r.push(f"{a}")
+    r.push("x" + (a + "y") + b)
+    return r
+end
+func order(o):
+    # to_string changes count and the list before they are read
+    let a = f"{o} {count} {o.items} {note(5)} {count}"
+    let b = "" + o + count + o.items + note(6) + count
+    return [a, b]
+end
+func sums(a, b):
+    return [a + b + "x" + a + b, "x" + a * b + (a + b), a + b + a, "x" + a, a + "x"]
+end
+func many(a, b):
+    return a + "1" + b + "2" + a + "3" + b + "4" + a + "5" + b + "6" + a + "7" + b + "8" + a + "9" + b + "10" + a + "11" + b
+end
+func grow(n):
+    let s = "start"
+    every i from 1 to n:
+        s = s + "," + i + ";"
+    end
+    return s
+end
+func caught(x):
+    let kept = "old"
+    try:
+        kept = "a" + x + "b"
+    catch e:
+        return kept + " " + e
+    end
+    return kept
+end
+func closing(x):
+    let f = lambda():
+        x = x + 1
+        return x
+    end
+    return x + "-" + f() + "-" + x
+end
+let long = "é" * 200
+let values = ["", "text", "é", 0, -1, 140737488355327, 2 ** 70, 1.5, -0.0, true, false, none, [], [1, "a", [2]], {"a": 1}, long, long + "tail" + long]
+let last = []
+for each round in range(40):
+    last = []
+    for each i in range(len(values)):
+        last.push(pieces(values[i], values[(i + 5) % len(values)], values[(i * 3 + 1) % len(values)]))
+    end
+end
+for each r in last:
+    show r
+end
+for each round in range(60):
+    log = []
+    count = 0
+    last = order(Loud("one"))
+end
+show last, log
+for each round in range(60):
+    last = [sums(1, 2), sums(1.5, 2), sums("p", 3), many("ab", 7), many(long, 1.5)]
+end
+show last
+for each round in range(30):
+    last = grow(200)
+end
+show len(last), last[0:30], last[len(last) - 12:len(last)]
+for each round in range(60):
+    last = [caught(1), caught(Bad()), closing(1)]
+end
+show last
+show f"", f"{{}}", f"{1}", f"{[x * 2 for each x in [1, 2]]}{3}", "a" + "b" + "c", type(f"{7}")
+show f"{1.23456:.2f}|{7:04d}|" + "z" + 1
+let parts = [f"{i}" + "," + i for each i in range(3)]
+show parts
+for each bad in [[1, []], [[], 1], [none, 1]]:
+    try:
+        show bad[0] + bad[1] + "x"
+    catch e:
+        show e
+    end
+end
+
+# The compiler's code array grows at 1,024 instructions. Functions of slightly
+# different length put each kind of join on the instruction that makes it grow.
+let lines = []
+for each shift in range(60):
+    lines.push("func edge" + str(shift) + "(a):")
+    lines.push("    let n = 0")
+    lines.push("    let made = []")
+    for each i in range(shift):
+        lines.push("    n = n + 1")
+    end
+    for each i in range(80):
+        lines.push("    made.push(f\"<{a}{n}>\")")
+        lines.push("    made.push(f\"" + "{a}" * 20 + "\")")
+    end
+    lines.push("    return made")
+    lines.push("end")
+    lines.push("wrong = wrong + (0 if edge" + str(shift) + "(\"x\") == [\"<x" + str(shift) + ">\", \"" + "x" * 20 + "\"] * 80 else 1)")
+end
+let path = fs.join(os.temp_dir(), "glow_join_" + str(os.pid()) + ".glow")
+fs.write(path, "let wrong = 0\n" + "\n".join(lines) + "\nshow \"wrong:\", wrong\n")
+try:
+    let r = process.run([process.executable, path], {})
+    show r["code"], r["stdout"].strip()
+finally:
+    fs.remove(path)
+end
