@@ -264,8 +264,8 @@ static int lex_identifier(void) {
 "Blueprint"            { return CLASS; }
 "trait"                { return TRAIT; }
 "extends"              { return EXTENDS; }
-"use"/[ \t]+\"[^"\n]*\"[ \t]+"with"[ \t]*"["  { lexer_use_with = 1; return USE; }
-"use"                  { return USE; }
+"use"/[ \t]+\"[^"\n]*\"[ \t]+"with"[ \t]*"["  { lexer_use_with = 1; yylval.int_val = line_num; return USE; }
+"use"                  { yylval.int_val = line_num; return USE; }
 "spawn"                { return SPAWN; }
 "whenever"             { return WHENEVER; }
 "end"                  { return END; }

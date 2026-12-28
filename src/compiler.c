@@ -1991,6 +1991,7 @@ static void compile_stmt(Node *n) {
         case NODE_IMPORT: {
             if (n->left) {   /* use "m.glow" with [...]: the list goes in r1 */
                 int r = compile_expr(n->left, -1);
+                compiling_line = n->line;
                 int idx = bc_emit(compiling_bc, OP_USE_FILE, 1, (intptr_t)n->name);
                 compiling_bc->code[idx].r1 = r;
             } else {
