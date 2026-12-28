@@ -82,14 +82,16 @@ $candidates = if ($VcpkgRoot) { @($VcpkgRoot) } else {
     @($env:VCPKG_ROOT, (Join-Path (Split-Path -Parent $root) 'vcpkg'), (Join-Path $env:USERPROFILE 'Desktop\vcpkg')) | Where-Object { $_ }
 }
 $deps = $candidates | ForEach-Object { Join-Path $_ 'installed\x64-windows-static' } |
-    Where-Object { (Test-Path (Join-Path $_ 'include\openssl\ssl.h')) -and (Test-Path (Join-Path $_ 'lib\zlib.lib')) } | Select-Object -First 1
+    Where-Object { (Test-Path (Join-Path $_ 'include\openssl\ssl.h')) -and (Test-Path (Join-Path $_ 'include\zlib.h')) } | Select-Object -First 1
 if (-not $deps) {
     throw "Static OpenSSL/SQLite/zlib not found (looked in: $($candidates -join ', ')). Run: vcpkg install openssl:x64-windows-static sqlite3:x64-windows-static zlib:x64-windows-static, or pass -VcpkgRoot."
 }
 
 $sources = 'main.c', 'glowlang.tab.c', 'lex.yy.c', 'lsp.c', 'arena.c', 'jit.c', 'opt.c', 'compiler.c',
            'vm.c', 'gc.c', 'stdlib.c', 'bigint.c', 'regex.c', 'corelib.c', 'process.c', 'ffi.c', 'datetime.c', 'blake3.c', 'websocket.c', 'embed.c', 'worker.c', 'perms.c', 'fswatch.c', 'cgen.c', 'buffer.c' | ForEach-Object { "src\$_" }
-$libs = "$deps\lib\libssl.lib", "$deps\lib\libcrypto.lib", "$deps\lib\sqlite3.lib", "$deps\lib\zlib.lib",
+# Newer zlib versions name the static library zs.lib, older ones zlib.lib.
+$zlib = "$deps\lib\zs.lib", "$deps\lib\zlib.lib" | Where-Object { Test-Path $_ } | Select-Object -First 1
+$libs = "$deps\lib\libssl.lib", "$deps\lib\libcrypto.lib", "$deps\lib\sqlite3.lib", $zlib,
         'ws2_32.lib', 'crypt32.lib', 'advapi32.lib', 'user32.lib', 'shell32.lib', 'dbghelp.lib'
 $objDir = "build_win\obj-$Compiler" + $(if ($DebugBuild) { '-debug' } else { '' }) + $(if ($Asan) { '-asan' } else { '' })
 New-Item -ItemType Directory -Force $objDir | Out-Null

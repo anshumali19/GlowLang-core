@@ -30,7 +30,8 @@ libraries as `glowlang` itself:
   `bin/libglowlang.a` the full build (`cmake --build build`) makes, which
   holds OpenSSL
 - Windows (MSVC / `clang-cl` with static vcpkg OpenSSL, SQLite and zlib):
-  `libssl.lib libcrypto.lib sqlite3.lib zlib.lib ws2_32.lib crypt32.lib advapi32.lib user32.lib shell32.lib dbghelp.lib`
+  `libssl.lib libcrypto.lib sqlite3.lib zs.lib ws2_32.lib crypt32.lib advapi32.lib user32.lib shell32.lib dbghelp.lib`
+  (older zlib versions name `zs.lib` `zlib.lib`)
 
 ## Example
 
