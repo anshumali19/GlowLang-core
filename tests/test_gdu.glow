@@ -93,6 +93,20 @@ try:
     r = gdu_run(["install"])
     show r[0], says(r[1], "is not an https URL")
 
+    # add validates without fetching. Keep every accepted address local.
+    for each addr in ["http://localhost:x@127.0.0.1", "http://127.0.0.1:80@localhost",
+                      "http://localhost:", "http://localhost:80x", "https://user@localhost",
+                      "https:///missing"]:
+        deps("")
+        r = gdu_run(["add", "--url", addr + "/sample.glow"])
+        show r[0], says(r[1], "is not an https URL")
+    end
+    for each addr in ["http://localhost", "http://127.0.0.1", base, "https://localhost/@scope"]:
+        deps("")
+        r = gdu_run(["add", "--url", addr + "/sample.glow"])
+        show r[0], fs.read(fs.join(dir, "Glow.deps")).contains(addr + "/sample.glow")
+    end
+
     show "--- install and lock"
     deps("hello@1.0.0 (" + url + ")\n")
     r = gdu_run(["install"])
