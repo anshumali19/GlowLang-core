@@ -150,7 +150,7 @@ The runtime functions under these libraries, in `crypto`:
 
 | Function | Result |
 |---|---|
-| `crypto.base64(text, url)` | Base64 text; `url = true` gives base64url without padding |
+| `crypto.base64(data, url)` | Encode text or a `uint8` buffer. `url = true` gives base64url without padding |
 | `crypto.unbase64(text)` | Decoded text (either alphabet; must decode to UTF-8 text) |
 | `crypto.random_token(n)` | `n` secure random bytes as base64url, for secrets, states and ids |
 | `crypto.sha256_b64url(text)` | SHA-256 as base64url |

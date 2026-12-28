@@ -6004,11 +6004,15 @@ static Value http_url_encode(int argc, Value *args) {
 }
 
 static Value crypto_base64_native(int argc, Value *args) {
-    const char *s; size_t n;
-    if (argc < 1 || !str_arg(args[0], &s, &n)) return jws_fail("base64", "needs text");
+    size_t n = 0;
+    const unsigned char *data = argc ? text_or_uint8_bytes(args[0], &n) : NULL;
+    if (!data) return jws_fail("base64", "needs text or a uint8 buffer");
+    /* EVP_EncodeBlock returns the padded length as an int. */
+    if (n > (INT_MAX / 4) * 3) return jws_fail("base64", "encoded text is too long");
     int url = argc > 1 && GET_TYPE(args[1]) == VAL_BOOL && AS_BOOL(args[1]);
-    char *out = b64_encode((const unsigned char*)s, n, url);
-    Value v = value_string_copy(out ? out : "");
+    char *out = b64_encode(data, n, url);
+    if (!out) return jws_fail("base64", "out of memory");
+    Value v = value_string_copy(out);
     free(out);
     return v;
 }
