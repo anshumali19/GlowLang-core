@@ -1,0 +1,49 @@
+# Compatibility fixtures from GlowLang 1.17.4.
+use "crypto"
+let pw = "fixture 1.17.4"
+let stored = "pbkdf2_sha256$600000$70u85CqjSRPu57An$JhYGbwoHFZp4MkfBaVHLdkurDn1r/F7f9A+XANiOKa8="
+let sig = "38SeC4qKScY0hEACriDnibnVVKTSZWJS3b4_99vyLkI"
+show "stored", hash.check_password(pw, stored)
+show "sha256", crypto.sha256(pw) == "6c2a442b72562042ef519950b75c37e0df711b9e26164bf1e53fa0d5ac476dfd"
+show "hmac", crypto.hmac("test key", pw) == "dfc49e0b8a8a49c634844002ae20e789b9d554a4d2656252ddbe3ff7dbf22e42"
+show "sign", crypto.sign("HS256", "test key", pw) == sig
+show "verify", crypto.verify("HS256", "test key", pw, sig)
+
+let zero = json.parse("\"\\u0000\"")
+let extra = zero + "more"
+show "record", not hash.check_password(pw, stored + extra)
+let fresh = hash.password(pw + extra)
+show "password bytes", hash.check_password(pw + extra, fresh), not hash.check_password(pw, fresh)
+
+func rejected(f):
+    try:
+        f()
+    catch e:
+        return e.contains("crypto.")
+    end
+    return false
+end
+show "hash", rejected(lambda():
+    crypto.hmac("key", "text", "sha256" + extra)
+end)
+show "encoding", rejected(lambda():
+    crypto.hmac("key", "text", "sha256", "hex" + extra)
+end)
+show "algorithm", rejected(lambda():
+    crypto.sign("HS256" + extra, "test key", pw)
+end), rejected(lambda():
+    crypto.verify("HS256" + extra, "test key", pw, sig)
+end), rejected(lambda():
+    crypto.generate_keypair("ES256" + extra)
+end)
+let pair = crypto.generate_keypair("ES256")
+let jwk = crypto.pem_to_jwk(pair["public"])
+jwk["kty"] = "EC" + extra
+show "type", rejected(lambda():
+    crypto.jwk_to_pem(jwk)
+end)
+jwk["kty"] = "EC"
+jwk["crv"] = "P-256" + extra
+show "curve", rejected(lambda():
+    crypto.jwk_to_pem(jwk)
+end)
