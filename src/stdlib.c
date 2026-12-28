@@ -1036,11 +1036,18 @@ static int64_t str_chars_if_cheap(Value v) {
 }
 
 Value rope_new(Value left, Value right) {
+    /* A rope costs nothing however long it claims to be, but a string holds
+       at most INT_MAX bytes, so reading one past that could not work. */
+    size_t length = rope_length(left) + rope_length(right);
+    if (length > INT_MAX) {
+        pending_exception = value_string_copy("Joined string is too long"); has_exception = 1;
+        return value_none();
+    }
     int64_t cl = str_chars_if_cheap(left), cr = str_chars_if_cheap(right);
     RopeNode *rn = gc_alloc(sizeof(RopeNode), OBJ_ROPE);
     /* Counted now so len() of a long concatenation needs no flattening. */
     if (cl >= 0 && cr >= 0) rn->nchars1 = cl + cr + 1;
-    rn->length = rope_length(left) + rope_length(right);
+    rn->length = length;
     rn->is_leaf = false;
     rn->internal.left = (RopeNode*)(uintptr_t)(left & MASK_PAYLOAD);
     rn->internal.right = (RopeNode*)(uintptr_t)(right & MASK_PAYLOAD);
@@ -1157,10 +1164,12 @@ Value glow_string_concat(Value a, Value b) {
     const char *pa, *pb;
     size_t la, lb;
     if (!concat_piece(a, abuf, &pa, &la)) {
+        if (GET_TYPE(a) == VAL_STRING) goto rope;
         a = value_to_string_value(a);
         if (!concat_piece(a, NULL, &pa, &la)) goto rope;
     }
     if (!concat_piece(b, bbuf, &pb, &lb)) {
+        if (GET_TYPE(b) == VAL_STRING) goto rope;
         b = value_to_string_value(b);
         if (!concat_piece(b, NULL, &pb, &lb)) goto rope;
         /* Converting b may have allocated; a's bytes did not move (the
@@ -1177,12 +1186,6 @@ Value glow_string_concat(Value a, Value b) {
 rope:
     a = value_to_string_value(a);
     b = value_to_string_value(b);
-    /* A rope costs nothing however long it claims to be, but a string holds
-       at most INT_MAX bytes, so reading one past that could not work. */
-    if (rope_length(a) + rope_length(b) > INT_MAX) {
-        pending_exception = value_string_copy("Joined string is too long"); has_exception = 1;
-        return value_none();
-    }
     return rope_new(a, b);
 }
 

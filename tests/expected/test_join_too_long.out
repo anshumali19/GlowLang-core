@@ -2,3 +2,7 @@ stopped after 29 joins: Joined string is too long
 1073741824
 plus: Joined string is too long
 1073741824
+2147483647
+append: Joined string is too long
+prepend: Joined string is too long
+2147483647
