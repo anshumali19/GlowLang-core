@@ -1,0 +1,45 @@
+refused 1 c@example.com 550 unknown recipient
+login true true
+sender true
+envelope true true true
+id true
+private true true
+headers true true true
+bodies true true true
+file true true true
+wrapped true
+local []
+plain true
+mail: all recipients refused: 450 unavailable true
+mail: all recipients refused: 550 [redacted] [redacted]
+mail: unexpected SMTP status 535
+mail: STARTTLS not offered true
+mail: unexpected SMTP status 454 true true
+mail: extra reply data true
+mail: timeout or overlong SMTP line
+mail: too many reply lines
+mail: inconsistent reply codes
+mail: invalid SMTP reply
+mail: no supported login method
+mail: local mode requires loopback
+mail: unsupported option oauth
+mail: expected a positive timeout
+mail: expected a host and mode
+mail: unsupported mode
+mail: need a user and password
+attachments mail: unsupported option attachments
+subject mail: invalid header
+to mail: invalid header
+cc mail: invalid header
+bcc mail: invalid header
+from mail: invalid header
+files mail: invalid header
+mail: invalid domain
+mail: invalid address
+mail: invalid address
+mail: invalid domain
+mail: need a recipient
+mail: need text or html
+mail: expected a text body
+mail: files must be a list
+mail: need a file name and uint8 buffer

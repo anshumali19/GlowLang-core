@@ -1,0 +1,165 @@
+use "mail"
+use "tests/modules/tls_pem.glow"
+
+let pem = fs.join(os.temp_dir(), "glow_mail_" + str(os.pid()) + ".pem")
+let listener = -1
+let transcript = []
+let message = {"from": mail.address("a@example.com", "José"),
+    "to": ["b@example.com", "c@example.com"], "cc": "d@example.com",
+    "bcc": "hidden@example.com", "subject": "茶", "text": ".one\n.\n..two",
+    "html": "<b>茶</b>", "files": [mail.file("café a.bin", buffer.from_list([7, 0, 255, 8], "uint8").slice(1, 2)),
+        mail.file("lines.bin", buffer.zeros(58, "uint8"))]}
+let config = {"host": "localhost", "ca_file": pem, "user": "u", "password": "secret", "timeout": 5}
+
+func receive(c, ending):
+    let line = ""
+    while not line.ends_with(ending):
+        let part = c.recv(4096, 5)
+        when part == none or part == "":
+            throw "unexpected close"
+        end
+        line = line + part
+    end
+    transcript.push(line)
+end
+
+func fake_tls():
+    let peer = ssl.accept(listener)
+    try:
+        peer.send("220 test\r\n")
+        receive(peer, "\r\n")
+        peer.send("250-test\r\n250 AUTH LOGIN\r\n")
+        receive(peer, "\r\n")
+        peer.send("334 user\r\n")
+        receive(peer, "\r\n")
+        peer.send("334 password\r\n")
+        receive(peer, "\r\n")
+        peer.send("235 ok\r\n")
+        receive(peer, "\r\n")
+        peer.send("250 sender\r\n")
+        every i from 1 to 4:
+            receive(peer, "\r\n")
+            when i == 2:
+                peer.send("550 unknown recipient\r\n")
+            otherwise:
+                peer.send("250 ok\r\n")
+            end
+        end
+        receive(peer, "\r\n")
+        peer.send("354 ready\r\n")
+        receive(peer, "\r\n.\r\n")
+        peer.send("250 accepted\r\n")
+        receive(peer, "\r\n")
+    finally:
+        peer.close()
+    end
+end
+
+try:
+    fs.write(pem, make_pem())
+    listener = ssl.listen(0, pem, pem)
+    config["port"] = http.port(listener)
+    spawn fake_tls()
+    let rejected = mail.send_message(config, message)
+    threads.join_all()
+    show "refused", len(rejected), rejected[0]["email"], rejected[0]["code"], rejected[0]["reason"]
+    show "login", transcript[0].starts_with("EHLO "), transcript[1:4] == ["AUTH LOGIN\r\n", "dQ==\r\n", "c2VjcmV0\r\n"]
+    show "sender", transcript[4] == "MAIL FROM:<a@example.com>\r\n"
+    show "envelope", transcript[8] == "RCPT TO:<hidden@example.com>\r\n", transcript[9] == "DATA\r\n", transcript[11] == "QUIT\r\n"
+    let wire = transcript[10]
+    show "id", re.match("\r\nMessage-ID: <[0-9a-f]{32}@example[.]com>\r\n", wire)
+    show "private", not wire.contains("hidden"), not wire.lower().contains("bcc:")
+    show "headers", wire.contains("=?UTF-8?B?Sm9zw6k=?="), wire.contains("Subject: =?UTF-8?B?6Iy2?="), wire.contains("Cc: d@example.com")
+    show "bodies", wire.contains("multipart/alternative"), wire.contains("\r\n..one\r\n..\r\n...two\r\n"), wire.contains("PGI+6Iy2PC9iPg==")
+    show "file", wire.contains("multipart/mixed"), wire.contains("filename*=UTF-8''caf%C3%A9%20a.bin"), wire.contains("\r\nAP8=\r\n")
+    show "wrapped", wire.contains("\r\n" + "A" * 76 + "\r\nAA==\r\n")
+finally:
+    http.close(listener)
+    fs.remove(pem)
+end
+
+# A loopback server that follows a script. Record what arrived before
+# rejection so the test catches an accidental plaintext fallback.
+let seen = []
+func fake_plain(script):
+    let peer = http.accept(listener)
+    try:
+        for each line in script:
+            http.send(peer, line)
+            seen.push(http.read(peer, 5))
+        end
+    finally:
+        http.close(peer)
+    end
+end
+
+let simple = {"from": "a@example.com", "to": "b@example.com", "text": "hello"}
+func attempt(server, msg):
+    try:
+        return mail.send(server, msg)
+    catch e:
+        return e
+    end
+end
+
+func conversation(mode, script):
+    seen = []
+    listener = http.listen(0)
+    try:
+        spawn fake_plain(script)
+        let server = {"host": "127.0.0.1", "port": http.port(listener), "mode": mode, "user": "u", "password": "secret", "timeout": 5}
+        let result = attempt(server, simple)
+        threads.join_all()
+        return result
+    finally:
+        http.close(listener)
+    end
+end
+
+let hello = "220 hi\r\n"
+let auth = "250-test\r\n250 AUTH PLAIN\r\n"
+let begin = [hello, auth, "235 ok\r\n", "250 ok\r\n"]
+show "local", conversation("local", begin + ["250 ok\r\n", "354 send\r\n", "250 accepted\r\n"])
+show "plain", seen[1] == "AUTH PLAIN AHUAc2VjcmV0\r\n"
+show conversation("local", begin + ["450 unavailable\r\n"]), seen[-1] == none
+show conversation("local", begin + ["550 secret c2VjcmV0\r\n"])
+show conversation("local", [hello, auth, "535 secret\r\n"])
+show conversation("starttls", [hello, auth]), seen[-1] == none
+let upgrade = [hello, "250-test\r\n250 STARTTLS\r\n"]
+show conversation("starttls", upgrade + ["454 no\r\n"]), seen[1] == "STARTTLS\r\n", seen[-1] == none
+show conversation("starttls", upgrade + ["220 go\r\n250 extra\r\n"]), seen[-1] == none
+show conversation("local", ["220 " + "x" * 508])
+show conversation("local", ["220-more\r\n" * 64])
+show conversation("local", ["220-test\r\n250 bad\r\n"])
+show conversation("local", ["bad\r\n"])
+show conversation("local", [hello, "250 hi\r\n"])
+
+let local = {"host": "127.0.0.1", "mode": "local"}
+show attempt({"host": "example.com", "mode": "local", "user": "u", "password": "secret"}, simple)
+show attempt({"host": "localhost", "oauth": true}, simple)
+show attempt({"host": "localhost", "timeout": 0}, simple)
+show attempt({"host": ""}, simple)
+show attempt({"host": "localhost", "mode": "plain"}, simple)
+show attempt({"host": "localhost", "user": "u"}, simple)
+for each key in ["attachments", "subject", "to", "cc", "bcc", "from", "files"]:
+    let bad = simple.copy()
+    bad[key] = "b@example.com\r\nBcc: c@example.com"
+    when key == "from":
+        bad[key] = {"name": "x\ny", "email": "a@example.com"}
+    eif key == "files":
+        bad[key] = [{"name": "x\ry", "data": buffer.from_list([1], "uint8")}]
+    end
+    show key, attempt(local, bad)
+end
+for each addr in ["a@-example.com", "a..b@example.com", "a b@example.com", "a@example.com>", []]:
+    let bad = simple.copy()
+    bad["to"] = addr
+    show attempt(local, bad)
+end
+show attempt(local, {"from": "a@example.com", "to": "b@example.com"})
+show attempt(local, {"from": "a@example.com", "to": "b@example.com", "text": 3})
+for each files in [false, [{"name": "bad", "data": [1]}]]:
+    let bad = simple.copy()
+    bad["files"] = files
+    show attempt(local, bad)
+end

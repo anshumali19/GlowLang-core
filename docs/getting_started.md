@@ -301,7 +301,7 @@ log.info("starting", {"port": config["server"]["port"]})
 Among them: `csv`, `toml`, `yaml`, `ini`, `xml` and `dotenv` for files and
 settings; `template`, `markdown`, `msgpack`, `schema`, `url` and `retry` for web apps;
 `cron` and `datetime` for times; `decimal` for money; `textwrap` and `humanize` for text;
-`one_time` for sign-in codes; `parallel` for worker pools across CPU cores; `log`,
+`mail` for sending email, `one_time` for sign-in codes; `parallel` for worker pools across CPU cores; `log`,
 `lru`, `collections`, `semver`, `diff`, `stats` and `re`. Each is described in
 the [language reference](language_reference.md#18-standard-library).
 
