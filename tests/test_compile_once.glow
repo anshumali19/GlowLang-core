@@ -55,6 +55,20 @@ try:
             show line.split(" (")[0]
         end
     end
+    when os.platform == "linux" and os.temp_dir().byte_len() < 960:
+        let folder = fs.join(os.temp_dir(), "glow_dump_" + str(os.pid()))
+        fs.mkdirs(folder)
+        try:
+            # The folder fits, but no complete dump name fits after it.
+            let long_dir = folder + "/." * ((1018 - folder.byte_len()) // 2)
+            let run = process.run([process.executable, path], {"env": {"GLOW_JIT_DUMP": long_dir}, "timeout": 60})
+            when run.code != 0 or len(fs.list(folder)) != 0:
+                show "unexpected truncated dump"
+            end
+        finally:
+            fs.remove_all(folder)
+        end
+    end
 finally:
     fs.remove(path)
 end
