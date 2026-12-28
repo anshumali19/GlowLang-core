@@ -1050,11 +1050,6 @@ static Value l_insert(int argc, Value *args) {
     return value_none();
 }
 
-static int list_find(List *l, Value v) {
-    for (int i = 0; i < l->size; i++) if (val_eq(l->items[i], v)) return i;
-    return -1;
-}
-
 /* Remove the first item equal to v; true when one was removed. */
 static Value l_remove(int argc, Value *args) {
     if (argc < 2) return raise("remove() needs a value");

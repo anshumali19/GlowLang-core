@@ -2656,13 +2656,24 @@ int glow_dict_store(Dict *d, Value k, Value v) {
     return 1;
 }
 
+/* The position of the first item of l that equals v, or -1. */
+int list_find(List *l, Value v) {
+    const Value *items = l->items;
+    int n = l->size;
+    if (IS_INT(v)) {
+        for (int i = 0; i < n; i++) if (items[i] == v || (!IS_INT(items[i]) && val_eq(items[i], v))) return i;
+    } else if (GET_TYPE(v) == VAL_STRING) {
+        for (int i = 0; i < n; i++) if (GET_TYPE(items[i]) == VAL_STRING && str_same(items[i], v)) return i;
+    } else {
+        for (int i = 0; i < n; i++) if (val_eq(items[i], v)) return i;
+    }
+    return -1;
+}
+
 Value glow_in(Value elem, Value coll) {
     int found = 0;
     if (GET_TYPE(coll) == VAL_LIST) {
-        List *l = AS_LIST(coll);
-        for (int i = 0; i < l->size; i++) {
-            if (val_eq(l->items[i], elem)) { found = 1; break; }
-        }
+        found = list_find(AS_LIST(coll), elem) >= 0;
     } else if (GET_TYPE(coll) == VAL_DICT) {
         /* A key whose value is none (JSON null) is still in the dict. A key
            that cannot be one (none, a list ...) is simply not in it. */
