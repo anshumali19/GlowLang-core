@@ -465,7 +465,7 @@ Needed only to work on GlowLang itself.
 
 ```bash
 # Ubuntu/Debian dependencies (macOS: brew install flex bison openssl@3 sqlite)
-sudo apt-get install gcc make flex bison libsqlite3-dev libssl-dev
+sudo apt-get install gcc make flex bison libsqlite3-dev libssl-dev zlib1g-dev
 
 make                  # bin/glowlang and bin/gdu
 ./bin/glowlang run APPS_SOFTWARES_WEBSITES_WEBAPPS_MADE_IN_GLOWLANG/softwares/systems-and-ml/hello.glow
@@ -476,7 +476,7 @@ make test             # output-checked test suite (scripts/run-tests.sh)
 
 Requirements: Visual Studio 2022+ Build Tools (C++), `win_flex` / `win_bison`
 (`winget install WinFlexBison.win_flex_bison`), and vcpkg with
-`openssl:x64-windows-static sqlite3:x64-windows-static`.
+`openssl:x64-windows-static sqlite3:x64-windows-static zlib:x64-windows-static`.
 
 ```powershell
 .\build.bat                      # builds and signs bin\glowlang.exe (see scripts\build-windows.ps1)

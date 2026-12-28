@@ -1,0 +1,32 @@
+3 true
+buffer uint8 0 0 0 0 0
+true
+true
+true
+true
+gzip.unpack: output exceeds the size limit
+gzip.unpack: invalid or incomplete gzip data
+gzip.unpack: invalid or incomplete gzip data
+gzip.unpack: invalid or incomplete gzip data
+gzip.unpack: invalid or incomplete gzip data
+gzip.unpack: invalid or incomplete gzip data
+gzip.unpack: invalid or incomplete gzip data
+gzip.pack: level must be an integer from 0 to 9
+gzip.pack: level must be an integer from 0 to 9
+gzip.pack: level must be an integer from 0 to 9
+gzip.pack: level must be an integer from 0 to 9
+gzip.pack: level must be an integer from 0 to 9
+gzip.unpack: limit must be an integer from 0 to 2147483647
+gzip.unpack: limit must be an integer from 0 to 2147483647
+gzip.unpack: limit must be an integer from 0 to 2147483647
+gzip.unpack: limit must be an integer from 0 to 2147483647
+gzip.pack: expected text or a uint8 buffer and one optional integer
+gzip.unpack: expected text or a uint8 buffer and one optional integer
+gzip.pack: expected text or a uint8 buffer and one optional integer
+gzip.unpack: expected text or a uint8 buffer and one optional integer
+true
+true
+true
+true
+gzip.unpack: output exceeds the size limit
+true true

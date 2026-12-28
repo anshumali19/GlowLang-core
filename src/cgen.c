@@ -655,7 +655,7 @@ int glow_cgen_link(const char *c_path, const char *lib_dir, const char *exe_path
     char *argv[] = { (char *)cc, "-O2", "-ffp-contract=off", inc, (char *)c_path, lib, "-o", (char *)exe_path,
                      "-lm", "-pthread", "-lsqlite3",
 #ifdef __APPLE__
-                     "-framework", "CoreServices",
+                     "-lz", "-framework", "CoreServices",
 #else
                      "-lssl", "-lcrypto", "-ldl",
 #endif

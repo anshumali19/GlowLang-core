@@ -1,5 +1,6 @@
 #include "glowlang.h"
 #include "pow5_tables.h"
+#include "gzip_codec.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3300,7 +3301,7 @@ static Value crypto_hmac_fail(const char *msg) {
     return value_none();
 }
 
-static const unsigned char *hmac_input(Value v, size_t *length) {
+static const unsigned char *text_or_uint8_bytes(Value v, size_t *length) {
     if (GET_TYPE(v) == VAL_STRING) {
         *length = rope_length(v);
         return (const unsigned char*)AS_STRING(v);
@@ -3311,12 +3312,52 @@ static const unsigned char *hmac_input(Value v, size_t *length) {
     return b->count ? b->data : (const unsigned char*)"";
 }
 
+static Value gzip_call(int argc, Value *args, int pack) {
+    size_t length = 0, used = 0;
+    const unsigned char *data = argc ? text_or_uint8_bytes(args[0], &length) : NULL;
+    int64_t option = pack ? 6 : 64 * 1024 * 1024;
+    if (argc == 2) option = GET_TYPE(args[1]) == VAL_INT ? AS_INT(args[1]) : -1;
+    const char *error = NULL;
+    unsigned char *out = NULL;
+    if (!data || argc > 2) error = "expected text or a uint8 buffer and one optional integer";
+    else if (option < 0 || option > (pack ? 9 : INT_MAX))
+        error = pack ? "level must be an integer from 0 to 9" : "limit must be an integer from 0 to 2147483647";
+    else {
+        /* A buffer can change during a GIL handoff, even through another view. */
+        unsigned char *copy = malloc(length ? length : 1);
+        if (!copy) error = "out of memory";
+        else {
+            if (length) memcpy(copy, data, length);
+            glow_gil_release();
+            error = gzip_codec(copy, length, pack ? (int)option : -1,
+                               pack ? INT_MAX : (size_t)option, &out, &used);
+            free(copy);
+            glow_gil_acquire();
+        }
+    }
+    Value result = value_none();
+    if (error) {
+        char message[160];
+        snprintf(message, sizeof message, "gzip.%s: %s", pack ? "pack" : "unpack", error);
+        pending_exception = value_string_copy(message);
+        has_exception = 1;
+    } else {
+        result = pack ? glow_buffer_copy(BUF_UINT8, (int64_t)used, out)
+                      : value_string_copy_len((const char *)out, used);
+    }
+    free(out);
+    return result;
+}
+
+static Value gzip_pack(int argc, Value *args) { return gzip_call(argc, args, 1); }
+static Value gzip_unpack(int argc, Value *args) { return gzip_call(argc, args, 0); }
+
 /* crypto.hmac(key, data, hash = "sha256", encoding = "hex") reads the
    exact bytes of each argument, including zeros and non-UTF-8 data. */
 static Value crypto_hmac_sha256(int argc, Value *args) {
     size_t key_len, data_len;
-    const unsigned char *key = argc > 0 ? hmac_input(args[0], &key_len) : NULL;
-    const unsigned char *data = argc > 1 ? hmac_input(args[1], &data_len) : NULL;
+    const unsigned char *key = argc > 0 ? text_or_uint8_bytes(args[0], &key_len) : NULL;
+    const unsigned char *data = argc > 1 ? text_or_uint8_bytes(args[1], &data_len) : NULL;
     if (!key || !data) return crypto_hmac_fail("key and data must be text or uint8 buffers");
     if (key_len > INT_MAX) return crypto_hmac_fail("the key is too long");
     const EVP_MD *md_type = EVP_sha256();
@@ -9307,6 +9348,13 @@ void std_init(void) {
     Dict *collision = dict_new(4);
     dict_set(collision, "aabb", native_func_new("aabb", native_collision_aabb));
     var_set("collision", value_dict(collision));
+
+    Dict *gzip = dict_new(4);
+    dict_set(gzip, "pack", native_func_new("pack", gzip_pack));
+    dict_set(gzip, "compress", native_func_new("compress", gzip_pack));
+    dict_set(gzip, "unpack", native_func_new("unpack", gzip_unpack));
+    dict_set(gzip, "decompress", native_func_new("decompress", gzip_unpack));
+    var_set("gzip", value_dict(gzip));
 
     Dict *crypto = dict_new(4);
     dict_set(crypto, "sha256", native_func_new("sha256", crypto_sha256));

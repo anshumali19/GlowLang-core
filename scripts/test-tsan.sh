@@ -4,7 +4,7 @@
 # Run it for every change to threads, the GIL, the GC or the JIT, on Linux
 # or WSL, from a checkout with LF line endings (see AGENTS.md).
 #   scripts/test-tsan.sh            prints the "Total:" line and any FAIL
-# Needs gcc, flex, bison, libssl-dev, libsqlite3-dev.
+# Needs gcc, flex, bison, libssl-dev, libsqlite3-dev, zlib1g-dev.
 set -u
 cd "$(dirname "$0")/.."
 make -j8 >/dev/null 2>&1 || { echo "make failed; run make to see why" >&2; exit 2; }
@@ -12,7 +12,7 @@ flex -o src/lex.yy.c src/glowlang.l && bison -Wnone -d -o src/glowlang.tab.c src
 gcc src/main.c src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c src/opt.c src/compiler.c src/vm.c \
     src/gc.c src/stdlib.c src/bigint.c src/regex.c src/corelib.c src/process.c src/ffi.c src/datetime.c \
     src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c src/fswatch.c src/cgen.c src/buffer.c -o bin/glowlang_tsan -O1 -g -lm -pthread -lssl -lcrypto \
-    -fsanitize=thread -lfl -lsqlite3 -ldl 2>/dev/null \
+    -fsanitize=thread -lfl -lsqlite3 -lz -ldl 2>/dev/null \
     || { echo "the ThreadSanitizer build failed" >&2; exit 2; }
 # Fixed addresses: with random ones a ThreadSanitizer program sometimes crashes
 # at its start inside the sandbox that test_sandbox.glow makes.

@@ -58,7 +58,7 @@ $(FFI_TESTLIB): tests/ffi/testlib.c
 	mkdir -p $(BIN_DIR)
 	$(CC) $(FFI_SHARED) -O1 tests/ffi/testlib.c -o $(FFI_TESTLIB)
 
-LDFLAGS = -lsqlite3 -ldl
+LDFLAGS = -lsqlite3 -lz -ldl
 ifeq ($(shell uname),Darwin)
 LDFLAGS += -framework CoreServices   # fs.watch uses FSEvents
 endif
@@ -192,7 +192,13 @@ BUILTINS_SEED ?= $(shell date +%s)
 fuzz-builtins: $(BIN_DIR)/glowlang_ubsan
 	python3 tools/fuzz/builtins.py --glow $(BIN_DIR)/glowlang_ubsan --seed $(BUILTINS_SEED)
 
-fuzz-all: fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins fuzz-jit
+GZIP_SECONDS ?= 600
+fuzz-gzip: tests/c_harness/fuzz_gzip.c src/gzip_codec.h
+	mkdir -p $(BIN_DIR)
+	$(CC) -O1 -g -fsanitize=address -fno-omit-frame-pointer $< -o $(BIN_DIR)/fuzz_gzip -lz
+	./$(BIN_DIR)/fuzz_gzip $(GZIP_SECONDS)
+
+fuzz-all: fuzz-gzip fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins fuzz-jit
 	@echo "All fuzzers completed successfully."
 
 # Standalone tools
@@ -215,6 +221,9 @@ lib: $(DEPS) $(CUDA_OBJ)
 	done
 	rm -f $(GLOWLANG_LIB)
 	ar rcs $(GLOWLANG_LIB) build/embed_obj/*.o $(CUDA_OBJ)
+ifeq ($(shell uname),Linux)
+	sh scripts/embed-zlib.sh "$(AR)" "$(GLOWLANG_LIB)" "$$($(CC) -print-file-name=libz.a)"
+endif
 	cp $(SRC_DIR)/glowlang_embed.h $(BIN_DIR)/
 	rm -rf build/embed_obj
 	$(clean-generated)
@@ -246,7 +255,7 @@ clean:
 # OpenSSL comes from scripts/build-wasm-openssl.sh; SQLite from Emscripten's port.
 # ffi.c is left out (no dlopen, and it needs 64-bit pointers).
 WASM_OPENSSL ?= build/wasm-openssl
-WASM_FLAGS = -O3 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=8MB -sUSE_SQLITE3=1 \
+WASM_FLAGS = -O3 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=8MB -sUSE_SQLITE3=1 -sUSE_ZLIB=1 \
              -sMODULARIZE=1 -sEXPORT_NAME=GlowLang -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 \
              -sEXPORTED_RUNTIME_METHODS=callMain,FS -sENVIRONMENT=web,worker,node \
              --embed-file lib@/lib -I$(WASM_OPENSSL)/include \
@@ -259,4 +268,4 @@ wasm: $(DEPS)
 	emcc $(filter-out $(SRC_DIR)/ffi.c,$(ALL_SRC)) -o $(BIN_DIR)/glowlang.js $(WASM_FLAGS)
 	$(clean-generated)
 
-.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins fuzz-jit fuzz-all tools verify clean wasm
+.PHONY: all lib test test-embed test-build-c test-sanitized fuzz-parser fuzz-string fuzz-inputs fuzz-net fuzz-program fuzz-formats fuzz-builtins fuzz-jit fuzz-gzip fuzz-all tools verify clean wasm

@@ -54,7 +54,7 @@ gcc src/main.c src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c s
     -o bin/glowlang_asan \
     -O1 -g -lm -pthread -lssl -lcrypto -mavx2 -msse4.2 \
     -fsanitize=address -fno-omit-frame-pointer \
-    -lfl -lsqlite3 -ldl 2>&1
+    -lfl -lsqlite3 -lz -ldl 2>&1
 
 if [ $? -eq 0 ]; then
     log "Running tests under ASan..."
@@ -77,7 +77,7 @@ gcc src/main.c src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c s
     -o bin/glowlang_tsan \
     -O1 -g -lm -pthread -lssl -lcrypto -mavx2 -msse4.2 \
     -fsanitize=thread -fno-omit-frame-pointer \
-    -lfl -lsqlite3 -ldl 2>&1
+    -lfl -lsqlite3 -lz -ldl 2>&1
 
 if [ $? -eq 0 ]; then
     log "Running tests under TSan (with ASLR disabled)..."
