@@ -1,0 +1,12 @@
+# Slicing a value that has no slices is an error, not none.
+func cut(value):
+    try:
+        return value[0:1]
+    catch e:
+        return "error"
+    end
+end
+show cut("abc"), cut([1, 2])
+for each value in [{"a": 1}, none, 5, true]:
+    show cut(value)
+end
