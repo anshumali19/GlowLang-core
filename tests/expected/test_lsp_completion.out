@@ -1,0 +1,4 @@
+true true
+The class of an object, e.g. "Dog"
+Pad a string to a width at the start: "7".pad_start(3, "0")
+true

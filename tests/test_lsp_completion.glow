@@ -1,0 +1,35 @@
+# Parse the complete replies. Quoted examples must survive JSON encoding.
+func frame(obj):
+    let body = json.stringify(obj)
+    return "Content-Length: " + str(body.byte_len()) + "\r\n\r\n" + body
+end
+
+let doc = {"uri": "file:///example.glow", "languageId": "glowlang", "version": 1, "text": "os."}
+let msgs = frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}})
+msgs = msgs + frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": doc}})
+for each column in [0, 3]:
+    let params = {"textDocument": {"uri": doc.uri}, "position": {"line": 0, "character": column}}
+    msgs = msgs + frame({"jsonrpc": "2.0", "id": column + 2, "method": "textDocument/completion", "params": params})
+end
+msgs = msgs + frame({"jsonrpc": "2.0", "id": 6, "method": "shutdown"})
+msgs = msgs + frame({"jsonrpc": "2.0", "method": "exit"})
+let r = process.run([process.executable, "--lsp"], {"input": msgs, "timeout": 30})
+for each part in r.stdout.split("Content-Length:"):
+    let at = part.find("{")
+    when at >= 0:
+        let msg = json.parse(part.slice(at, len(part)).trim())
+        when msg.has("id") and (msg.id == 2 or msg.id == 5):
+            let docs = {}
+            for each item in msg.result.items:
+                docs[item.label] = item.documentation.value
+            end
+            when msg.id == 2:
+                show docs.has("show"), docs.has("os")
+                show docs["class_name"]
+                show docs["pad_start"]
+            otherwise:
+                show docs.has("time")
+            end
+        end
+    end
+end

@@ -610,37 +610,41 @@ static void handle_completion(int id, const char *json) {
     off += snprintf(result + off, sizeof(result) - off, "{\"isIncomplete\":false,\"items\":[");
 
     int first = 1;
+    char escaped_doc[1024];
 
     if (after_dot && module_prefix[0]) {
         /* Complete module members */
         for (int i = 0; modules[i].prefix; i++) {
             if (strcmp(modules[i].prefix, module_prefix) == 0) {
+                json_escape(modules[i].doc, escaped_doc, sizeof escaped_doc);
                 if (!first) off += snprintf(result + off, sizeof(result) - off, ",");
                 off += snprintf(result + off, sizeof(result) - off,
                     "{\"label\":\"%s\",\"kind\":3,\"detail\":\"module function\","
                     "\"documentation\":{\"kind\":\"markdown\",\"value\":\"%s\"},"
                     "\"insertText\":\"%s\"}",
-                    modules[i].member, modules[i].doc, modules[i].member);
+                    modules[i].member, escaped_doc, modules[i].member);
                 first = 0;
             }
         }
     } else {
         /* Complete keywords */
         for (int i = 0; keywords[i].name; i++) {
+            json_escape(keywords[i].documentation, escaped_doc, sizeof escaped_doc);
             if (!first) off += snprintf(result + off, sizeof(result) - off, ",");
             off += snprintf(result + off, sizeof(result) - off,
                 "{\"label\":\"%s\",\"kind\":%d,\"detail\":\"%s\","
                 "\"documentation\":{\"kind\":\"markdown\",\"value\":\"%s\"}}",
-                keywords[i].name, keywords[i].kind, keywords[i].detail, keywords[i].documentation);
+                keywords[i].name, keywords[i].kind, keywords[i].detail, escaped_doc);
             first = 0;
         }
         /* Complete built-in functions */
         for (int i = 0; builtins[i].name; i++) {
+            json_escape(builtins[i].documentation, escaped_doc, sizeof escaped_doc);
             if (!first) off += snprintf(result + off, sizeof(result) - off, ",");
             off += snprintf(result + off, sizeof(result) - off,
                 "{\"label\":\"%s\",\"kind\":%d,\"detail\":\"%s\","
                 "\"documentation\":{\"kind\":\"markdown\",\"value\":\"%s\"}}",
-                builtins[i].name, builtins[i].kind, builtins[i].detail, builtins[i].documentation);
+                builtins[i].name, builtins[i].kind, builtins[i].detail, escaped_doc);
             first = 0;
         }
         /* Complete module names */
@@ -655,11 +659,12 @@ static void handle_completion(int id, const char *json) {
             "Typed number buffers (zeros, from_list, shared)"
         };
         for (int i = 0; mod_names[i]; i++) {
+            json_escape(mod_docs[i], escaped_doc, sizeof escaped_doc);
             if (!first) off += snprintf(result + off, sizeof(result) - off, ",");
             off += snprintf(result + off, sizeof(result) - off,
                 "{\"label\":\"%s\",\"kind\":9,\"detail\":\"module\","
                 "\"documentation\":{\"kind\":\"markdown\",\"value\":\"%s\"}}",
-                mod_names[i], mod_docs[i]);
+                mod_names[i], escaped_doc);
             first = 0;
         }
     }
