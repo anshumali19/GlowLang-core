@@ -1286,13 +1286,27 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x08);     // mov [rax + 8], rcx (frame.pc)
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x01);                               // inc dword [r9]
 
+    /* On Windows a called C function may write to the 32 bytes above its
+       return address, and a tail call jumps into C with this return address.
+       So nothing may be pushed here: rdx waits in rsi, and the closure or else
+       r11 in rdi, which compiled code and C both keep there. */
+#ifndef GLOW_JIT_WIN64
     jit_emit_byte(buf, 0x52);                                                                                   // push rdx
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x53);                                                         // push r11
+#endif
     if (value) {   /* the closure it runs with (jit_enter); the caller's waits on the machine stack */
         jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x4b); jit_emit_byte(buf, JTS_CLOSURE);// mov r9, [r11 + closure]
+#ifdef GLOW_JIT_WIN64
+        jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x39); // mov rdi, [r9]
+#else
         jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x31); jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0xff); jit_emit_byte(buf, 0x31);// push [r9], twice: rsp stays aligned
+#endif
         jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x31);                           // mov [r9], rsi
     }
+#ifdef GLOW_JIT_WIN64
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd6); // mov rsi, rdx
+    if (!value) { jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xdf); } // mov rdi, r11
+#endif
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd0);                               // mov rax, r10 (callee's registers)
     jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xd9);                               // mov rcx, r11 (thread state)
     if (!self) {
@@ -1305,9 +1319,17 @@ static uint32_t emit_direct_call(JITBuffer *buf, FuncEntry *fe, Instruction *pc,
         x86_self_calls[x86_self_call_count++] = buf->size;
         jit_emit_u32(buf, 0);
     }
+#ifdef GLOW_JIT_WIN64
+    if (value) {
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xf9); // mov rcx, rdi (the caller's closure)
+        jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x5c); jit_emit_byte(buf, 0x24); jit_emit_byte(buf, (uint8_t)(0x30 + 16 * x86_loop_slots)); // mov r11, [rsp + 48 + the loop slots] (the state slot)
+    } else { jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xfb); } // mov r11, rdi
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xf2); // mov rdx, rsi
+#else
     if (value) { jit_emit_byte(buf, 0x59); jit_emit_byte(buf, 0x59); }   // pop rcx, twice (the caller's closure)
     jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x5b);                                                         // pop r11
     jit_emit_byte(buf, 0x5a);                                                                                   // pop rdx
+#endif
     if (value) {
         jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x43); jit_emit_byte(buf, JTS_CLOSURE);// mov r8, [r11 + closure]
         jit_emit_byte(buf, 0x49); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0x08);                           // mov [r8], rcx
