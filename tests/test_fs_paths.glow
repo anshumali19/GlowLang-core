@@ -15,6 +15,31 @@ try:
     show fs.remove(file), fs.remove(file), fs.exists(file), fs.size(file), fs.stat(file), fs.list(dir)
     show fs.exists(5), fs.size(none), fs.stat([1]), fs.list(5), fs.mkdir(5), fs.remove(5)
 
+    when os.platform != "windows":
+        let folder = fs.join(dir, "nested")
+        let link = fs.join(dir, "alias")
+        fs.mkdirs(folder)
+        let kept = fs.join(folder, "kept")
+        fs.write(kept, "keep")
+        let made = process.run(["ln", "-s", folder, link])
+        when made.code != 0:
+            show made.stderr
+        end
+        fs.remove_all(link + "/")
+        when fs.exists(link) or fs.read(kept) != "keep":
+            show "expected only the link to be removed"
+        end
+        let inside = fs.join(dir, "tree")
+        fs.mkdirs(inside)
+        made = process.run(["ln", "-s", folder, fs.join(inside, "link")])
+        when made.code != 0:
+            show made.stderr
+        end
+        fs.remove_all(inside)
+        when fs.exists(inside) or fs.read(kept) != "keep":
+            show "expected the linked folder to stay"
+        end
+    end
     let big = fs.join(dir, "big")
     when os.platform == "windows":
         process.run(["fsutil", "file", "createnew", big, "3221225472"])
