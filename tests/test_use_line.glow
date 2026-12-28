@@ -1,0 +1,19 @@
+# A missing file in `use` is reported on the line of the `use`.
+let path = "tests/use_line_program.glow"
+
+# The line that the message names.
+func line_of(args):
+    let r = process.run(args)
+    let after = (r["stdout"] + r["stderr"]).split("use_line_program.glow:")
+    return after[1][0:1]
+end
+
+try:
+    for each text in ["use \"nofile.glow\"\nshow 1\n", "show 1\n\nuse \"nofile.glow\"\nshow 2\n", "show 1\nuse \"nofile.glow\" with [\"read:data/\",\n    \"env:HOME\"]\nshow 2\n"]:
+        fs.write(path, text)
+        show "run", line_of([process.executable, path])
+        show "check", line_of([process.executable, "check", path])
+    end
+finally:
+    fs.remove(path)
+end
