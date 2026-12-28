@@ -9,8 +9,11 @@ under test makes the fast copy of a loop at once (LOOP_HOT_ROUNDS=1), so that
 short programs reach it. A third of the programs also run with a garbage
 collection after every 64 KB of allocation, which checks the heap each time.
 
-A program whose outputs differ is saved as fuzz-jit-SEED.glow, with every line
-removed that is not needed to show the difference.
+One in ten has a function with 80 to 400 more statements, so that the
+compiler's arrays grow while it works.
+
+A program that crashes, or whose outputs differ, is saved as
+fuzz-jit-SEED.glow, with every line removed that is not needed to show it.
 
     make fuzz-jit                                    # one minute
     make fuzz-jit JIT_SECONDS=3600
@@ -137,6 +140,9 @@ class Gen:
             (2, lambda: f"({e()} * {r.choice(['1e15', '94906267.0', '4.5e15', '1.5e18', '1e19'])})"),
             (6, lambda: f"h2({e()}, {e()})"))
 
+    def atom_name(self):
+        return self.r.choice(self.names[self.r.choice(KINDS)])
+
     def text(self, d):
         r = self.r
         e = lambda: self.expr("text", d)
@@ -147,7 +153,9 @@ class Gen:
             (6, lambda: f"str({self.expr(r.choice(KINDS), 2)})"),
             (5, lambda: f"{e()}.{r.choice(['upper', 'trim'])}()"),
             (6, lambda: f"chr({self.expr('int', d)} % {r.choice(['128', '90', '300'])})"),
-            (8, lambda: f"h3({e()}, {e()})"))
+            (8, lambda: f"h3({e()}, {e()})"),
+            (8, lambda: 'f"' + "".join("{%s}%s" % (self.atom_name(), r.choice(["", "-", ", "])) for _ in range(r.choice([1, 2, 3, 5, 20]))) + '"'),
+            (4, lambda: "(" + " + ".join(['"="'] + [self.atom_name() for _ in range(r.choice([2, 3, 5, 20]))]) + ")"))
 
     def bool(self, d):
         r = self.r
@@ -411,6 +419,9 @@ class Gen:
         self.put(0, f"func f{k}(n, x, s, g, xs, ys, ts, gs, zs, os):")
         self.put(1, "let m = 0", "let y = 0.5", 'let c = "a"', "let p = os[0]", "let q = os[1]", "let l = ts",
                  r.choice(['let d = {"a": 1, "b": 2}', 'let d = json.parse("{\\"b\\": 1, \\"a\\": 2}")']), 'let b = buffer.zeros(6, "int32")')
+        if r.random() < 0.05:
+            for _ in range(r.randint(80, 400)):
+                self.assign(1)
         for _ in range(r.randint(1, 2)):
             self.loop(1, 0)
         self.put(1, "return [n, m, x, y, c, g, type(n), type(x), type(c), d, b.to_list(), p.all(), q.all()]")
@@ -471,11 +482,16 @@ def compare(glow, lines, path, env):
     return want and (want, output(glow, path, 60, **env))
 
 
-def shrink(glow, lines, path, env):
-    """Removes lines while the outputs still differ and the program still parses."""
+def crashed(ran):
+    """Whether the interpreter itself was stopped by a signal or a sanitizer, not by an error in the program."""
+    return ran[0] < 0 or b"Sanitizer" in ran[1] or b"runtime error:" in ran[1]
+
+
+def shrink(glow, lines, path, env, crash):
+    """Removes lines while the outputs still differ and the program still parses, or while it still crashes."""
     def differs(some):
         got = compare(glow, some, path, env)
-        return got and got[0] != got[1] and got[0][0] == 0
+        return got and (crashed(got[0]) if crash else got[0] != got[1] and got[0][0] == 0)
     size, end = len(lines) // 2, time.time() + 30
     while size:
         i = 0
@@ -499,15 +515,15 @@ def check(glow, seed, folder):
         if not got:
             return "slow"
         want, have = got
-        if want == have:
+        if want == have and not crashed(want):
             return "same" if want[0] == 0 else "error"
         have = have or ("none: it does not end", b"")
         a, b = (x[1].decode("utf-8", "replace").split("\n") + ["(end)"] for x in (want, have))
         k = next((k for k, (u, v) in enumerate(zip(a, b)) if u != v), 0)
-        print(f"seed {seed}: differs, see fuzz-jit-{seed}.glow\n  interpreted, exit {want[0]}: {a[k][:300]}\n"
+        print(f"seed {seed}: {'crashes' if crashed(want) else 'differs'}, see fuzz-jit-{seed}.glow\n  interpreted, exit {want[0]}: {a[k][:300]}\n"
               f"  compiled, exit {have[0]}: {b[k][:300]}", flush=True)
         with open(f"fuzz-jit-{seed}.glow", "w", encoding="utf-8") as f:
-            f.write("\n".join(shrink(glow, lines, path, env)) + "\n")
+            f.write("\n".join(shrink(glow, lines, path, env, crashed(want))) + "\n")
         return "differs"
     finally:
         os.remove(path)
@@ -540,7 +556,7 @@ def main():
             f.result()
     found = list(results.values())
     bad = found.count("differs")
-    print(f"{len(found)} programs, {bad} differ, {found.count('slow')} too slow or too large, {found.count('error')} did not run")
+    print(f"{len(found)} programs, {bad} differ or crash, {found.count('slow')} too slow or too large, {found.count('error')} did not run")
     # Programs that never run would find nothing.
     sys.exit(1 if bad or found.count("same") < len(found) * 0.8 else 0)
 
