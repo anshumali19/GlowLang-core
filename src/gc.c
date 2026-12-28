@@ -1109,11 +1109,12 @@ static void gc_verify_visit(GCObject *obj) {
     }
     glow_heap->gcv_stack[glow_heap->gcv_len++] = obj;
 }
-static void gc_verify_minor(void) {
+/* marker: where the collection began to scan this thread's stack. Below it lie
+   only leftovers of the collector's own calls. */
+static void gc_verify_minor(char *marker) {
     glow_heap->verifying = 1;
     glow_heap->gcv_count = 0; if (glow_heap->gcv_seen) memset(glow_heap->gcv_seen, 0, sizeof(GCObject*) * glow_heap->gcv_cap);
     glow_heap->gcv_len = 0; glow_heap->gcv_parent = NULL;
-    char *marker = GLOW_STACK_POS();
     gc_mark_precise_roots(gc_mark_root_checked);
     gc_scan_native_stacks(marker, push_grey_fn);
     while (glow_heap->gcv_len > 0) {
@@ -1208,7 +1209,7 @@ GC_NOINLINE static void gc_collect_impl(int major) {
     glow_heap->minor = 0;
     if (gc_stats) t2 = glow_monotonic_s();
     if (major) gc_clear_remembered(); else gc_remset_rebuild();
-    if (!major && gc_verify) gc_verify_minor();
+    if (!major && gc_verify) gc_verify_minor(stack_marker);
 
     gc_sweep_blocks();
     gc_unmark_aged();
