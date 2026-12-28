@@ -15,6 +15,32 @@ coding agents alike: the strict rules, how a change is made and tested, and how 
 
 ---
 
+## Your first contribution
+
+You do not need to know the VM or the JIT. Issues marked
+[good first issue](https://github.com/anshumali19/GlowLang-core/labels/good%20first%20issue) name the
+file to change, and most have a small test that fails today. Your job is to make it pass.
+
+On Ubuntu or Debian, WSL included:
+
+```bash
+sudo apt-get install gcc make flex bison libsqlite3-dev libssl-dev
+git clone https://github.com/<your-name>/GlowLang-core && cd GlowLang-core    # your fork
+make                                  # builds bin/glowlang
+echo 'show "hello"' > hello.glow
+bin/glowlang hello.glow
+```
+
+On macOS, `brew install flex bison openssl@3 sqlite` takes the place of the first line.
+
+1. Say in the issue that you are working on it. Ask there when something is unclear.
+2. Save the test from the issue and run it: `scripts/run-tests.sh test_json_set`.
+3. Change the code, run `make` and then the test, until it passes.
+4. Run `make test`. If all tests pass, open a pull request against `main`. A first pull request
+   does not need the other test modes below: say that you have not run them, and we will.
+
+---
+
 ## How to contribute
 
 1. **Fork** the repository on GitHub and clone your fork.
