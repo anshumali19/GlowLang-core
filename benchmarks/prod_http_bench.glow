@@ -1,27 +1,38 @@
-/* High Concurrency HTTP Server Benchmark */
-
-func handle_client(client):
-    let request = client.read()
-    # Minimal HTTP response
-    let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 13\r\n\r\nHello, World!"
-    client.write(response)
-    client.close()
+# Measure 200 loopback GETs, each on a fresh connection.
+let count = 200
+let listener = http.listen(0)
+when listener < 0:
+    throw "Cannot start HTTP benchmark"
 end
+let url = "http://127.0.0.1:" + str(http.port(listener)) + "/"
 
-func start_server(port):
-    show "Starting HTTP Server on port ", port
-    let server = http.listen(port)
-    when server == 0:
-        show "Failed to bind to port"
-        return 0
-    end
-    
-    while 1:
-        let client = server.accept()
-        when client != 0:
-            spawn handle_client(client)
+func serve():
+    try:
+        every i from 1 to count:
+            # Bound the wait if the client fails before the last request.
+            when len(http.wait([listener], 5000)) == 0:
+                throw "Timed out waiting for a request"
+            end
+            let client = http.accept(listener)
+            try:
+                when http.read(client, 5) == none:
+                    throw "Incomplete request"
+                end
+                http.send(client, "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nHello, World!")
+            finally:
+                http.close(client)
+            end
         end
+    finally:
+        http.close(listener)
     end
 end
 
-start_server(8080)
+spawn serve()
+every i from 1 to count:
+    let reply = http.request("GET", url, {"timeout": 5})
+    when reply["status"] != 200 or reply["body"] != "Hello, World!":
+        throw "Unexpected HTTP response"
+    end
+end
+show count, "requests completed"
