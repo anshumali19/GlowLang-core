@@ -1,0 +1,43 @@
+import "one_time"
+
+# RFC 4226 Appendix D and RFC 6238 Appendix B.
+let base = "12345678901234567890"
+let key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+let short = buffer.from_list(base.bytes(), "uint8")
+let medium = buffer.from_list((base + "123456789012").bytes(), "uint8")
+let long_key = buffer.from_list((base * 3 + "1234").bytes(), "uint8")
+for each i in range(10):
+    show one_time.hotp(key, i)
+end
+for each t in [59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000]:
+    show one_time.totp(short, t, 8), one_time.code(medium, t, 8, 30, "sha256"), one_time.code(long_key, t, 8, 30, "sha512")
+end
+show one_time.code("gezdgnbv gy3tqojq gezdgnbv gy3tqojq", 59.9)
+show one_time.code(key, 59, 7, 60)
+show one_time.check(key, "287082", 0), one_time.check(key, "287082", 60), one_time.check(key, "287082", 90)
+show one_time.check(key, "287082", 60, 6, 30, "sha1", 0), one_time.check(key, "287082", 30, 6, 30, "sha1", 0)
+show one_time.check_counter(key, "755224", 0), one_time.check_counter(key, "755224", 1), one_time.check_counter(key, 755224, 0)
+let fresh = one_time.key()
+show len(fresh), len(one_time.code(fresh)), len(one_time.counter_code(fresh, 2 ** 64 - 1))
+show one_time.check(key, one_time.hotp(key, 2 ** 64 - 1), 2 ** 64 - 1, 6, 1)
+for each bad in ["", "abc!", "A", key + "AB", key + "0", "AA", buffer.zeros(32, "int8")]:
+    try:
+        show one_time.code(bad, 0)
+    catch e:
+        show e
+    end
+end
+for each args in [[-1, 6, "sha1"], [2 ** 64, 6, "sha1"], [1, 9, "sha1"], [1, 6, "md5"]]:
+    try:
+        show one_time.hotp(key, args[0], args[1], args[2])
+    catch e:
+        show e
+    end
+end
+for each args in [[0, 0, 0], [math.nan, 30, 0], [-0.1, 30, 0], [1, 30, 2]]:
+    try:
+        show one_time.check(key, "000000", args[0], 6, args[1], "sha1", args[2])
+    catch e:
+        show e
+    end
+end

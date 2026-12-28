@@ -1,0 +1,38 @@
+755224
+287082
+359152
+969429
+338314
+254676
+287922
+162583
+399871
+520489
+94287082 46119246 90693936
+07081804 68084774 25091201
+14050471 67062674 99943326
+89005924 91819424 93441116
+69279037 90698825 38618901
+65353130 77737706 47863826
+287082
+4755224
+true true false
+false true
+true false false
+32 6 6
+true
+one_time: need at least 16 key bytes in Base32 or a uint8 buffer
+one_time: expected unpadded Base32 letters and digits 2 to 7
+one_time: invalid final Base32 bits
+one_time: invalid final Base32 bits
+one_time: expected unpadded Base32 letters and digits 2 to 7
+one_time: need at least 16 key bytes in Base32 or a uint8 buffer
+one_time: need at least 16 key bytes in Base32 or a uint8 buffer
+one_time: expected an unsigned 64-bit counter
+one_time: expected an unsigned 64-bit counter
+one_time: expected 6, 7 or 8 digits
+one_time: expected sha1, sha256 or sha512
+one_time: expected a positive whole step in seconds
+one_time: expected nonnegative Unix seconds
+one_time: expected nonnegative Unix seconds
+one_time: drift must be 0 or 1

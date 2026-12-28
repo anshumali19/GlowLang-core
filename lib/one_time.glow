@@ -1,0 +1,133 @@
+# RFC 4226 counters and RFC 6238 time steps.
+let _OT_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+func one_time_key():
+    # Twenty random bytes fill exactly 32 Base32 characters.
+    let result = ""
+    let bits = 0
+    let value = 0
+    for each byte in crypto.random_bytes(20).bytes():
+        value = value * 256 + byte
+        bits = bits + 8
+        while bits >= 5:
+            bits = bits - 5
+            let unit = 2 ** bits
+            result = result + _OT_ALPHABET[value // unit]
+            value = value % unit
+        end
+    end
+    return result
+end
+
+func _ot_key(key):
+    when type(key) == "string":
+        let bytes = []
+        let bits = 0
+        let value = 0
+        for each c in key.bytes():
+            when c == 32:
+                skip
+            end
+            when c >= 97 and c <= 122:
+                c = c - 32
+            end
+            when c >= 65 and c <= 90:
+                value = value * 32 + c - 65
+            eif c >= 50 and c <= 55:
+                value = value * 32 + (c - 50) + 26
+            otherwise:
+                throw "one_time: expected unpadded Base32 letters and digits 2 to 7"
+            end
+            bits = bits + 5
+            when bits >= 8:
+                bits = bits - 8
+                let unit = 2 ** bits
+                bytes.push(value // unit)
+                value = value % unit
+            end
+        end
+        when bits >= 5 or value != 0:
+            throw "one_time: invalid final Base32 bits"
+        end
+        key = buffer.from_list(bytes, "uint8")
+    end
+    when type(key) != "buffer" or key.dtype != "uint8" or len(key) < 16:
+        throw "one_time: need at least 16 key bytes in Base32 or a uint8 buffer"
+    end
+    return key
+end
+
+func _ot_counter(key, counter, digits, hash):
+    when type(counter) != "int" or counter < 0 or counter >= 2 ** 64:
+        throw "one_time: expected an unsigned 64-bit counter"
+    end
+    when type(digits) != "int" or digits < 6 or digits > 8:
+        throw "one_time: expected 6, 7 or 8 digits"
+    end
+    when hash != "sha1" and hash != "sha256" and hash != "sha512":
+        throw "one_time: expected sha1, sha256 or sha512"
+    end
+    let message = buffer.zeros(8, "uint8")
+    for each i in range(8):
+        message[7 - i] = counter % 256
+        counter = counter // 256
+    end
+    let mac = crypto.hmac(key, message, hash, "raw").bytes()
+    let i = mac[-1] % 16
+    let number = mac[i] % 128
+    for each j in range(1, 4):
+        number = number * 256 + mac[i + j]
+    end
+    return str(number % (10 ** digits)).pad_start(digits, "0")
+end
+
+func _ot_step(seconds, step):
+    when seconds is none:
+        seconds = time()
+    end
+    when type(step) != "int" or step <= 0:
+        throw "one_time: expected a positive whole step in seconds"
+    end
+    when type(seconds) == "float" and not math.isnan(seconds) and not math.isinf(seconds) and seconds >= 0:
+        seconds = int(seconds)
+    end
+    when type(seconds) != "int" or seconds < 0:
+        throw "one_time: expected nonnegative Unix seconds"
+    end
+    return seconds // step
+end
+
+func one_time_counter_code(key, counter, digits = 6, hash = "sha1"):
+    return _ot_counter(_ot_key(key), counter, digits, hash)
+end
+
+func one_time_check_counter(key, code, counter, digits = 6, hash = "sha1"):
+    return crypto.equal(one_time_counter_code(key, counter, digits, hash), code)
+end
+
+func one_time_code(key, seconds = none, digits = 6, step = 30, hash = "sha1"):
+    return one_time_counter_code(key, _ot_step(seconds, step), digits, hash)
+end
+
+func one_time_check(key, code, seconds = none, digits = 6, step = 30, hash = "sha1", drift = 1):
+    when type(drift) != "int" or drift < 0 or drift > 1:
+        throw "one_time: drift must be 0 or 1"
+    end
+    let current = _ot_step(seconds, step)
+    let raw = _ot_key(key)
+    let matched = crypto.equal(_ot_counter(raw, current, digits, hash), code)
+    # A match must not reveal which of the allowed steps was used.
+    when drift == 1:
+        when current > 0:
+            matched = crypto.equal(_ot_counter(raw, current - 1, digits, hash), code) or matched
+        end
+        when current < 2 ** 64 - 1:
+            matched = crypto.equal(_ot_counter(raw, current + 1, digits, hash), code) or matched
+        end
+    end
+    return matched
+end
+
+let one_time = {"key": one_time_key, "code": one_time_code, "totp": one_time_code,
+    "counter_code": one_time_counter_code, "hotp": one_time_counter_code,
+    "check": one_time_check, "check_counter": one_time_check_counter}
