@@ -301,8 +301,9 @@ blueprint Postgres:
     # connect({"host": ..., "port": 5432, "user": ..., "password": ...,
     #          "database": ..., "sslmode": "prefer"}).
     # sslmode: "disable", "prefer" (the default: TLS when the server offers
-    # it), "require" (TLS, any certificate) or "verify-full" (TLS with a
-    # trusted certificate for this host name; use it across the internet).
+    # it, and no plain password to another computer without it), "require"
+    # (TLS, any certificate) or "verify-full" (TLS with a trusted
+    # certificate for this host name; use it across the internet).
     # connect_timeout (seconds, default 10) limits connecting; timeout
     # (seconds, default none) limits each wait for the server.
     action connect(target = none):
