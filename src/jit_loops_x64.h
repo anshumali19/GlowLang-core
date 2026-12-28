@@ -701,7 +701,7 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         x_shift(b, X_SHR, RAX, 48);
         jit_emit_byte(b, 0x3d); jit_emit_u32(b, lc_tag(LV_TEXT));   /* cmp eax, tag */
         lc_jump(c, CC_NE, NO_COPY, 0);
-        emit_mov_rax_imm64(b, (uintptr_t)glow_str_flat_ascii); emit_call_rax(b);
+        emit_mov_rax_imm64(b, (uintptr_t)(l->read & loop_bit(v) ? glow_str_flat_ascii : glow_str_counted_ascii)); emit_call_rax(b);
         x_rr(b, X_TEST, RAX, RAX);
         lc_jump(c, CC_E, NO_COPY, 0);
         lc_store(b, RAX, l->reg[v]);
