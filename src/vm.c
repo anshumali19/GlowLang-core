@@ -2695,9 +2695,10 @@ Value glow_in(Value elem, Value coll) {
     return value_bool(found);
 }
 
-/* VAL_DEOPT_SENTINEL when obj is a buffer: OP_SLICE raises. */
+/* VAL_DEOPT_SENTINEL when obj is not a string or a list: OP_SLICE raises. */
 Value glow_slice(Value obj, Value startV, Value endV) {
     if (is_buffer(obj)) return VAL_DEOPT_SENTINEL;
+    if (GET_TYPE(obj) != VAL_STRING && GET_TYPE(obj) != VAL_LIST) return VAL_DEOPT_SENTINEL;
     int slen = 0;
     if (GET_TYPE(obj) == VAL_STRING) {
         slen = (int)glow_str_len(obj);   /* characters */
@@ -2730,7 +2731,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
         for (int i = s; i < e; i++) list_push(rl, AS_LIST(obj)->items[i]);
         return value_list(rl);
     }
-    return value_none();
+    return VAL_DEOPT_SENTINEL;
 }
 
 /* The closure fe runs with when code running in `from` calls it by name: from
@@ -4739,7 +4740,13 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     }
     l_OP_SLICE: {
         Value part = glow_slice(R(pc->r1), R(pc->r2), R(pc->r2 + 1));
-        if (part == VAL_DEOPT_SENTINEL) { pending_exception = value_string_copy("a buffer has no [start:stop]; use slice(offset, count)"); has_exception = 1; goto l_OP_THROW; }
+        if (part == VAL_DEOPT_SENTINEL) {
+            Value obj = R(pc->r1);
+            char msg[160];
+            if (is_buffer(obj)) snprintf(msg, sizeof(msg), "a buffer has no [start:stop]; use slice(offset, count)");
+            else snprintf(msg, sizeof(msg), "cannot slice a %s (only lists and strings)", glow_type_name(obj));
+            pending_exception = value_string_copy(msg); has_exception = 1; goto l_OP_THROW;
+        }
         R(pc->r0) = part;
         pc++; goto l_DISPATCH;
     }
