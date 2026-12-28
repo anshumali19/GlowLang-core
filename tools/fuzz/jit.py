@@ -475,7 +475,8 @@ def compare(glow, lines, path, env):
     """The interpreted and the compiled output; None for a program that is too slow or needs too much memory."""
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
-    want = output(glow, path, 5, GLOW_NOJITEXEC="1")
+    # A lower limit than the compiled run has, or chance decides which of the two goes over it.
+    want = output(glow, path, 5, GLOW_NOJITEXEC="1", ASAN_OPTIONS=os.environ["ASAN_OPTIONS"].replace("_mb=1500", "_mb=1000"))
     # A text that doubles in a loop reaches 2 GB. The message has the process number, so two never match.
     if want and b"hard rss limit exhausted" in want[1]:
         return None
