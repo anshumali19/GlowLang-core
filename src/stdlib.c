@@ -2236,11 +2236,16 @@ static int shortest_digits(double d, uint64_t *digits_out) {
 }
 
 /* Render an integer-valued double without exponent/decimal so integers that
-   were promoted out of the 48-bit inline range still print like integers. */
+   were promoted out of the 48-bit inline range still print like integers.
+   buf holds at least 32 bytes. */
 void format_double(char *buf, size_t n, double d) {
     if (isnan(d)) { snprintf(buf, n, "nan"); return; }
     if (isinf(d)) { snprintf(buf, n, d < 0 ? "-inf" : "inf"); return; }
-    if (d == floor(d) && fabs(d) < 1e16) { snprintf(buf, n, "%.0f", d); return; }
+    if (d == floor(d) && fabs(d) < 1e16) {
+        if (d == 0 && signbit(d)) *buf++ = '-';
+        glow_int_to_text((int64_t)d, buf);
+        return;
+    }
     /* Shortest text that reads back as the same double (what Python and
        JavaScript print), laid out as %.15g would lay it out: plain notation
        unless the exponent is under -4 or at least 15 (or the digit count,
@@ -2256,7 +2261,10 @@ void format_double(char *buf, size_t n, double d) {
             double m = floor(a * p10[j] + 0.5);
             if (m / p10[j] == a) {
                 unsigned long long mi = (unsigned long long)m, p = (unsigned long long)p10[j];
-                snprintf(buf, n, "%s%llu.%0*llu", d < 0 ? "-" : "", mi / p, j, mi % p);
+                if (d < 0) *buf++ = '-';
+                char *point = buf + glow_int_to_text((int64_t)(mi / p), buf);
+                glow_int_to_text((int64_t)(p + mi % p), point);   /* the 1 in front of the decimals becomes the point */
+                *point = '.';
                 return;
             }
         }
@@ -2485,6 +2493,11 @@ Value value_to_string_value(Value v) {
            general formatter and its two allocations. */
         char buf[GLOW_INT_TEXT];
         return value_string_copy_len(buf, (size_t)glow_int_to_text(AS_INT(v), buf));
+    }
+    if (IS_FLOAT_BITS(v)) {
+        char buf[64];
+        format_double(buf, sizeof buf, AS_FLOAT(v));
+        return value_string_copy(buf);
     }
     char *s = value_to_new_cstring(v);
     Value r = value_string_copy(s);
