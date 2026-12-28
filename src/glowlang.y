@@ -11,6 +11,7 @@
 #else
 #ifndef _WIN32
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #endif
 #endif
@@ -987,10 +988,30 @@ static void repl_hist_add(const char *s) {
     repl_hist[repl_hist_len++] = strdup(s);
 }
 
+/* History can contain private commands. Check the open file before
+   changing its mode or truncating it, including history from older releases. */
+static FILE *repl_hist_open(int append) {
+    int fd = open(repl_hist_path, O_WRONLY | O_CREAT | (append ? O_APPEND : 0), 0600);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && st.st_uid == geteuid() &&
+        (!(st.st_mode & 077) || fchmod(fd, 0600) == 0) &&
+        (append || ftruncate(fd, 0) == 0)) {
+        FILE *f = fdopen(fd, append ? "a" : "w");
+        if (f) return f;
+    }
+    close(fd);
+    return NULL;
+}
+
 static void repl_hist_load(void) {
     const char *home = getenv("HOME");
     if (!home) return;
-    snprintf(repl_hist_path, sizeof repl_hist_path, "%s/.glowlang_history", home);
+    int n = snprintf(repl_hist_path, sizeof repl_hist_path, "%s/.glowlang_history", home);
+    if (n < 0 || (size_t)n >= sizeof repl_hist_path) {
+        repl_hist_path[0] = 0;
+        return;
+    }
     FILE *f = fopen(repl_hist_path, "r");
     if (!f) return;
     char b[4096];
@@ -998,7 +1019,7 @@ static void repl_hist_load(void) {
     while (fgets(b, sizeof b, f)) { b[strcspn(b, "\r\n")] = 0; repl_hist_add(b); lines++; }
     fclose(f);
     /* Appending forever would grow the file: keep the last REPL_HIST_MAX. */
-    if (lines > 2 * REPL_HIST_MAX && (f = fopen(repl_hist_path, "w"))) {
+    if (lines > 2 * REPL_HIST_MAX && (f = repl_hist_open(0))) {
         for (int i = 0; i < repl_hist_len; i++) fprintf(f, "%s\n", repl_hist[i]);
         fclose(f);
     }
@@ -1006,7 +1027,7 @@ static void repl_hist_load(void) {
 
 static void repl_hist_save(const char *s) {
     if (!repl_hist_path[0] || !*s) return;
-    FILE *f = fopen(repl_hist_path, "a");
+    FILE *f = repl_hist_open(1);
     if (f) { fprintf(f, "%s\n", s); fclose(f); }
 }
 

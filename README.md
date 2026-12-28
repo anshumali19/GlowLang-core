@@ -425,6 +425,8 @@ under [Install](#-install).
 
 **How do I run a `.glow` file?**
 `glowlang run file.glow`. With no file, `glowlang` opens an interactive REPL.
+On Linux and macOS, the REPL saves commands in `~/.glowlang_history` with access
+limited to the owner.
 
 **Is GlowLang faster than Python?**
 On the benchmarks above it finishes 1.9× to 13.2× sooner than CPython 3.14, startup included. It
