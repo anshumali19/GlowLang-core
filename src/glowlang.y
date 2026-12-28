@@ -655,11 +655,13 @@ static void list_push_node(Node ***nodes, int *count, Node *n) {
 }
 
 %token <str_val> INT_LIT
+/* The line of the `use`: the parser reads past the end of it to look for a `with`. */
+%token <int_val> USE
 %token BAD_TOKEN
 %token <float_val> FLOAT_LIT
 %token <str_val> ID STRING FSTRING
 %token YIELD WITH AS AT GIVES ARROW LOOP
-%token SHOW WRITE WHEN WHENEVER EIF OTHERWISE WHILE UNTIL REPEAT FOR EACH IN_KW FUNC LAMBDA RETURN STOP SKIP END LET TRY CATCH FINALLY THROW IMPORT CLASS TRAIT EXTENDS USE SPAWN TRUE_KW FALSE_KW TIMES_KW INPUT_KW IS IS_NOT FROM TO NEWLINE COMMA ASSIGN PLUS_ASSIGN MINUS_ASSIGN MUL_ASSIGN DIV_ASSIGN FLOORDIV_ASSIGN MOD_ASSIGN EQ NEQ LT GT LTE GTE PLUS MINUS MUL DIV FLOORDIV MOD POW COLON AND_OP OR_OP NOT_OP
+%token SHOW WRITE WHEN WHENEVER EIF OTHERWISE WHILE UNTIL REPEAT FOR EACH IN_KW FUNC LAMBDA RETURN STOP SKIP END LET TRY CATCH FINALLY THROW IMPORT CLASS TRAIT EXTENDS SPAWN TRUE_KW FALSE_KW TIMES_KW INPUT_KW IS IS_NOT FROM TO NEWLINE COMMA ASSIGN PLUS_ASSIGN MINUS_ASSIGN MUL_ASSIGN DIV_ASSIGN FLOORDIV_ASSIGN MOD_ASSIGN EQ NEQ LT GT LTE GTE PLUS MINUS MUL DIV FLOORDIV MOD POW COLON AND_OP OR_OP NOT_OP
 %token ELLIPSIS NULLISH NULLISH_ASSIGN QDOT QDOT_INDEX MATCH CASE ENUM
 %token BITAND BITOR BITXOR BITNOT SHL SHR BITAND_ASSIGN BITOR_ASSIGN BITXOR_ASSIGN SHL_ASSIGN SHR_ASSIGN
 
@@ -695,8 +697,8 @@ program: lines { root = $1; };
 lines: lines NEWLINE stmt { $$ = newSeqNode($1, $3); } | lines NEWLINE { $$ = $1; } | stmt { $$ = $1; } | { $$ = NULL; };
 stmt: postfix ASSIGN expr { $$ = assign_node($1, $3); if (!$$) YYERROR; }
     | IMPORT STRING { $$ = node_new(NODE_IMPORT); $$->name = $2; }
-    | USE STRING { $$ = node_new(NODE_IMPORT); $$->name = $2; }
-    | USE STRING WITH expr { $$ = node_new(NODE_IMPORT); $$->name = $2; $$->left = $4; }
+    | USE STRING { $$ = at_line(node_new(NODE_IMPORT), (int)$1); $$->name = $2; }
+    | USE STRING WITH expr { $$ = at_line(node_new(NODE_IMPORT), (int)$1); $$->name = $2; $$->left = $4; }
     | RETURN expr { $$ = newReturnNode($2); }
     | RETURN { $$ = newReturnNode(newVarNode(intern_string("none"))); }
     | YIELD expr { $$ = node_new(NODE_YIELD); $$->left = $2; $$->line = $2->line; }
