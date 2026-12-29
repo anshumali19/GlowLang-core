@@ -54,7 +54,8 @@ AWS RDS, Azure, Google Cloud SQL) have trusted certificates, so
 `verify-full` works with them as it is.
 
 Logins: SCRAM-SHA-256 (PostgreSQL's default), MD5, plain passwords and
-`trust`. When the server proves it knows your password (SCRAM), GlowLang
+`trust`. With `prefer`, a plain password is not sent to another computer
+without TLS: `connect` raises an error. `sslmode=disable` sends it. When the server proves it knows your password (SCRAM), GlowLang
 checks that proof too.
 
 ## Running SQL

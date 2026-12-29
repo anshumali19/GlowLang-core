@@ -5281,6 +5281,16 @@ typedef struct {
     double connect_timeout, timeout;
 } PgOpts;
 
+/* Whether the other end of s is this computer. The address counts, not the
+   name in the options, which may lead anywhere. */
+static int pg_peer_is_local(http_sock_t s) {
+    struct sockaddr_storage a;
+    socklen_t n = sizeof(a);
+    if (getpeername(s, (struct sockaddr*)&a, &n) != 0) return 0;
+    if (a.ss_family == AF_INET) return ntohl(((struct sockaddr_in*)&a)->sin_addr.s_addr) >> 24 == 127;
+    return a.ss_family == AF_INET6 && IN6_IS_ADDR_LOOPBACK(&((struct sockaddr_in6*)&a)->sin6_addr);
+}
+
 /* Logs in. Runs without the GIL. On success the connection is ready. */
 static int pg_open(PgConn *c, const PgOpts *o, char *err, size_t errsz) {
     c->s = http_connect(o->host, o->port, o->connect_timeout, err, errsz);
@@ -5349,6 +5359,14 @@ static int pg_open(PgConn *c, const PgOpts *o, char *err, size_t errsz) {
         HttpBuf out = { NULL, 0, 0 };
         if (code == 0) { free(body); continue; }   /* AuthenticationOk */
         if (code == 3) {   /* cleartext password */
+            /* With sslmode=prefer anyone on the way can say "no TLS" and then
+               ask for the password. sslmode=disable is the user's own choice. */
+            if (!c->ssl && o->sslmode && !pg_peer_is_local(c->s)) {
+                free(body);
+                snprintf(err, errsz, "the server has no TLS and asks for the password as plain text, so it was not sent; "
+                                     "turn on TLS in the server, or use sslmode=disable to send it anyway");
+                return 0;
+            }
             size_t a = pg_begin(&out, 'p'); pg_cstr(&out, o->password); pg_end(&out, a);
         } else if (code == 5) {   /* MD5 */
             if (len < 8) { free(body); snprintf(err, errsz, "malformed MD5 request"); return 0; }
