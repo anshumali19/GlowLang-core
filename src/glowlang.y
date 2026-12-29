@@ -1303,6 +1303,7 @@ static int glow_run_package(int argc, char **argv, int *rc) {
     char *script = malloc(main_len + 1);
     memcpy(script, main_src, main_len); script[main_len] = '\0';
     glow_compile_begin();
+    glow_pack_main_source(main_name, main_src, main_len);
     compiling_file = main_name;
     root = NULL;
     YY_BUFFER_STATE bp = yy_scan_string(script);

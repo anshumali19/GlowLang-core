@@ -3006,11 +3006,11 @@ int compile_repl_value(Node *e) {
 static void line_first_word(const char *file, int line, char *out, size_t cap) {
     out[0] = '\0';
     if (!file || line <= 0) return;
-    FILE *f = fopen(file, "r");
-    if (!f) return;
+    DiagnosticSource src;
+    if (!diagnostic_open(&src, file)) return;
     char buf[1024];
     int curr = 1;
-    while (fgets(buf, sizeof(buf), f)) {
+    while (diagnostic_read(&src, buf, sizeof buf)) {
         if (curr == line) {
             const char *p = buf;
             while (*p == ' ' || *p == '\t') p++;
@@ -3022,18 +3022,18 @@ static void line_first_word(const char *file, int line, char *out, size_t cap) {
         }
         curr++;
     }
-    fclose(f);
+    if (src.file) fclose(src.file);
 }
 
 #include <ctype.h>
 /* Whether the code on line `line` ends with '{' or is a lone '}'. */
 static int line_has_brace(const char *file, int line) {
     if (!file || line <= 0) return 0;
-    FILE *f = fopen(file, "r");
-    if (!f) return 0;
+    DiagnosticSource src;
+    if (!diagnostic_open(&src, file)) return 0;
     char buf[1024];
     int curr = 1, yes = 0;
-    while (fgets(buf, sizeof(buf), f)) {
+    while (diagnostic_read(&src, buf, sizeof buf)) {
         if (curr++ != line) continue;
         size_t n = strlen(buf);
         while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ' || buf[n - 1] == '\t')) n--;
@@ -3042,7 +3042,7 @@ static int line_has_brace(const char *file, int line) {
         yes = (n > 0 && buf[n - 1] == '{') || (p[0] == '}' && (size_t)(p - buf) + 1 == n);
         break;
     }
-    fclose(f);
+    if (src.file) fclose(src.file);
     return yes;
 }
 
@@ -3054,13 +3054,13 @@ static int line_has_brace(const char *file, int line) {
    line, or 0 when the indentation does not tell. */
 static int unclosed_block(const char *file, char *out, size_t cap) {
     if (!file) return 0;
-    FILE *f = fopen(file, "r");
-    if (!f) return 0;
+    DiagnosticSource src;
+    if (!diagnostic_open(&src, file)) return 0;
     enum { MAXB = 256 };
     int ind[MAXB], at[MAXB], sp = 0, line = 0, found = 0, end_line = 0, end_with = 0;
     char word[MAXB][16];
     char buf[8192];
-    while (fgets(buf, sizeof(buf), f)) {
+    while (diagnostic_read(&src, buf, sizeof buf)) {
         line++;
         int indent = 0;
         char *p = buf;
@@ -3095,7 +3095,7 @@ static int unclosed_block(const char *file, char *out, size_t cap) {
         snprintf(word[sp], sizeof word[sp], "%.*s", (int)(wl < 15 ? wl : 15), p);
         sp++;
     }
-    fclose(f);
+    if (src.file) fclose(src.file);
     int b;
     if (found) {
         /* The innermost block the end skipped over. */

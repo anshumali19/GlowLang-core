@@ -17,6 +17,7 @@ glowlang package app.glow --target linux-x64    # for another system
 ```
 
 The targets are `linux-x64`, `macos-arm64`, `macos-x64` and `windows-x64`.
+Errors show source lines from the packaged program and its bundled modules.
 Files the program reads while it runs, such as templates and a database, are not
 inside: copy them next to it. More in
 [Shipping a script as one file](shell_scripting.md#shipping-a-script-as-one-file).

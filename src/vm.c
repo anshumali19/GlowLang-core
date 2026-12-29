@@ -1512,18 +1512,18 @@ void print_stack_trace(void) {
 
 void print_error_line(const char *file, int line) {
     if (!file || line <= 0) return;
-    FILE *f = fopen(file, "r");
-    if (!f) return;
+    DiagnosticSource src;
+    if (!diagnostic_open(&src, file)) return;
     char buf[1024];
     int curr = 1;
-    while (fgets(buf, 1024, f)) {
+    while (diagnostic_read(&src, buf, sizeof buf)) {
         if (curr == line) {
             fprintf(stderr, "  %4d | %s", line, buf);
             break;
         }
         curr++;
     }
-    fclose(f);
+    if (src.file) fclose(src.file);
 }
 
 /* Runs the program itself. Only here is an error that comes out certain to have
@@ -1968,6 +1968,41 @@ static const char *embedded_module(const char *name, size_t *len) {
     for (int i = 0; i < embedded_count; i++)
         if (strcmp(embedded_mods[i].name, name) == 0) { *len = embedded_mods[i].len; return embedded_mods[i].data; }
     return NULL;
+}
+
+/* The main entry is a diagnostic source, not an importable module. */
+static const char *packed_main_name, *packed_main_text;
+static size_t packed_main_size;
+void glow_pack_main_source(const char *name, const char *data, size_t len) {
+    packed_main_name = name;
+    packed_main_text = data;
+    packed_main_size = len;
+}
+
+int diagnostic_open(DiagnosticSource *src, const char *name) {
+    src->file = NULL;
+    if (packed_main_name && strcmp(name, packed_main_name) == 0) {
+        src->data = packed_main_text;
+        src->left = packed_main_size;
+    } else {
+        src->data = embedded_module(name, &src->left);
+        if (!src->data) src->file = fopen(name, "r");
+    }
+    return src->data || src->file;
+}
+
+/* Match fgets for entries stored back-to-back without terminators. */
+int diagnostic_read(DiagnosticSource *src, char *buf, size_t cap) {
+    if (src->file) return fgets(buf, (int)cap, src->file) != NULL;
+    if (!src->left) return 0;
+    size_t n = src->left < cap - 1 ? src->left : cap - 1;
+    const char *end = memchr(src->data, '\n', n);
+    if (end) n = (size_t)(end - src->data) + 1;
+    memcpy(buf, src->data, n);
+    buf[n] = '\0';
+    src->data += n;
+    src->left -= n;
+    return 1;
 }
 
 /* The local file that `file` (Glow.lock or Glow.deps) gives for the module

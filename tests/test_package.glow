@@ -49,6 +49,23 @@ try:
     let elsewhere = fs.join(dir, "elsewhere")
     fs.mkdirs(elsewhere)
     show process.run([env_exe], {"cwd": elsewhere})["stdout"].replace("\r\n", "\n").strip()
+    # Errors belong to the packaged source even if that name exists here.
+    let app = fs.join(dir, "errors.exe")
+    let source = fs.join(dir, "demo.glow")
+    let module_file = fs.join(dir, "helper.glow")
+    for each code in ["show missing_value", "let x = )", "use \"helper.glow\""]:
+        fs.write(source, code + " # inside main\n")
+        fs.write(module_file, "show missing_name # inside module\n")
+        let build = process.run([process.executable, "package", source, "-o", app])
+        fs.write(source, "show 1 # outside\n")
+        fs.write(module_file, "show 2 # outside\n")
+        let result = process.run([app], {"cwd": dir})
+        let marker = "inside main"
+        when code.starts_with("use"):
+            marker = "inside module"
+        end
+        show build.code, result.code != 0, result.stderr.contains(marker), result.stderr.contains("outside")
+    end
 finally:
     fs.remove_all(dir)
 end
