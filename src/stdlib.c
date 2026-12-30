@@ -9574,6 +9574,7 @@ void std_init(void) {
 
     glow_corelib_init();
     glow_buffer_init();
+    glow_excel_init();
     glow_datetime_init();
     glow_perms_tag_builtins();
 }

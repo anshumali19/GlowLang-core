@@ -37,7 +37,7 @@ RUNTIME_SRC = $(SRC_DIR)/lsp.c $(SRC_DIR)/arena.c $(SRC_DIR)/jit.c $(SRC_DIR)/op
               $(SRC_DIR)/vm.c $(SRC_DIR)/gc.c $(SRC_DIR)/stdlib.c $(SRC_DIR)/bigint.c $(SRC_DIR)/regex.c \
               $(SRC_DIR)/corelib.c $(SRC_DIR)/process.c $(SRC_DIR)/ffi.c $(SRC_DIR)/datetime.c \
               $(SRC_DIR)/blake3.c $(SRC_DIR)/websocket.c $(SRC_DIR)/embed.c $(SRC_DIR)/worker.c $(SRC_DIR)/perms.c \
-              $(SRC_DIR)/fswatch.c $(SRC_DIR)/cgen.c $(SRC_DIR)/buffer.c
+              $(SRC_DIR)/fswatch.c $(SRC_DIR)/cgen.c $(SRC_DIR)/buffer.c $(SRC_DIR)/excel.c $(SRC_DIR)/xlsx.c $(SRC_DIR)/xlsx_zip.c
 GENERATED_SRC = $(SRC_DIR)/lex.yy.c $(SRC_DIR)/glowlang.tab.c
 LIB_SRC = $(GENERATED_SRC) $(RUNTIME_SRC)
 ALL_SRC = $(SRC_DIR)/main.c $(LIB_SRC)
@@ -231,6 +231,11 @@ endif
 test-embed: lib $(FFI_TESTLIB) tests/embed/embed_test.c tests/embed/sandbox_test.c
 	$(CC) -O2 -I$(SRC_DIR) tests/embed/sandbox_test.c $(GLOWLANG_LIB) -o $(BIN_DIR)/sandbox_test $(CFLAGS) $(LDFLAGS)
 	./$(BIN_DIR)/sandbox_test
+ifeq ($(shell uname),Linux)
+	$(CC) -O2 -I$(SRC_DIR) tests/embed/excel_test.c $(GLOWLANG_LIB) -o $(BIN_DIR)/excel_test \
+	    -Wl,--wrap=xlsx_write_row,--wrap=unlink $(CFLAGS) $(LDFLAGS)
+	./$(BIN_DIR)/excel_test
+endif
 	$(CC) -O2 -I$(SRC_DIR) tests/embed/embed_test.c $(GLOWLANG_LIB) -o $(BIN_DIR)/embed_test $(CFLAGS) $(LDFLAGS)
 	./$(BIN_DIR)/embed_test 2>$(BIN_DIR)/embed_test.err; rc=$$?; \
 	if [ -s $(BIN_DIR)/embed_test.err ]; then cat $(BIN_DIR)/embed_test.err >&2; rm -f $(BIN_DIR)/embed_test.err; exit 1; fi; \
@@ -245,7 +250,7 @@ verify: all test test-embed
 	@echo "All tests passed."
 
 clean:
-	rm -f $(GLOWLANG_BIN) $(GDU_BIN) $(GLOWLANG_LIB) $(BIN_DIR)/embed_test bin/glowlang.js bin/glowlang.wasm
+	rm -f $(GLOWLANG_BIN) $(GDU_BIN) $(GLOWLANG_LIB) $(BIN_DIR)/embed_test $(BIN_DIR)/excel_test bin/glowlang.js bin/glowlang.wasm
 	rm -f bin/fuzz_* bin/glow_profiler bin/glow_inspector bin/glow_debugger
 	rm -f bin/glowlang_asan bin/glowlang_tsan
 

@@ -154,6 +154,9 @@ set(GLOW_SOURCES
     src/fswatch.c
     src/cgen.c
     src/buffer.c
+    src/excel.c
+    src/xlsx.c
+    src/xlsx_zip.c
 )
 
 if(CUDAToolkit_FOUND)

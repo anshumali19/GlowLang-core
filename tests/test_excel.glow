@@ -1,0 +1,73 @@
+func export_error(f):
+    try:
+        f()
+    catch e:
+        return str(e)
+    end
+    return "unexpected success"
+end
+
+# Only clean up a directory this test created exclusively.
+let folder = fs.join(os.temp_dir(), "glow_excel_" + crypto.random_hex(16))
+let dest = fs.join(folder, "report.xlsx")
+when not fs.mkdir(folder):
+    throw "could not reserve the Excel test directory"
+end
+try:
+    let people = [{"Name": "मीरा & 李", "Value": 3.25}, {"Value": false, "Name": "=1+1"}, {"Value": none}]
+    show excel.write(dest, people, "A & B") == none
+    let data = fs.read(dest)
+    show data.contains("xl/worksheets/sheet1.xml"), data.contains("A &amp; B")
+    show data.contains("मीरा &amp; 李"), data.contains("=1+1"), data.contains("<f>")
+    show data.contains("<v>3.25</v>"), data.contains("<v>0</v>")
+    show export_error(lambda(): excel.write(dest, []))
+    show fs.read(dest) == data
+    fs.remove(dest)
+    excel.write(dest, [[12345678901234567890, "001", "", "😀", true], [], [none, -42]])
+    let rows = fs.read(dest)
+    show rows.contains("12345678901234567890"), rows.contains("001"), rows.contains("😀"), rows.contains("B3")
+    fs.remove(dest)
+    excel.write(dest, [])
+    show fs.read(dest).contains("Sheet1")
+    fs.remove(dest)
+    show export_error(lambda(): excel.write(dest, "bad"))
+    show export_error(lambda(): excel.write(dest, [], "bad/name"))
+    every reserved in ["History", "history", "HiSTorY"]:
+        when export_error(lambda(): excel.write(dest, [], reserved)) != "excel: invalid worksheet name" or fs.exists(dest):
+            throw "reserved Excel worksheet name accepted"
+        end
+    end
+    excel.write(dest, [["first"], ["second"]], "History 2")
+    when not fs.read(dest).contains("History 2"):
+        throw "valid worksheet name rejected"
+    end
+    fs.remove(dest)
+    let late = [[1]] * 1024
+    late.push([[]])
+    when export_error(lambda(): excel.write(dest, late)) != "excel: row 1025 column 1: unsupported cell type" or fs.exists(dest):
+        throw "incomplete workbook published"
+    end
+    show export_error(lambda(): excel.write(dest, [[1], {}]))
+    show export_error(lambda(): excel.write(dest, [{"a": 1}, {"b": 2}]))
+    show export_error(lambda(): excel.write(dest, [[[]]]))
+    show export_error(lambda(): excel.write(dest, [["x" * 32768]]))
+    show export_error(lambda(): excel.write(dest, [[math.nan]]))
+    show export_error(lambda(): excel.write(dest, [[math.inf]]))
+    show export_error(lambda(): excel.write(dest, [[]], "'bad"))
+    show export_error(lambda(): excel.write(dest, [{}]))
+    show export_error(lambda(): excel.write(dest, [[0] * 16385]))
+    show export_error(lambda(): excel.write(dest))
+    show export_error(lambda(): excel.write("", []))
+    show export_error(lambda(): excel.write(fs.join(folder, "missing/report.xlsx"), []))
+    show fs.exists(dest)
+    use "tests/modules/excel_limited.glow" with []
+    show export_error(lambda(): limited_export(dest)).contains("permission denied"), fs.exists(dest)
+    use "tests/modules/excel_limited.glow" with ["write:" + folder]
+    limited_export(dest)
+    show fs.exists(dest)
+finally:
+    fs.remove(dest)
+    when not fs.remove(folder):
+        throw "Excel export left files behind"
+    end
+end

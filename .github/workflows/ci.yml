@@ -34,6 +34,9 @@ jobs:
       - name: Run test suite
         run: make test
 
+      - name: Verify XLSX archives and cell types
+        run: python3 scripts/check-xlsx.py
+
       - name: Check the JIT compiles code
         run: |
           GLOW_JIT_DEBUG=1 ./bin/glowlang run scripts/jit-smoke.glow 2> jit.log
@@ -51,7 +54,7 @@ jobs:
           flex -o src/lex.yy.c src/glowlang.l
           bison -Wnone -d -o src/glowlang.tab.c src/glowlang.y
           gcc src/main.c src/lex.yy.c src/glowlang.tab.c src/lsp.c src/arena.c src/jit.c \
-              src/opt.c src/compiler.c src/vm.c src/gc.c src/stdlib.c src/bigint.c src/regex.c src/corelib.c src/process.c src/ffi.c src/datetime.c src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c src/fswatch.c src/cgen.c src/buffer.c \
+              src/opt.c src/compiler.c src/vm.c src/gc.c src/stdlib.c src/bigint.c src/regex.c src/corelib.c src/process.c src/ffi.c src/datetime.c src/blake3.c src/websocket.c src/embed.c src/worker.c src/perms.c src/fswatch.c src/cgen.c src/buffer.c src/excel.c src/xlsx.c src/xlsx_zip.c \
               -o bin/glowlang_asan \
               -O1 -g -lm -pthread -lssl -lcrypto \
               -fsanitize=address -fno-omit-frame-pointer \
@@ -207,6 +210,9 @@ jobs:
         run: ./bin/embed_test
       - name: Run glowlang build --c test
         run: tests/compile_c/run.sh
+      - name: Verify XLSX archives and cell types
+        run: python3 scripts/check-xlsx.py
+
       # Apple silicon: proves the ARM64 backend ran, not just the interpreter.
       - name: Check the JIT compiles code (ARM64)
         run: |
@@ -251,6 +257,8 @@ jobs:
           }
       - name: Run test suite
         run: .\scripts\run-tests.ps1 -Binary bin\Release\glowlang.exe
+      - name: Verify XLSX archives and cell types
+        run: python scripts/check-xlsx.py bin/Release/glowlang.exe
       - name: Run C embedding test
         run: .\bin\Release\embed_test.exe
       - name: Run glowlang build --c test
