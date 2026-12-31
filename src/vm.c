@@ -2757,7 +2757,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     if (s > e) s = e;
     if (GET_TYPE(obj) == VAL_STRING) {
         size_t a = glow_str_byte_offset(obj, s), b = glow_str_byte_offset(obj, e);
-        return value_string_copy_len(AS_STRING(obj) + a, b - a);
+        Value part = value_string_copy_len(AS_STRING(obj) + a, b - a);
+        ((GCString*)(uintptr_t)(part & MASK_PAYLOAD))->nchars1 = e - s + 1;   /* cut between characters, so counted already */
+        return part;
     }
     if (GET_TYPE(obj) == VAL_LIST) {
         List *rl = list_new(e - s);

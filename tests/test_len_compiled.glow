@@ -1,0 +1,74 @@
+# len() in compiled code: every kind of value, by a function and in a loop.
+func own(x):
+    return -1
+end
+func size(x):
+    return len(x)
+end
+func parts(s, n):
+    # The length of every slice of s against its characters counted one by one.
+    for a in range(n + 1):
+        for b in range(a, n + 1):
+            let part = s[a:b]
+            let k = 0
+            for each c in part:
+                k += 1
+            end
+            when len(part) != k or k != b - a:
+                return false
+            end
+        end
+    end
+    return true
+end
+
+let joined = "ab" * 300 + str(1) + "é" * 300
+let things = ["", "abc", "héllo", "a" + "b", "😀", {}, {"a": 1, "b": 2}, [], [1, 2, 3], {1, 2}, buffer.zeros(7, "uint8"), none, 5, 1.5, true, joined]
+let want = [0, 3, 5, 2, 1, 0, 2, 0, 3, 2, 7, 0, 0, 0, 0, 901]
+let wrong = 0
+for r in range(3000):
+    for each i, x in things:
+        when size(x) != want[i]:
+            wrong += 1
+        end
+    end
+end
+show wrong
+
+# A dict that grows and shrinks between calls.
+let d = {}
+for i in range(3000):
+    d[str(i)] = i
+    when size(d) != i + 1:
+        wrong += 1
+    end
+end
+d.remove("5")
+show wrong, size(d)
+let s = {0}
+for i in range(1, 3000):
+    s.add(i)
+    when size(s) != i + 1:
+        wrong += 1
+    end
+end
+s.remove(5)
+show wrong, size(s), size({1} - {1}), size(own)
+
+# A text that was not counted before, then again.
+let fresh = "é" + str(12)
+show size("fresh" + str(12)), size(fresh), size(fresh)
+
+for r in range(200):
+    when not parts("aé😀b", 4) or not parts("plain", 5):
+        wrong += 1
+    end
+end
+show wrong, size("héllo"[-3:]), size("héllo"[1:99]), size("héllo"[4:2])
+
+# len is an ordinary name: another value in it is called.
+let real = len
+len = own
+show size("abc")
+len = real
+show size("abc")
