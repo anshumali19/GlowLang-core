@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <setjmp.h>
@@ -1728,6 +1729,13 @@ int glow_is_socket(Value v);   /* an int that is an open socket, not a file */
 void glow_worker_init(void);
 /* process module (process.c): run and talk to other programs. */
 void glow_process_init(void);
+/* The result of an allocation, which has to succeed: without memory the
+   program stops here instead of writing to a bad address. */
+static inline void *glow_must(void *p) {
+    if (!p) { fputs("Fatal: out of memory\n", stderr); abort(); }
+    return p;
+}
+
 static inline int glow_text_has_nul(Value v) {
     return GET_TYPE(v) == VAL_STRING && (v & MASK_PAYLOAD) && memchr(AS_STRING(v), 0, rope_length(v));
 }

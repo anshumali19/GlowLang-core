@@ -1237,7 +1237,7 @@ static void global_index_insert_slot(int slot) {
 /* (Re)allocate the index to new_cap buckets and reinsert every live slot. */
 static void global_index_rebuild(int new_cap) {
     GlobalTable *g = &glow_vm->globals;
-    g->index = realloc(g->index, sizeof(int) * new_cap);
+    g->index = glow_must(realloc(g->index, sizeof(int) * new_cap));
     g->index_cap = new_cap;
     for (int i = 0; i < new_cap; i++) g->index[i] = -1;
     for (int s = 0; s < g->count; s++) {
@@ -1255,9 +1255,9 @@ void global_mark_declared(int slot) {
     if (slot >= vm->declared_cap) {
         int ncap = vm->declared_cap ? vm->declared_cap : 1024;
         while (ncap <= slot) ncap *= 2;
-        vm->declared = realloc(vm->declared, (size_t)ncap);
+        vm->declared = glow_must(realloc(vm->declared, (size_t)ncap));
         memset(vm->declared + vm->declared_cap, 0, (size_t)(ncap - vm->declared_cap));
-        vm->declared_type = realloc(vm->declared_type, (size_t)ncap);
+        vm->declared_type = glow_must(realloc(vm->declared_type, (size_t)ncap));
         memset(vm->declared_type + vm->declared_cap, 0, (size_t)(ncap - vm->declared_cap));
         vm->declared_cap = ncap;
     }
@@ -1325,8 +1325,8 @@ int global_get_slot(const char *name) {
     if (g->count >= g->capacity) {
         int old_cap = g->capacity;
         g->capacity = g->capacity == 0 ? 1024 : g->capacity * 2;
-        g->names = realloc(g->names, sizeof(char*) * g->capacity);
-        g->values = realloc(g->values, sizeof(Value) * g->capacity);
+        g->names = glow_must(realloc(g->names, sizeof(char*) * g->capacity));
+        g->values = glow_must(realloc(g->values, sizeof(Value) * g->capacity));
         for (int i = old_cap; i < g->capacity; i++) {
             g->names[i] = NULL;
             g->values[i] = value_none();
@@ -1447,7 +1447,7 @@ void* func_get_specialization(FuncEntry *fe, TypeSignature sig) {
 void func_add_specialization(FuncEntry *fe, TypeSignature sig, void *code, size_t size) {
     if (fe->spec_count >= fe->spec_capacity) {
         fe->spec_capacity = fe->spec_capacity == 0 ? 4 : fe->spec_capacity * 2;
-        fe->specs = realloc(fe->specs, sizeof(Specialization) * fe->spec_capacity);
+        fe->specs = glow_must(realloc(fe->specs, sizeof(Specialization) * fe->spec_capacity));
     }
     fe->specs[fe->spec_count].signature = sig;
     fe->specs[fe->spec_count].jit_code = code;
@@ -2066,7 +2066,7 @@ static void packed_array_push(PackedArray *pa, Value v) {
     if (pa->size >= pa->capacity) {
         pa->capacity = (pa->capacity == 0) ? 4 : pa->capacity * 2;
         size_t elem_sz = (pa->type == PACKED_INT64) ? sizeof(int64_t) : sizeof(double);
-        pa->data = realloc(pa->data, pa->capacity * elem_sz);
+        pa->data = glow_must(realloc(pa->data, pa->capacity * elem_sz));
     }
     if (pa->type == PACKED_INT64) {
         ((int64_t*)pa->data)[pa->size++] = AS_INT(v);
@@ -2409,7 +2409,7 @@ static void ds_putn(DStr *d, const char *s, size_t len) {
     if (d->n + len + 1 > d->cap) {
         size_t ncap = d->cap ? d->cap : 64;
         while (d->n + len + 1 > ncap) ncap *= 2;
-        d->p = realloc(d->p, ncap);
+        d->p = glow_must(realloc(d->p, ncap));
         d->cap = ncap;
     }
     memcpy(d->p + d->n, s, len);
@@ -2690,7 +2690,7 @@ static Value native_input(int argc, Value *args) {
     while ((c = fgetc(stdin)) != EOF) {
         got = 1;
         if (c == '\n') { newline = 1; break; }
-        if (len + 1 >= cap) { cap *= 2; buf = realloc(buf, cap); }
+        if (len + 1 >= cap) { cap *= 2; buf = glow_must(realloc(buf, cap)); }
         buf[len++] = (char)c;
     }
     glow_gil_acquire();
@@ -2725,7 +2725,7 @@ void print_value(Value v) {
 GlowError *glow_errors = NULL; int glow_error_count = 0; static int glow_error_capacity = 0;
 void glow_clear_errors(void) { for (int i = 0; i < glow_error_count; i++) if(glow_errors[i].message) free(glow_errors[i].message); glow_error_count = 0; }
 void glow_add_error(int line, const char *msg) {
-    if (glow_error_count >= glow_error_capacity) { glow_error_capacity = (glow_error_capacity == 0) ? 8 : glow_error_capacity * 2; glow_errors = realloc(glow_errors, sizeof(GlowError) * glow_error_capacity); }
+    if (glow_error_count >= glow_error_capacity) { glow_error_capacity = (glow_error_capacity == 0) ? 8 : glow_error_capacity * 2; glow_errors = glow_must(realloc(glow_errors, sizeof(GlowError) * glow_error_capacity)); }
     glow_errors[glow_error_count].line = line; glow_errors[glow_error_count].message = strdup(msg); glow_error_count++;
 }
 
@@ -2832,7 +2832,7 @@ static Value native_glow_slice(int argc, Value *args) {
         char *buf = malloc(cap);
         for (; step > 0 ? i < stop : i > stop; i += step) {
             size_t cl = starts[i + 1] - starts[i];
-            if (used + cl + 1 > cap) { while (used + cl + 1 > cap) cap *= 2; buf = realloc(buf, cap); }
+            if (used + cl + 1 > cap) { while (used + cl + 1 > cap) cap *= 2; buf = glow_must(realloc(buf, cap)); }
             memcpy(buf + used, p + starts[i], cl);
             used += cl;
         }
@@ -3717,7 +3717,7 @@ static void jb_add(JsonBuf *b, const char *s, size_t n) {
     if (b->n + n + 1 > b->cap) {
         size_t cap = b->cap ? b->cap : 256;
         while (cap < b->n + n + 1) cap *= 2;
-        b->p = realloc(b->p, cap);
+        b->p = glow_must(realloc(b->p, cap));
         b->cap = cap;
     }
     memcpy(b->p + b->n, s, n);
@@ -4296,7 +4296,7 @@ typedef int http_sock_t;
 
 typedef struct { char *p; size_t n, cap; } HttpBuf;
 static void hb_add(HttpBuf *b, const char *s, size_t n) {
-    if (b->n + n + 1 > b->cap) { b->cap = (b->n + n + 1) * 2; b->p = realloc(b->p, b->cap); }
+    if (b->n + n + 1 > b->cap) { b->cap = (b->n + n + 1) * 2; b->p = glow_must(realloc(b->p, b->cap)); }
     memcpy(b->p + b->n, s, n);
     b->n += n;
     b->p[b->n] = '\0';
@@ -6404,7 +6404,7 @@ typedef struct { char *p; size_t n, cap; } ReBuf;
 static void rb_add(ReBuf *b, const char *s, size_t n) {
     if (b->n + n + 1 > b->cap) {
         b->cap = (b->n + n + 1) * 2;
-        b->p = realloc(b->p, b->cap);
+        b->p = glow_must(realloc(b->p, b->cap));
     }
     memcpy(b->p + b->n, s, n);
     b->n += n;
@@ -8576,7 +8576,7 @@ static Value native_string_builder_append(int argc, Value *args) {
     }
     if (sb->size + len >= sb->capacity) {
         sb->capacity = (sb->size + len + 1) * 2;
-        sb->buffer = realloc(sb->buffer, sb->capacity);
+        sb->buffer = glow_must(realloc(sb->buffer, sb->capacity));
     }
     memcpy(sb->buffer + sb->size, s, len);
     sb->size += len;

@@ -190,7 +190,7 @@ static Value dn_days_in_month(int argc, Value *args) {
 
 typedef struct { char *p; size_t n, cap; } DtBuf;
 static void db_add(DtBuf *b, const char *s, size_t n) {
-    if (b->n + n + 1 > b->cap) { b->cap = (b->n + n + 1) * 2; b->p = realloc(b->p, b->cap); }
+    if (b->n + n + 1 > b->cap) { b->cap = (b->n + n + 1) * 2; b->p = glow_must(realloc(b->p, b->cap)); }
     memcpy(b->p + b->n, s, n);
     b->n += n;
 }

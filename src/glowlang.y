@@ -1158,7 +1158,7 @@ static void pack_scan(PackFile **files, int *count, int idx) {
                     long sz = 0;
                     char *d = pack_read(found, &sz);
                     if (d) {
-                        *files = realloc(*files, sizeof(PackFile) * (size_t)(*count + 1));
+                        *files = glow_must(realloc(*files, sizeof(PackFile) * (size_t)(*count + 1)));
                         (*files)[*count] = (PackFile){ strdup(lit), strdup(found), d, sz };
                         (*count)++;
                         printf("  + %s (%s)\n", lit, found);
@@ -1692,7 +1692,7 @@ l_REPL:;
                 if (strncmp(w, "exit", 4) == 0 && (w[4] == '\n' || w[4] == '\r' || w[4] == 0 || w[4] == ' ')) break;
             }
             size_t n = strlen(line_buf);
-            if (src_len + n + 2 > src_cap) { src_cap = (src_len + n + 2) * 2; src = realloc(src, src_cap); }
+            if (src_len + n + 2 > src_cap) { src_cap = (src_len + n + 2) * 2; src = glow_must(realloc(src, src_cap)); }
             memcpy(src + src_len, line_buf, n + 1); src_len += n;
             /* A line longer than the buffer comes in pieces: wait for its end. */
             if (n && line_buf[n - 1] != '\n' && !feof(stdin)) continue;

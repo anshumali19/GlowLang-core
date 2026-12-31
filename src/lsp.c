@@ -192,7 +192,7 @@ static LspDocument *doc_open(const char *uri, const char *text) {
     /* Update text */
     int len = (int)strlen(text);
     if (len >= LSP_MAX_DOC_SIZE) len = LSP_MAX_DOC_SIZE - 1;
-    doc->text = (char *)realloc(doc->text, len + 1);
+    doc->text = (char *)glow_must(realloc(doc->text, len + 1));
     memcpy(doc->text, text, len);
     doc->text[len] = '\0';
     doc->text_len = len;

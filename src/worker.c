@@ -58,17 +58,12 @@
 #define MOVE_MIN ((size_t)64 * 1024)
 #define KEY_CACHE 256
 
-static void *must(void *p) {
-    if (!p) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
-    return p;
-}
-
 /* The bytes of b's numbers that a transfer copies. */
 static size_t buffer_bytes(const GlowBuffer *b) { return glow_buffer_memory(b) ? 0 : (size_t)b->count * (size_t)glow_buffer_dtype_size(b->dtype); }
 
 static Value new_buffer(BufferDtype dtype, int64_t count, const void *numbers) {
     Value v = glow_buffer_copy(dtype, count, numbers);
-    must(AS_BUFFER(v));
+    glow_must(AS_BUFFER(v));
     return v;
 }
 
@@ -110,7 +105,7 @@ static void pk_add(Packed *b, const void *s, size_t n) {
     if (b->n + n > b->cap) {
         size_t cap = b->cap ? b->cap : 256;
         while (cap < b->n + n) cap *= 2;
-        b->p = must(realloc(b->p, cap));
+        b->p = glow_must(realloc(b->p, cap));
         b->cap = cap;
     }
     memcpy(b->p + b->n, s, n);
@@ -308,7 +303,7 @@ static Value copy(Transfer *t, Value v) {
    moved if `move` and it is big enough, else packed. */
 static void transfer_make(Transfer *t, Value v, size_t bytes, int move) {
     if (!move || bytes < MOVE_MIN) { pack(&t->packed, v); return; }
-    t->heap = must(gc_heap_new());
+    t->heap = glow_must(gc_heap_new());
     t->heap->transfer = 1;
     GlowHeap *mine = glow_heap;
     glow_heap = t->heap;

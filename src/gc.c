@@ -210,7 +210,7 @@ static int addr_index_floor(const GCAddrIndex *ix, uintptr_t a) {
 static void addr_index_insert(GCAddrIndex *ix, uintptr_t a) {
     if (ix->count == ix->cap) {
         ix->cap = ix->cap ? ix->cap * 2 : 64;
-        ix->addr = realloc(ix->addr, sizeof(uintptr_t) * (size_t)ix->cap);
+        ix->addr = glow_must(realloc(ix->addr, sizeof(uintptr_t) * (size_t)ix->cap));
     }
     int pos = addr_index_floor(ix, a) + 1;
     memmove(&ix->addr[pos + 1], &ix->addr[pos], sizeof(uintptr_t) * (size_t)(ix->count - pos));
@@ -323,7 +323,7 @@ GC_NO_SANITIZE static GCObject *gc_find_object(uintptr_t p) {
 void gc_gen_register(Generator *g) {
     if (glow_heap->gen_reg_len == glow_heap->gen_reg_cap) {
         glow_heap->gen_reg_cap = glow_heap->gen_reg_cap ? glow_heap->gen_reg_cap * 2 : 32;
-        glow_heap->gen_reg = realloc(glow_heap->gen_reg, sizeof(Generator*) * (size_t)glow_heap->gen_reg_cap);
+        glow_heap->gen_reg = glow_must(realloc(glow_heap->gen_reg, sizeof(Generator*) * (size_t)glow_heap->gen_reg_cap));
     }
     glow_heap->gen_reg[glow_heap->gen_reg_len++] = g;
 }
@@ -331,7 +331,7 @@ void gc_gen_pending_add(Generator *g) {
     for (int i = 0; i < glow_heap->gen_pending_count; i++) if (glow_heap->gen_pending[i] == g) return;
     if (glow_heap->gen_pending_count == glow_heap->gen_pending_cap) {
         glow_heap->gen_pending_cap = glow_heap->gen_pending_cap ? glow_heap->gen_pending_cap * 2 : 16;
-        glow_heap->gen_pending = realloc(glow_heap->gen_pending, sizeof(Generator*) * (size_t)glow_heap->gen_pending_cap);
+        glow_heap->gen_pending = glow_must(realloc(glow_heap->gen_pending, sizeof(Generator*) * (size_t)glow_heap->gen_pending_cap));
     }
     glow_heap->gen_pending[glow_heap->gen_pending_count++] = g;
 }
@@ -350,7 +350,7 @@ void gc_register_constant_root(Value v) {
     pthread_mutex_lock(&gc_mutex);
     if (glow_heap->const_roots_len == glow_heap->const_roots_cap) {
         int ncap = glow_heap->const_roots_cap ? glow_heap->const_roots_cap * 2 : 64;
-        glow_heap->const_roots = realloc(glow_heap->const_roots, ncap * sizeof(Value));
+        glow_heap->const_roots = glow_must(realloc(glow_heap->const_roots, ncap * sizeof(Value)));
         glow_heap->const_roots_cap = ncap;
     }
     glow_heap->const_roots[glow_heap->const_roots_len++] = v;
@@ -613,7 +613,7 @@ static void gc_reclaim_empty_blocks(void) {
 static void grey_push_raw(GCObject *obj) {
     if (glow_heap->grey_count >= glow_heap->grey_capacity) {
         glow_heap->grey_capacity = glow_heap->grey_capacity < 256 ? 256 : glow_heap->grey_capacity * 2;
-        glow_heap->grey_stack = realloc(glow_heap->grey_stack, glow_heap->grey_capacity * sizeof(GCObject*));
+        glow_heap->grey_stack = glow_must(realloc(glow_heap->grey_stack, glow_heap->grey_capacity * sizeof(GCObject*)));
     }
     glow_heap->grey_stack[glow_heap->grey_count++] = obj;
 }
@@ -1105,7 +1105,7 @@ static void gc_verify_visit(GCObject *obj) {
     }
     if (glow_heap->gcv_len == glow_heap->gcv_stack_cap) {
         glow_heap->gcv_stack_cap = glow_heap->gcv_stack_cap ? glow_heap->gcv_stack_cap * 2 : 4096;
-        glow_heap->gcv_stack = realloc(glow_heap->gcv_stack, sizeof(GCObject*) * glow_heap->gcv_stack_cap);
+        glow_heap->gcv_stack = glow_must(realloc(glow_heap->gcv_stack, sizeof(GCObject*) * glow_heap->gcv_stack_cap));
     }
     glow_heap->gcv_stack[glow_heap->gcv_len++] = obj;
 }

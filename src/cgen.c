@@ -22,7 +22,7 @@ static void bput(Buf *b, const char *fmt, ...) {
     va_end(ap);
     if (b->len + (size_t)n + 1 > b->cap) {
         b->cap = (b->len + (size_t)n + 1) * 2;
-        b->s = realloc(b->s, b->cap);
+        b->s = glow_must(realloc(b->s, b->cap));
     }
     va_start(ap, fmt);
     vsnprintf(b->s + b->len, (size_t)n + 1, fmt, ap);
@@ -536,7 +536,7 @@ static void collect(Node *n) {
     if (!n) return;
     if (n->type == NODE_SEQ) { collect(n->left); collect(n->right); return; }
     if (n->type != NODE_FUNC_DEF || !n->name) return;
-    funcs = realloc(funcs, sizeof(CFunc) * (size_t)(func_count + 1));
+    funcs = glow_must(realloc(funcs, sizeof(CFunc) * (size_t)(func_count + 1)));
     funcs[func_count++] = (CFunc){ n, n->name, NULL, 1, NULL };
 }
 

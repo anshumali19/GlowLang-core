@@ -1958,7 +1958,7 @@ FILE *glow_find_module(const char *path, const char *importer, const char **foun
 static struct { const char *name; const char *data; size_t len; } *embedded_mods;
 static int embedded_count;
 void glow_embed_module(const char *name, const char *data, size_t len) {
-    embedded_mods = realloc(embedded_mods, sizeof(*embedded_mods) * (size_t)(embedded_count + 1));
+    embedded_mods = glow_must(realloc(embedded_mods, sizeof(*embedded_mods) * (size_t)(embedded_count + 1)));
     embedded_mods[embedded_count].name = name;
     embedded_mods[embedded_count].data = data;
     embedded_mods[embedded_count].len = len;
@@ -2110,7 +2110,7 @@ static void check_know(NameCheck *c, int slot) {
     if (slot < 0) return;
     if (slot >= c->nslots) {
         int n = slot + 256;
-        c->known = realloc(c->known, (size_t)n);
+        c->known = glow_must(realloc(c->known, (size_t)n));
         memset(c->known + c->nslots, 0, (size_t)(n - c->nslots));
         c->nslots = n;
     }
@@ -2123,13 +2123,13 @@ static void check_code(NameCheck *c, const Bytecode *bc, int program) {
         else if (p->op == OP_CLASS_DEF || p->op == OP_TRAIT_DEF) check_know(c, global_get_slot((const char*)p->ptr));
         else if ((p->op == OP_LOAD_VAR || p->op == OP_USE_TRAIT) && program) {
             int use = p->op == OP_USE_TRAIT;
-            c->uses = realloc(c->uses, sizeof(NameUse) * (size_t)(c->nuses + 1));
+            c->uses = glow_must(realloc(c->uses, sizeof(NameUse) * (size_t)(c->nuses + 1)));
             c->uses[c->nuses++] = (NameUse){ use ? global_get_slot((const char*)p->ptr) : p->arg, p->line, p->file, use };
         } else if (p->op == OP_USE_FILE && p->ptr) {
             int k = 0;
             while (k < c->nmods && (c->mods[k].importer != p->file || strcmp(c->mods[k].path, (const char*)p->ptr) != 0)) k++;
             if (k < c->nmods) continue;
-            c->mods = realloc(c->mods, sizeof(*c->mods) * (size_t)(c->nmods + 1));
+            c->mods = glow_must(realloc(c->mods, sizeof(*c->mods) * (size_t)(c->nmods + 1)));
             c->mods[c->nmods].path = (const char*)p->ptr;
             c->mods[c->nmods].line = p->line;
             c->mods[c->nmods].text = NULL;
