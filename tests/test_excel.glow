@@ -16,6 +16,17 @@ end
 try:
     let people = [{"Name": "मीरा & 李", "Value": 3.25}, {"Value": false, "Name": "=1+1"}, {"Value": none}]
     show excel.write(dest, people, "A & B") == none
+    # Others may read the workbook just as any file written here
+    # (the first 8 characters, up to the "r" for others).
+    when os.platform != "windows":
+        let plain = fs.join(folder, "plain.txt")
+        fs.write(plain, "x")
+        let modes = process.run(["ls", "-l", dest, plain])["stdout"].split("\n")
+        fs.remove(plain)
+        when modes[0][0:8] != modes[1][0:8]:
+            throw "workbook permissions: " + str(modes)
+        end
+    end
     let data = fs.read(dest)
     show data.contains("xl/worksheets/sheet1.xml"), data.contains("A &amp; B")
     show data.contains("मीरा &amp; 李"), data.contains("=1+1"), data.contains("<f>")
