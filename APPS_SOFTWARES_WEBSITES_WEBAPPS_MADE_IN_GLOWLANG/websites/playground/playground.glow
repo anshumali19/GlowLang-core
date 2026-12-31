@@ -105,6 +105,7 @@ func next_temp_file():
     return fs.join(os.temp_dir(), f"glow_studio_{os.pid()}_{seq_id}_{int(os.time() * 1000000)}.glow")
 end
 
+let version = glowlang_version()
 let catalog = playground_catalog()
 let examples_map = playground_examples_map()
 let tour = playground_tour()
@@ -114,7 +115,7 @@ let server = Server(port)
 
 server.get("/", lambda(req, res):
     let boot = {
-        "version": "1.15.0",
+        "version": version,
         "title": "hello.glow",
         "active_id": catalog[0]["id"],
         "is_shared": false,
@@ -141,7 +142,7 @@ server.get("/s/:id", lambda(req, res):
     end
     let row = rows[0]
     let boot = {
-        "version": "1.15.0",
+        "version": version,
         "title": row["title"] + " (" + row["slug"] + ".glow)",
         "active_id": "",
         "is_shared": true,
@@ -153,7 +154,7 @@ server.get("/s/:id", lambda(req, res):
 end)
 
 server.get("/api/health", lambda(req, res):
-    res.send_json({"ok": true, "live": true, "version": "1.15.0"})
+    res.send_json({"ok": true, "live": true, "version": version})
 end)
 
 server.get("/api/examples", lambda(req, res):

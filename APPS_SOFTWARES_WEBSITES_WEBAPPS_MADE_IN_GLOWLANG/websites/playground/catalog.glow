@@ -1,5 +1,10 @@
 # Curated runnable examples and the guided tour for the GlowLang Playground Studio.
-# Every snippet is self-contained and verified on GlowLang 1.15.
+# Every snippet is self-contained.
+
+# The version of the GlowLang that runs this program, as "1.17.5".
+func glowlang_version():
+    return process.run([process.executable, "--version"], {})["stdout"].split()[1]
+end
 
 func playground_catalog():
     return [
@@ -8,7 +13,7 @@ func playground_catalog():
             "title": "Hello GlowLang",
             "category": "Basics",
             "summary": "Overview: loops, functions and big ints",
-            "code": "# GlowLang 1.15 — readable syntax, register VM + native JIT.\n\nlet layers = [\"Register VM\", \"x86-64 & ARM64 JIT\", \"SQLite & Web\"]\nshow \"GlowLang 1.15.0 Runtime:\"\nevery i, layer in layers:\n    show f\"  {i + 1}. {layer}\"\nend\n\nfunc fib(n):\n    let a = 0\n    let b = 1\n    repeat n times:\n        let next = a + b\n        a = b\n        b = next\n    end\n    return a\nend\n\nshow f\"\\nfib(50)  = {fib(50)}\"\nshow f\"2 ** 100 = {2 ** 100}\""
+            "code": "# GlowLang — readable syntax, register VM + native JIT.\n\nlet layers = [\"Register VM\", \"x86-64 & ARM64 JIT\", \"SQLite & Web\"]\nshow \"GlowLang Runtime:\"\nevery i, layer in layers:\n    show f\"  {i + 1}. {layer}\"\nend\n\nfunc fib(n):\n    let a = 0\n    let b = 1\n    repeat n times:\n        let next = a + b\n        a = b\n        b = next\n    end\n    return a\nend\n\nshow f\"\\nfib(50)  = {fib(50)}\"\nshow f\"2 ** 100 = {2 ** 100}\""
         },
         {
             "id": "natural",
@@ -22,7 +27,7 @@ func playground_catalog():
             "title": "Unicode & Strings",
             "category": "Basics",
             "summary": "Slices, methods and formatted strings",
-            "code": "let name = \"GlowLang\"\nlet version = \"1.15.0\"\nshow f\"Welcome to {name} {version}\"\n\nlet text = \"fast bytecode + native JIT\"\nshow f\"Title:  {text.title()}\"\nshow f\"Prefix: {text[0:13]}\"\nshow f\"Words:  {text.split(' ')}\""
+            "code": "let name = \"GlowLang\"\nshow f\"Welcome to {name}\"\n\nlet text = \"fast bytecode + native JIT\"\nshow f\"Title:  {text.title()}\"\nshow f\"Prefix: {text[0:13]}\"\nshow f\"Words:  {text.split(' ')}\""
         },
         {
             "id": "fibonacci",

@@ -18,4 +18,5 @@ static check: 2 true
 static bytecode: ["Function: sq", "Main"]
 static profile: true true
 static build without wasm: false true
+version: true true true
 static build: true 5 true true true
