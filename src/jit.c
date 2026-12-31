@@ -157,8 +157,8 @@ static Value jit_builtin_callee(const Instruction *pc, int i, const unsigned cha
 }
 
 /* The same for the built-in len with one argument. The JIT then emits: "still
-   that very value, and the argument is a list or a buffer -> its size", with
-   the ordinary call for the rest. */
+   that very value, and the argument is a list, a buffer, a text counted
+   before, a dict or a set -> its size", with the ordinary call for the rest. */
 static Value jit_len_callee(const Instruction *pc, int i, const unsigned char *targets) {
     Value fn = jit_builtin_callee(pc, i, targets);
     if (!fn || pc->arg != 1 || AS_NATIVE_FUNC(fn)->func != native_len) return 0;
@@ -1465,6 +1465,7 @@ static void emit_jmp_to(JITBuffer *buf, JumpList *l) {
     jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, 0);
 }
 
+static void emit_and_rax_payload(JITBuffer *buf);
 static void emit_buffer_ptr(JITBuffer *buf, JumpList *fail);
 static void emit_buffer_index(JITBuffer *buf, Instruction *pc, JumpList *fail, JumpList *done);
 static void emit_loop_buffer_index(JITBuffer *buf, Instruction *pc, int slot, JumpList *fail, JumpList *done);
@@ -1698,7 +1699,7 @@ static uint32_t emit_iter_next_fast(JITBuffer *buf, int iter_reg, int second_reg
     return have_key;
 }
 
-/* len(xs) with xs a list or a buffer, without a call; a test that fails jumps
+/* len(xs) without a call, see jit_len_callee; a test that fails jumps
    to the ordinary call that the caller emits next, and *done is the jump over
    it. Returns 0 and emits nothing when the call is not such a len. */
 static int emit_len_fast(JITBuffer *buf, Instruction *pc, int i, const unsigned char *targets, uint32_t *done) {
@@ -1723,8 +1724,36 @@ static int emit_len_fast(JITBuffer *buf, Instruction *pc, int i, const unsigned 
     emit_mov_reg_rax(buf, pc->r0);
     *done = emit_jmp_fwd(buf);
     jump_list_patch(buf, &not_list, buf->size);
-    emit_buffer_ptr(buf, &call);
+    JumpList not_object = {0}, not_buffer = {0}, not_text = {0};
+    jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xfe); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7ffe (VAL_OBJECT)
+    emit_jcc_to(buf, 0x85, &not_object); // jne
+    emit_and_rax_payload(buf);
+    emit_jcc_to(buf, 0x84, &call); // jz: an empty object value
+    jit_emit_byte(buf, 0x80); jit_emit_byte(buf, 0x78); jit_emit_byte(buf, (uint8_t)offsetof(GCObject, type)); jit_emit_byte(buf, OBJ_BUFFER); // cmp byte [rax + type], OBJ_BUFFER
+    emit_jcc_to(buf, 0x85, &not_buffer); // jne
     jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, offsetof(GlowBuffer, count)); // mov rax, [rax + count]
+    jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, box - (buf->size + 4)); // jmp box
+    jump_list_patch(buf, &not_buffer, buf->size);
+    jit_emit_byte(buf, 0x80); jit_emit_byte(buf, 0x78); jit_emit_byte(buf, (uint8_t)offsetof(GCObject, type)); jit_emit_byte(buf, OBJ_SET); // cmp byte [rax + type], OBJ_SET
+    emit_jcc_to(buf, 0x85, &call); // jne
+    jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, (uint8_t)offsetof(GlowSet, size)); // mov eax, [rax + size]
+    jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, box - (buf->size + 4)); // jmp box
+    jump_list_patch(buf, &not_object, buf->size);
+    jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xfb); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7ffb (VAL_STRING)
+    emit_jcc_to(buf, 0x85, &not_text); // jne
+    emit_and_rax_payload(buf);
+    emit_jcc_to(buf, 0x84, &call); // jz: the empty text without an object
+    jit_emit_byte(buf, 0x80); jit_emit_byte(buf, 0x78); jit_emit_byte(buf, (uint8_t)offsetof(GCObject, type)); jit_emit_byte(buf, OBJ_STRING); // cmp byte [rax + type], OBJ_STRING
+    emit_jcc_to(buf, 0x85, &call); // jne: joined pieces
+    jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, (uint8_t)offsetof(GCString, nchars1)); // mov eax, [rax + nchars1]
+    jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xe8); jit_emit_byte(buf, 0x01); // sub eax, 1
+    emit_jcc_to(buf, 0x82, &call); // jb: not counted yet
+    jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, box - (buf->size + 4)); // jmp box
+    jump_list_patch(buf, &not_text, buf->size);
+    jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xfd); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7ffd (VAL_DICT)
+    emit_jcc_to(buf, 0x85, &call); // jne
+    emit_and_rax_payload(buf);
+    jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, (uint8_t)offsetof(Dict, size)); // mov eax, [rax + size]
     jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, box - (buf->size + 4)); // jmp box
     jump_list_patch(buf, &call, buf->size);
     return 1;
@@ -4458,9 +4487,43 @@ static int a64_len_fast(A64 *a, Instruction *pc, int i, const unsigned char *tar
     a64_emit(a, a64_ldr_w(0, 9, offsetof(List, size)));
     uint32_t have_size = a64_b_fwd(a);
     a64_jumps_link_here(a, &not_list);
-    a64_buffer_ptr(a, &call);
+    /* x10 = the tag of x0 xor that of a list (a64_list_ptr). */
+    a64_emit(a, a64_ubfx(9, 0, 0, 48));
+    a64_emit(a, a64_cmp_imm(10, VAL_OBJECT ^ VAL_LIST));
+    uint32_t not_object = a64_bcond_fwd(a, A64_NE);
+    a64_jumps_add(&call, a64_here(a));
+    a64_emit(a, a64_cbz(9, 0));            /* an empty object value */
+    a64_emit(a, a64_ldrb(10, 9, offsetof(GCObject, type)));
+    a64_emit(a, a64_cmp_imm(10, OBJ_BUFFER));
+    uint32_t not_buffer = a64_bcond_fwd(a, A64_NE);
     a64_emit(a, a64_ldr(0, 9, offsetof(GlowBuffer, count)));
+    uint32_t have_count = a64_b_fwd(a);
+    a64_link_here(a, not_buffer);
+    a64_emit(a, a64_cmp_imm(10, OBJ_SET));
+    a64_jumps_add(&call, a64_bcond_fwd(a, A64_NE));
+    a64_emit(a, a64_ldr_w(0, 9, offsetof(GlowSet, size)));
+    uint32_t have_items = a64_b_fwd(a);
+    a64_link_here(a, not_object);
+    a64_emit(a, a64_cmp_imm(10, VAL_STRING ^ VAL_LIST));
+    uint32_t not_text = a64_bcond_fwd(a, A64_NE);
+    a64_jumps_add(&call, a64_here(a));
+    a64_emit(a, a64_cbz(9, 0));            /* the empty text without an object */
+    a64_emit(a, a64_ldrb(10, 9, offsetof(GCObject, type)));
+    a64_emit(a, a64_cmp_imm(10, OBJ_STRING));
+    a64_jumps_add(&call, a64_bcond_fwd(a, A64_NE));   /* joined pieces */
+    a64_emit(a, a64_ldr_w(10, 9, offsetof(GCString, nchars1)));
+    a64_jumps_add(&call, a64_here(a));
+    a64_emit(a, a64_cbz(10, 0));           /* not counted yet */
+    a64_emit(a, a64_sub_imm(0, 10, 1));
+    uint32_t have_chars = a64_b_fwd(a);
+    a64_link_here(a, not_text);
+    a64_emit(a, a64_cmp_imm(10, VAL_DICT ^ VAL_LIST));
+    a64_jumps_add(&call, a64_bcond_fwd(a, A64_NE));
+    a64_emit(a, a64_ldr_w(0, 9, offsetof(Dict, size)));
     a64_link_here(a, have_size);
+    a64_link_here(a, have_count);
+    a64_link_here(a, have_items);
+    a64_link_here(a, have_chars);
     a64_box_int(a);
     a64_store_reg(a, 0, pc->r0);
     *done = a64_b_fwd(a);
