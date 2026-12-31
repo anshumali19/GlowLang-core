@@ -70,6 +70,15 @@ static Value proc_error(const char *fmt, ...) {
     return value_none();
 }
 
+/* Check the full text before a C string reaches the OS or a permission rule. */
+int glow_check_os_text(Value v, const char *fn) {
+    if (glow_text_has_nul(v)) {
+        proc_error("%s: argument contains a NUL character", fn);
+        return 0;
+    }
+    return 1;
+}
+
 static int is_str(Value v) { return GET_TYPE(v) == VAL_STRING && (v & MASK_PAYLOAD); }
 
 static int is_number(Value v) { return GET_TYPE(v) == VAL_INT || GET_TYPE(v) == VAL_FLOAT; }
@@ -141,6 +150,7 @@ static void opts_free(Opts *o) {
 
 static int parse_mode(Value v, int allow_stdout, int *mode, const char *fn, const char *what) {
     if (GET_TYPE(v) == VAL_NONE) return 1;
+    if (is_str(v) && !glow_check_os_text(v, fn)) return 0;
     const char *s = is_str(v) ? AS_STRING(v) : "";
     if (!strcmp(s, "pipe")) *mode = IO_PIPE;
     else if (!strcmp(s, "inherit")) *mode = IO_INHERIT;
@@ -164,6 +174,7 @@ static int parse_args(const char *fn, int argc, Value *args, int started, Opts *
     Value cmd = args[0];
     if (is_str(cmd)) {
         if (rope_length(cmd) == 0) { proc_error("%s: the command is empty", fn); return 0; }
+        if (!glow_check_os_text(cmd, fn)) return 0;
         o->shell = dup_str(cmd, NULL);
     } else if (GET_TYPE(cmd) == VAL_LIST) {
         List *l = AS_LIST(cmd);
@@ -187,6 +198,7 @@ static int parse_args(const char *fn, int argc, Value *args, int started, Opts *
     Dict *d = AS_DICT(args[1]);
 
     Value v = dict_get(d, "cwd");
+    if (is_str(v) && !glow_check_os_text(v, fn)) { opts_free(o); return 0; }
     if (is_str(v)) o->cwd = dup_str(v, NULL);
     else if (GET_TYPE(v) != VAL_NONE) { proc_error("%s: cwd must be a string", fn); opts_free(o); return 0; }
 
@@ -222,6 +234,10 @@ static int parse_args(const char *fn, int argc, Value *args, int started, Opts *
             if (GET_TYPE(e->keys[i]) == VAL_NONE) continue;
             const char *k = DICT_KEY_TEXT(e->keys[i]);
             Value ev = e->values[i];
+            if (!glow_check_os_text(e->keys[i], fn) || !glow_check_os_text(ev, fn)) {
+                opts_free(o);
+                return 0;
+            }
             if (!k[0] || strchr(k, '=')) { proc_error("%s: bad environment variable name \"%s\"", fn, k); opts_free(o); return 0; }
             char *val = NULL;
             if (is_str(ev)) val = dup_str(ev, NULL);
@@ -1403,6 +1419,7 @@ static Value process_cwd(int argc, Value *args) {
 
 static Value process_find(int argc, Value *args) {
     if (argc < 1 || !is_str(args[0])) return proc_error("process.find: expected a program name");
+    if (!glow_check_os_text(args[0], "process.find")) return value_none();
     const char *name = AS_STRING(args[0]);
     if (!name[0]) return value_none();
 #ifdef _WIN32
@@ -1440,6 +1457,7 @@ extern char **environ;
 
 static Value str_arg_or_raise(Value v, const char *fn, const char **out) {
     if (GET_TYPE(v) != VAL_STRING) return proc_error("%s: expected a string", fn);
+    if (!glow_check_os_text(v, fn)) return value_none();
     *out = AS_STRING(v);
     return value_bool(1);
 }
@@ -1482,7 +1500,7 @@ static Value os_setenv(int argc, Value *args) {
     if (argc < 2) return proc_error("os.setenv(name, value)");
     NEED_STR(args[0], "os.setenv", &name);
     if (GET_TYPE(args[1]) != VAL_STRING) return proc_error("os.setenv: the value must be a string");
-    val = AS_STRING(args[1]);
+    NEED_STR(args[1], "os.setenv", &val);
     if (!name[0] || strchr(name, '=')) return proc_error("os.setenv: invalid name \"%s\"", name);
 #ifdef _WIN32
     wchar_t *wn = to_wide(name), *wv = to_wide(val);
@@ -1665,8 +1683,7 @@ static Value os_read_stdin(int argc, Value *args) {
         if (got == 0) break;
     }
     glow_gil_acquire();
-    buf[n] = '\0';
-    Value v = value_string_copy(buf);
+    Value v = value_string_copy_len(buf, n);
     free(buf);
     return v;
 }
@@ -1674,7 +1691,7 @@ static Value os_read_stdin(int argc, Value *args) {
 static Value write_values(FILE *f, int argc, Value *args) {
     for (int i = 0; i < argc; i++) {
         if (i) fputc(' ', f);
-        if (GET_TYPE(args[i]) == VAL_STRING) fputs(AS_STRING(args[i]), f);
+        if (GET_TYPE(args[i]) == VAL_STRING) fwrite(AS_STRING(args[i]), 1, rope_length(args[i]), f);
         else { char *s = value_to_new_cstring(args[i]); fputs(s ? s : "", f); free(s); }
     }
     fflush(f);
@@ -1708,8 +1725,14 @@ static int path_kind(const char *p) {   /* 0 missing, 1 file, 2 directory */
 #endif
 }
 
-static Value fs_is_dir(int argc, Value *args) { return value_bool(argc > 0 && GET_TYPE(args[0]) == VAL_STRING && path_kind(AS_STRING(args[0])) == 2); }
-static Value fs_is_file(int argc, Value *args) { return value_bool(argc > 0 && GET_TYPE(args[0]) == VAL_STRING && path_kind(AS_STRING(args[0])) == 1); }
+static Value fs_is_dir(int argc, Value *args) {
+    return value_bool(argc > 0 && GET_TYPE(args[0]) == VAL_STRING &&
+                      glow_check_os_text(args[0], "fs.is_dir") && path_kind(AS_STRING(args[0])) == 2);
+}
+static Value fs_is_file(int argc, Value *args) {
+    return value_bool(argc > 0 && GET_TYPE(args[0]) == VAL_STRING &&
+                      glow_check_os_text(args[0], "fs.is_file") && path_kind(AS_STRING(args[0])) == 1);
+}
 
 static FILE *fopen_utf8(const char *path, const char *mode) {
 #ifdef _WIN32
@@ -1727,6 +1750,7 @@ static FILE *fopen_utf8(const char *path, const char *mode) {
    file reads the same on every system and may hold any bytes. */
 static Value fs_read(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_none();
+    if (!glow_check_os_text(args[0], "fs.read")) return value_none();
     FILE *f = fopen_utf8(AS_STRING(args[0]), "rb");
     if (!f) return value_none();
     size_t cap = 65536, n = 0, got;
@@ -1963,6 +1987,7 @@ static Value fs_write(int argc, Value *args) {
     size_t n;
     const char *data = argc >= 2 ? file_bytes(args[1], &n) : NULL;
     if (!data || GET_TYPE(args[0]) != VAL_STRING) return value_bool(0);
+    if (!glow_check_os_text(args[0], "fs.write")) return value_none();
     const char *path = AS_STRING(args[0]);
     char *tmp;
     FILE *f = open_new(path, &tmp);
@@ -2244,8 +2269,8 @@ typedef struct _stat64 FileStat;
 #else
 typedef struct stat FileStat;
 #endif
-static int stat_path(Value path, FileStat *st) {
-    if (GET_TYPE(path) != VAL_STRING) return 0;
+static int stat_path(Value path, FileStat *st, const char *fn) {
+    if (GET_TYPE(path) != VAL_STRING || !glow_check_os_text(path, fn)) return 0;
 #ifdef _WIN32
     wchar_t *w = to_wide(AS_STRING(path));
     int ok = w && _wstat64(w, st) == 0;
@@ -2266,13 +2291,14 @@ static int list_entry(const char *dir, const char *name, int is_dir, void *ctx) 
    none when it cannot be read. */
 static Value fs_list(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_none();
+    if (!glow_check_os_text(args[0], "fs.list/fs.readdir")) return value_none();
     List *l = list_new(8);
     return each_entry(AS_STRING(args[0]), list_entry, l) ? value_list(l) : value_none();
 }
 
 static Value fs_stat(int argc, Value *args) {
     FileStat st;
-    if (argc < 1 || !stat_path(args[0], &st)) return value_none();
+    if (argc < 1 || !stat_path(args[0], &st, "fs.stat")) return value_none();
     Dict *d = dict_new(4);
     dict_set(d, "size", value_int(st.st_size));
     dict_set(d, "is_dir", value_bool((st.st_mode & S_IFMT) == S_IFDIR));
@@ -2282,16 +2308,17 @@ static Value fs_stat(int argc, Value *args) {
 
 static Value fs_exists(int argc, Value *args) {
     FileStat st;
-    return value_bool(argc > 0 && stat_path(args[0], &st));
+    return value_bool(argc > 0 && stat_path(args[0], &st, "fs.exists"));
 }
 
 static Value fs_size(int argc, Value *args) {
     FileStat st;
-    return value_int(argc > 0 && stat_path(args[0], &st) ? st.st_size : 0);
+    return value_int(argc > 0 && stat_path(args[0], &st, "fs.size") ? st.st_size : 0);
 }
 
 static Value fs_mkdir(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_bool(0);
+    if (!glow_check_os_text(args[0], "fs.mkdir")) return value_none();
 #ifdef _WIN32
     wchar_t *w = to_wide(AS_STRING(args[0]));
     int ok = w && CreateDirectoryW(w, NULL);
@@ -2305,7 +2332,7 @@ static Value fs_mkdir(int argc, Value *args) {
 /* fs.remove(path): deletes a file or an empty directory. */
 static Value fs_remove(int argc, Value *args) {
     FileStat st;
-    if (argc < 1 || !stat_path(args[0], &st)) return value_bool(0);
+    if (argc < 1 || !stat_path(args[0], &st, "fs.remove")) return value_bool(0);
     int is_dir = (st.st_mode & S_IFMT) == S_IFDIR;
 #ifdef _WIN32
     wchar_t *w = to_wide(AS_STRING(args[0]));
@@ -2480,6 +2507,7 @@ static Value fs_join(int argc, Value *args) {
     char *acc = strdup("");
     for (int i = 0; i < argc; i++) {
         if (GET_TYPE(args[i]) != VAL_STRING) { free(acc); return proc_error("fs.join: every part must be a string"); }
+        if (!glow_check_os_text(args[i], "fs.join")) { free(acc); return value_none(); }
         const char *part = AS_STRING(args[i]);
         int absolute = part[0] == '/' || part[0] == '\\' || (part[0] && part[1] == ':');
         char *next = (absolute || !acc[0]) ? strdup(part) : join2(acc, part);

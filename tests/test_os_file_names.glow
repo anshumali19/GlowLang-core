@@ -1,0 +1,72 @@
+# Check the names before any library opens the file or prepares SQL.
+let zero = json.parse("\"\\u0000\"")
+let bad = "missing" + zero + "tail"
+
+func refuses(f, name):
+    try:
+        f()
+    catch e:
+        return e.contains(name) and e.contains("NUL")
+    end
+    return false
+end
+
+show "library", refuses(lambda():
+    ffi.open(bad)
+end, "ffi.open")
+show "leading zero", refuses(lambda():
+    ffi.open(zero + "name")
+end, "ffi.open")
+show "certificate", refuses(lambda():
+    ssl.listen(0, bad, "missing")
+end, "ssl.listen")
+show "key", refuses(lambda():
+    ssl.listen(0, "missing", bad)
+end, "ssl.listen")
+show "ca", refuses(lambda():
+    tcp.tls("127.0.0.1", 1, 1, bad)
+end, "CA file")
+show "database", refuses(lambda():
+    sqlite.close(sqlite.open(":memory:" + zero + "x"))
+end, "open")
+try:
+    let temporary = sqlite.open(42)
+    show "non-text", temporary != none
+    sqlite.close(temporary)
+catch e:
+    show "type error", e.contains("open") and e.contains("text")
+end
+func type_error(f, name):
+    try:
+        f()
+    catch e:
+        return e.contains(name)
+    end
+    return false
+end
+show "types", type_error(lambda(): ffi.open(42), "ffi.open"), type_error(lambda(): fs.watch(42), "fs.watch"), type_error(lambda(): os.getenv(42), "getenv")
+show "sentinels", fs.exists(42), fs.is_file(42), fs.is_dir(42), fs.read(42), ssl.listen(0, 42, 42), os.system(42)
+let db = sqlite.open(":memory:")
+try:
+    sqlite.exec(db, "create table t (n text)")
+    show "exec", refuses(lambda():
+        sqlite.exec(db, "insert into t values ('first')" + zero + "tail")
+    end, "exec")
+    show "bound exec", refuses(lambda():
+        sqlite.exec(db, "insert into t values (?)" + zero + "tail", ["second"])
+    end, "exec")
+    show "rows", len(sqlite.query(db, "select n from t"))
+    for each method in ["query", "step_query"]:
+        show method, refuses(lambda():
+            for each row in sqlite[method](db, "select 1 as n" + zero + "tail"):
+                show "prefix", row["n"]
+            end
+        end, method)
+    end
+    for each method in ["exec", "query", "step_query"]:
+        show "non-text SQL", method, type_error(lambda(): sqlite[method](db, 42), "expected SQL text")
+    end
+    show "parameter", sqlite.query(db, "select ? as n", [bad])[0]["n"] == bad
+finally:
+    sqlite.close(db)
+end

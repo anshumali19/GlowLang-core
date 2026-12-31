@@ -1,0 +1,18 @@
+library true
+leading zero true
+certificate true
+key true
+ca true
+database true
+type error true
+types true true true
+sentinels false false false none -1 -1
+exec true
+bound exec true
+rows 0
+query true
+step_query true
+non-text SQL exec true
+non-text SQL query true
+non-text SQL step_query true
+parameter true

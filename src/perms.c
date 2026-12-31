@@ -226,7 +226,7 @@ static int deny(const char *module, int kind, const char *what) {
     return 0;
 }
 
-int glow_perm_allowed(const GlowPermRule *rule, int argc, Value *args) {
+int glow_perm_allowed(const GlowPermRule *rule, const char *fn, int argc, Value *args) {
     const GlowPerms *limits[256];
     if (call_stack_ptr >= MAX_CALL_STACK)
         return deny("code this deep in the call stack", rule->kind[0], NULL);
@@ -234,6 +234,15 @@ int glow_perm_allowed(const GlowPermRule *rule, int argc, Value *args) {
     if (n == 0) return 1;
     if (n < 0) return deny("code with this many limited modules on the call stack", rule->kind[0], NULL);
 
+    /* A copy or move must check both names before resolving either path.
+       SQLite checks the same name for read and write. */
+    if (rule->target == PT_PATH || rule->target == PT_NAME || rule->target == PT_DB) {
+        for (int k = 0; k < 2 && rule->kind[k]; k++) {
+            int ai = rule->arg[k];
+            if (k && ai == rule->arg[0]) continue;
+            if (ai >= 0 && ai < argc && !glow_check_os_text(args[ai], fn)) return 0;
+        }
+    }
     for (int k = 0; k < 2 && rule->kind[k]; k++) {
         int kind = rule->kind[k], ai = rule->arg[k];
         char buf[PERM_PATH];
@@ -350,8 +359,13 @@ const GlowPerms *glow_perms_from_list(Value list, const char *module, const Glow
     }
     List *l = AS_LIST(list);
     const char **entries = calloc((size_t)l->size + 1, sizeof(char *));
-    for (int i = 0; i < (int)l->size; i++)
+    for (int i = 0; i < (int)l->size; i++) {
+        if (is_str(l->items[i]) && !glow_check_os_text(l->items[i], "use with permission")) {
+            free(entries);
+            return NULL;
+        }
         entries[i] = is_str(l->items[i]) ? rope_flatten(l->items[i]) : NULL;
+    }
     const GlowPerms *p = glow_perms_parse(entries, (int)l->size, module, parent, err, sizeof(err));
     free(entries);
     if (!p) {

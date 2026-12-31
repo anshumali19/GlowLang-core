@@ -1,0 +1,31 @@
+get true
+set true true
+unset true true
+binary true true
+read true
+stat true
+size true
+exists true
+is_dir true
+is_file true
+list true
+readdir true
+basename true
+remove true
+write true true
+mkdir true
+join true
+watch true
+copy true
+limited true true
+limited database true
+limited copy true
+grant true
+options true
+options true
+options true
+options true
+find true
+command true
+system true
+streams true true true
