@@ -65,3 +65,5 @@ Differences from the server:
 - No threads, child processes or network, so the "Concurrent Threads"
   example is left out.
 - The first run downloads `glowlang.wasm`, about 5 MB.
+- On Vercel, the link at the bottom right shows the newest GlowLang version. It
+  is read from `src/version.h` on main through the rewrite in `vercel.json`.

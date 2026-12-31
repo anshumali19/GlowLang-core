@@ -179,6 +179,9 @@ try:
     let built = process.run([process.executable, "run", pg + "build_static.glow", site, wasm_dir], {})
     let page = fs.read(fs.join(site, "index.html"))
     let files = [name for each name in ["worker.js", "parsers.glow", "static_api.glow", "glowlang.js", "glowlang.wasm"] when fs.exists(fs.join(site, name))]
+    let version = process.run([process.executable, "--version"], {})["stdout"].split()[1]
+    let served = json.parse(http.request("GET", base + "/api/health", {})["body"])["version"]
+    show "version:", served == version, page.contains(f"\"version\": \"{version}\""), fs.read(fs.join(site, "vercel.json")).contains("/main/src/version.h")
     show "static build:", built["ok"], len(files), page.contains("\"static\": true"), page.contains("\"id\": \"hello\""), not page.contains("\"id\": \"spawn\"")
 finally:
     when srv is not none:

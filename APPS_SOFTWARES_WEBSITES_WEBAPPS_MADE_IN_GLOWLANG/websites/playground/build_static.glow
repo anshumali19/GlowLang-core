@@ -29,7 +29,7 @@ end
 # does is left out by id; mark examples in catalog.glow if more appear.
 let catalog = [ex for each ex in playground_catalog() when ex["id"] != "spawn"]
 let boot = {
-    "version": "1.15.0",
+    "version": glowlang_version(),
     "title": "hello.glow",
     "active_id": catalog[0]["id"],
     "is_shared": false,
@@ -39,7 +39,13 @@ let boot = {
     "static": true
 }
 
+# The page shows the newest version, read when it opens. Vercel passes the file on,
+# so the visitor's browser sends nothing to GitHub.
+let vercel = {"rewrites": [{"source": "/version.h",
+    "destination": "https://raw.githubusercontent.com/anshumali19/GlowLang-core/main/src/version.h"}]}
+
 fs.mkdirs(out_dir)
+fs.write(fs.join(out_dir, "vercel.json"), json.stringify(vercel))
 fs.write(fs.join(out_dir, "index.html"), render_studio_html(boot))
 fs.copy(fs.join(here, "static", "worker.js"), fs.join(out_dir, "worker.js"))
 fs.copy(fs.join(here, "parsers.glow"), fs.join(out_dir, "parsers.glow"))
