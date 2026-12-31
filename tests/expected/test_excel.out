@@ -1,0 +1,25 @@
+true
+true true
+true true false
+true true
+excel: destination already exists
+true
+true true true true
+true
+excel: expected a list of rows or records
+excel: invalid worksheet name
+excel: expected only rows or only records
+excel: record has an unknown column
+excel: row 1 column 1: unsupported cell type
+excel: row 1 column 1: invalid text or more than 32767 UTF-16 units
+excel: row 1 column 1: expected a finite number
+excel: row 1 column 1: expected a finite number
+excel: invalid worksheet name
+excel: first record has no columns
+excel: too many columns
+excel: expected path, data and optional sheet name
+excel: invalid path
+excel: could not create workbook
+false
+true false
+true

@@ -3,6 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "glowlang_embed.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #define CHECK(cond, msg) do { \
     if (!(cond)) { \
@@ -41,6 +44,26 @@ static int c_plain(const GlowCValue *a, GlowCValue *r) { (void)a; (void)r; plain
 
 int main(void) {
     glow_embed_init();
+
+#ifdef _WIN32
+    /* A leftover file named with this process and thread used to block export. */
+    char collision[1024];
+    snprintf(collision, sizeof collision,
+        "let xdir = fs.join(os.temp_dir(), crypto.random_hex(16))\n"
+        "let xdest = fs.join(xdir, \"test.xlsx\")\n"
+        "let stale = xdest + \".%lu.%lu.tmp\"\n"
+        "when not fs.mkdir(xdir):\n    throw \"mkdir failed\"\nend\n"
+        "try:\n"
+        "    fs.write(stale, \"keep\")\n"
+        "    excel.write(xdest, [[42]])\n"
+        "    when fs.read(stale) != \"keep\" or not fs.exists(xdest):\n"
+        "        throw \"file collision\"\n    end\n"
+        "finally:\n"
+        "    fs.remove(stale)\n    fs.remove(xdest)\n    fs.remove(xdir)\nend\n",
+        GetCurrentProcessId(), GetCurrentThreadId());
+    GlowValue collision_result;
+    CHECK(glow_embed_eval(collision, "<xlsx>", &collision_result) == 0, "XLSX staging collision");
+#endif
 
     /* 1. Empty and comment-only input. */
     GlowValue out = glow_val_int(99);

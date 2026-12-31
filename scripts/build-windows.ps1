@@ -88,7 +88,7 @@ if (-not $deps) {
 }
 
 $sources = 'main.c', 'glowlang.tab.c', 'lex.yy.c', 'lsp.c', 'arena.c', 'jit.c', 'opt.c', 'compiler.c',
-           'vm.c', 'gc.c', 'stdlib.c', 'bigint.c', 'regex.c', 'corelib.c', 'process.c', 'ffi.c', 'datetime.c', 'blake3.c', 'websocket.c', 'embed.c', 'worker.c', 'perms.c', 'fswatch.c', 'cgen.c', 'buffer.c' | ForEach-Object { "src\$_" }
+           'vm.c', 'gc.c', 'stdlib.c', 'bigint.c', 'regex.c', 'corelib.c', 'process.c', 'ffi.c', 'datetime.c', 'blake3.c', 'websocket.c', 'embed.c', 'worker.c', 'perms.c', 'fswatch.c', 'cgen.c', 'buffer.c', 'excel.c', 'xlsx.c', 'xlsx_zip.c' | ForEach-Object { "src\$_" }
 # vcpkg has named the static zlib zlib.lib, zs.lib and libzs.lib.
 $zlib = 'zlib.lib', 'zs.lib', 'libzs.lib' | ForEach-Object { "$deps\lib\$_" } | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $zlib) { throw "The static zlib library is not in $deps\lib." }

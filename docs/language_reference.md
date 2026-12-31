@@ -2605,6 +2605,43 @@ keys are text, as in every dict: `count([3, 3])` is `{"3": 2}`), and
 `collections.most_common(counts, n)` the `n` most frequent as `[item, count]`
 pairs, ties in the order first counted.
 
+### Excel export (`excel.write`)
+
+```glow
+let orders = [{"ID": "0007", "Paid": true}, {"Paid": false, "ID": "0012"}]
+excel.write("orders.xlsx", orders, "Orders")
+excel.write("totals.xlsx", [["Item", "Total"], ["Tea", 12.5]])
+```
+
+`excel.write(path, data, sheet_name)` creates a new single-sheet XLSX workbook
+and returns `none`. The sheet name defaults to `Sheet1`. No import or Office
+installation is required. Existing files are never replaced.
+
+- Supply a list of lists for literal rows. An empty list creates an empty sheet.
+- For a list of dictionaries, the first record must have keys. Its key order
+  sets the headers. Missing fields are blank. Extra keys raise an error.
+- Cells accept text, finite numbers, booleans and `none` (blank). Text stays
+  text, including leading zeros and strings beginning with `=`. Integers
+  longer than 15 digits are written as text. Supply exact identifiers as text
+  to avoid any rounding before export.
+- Names allow 1 to 31 UTF-16 units. Avoid brackets, colon, slash, backslash,
+  question mark, asterisk, control characters and leading or trailing apostrophes.
+  Cell text allows 32,767 UTF-16 units. Invalid UTF-8 and forbidden XML characters
+  raise an error. The row limit of 1,048,576 includes headers. The column limit
+  is 16,384.
+
+The name `History` is reserved in every letter case. Export copies one row at
+a time and keeps the column headings for records. Do not change the input
+during export. Changes to later rows can appear in the workbook. If the row
+count changes before a row is read, the export fails without publishing it.
+
+The ZIP archive is uncompressed
+and must be smaller than 4 GiB. Allow write access to the destination folder
+for the temporary workbook. On Unix, publishing the file requires hard links.
+If cleanup fails, the error names the temporary file in that folder and
+reports whether the workbook was saved or why the export failed.
+The writer creates no separate XML files. It does not read or edit workbooks.
+
 ### CSV (`import "csv"`)
 ```glow
 import "csv"

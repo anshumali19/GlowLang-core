@@ -22,6 +22,9 @@ It ships with what scripts, tools and web services need: an HTTP server and clie
 SQLite, WebSockets, JSON, TOML, YAML, XML, JWT / OAuth logins, single-file packaging
 (`glowlang package`) and its own package manager, `gdu`.
 
+On the development branch, [`excel.write`](docs/language_reference.md#excel-export-excelwrite)
+creates XLSX reports from rows or records without installing Office.
+
 The current version is **1.17.5** ([what's new](docs/release_notes_1.17.5.md): faster texts, dicts, sets
 and function values, libraries for XML, exact decimals, statistics, MessagePack and sign-in codes, and
 a fix for wrong results of functions with default arguments).

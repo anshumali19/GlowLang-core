@@ -1592,6 +1592,7 @@ Value glow_buffer_view(BufferMemory *m, void *data, int64_t count, BufferDtype d
 Value glow_buffer_of_mapping(void *data, size_t bytes, struct MappedFile *mapped, BufferDtype dtype);
 void glow_unmap_file(void *data, struct MappedFile *m);
 void glow_buffer_init(void);
+void glow_excel_init(void);
 /* An index or a whole-number argument, and its errors (vm.c). */
 int index_value(Value v, int64_t *out);
 void index_error(const char *what, int64_t i, int64_t size);

@@ -1,0 +1,3 @@
+func limited_export(path):
+    excel.write(path, [[1]])
+end
