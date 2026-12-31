@@ -139,6 +139,14 @@ static int jit_const_key(const Instruction *pc, int i, const unsigned char *targ
     if (i < 1 || !targets || targets[i]) return 0;
     return pc[-1].op == OP_CONST_STRING && pc[-1].r0 == key_reg && pc[-1].ptr;
 }
+/* What compiled code needs to look such a key up in a dict by itself: the
+   shared string, its hash, and whether a dict without it gives none (the name
+   of a built-in method gives the method, see glow_dict_missing). */
+typedef struct { Value key; uint32_t hash; int none; } ConstKey;
+static ConstKey jit_const_key_of(const Instruction *pc) {
+    Value key = jit_const_string((const char*)pc[-1].ptr);
+    return (ConstKey){ key, glow_string_key_hash(key), !glow_is_builtin_method_name((const char*)pc[-1].ptr) };
+}
 
 /* The types compiled code handles; the helper does float16. */
 static const BufferDtype jit_dtypes[] = { BUF_FLOAT32, BUF_INT32, BUF_UINT8, BUF_INT8 };
@@ -2763,6 +2771,65 @@ static void emit_get_property(JITBuffer *buf, Instruction *pc, Instruction *orig
     emit_mov_reg_rax(buf, pc->r0);
 }
 
+/* R[r0] = R[r1]["key"] with a literal key. In a dict the key is found as
+   dict_find_text finds it, but by address: a key that is the same text in
+   another object is left to glow_index_key_jit, which puts the shared string in
+   its place. Uses rax, rcx, rdx and r8 to r11. */
+static void emit_index_key(JITBuffer *buf, Instruction *pc, int i) {
+    ConstKey c = jit_const_key_of(pc);
+    JumpList slow = {0}, absent = {0};
+    emit_mov_rax_reg(buf, pc->r1);
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x89); jit_emit_byte(buf, 0xc2);                          // mov rdx, rax
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x30); // shr rdx, 48
+    jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xfd); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7FFD (dict)
+    emit_jcc_to(buf, 0x85, &slow);                                                                          // jne
+    emit_and_rax_payload(buf);
+    jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xb8); emit_disp32(buf, offsetof(Dict, capacity)); jit_emit_byte(buf, 0); // cmp dword [rax+capacity], 0
+    emit_jcc_to(buf, 0x84, &slow);                                                                          // je: it has no index yet
+    emit_mov_r10_imm64(buf, c.key);
+    jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x98); emit_disp32(buf, offsetof(Dict, index)); // mov r11, [rax+index]
+    jit_emit_byte(buf, 0x4c); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x88); emit_disp32(buf, offsetof(Dict, keys));  // mov r9, [rax+keys]
+    jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x90); emit_disp32(buf, offsetof(Dict, index_cap));        // mov edx, [rax+index_cap]
+    jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xea); jit_emit_byte(buf, 0x01);                          // sub edx, 1
+    jit_emit_byte(buf, 0xb9); jit_emit_u32(buf, c.hash);                                                    // mov ecx, hash
+    uint32_t look = buf->size;
+    jit_emit_byte(buf, 0x21); jit_emit_byte(buf, 0xd1);                                                    // and ecx, edx
+    jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x63); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0x8b); // movsxd r8, dword [r11+rcx*4]
+    jit_emit_byte(buf, 0x4d); jit_emit_byte(buf, 0x85); jit_emit_byte(buf, 0xc0);                          // test r8, r8
+    emit_jcc_to(buf, 0x88, &absent);                                                                        // js: empty or removed
+    jit_emit_byte(buf, 0x4f); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0x14); jit_emit_byte(buf, 0xc1); // cmp [r9+r8*8], r10
+    jit_emit_byte(buf, 0x74); jit_emit_byte(buf, 5);                                                        // je found
+    jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xc1); jit_emit_byte(buf, 0x01);                          // add ecx, 1
+    jit_emit_byte(buf, 0xeb); jit_emit_byte(buf, (uint8_t)(look - (buf->size + 1)));                        // jmp look
+    jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x80); emit_disp32(buf, offsetof(Dict, values)); // found: mov rax, [rax+values]
+    jit_emit_byte(buf, 0x4a); jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x04); jit_emit_byte(buf, 0xc0); // mov rax, [rax+r8*8]
+    if (!c.none) {   /* none in the entry: the method */
+        emit_mov_rcx_imm64(buf, value_none());
+        jit_emit_byte(buf, 0x48); jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xc8);                      // cmp rax, rcx
+        emit_jcc_to(buf, 0x84, &slow);
+    }
+    uint32_t done = emit_jmp_fwd(buf), gives_none = 0;
+    if (c.none) {
+        /* Nothing in the first place looked at: the dict does not have it. */
+        jump_list_patch(buf, &absent, buf->size);
+        jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xe2); jit_emit_u32(buf, c.hash);                     // and edx, hash
+        jit_emit_byte(buf, 0x39); jit_emit_byte(buf, 0xca);                                                // cmp edx, ecx
+        emit_jcc_to(buf, 0x85, &slow);
+        jit_emit_byte(buf, 0x41); jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xf8); jit_emit_byte(buf, 0xff); // cmp r8d, DICT_EMPTY
+        emit_jcc_to(buf, 0x85, &slow);
+        emit_mov_rax_imm64(buf, value_none());
+        gives_none = emit_jmp_fwd(buf);
+    } else jump_list_patch(buf, &absent, buf->size);
+    jump_list_patch(buf, &slow, buf->size);
+    emit_mov_arg1_reg(buf, pc->r1); emit_mov_arg2_reg(buf, pc->r2);
+    emit_mov_rax_imm64(buf, (uintptr_t)glow_index_key_jit);
+    emit_call_rax(buf);
+    emit_deopt_check(buf, i);
+    emit_jmp_here(buf, done);
+    if (gives_none) emit_jmp_here(buf, gives_none);
+    emit_mov_reg_rax(buf, pc->r0);
+}
+
 #include "jit_loops_x64.h"
 
 /* Before the jump at i back to a loop's start. */
@@ -3064,14 +3131,8 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 break;
             }
             case OP_INDEX: {
-                int literal_key = jit_const_key(pc, i, targets, pc->r2);
-                if (literal_key) {
-                    emit_mov_arg1_reg(&buf, pc->r1); emit_mov_arg2_reg(&buf, pc->r2);
-                    emit_mov_rax_imm64(&buf, (uintptr_t)glow_index_key_jit);
-                    emit_call_rax(&buf);
-                    emit_deopt_check(&buf, i);
-                    emit_mov_reg_rax(&buf, pc->r0);
-                } else emit_fast_index(&buf, pc, i, loops.nslots ? loops.slot[i] : 0);
+                if (jit_const_key(pc, i, targets, pc->r2)) emit_index_key(&buf, pc, i);
+                else emit_fast_index(&buf, pc, i, loops.nslots ? loops.slot[i] : 0);
                 break;
             }
             case OP_STORE_INDEX: {
@@ -3605,14 +3666,8 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 break;
             }
             case OP_INDEX: {
-                int literal_key = jit_const_key(pc, i, targets, pc->r2);
-                if (literal_key) {
-                    emit_mov_arg1_reg(&buf, pc->r1); emit_mov_arg2_reg(&buf, pc->r2);
-                    emit_mov_rax_imm64(&buf, (uintptr_t)glow_index_key_jit);
-                    emit_call_rax(&buf);
-                    emit_deopt_check(&buf, i);
-                    emit_mov_reg_rax(&buf, pc->r0);
-                } else emit_fast_index(&buf, pc, i, loops.nslots ? loops.slot[i] : 0);
+                if (jit_const_key(pc, i, targets, pc->r2)) emit_index_key(&buf, pc, i);
+                else emit_fast_index(&buf, pc, i, loops.nslots ? loops.slot[i] : 0);
                 break;
             }
             case OP_STORE_INDEX: {
@@ -4695,6 +4750,67 @@ static void a64_index(A64 *a, Instruction *pc, int loop_slot, A64Jumps *helper, 
     a64_jumps_link_here(a, helper);
 }
 
+/* x0 = R[r1]["key"] with a literal key, as emit_index_key. Uses x0 and x9 to
+   x15. */
+static void a64_index_key(A64 *a, Instruction *pc, int i) {
+    ConstKey c = jit_const_key_of(pc);
+    A64Jumps slow = {0};
+    a64_load_reg(a, 0, pc->r1);
+    a64_emit(a, a64_lsr_imm(9, 0, 48));
+    a64_emit(a, a64_movz_w(10, 0x7FFD));
+    a64_emit(a, a64_cmp(9, 10));
+    a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));              /* not a dict */
+    a64_emit(a, a64_ubfx(9, 0, 0, 48));
+    a64_emit(a, a64_ldr_w(10, 9, (uint32_t)offsetof(Dict, capacity)));
+    a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbz(10, 0));   /* it has no index yet */
+    a64_mov_imm(a, 15, c.key);
+    a64_mov_imm(a, 14, c.hash);
+    a64_emit(a, a64_ldr_w(12, 9, (uint32_t)offsetof(Dict, index_cap)));
+    a64_emit(a, a64_sub_imm(12, 12, 1));
+    a64_emit(a, a64_and(14, 14, 12));                            /* x14 = the first place */
+    a64_emit(a, a64_add_imm(11, 14, 0));
+    a64_emit(a, a64_ldr(13, 9, (uint32_t)offsetof(Dict, index)));
+    uint32_t look = a64_here(a);
+    a64_emit(a, a64_add(10, 11, 11));
+    a64_emit(a, a64_add(10, 10, 10));
+    a64_emit(a, a64_add(10, 10, 13));
+    a64_emit(a, a64_ldr_w(10, 10, 0));                           /* x10 = the entry */
+    uint32_t absent = a64_here(a); a64_emit(a, a64_tbnz(10, 31, 0));   /* empty or removed */
+    a64_emit(a, a64_ldr(0, 9, (uint32_t)offsetof(Dict, keys)));
+    a64_emit(a, a64_ldr_elem(0, 0, 10));
+    a64_emit(a, a64_cmp(0, 15));
+    uint32_t found = a64_bcond_fwd(a, A64_EQ);
+    a64_emit(a, a64_add_imm(11, 11, 1));
+    a64_emit(a, a64_and(11, 11, 12));
+    a64_link(a, a64_b_fwd(a), look);
+    a64_link_here(a, found);
+    a64_emit(a, a64_ldr(0, 9, (uint32_t)offsetof(Dict, values)));
+    a64_emit(a, a64_ldr_elem(0, 0, 10));
+    if (!c.none) {   /* none in the entry: the method */
+        a64_mov_imm(a, 10, value_none());
+        a64_emit(a, a64_cmp(0, 10));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_EQ));
+    }
+    uint32_t done = a64_b_fwd(a), gives_none = 0;
+    a64_link_here(a, absent);
+    if (c.none) {
+        a64_emit(a, a64_cmp(11, 14));
+        a64_jumps_add(&slow, a64_bcond_fwd(a, A64_NE));
+        a64_emit(a, a64_add_imm(10, 10, 1));                     /* DICT_EMPTY + 1: the low 32 bits are 0 */
+        a64_emit(a, a64_ubfx(10, 10, 0, 32));
+        a64_jumps_add(&slow, a64_here(a)); a64_emit(a, a64_cbnz(10, 0));
+        a64_mov_imm(a, 0, value_none());
+        gives_none = a64_b_fwd(a);
+    }
+    a64_jumps_link_here(a, &slow);
+    a64_load_reg(a, 0, pc->r1);
+    a64_load_reg(a, 1, pc->r2);
+    a64_call(a, (const void*)glow_index_key_jit);
+    a64_deopt_check(a, i);
+    a64_link_here(a, done);
+    if (gives_none) a64_link_here(a, gives_none);
+}
+
 /* R[r0] = R[r1].name with the same cached fast path as the x86
    emit_get_property (see there for why the key check is enough). Uses
    x0 and x9-x15. */
@@ -5508,12 +5624,8 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             }
             case OP_INDEX: {
                 int literal_key = jit_const_key(pc, i, targets, pc->r2);
-                if (literal_key) {
-                    a64_load_reg(A, 0, pc->r1);
-                    a64_load_reg(A, 1, pc->r2);
-                    a64_call(A, (const void*)glow_index_key_jit);
-                    a64_deopt_check(A, i);
-                } else {
+                if (literal_key) a64_index_key(A, pc, i);
+                else {
                     A64Jumps helper = {0}, done = {0};
                     a64_index(A, pc, loops.nslots ? loops.slot[i] : 0, &helper, &done);
                     a64_call_binop(A, pc->r1, pc->r2, (const void*)glow_index_jit);

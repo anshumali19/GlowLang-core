@@ -581,7 +581,7 @@ Value jit_get_property_helper(Value o, const char *n, Instruction *pc) {
 Value jit_set_property_helper(Value o, const char *n, Value v, Instruction *pc) {
     if(GET_TYPE(o)==VAL_OBJECT && (o & MASK_PAYLOAD) && GET_OBJ_TYPE(o)==OBJ_INSTANCE) {
         instance_set_cached(AS_INSTANCE(o), n, v, pc);
-    } else if(GET_TYPE(o)==VAL_DICT) dict_set(AS_DICT(o), n, v);
+    } else if(GET_TYPE(o)==VAL_DICT) dict_set_named(AS_DICT(o), n, v, pc);
     return v;
 }
 
@@ -1712,11 +1712,38 @@ void dict_set_v(Dict *d, Value key, Value val) {
     dict_append(d, make_value(VAL_STRING, (uintptr_t)g), val);
 }
 
+/* d[key] = val for a shared string with its hash in it. It mostly is the key
+   that d has, in the first place looked at. */
+static inline void dict_set_shared(Dict *d, Value key, Value val) {
+    if (d->capacity) {
+        int e = d->index[((GCString*)(uintptr_t)(key & MASK_PAYLOAD))->key_hash & (uint32_t)(d->index_cap - 1)];
+        if (e >= 0 && d->keys[e] == key) {
+            gc_write_barrier((GCObject*)d, val);
+            d->values[e] = val;
+            return;
+        }
+    }
+    dict_set_v(d, key, val);
+}
+
+/* The shared string of the name n that OP_SET_PROPERTY pc sets, made once and
+   kept in pc->cache[1], so setting it hashes nothing. */
+static Value property_name(const char *n, Instruction *pc) {
+    if (!pc->cache[1].key || pc->cache[1].val != (intptr_t)n) {
+        Value name = jit_const_string(intern_string(n));
+        glow_string_key_hash(name);
+        pc->cache[1].key = (void*)(uintptr_t)(name & MASK_PAYLOAD);
+        pc->cache[1].val = (intptr_t)n;
+    }
+    return make_value(VAL_STRING, (uintptr_t)pc->cache[1].key);
+}
+/* The same for a dict: d.n = v. */
+void dict_set_named(Dict *d, const char *n, Value v, Instruction *pc) { dict_set_shared(d, property_name(n, pc), v); }
+
 /* inst.n = v for OP_SET_PROPERTY, shared by the interpreter and compiled
    code. pc->cache[0] remembers the entry number the field had last time
    (fields of one class usually sit at the same entry in every instance)
-   and its key string; pc->cache[1].key holds the shared string of the
-   name, made once, so adding a field to a new object hashes nothing. */
+   and its key string. */
 static GLOW_NOINLINE void instance_set_cached_miss(Instance *inst, const char *n, Value v, Instruction *pc);
 void instance_set_cached(Instance *inst, const char *n, Value v, Instruction *pc) {
     Dict *d = inst->properties;
@@ -1732,13 +1759,7 @@ void instance_set_cached(Instance *inst, const char *n, Value v, Instruction *pc
 static GLOW_NOINLINE void instance_set_cached_miss(Instance *inst, const char *n, Value v, Instruction *pc) {
     Dict *d = inst->properties;
     if (!pc || !n) { instance_set(inst, n, v); return; }
-    if (!pc->cache[1].key || pc->cache[1].val != (intptr_t)n) {
-        Value name = jit_const_string(intern_string(n));
-        glow_string_key_hash(name);
-        pc->cache[1].key = (void*)(uintptr_t)(name & MASK_PAYLOAD);
-        pc->cache[1].val = (intptr_t)n;
-    }
-    Value k = make_value(VAL_STRING, (uintptr_t)pc->cache[1].key);
+    Value k = property_name(n, pc);
     GCString *g = (GCString*)pc->cache[1].key;
     /* A new object usually lacks the field, and its place in the index is free:
        that one look shows both. */
@@ -1778,7 +1799,7 @@ Value glow_index_key_jit(Value coll, Value v_idx) {
     if (GET_TYPE(coll) != VAL_DICT) return glow_index_jit(coll, v_idx);
     Dict *d = AS_DICT(coll);
     if (d->capacity) {
-        int e = dict_get_idx_v(d, v_idx);
+        int e = dict_get_idx_shared(d, v_idx);   /* so that compiled code finds it next time (emit_index_key) */
         if (e >= 0) {
             Value v = d->values[e];
             if (GET_TYPE(v) != VAL_NONE) return v;
@@ -1789,7 +1810,7 @@ Value glow_index_key_jit(Value coll, Value v_idx) {
 
 Value glow_store_index_key_jit(Value coll, Value v_idx, Value v_val) {
     if (GET_TYPE(coll) != VAL_DICT) return glow_store_index_jit(coll, v_idx, v_val);
-    dict_set_v(AS_DICT(coll), v_idx, v_val);
+    dict_set_shared(AS_DICT(coll), v_idx, v_val);
     return value_none();
 }
 

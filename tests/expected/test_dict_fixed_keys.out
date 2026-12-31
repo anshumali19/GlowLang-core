@@ -1,0 +1,9 @@
+0
+0 [1, none, "x", none, 2] {"a": 1, "name": "x", "é": 2}
+0 1 2
+1 none none
+List index must be a whole number
+none
+none
+none
+0 {"name": 7, "b": 7} {"b": 3, "name": 3}
