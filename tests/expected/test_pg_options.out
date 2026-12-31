@@ -1,0 +1,16 @@
+host true
+port true
+user true
+password true
+database true
+application_name true
+sslmode true
+connect_timeout true
+timeout true
+key true
+unknown true
+url true
+url true
+query true
+literal true
+bad option true

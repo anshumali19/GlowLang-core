@@ -1,0 +1,36 @@
+use "postgres"
+
+# An invalid port makes even the old build stop before connecting.
+let zero = json.parse("\"\\u0000\"")
+let secret = "private-test-value"
+func refused(target, name = ""):
+    try:
+        postgres.connect(target)
+    catch e:
+        return e.starts_with("postgres:") and e.contains("NUL") and not e.contains(secret) and (name == "" or e.contains(name))
+    end
+    return false
+end
+
+for each key in ["host", "port", "user", "password", "database", "application_name", "sslmode", "connect_timeout", "timeout"]:
+    let opts = {"port": 0, "password": secret}
+    opts[key] = secret + zero + "tail"
+    show key, refused(opts, key)
+end
+let bad = {"port": 0}
+bad[secret + zero] = secret
+show "key", refused(bad, "name")
+let unknown = {"port": 0}
+unknown[secret] = "x" + zero
+show "unknown", refused(unknown)
+for each part in [zero, "%00"]:
+    show "url", refused("postgres://a:" + secret + part + "b@127.0.0.1:0/test")
+end
+show "query", refused("postgres://127.0.0.1:0/test?password=" + secret + "%00")
+let opts = _pg_parse_url("postgres://a:p%2500@127.0.0.1:0/test")
+show "literal", opts["password"] == "p%00"
+try:
+    postgres.connect("postgres://127.0.0.1:0/test?" + secret)
+catch e:
+    show "bad option", e == "postgres: bad option in the connection URL"
+end

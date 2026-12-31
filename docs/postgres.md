@@ -22,6 +22,10 @@ db.close()
 
 ## Connecting
 
+Connection option names and values cannot contain a zero byte. This includes
+`%00` in a connection URL. Use `%2500` for the literal text `%00` in a password.
+For a dict, the error names a known option but never prints its value or an unknown key.
+
 `postgres.connect` takes a URL, a dict, or nothing (then it reads the
 `DATABASE_URL` environment variable):
 
