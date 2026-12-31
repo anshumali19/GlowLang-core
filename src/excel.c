@@ -210,13 +210,14 @@ static const char *save(const char *path, List *list, int count, const ExcelRow 
     if (!temp) return EXCEL_MEMORY;
     memcpy(temp, path, dir);
     /* Not mkstemp: its files are for their owner only. This gives the
-       workbook the user's default permissions, as fs.write does. */
+       workbook the user's default permissions, as fs.write does, but
+       never lets everybody change it, whatever the umask. */
     int fd = -1;
     for (int i = 0; i < 8; i++) {
         unsigned r[2];
         if (RAND_bytes((unsigned char*)r, sizeof r) != 1) break;
         snprintf(temp + dir, 24, ".xlsx.%08x%08x", r[0], r[1]);
-        fd = open(temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0666);
+        fd = open(temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0664);
         if (fd >= 0 || errno != EEXIST) break;
     }
     if (fd < 0) { free(temp); return error; }
