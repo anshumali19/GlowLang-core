@@ -1,0 +1,30 @@
+# `glowlang check` warns about a module that does not exist.
+let path = "tests/check_use_program.glow"
+
+# What a check of the program text says on stderr, without the path.
+func warnings(text):
+    fs.write(path, text)
+    let found = []
+    for each line in process.run([process.executable, "check", path])["stderr"].replace("\r\n", "\n").split("\n"):
+        when line != "":
+            found.push(line.split("check_use_program.glow:")[-1])
+        end
+    end
+    return found
+end
+
+try:
+    for each name in ["nosuchmodule", "json", "math", "fs", "web", "stats"]:
+        fs.write(path, "show 1\nuse " + name + "\n")
+        let r = process.run([process.executable, "check", path])
+        let out = r["stdout"] + r["stderr"]
+        show name, out.contains("nosuchmodule") and out.contains(":2")
+    end
+
+    # A class says `use` for a trait.
+    show warnings("blueprint Bird:\n    use Flies\n    use Swims\nend\ntrait Flies:\n    action fly():\n        return 1\n    end\nend\n")
+    # What a module that cannot be read defines is not known.
+    show warnings("use \"nofile.glow\"\nuse nosuchmodule\n")
+finally:
+    fs.remove(path)
+end
