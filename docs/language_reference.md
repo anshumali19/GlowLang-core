@@ -2648,7 +2648,7 @@ count changes before a row is read, the export fails without publishing it.
 
 The ZIP archive is uncompressed
 and must be smaller than 4 GiB. Allow write access to the destination folder
-for the temporary workbook. On Unix, publishing the file requires hard links.
+for the temporary workbook.
 If cleanup fails, the error names the temporary file in that folder and
 reports whether the workbook was saved or why the export failed.
 The writer creates no separate XML files. It does not read or edit workbooks.
