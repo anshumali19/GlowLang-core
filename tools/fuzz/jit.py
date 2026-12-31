@@ -486,7 +486,11 @@ def compare(glow, lines, path, env):
     # A text that doubles in a loop reaches 2 GB. The message has the process number, so two never match.
     if want and b"hard rss limit exhausted" in want[1]:
         return None
-    return want and (want, output(glow, path, 60, **env))
+    have = want and output(glow, path, 60, **env)
+    # Checking the collector can take minutes. That is no difference if the interpreter needs as long with it.
+    if want and not have and env and not output(glow, path, 60, GLOW_NOJITEXEC="1", **env):
+        return None
+    return want and (want, have)
 
 
 def crashed(ran):
