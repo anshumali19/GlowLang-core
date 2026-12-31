@@ -182,7 +182,7 @@ int bc_emit(Bytecode *bc, OpCode op, int arg, intptr_t ptr) {
        glow_embed_eval add each new chunk to the main body, which may have
        been compiled while an earlier chunk ran. */
     if (bc->jit_code || bc->baseline_jit_code || bc->osr_code) bc_drop_jit(bc);
-    if (bc->count >= bc->capacity) { bc->capacity = (bc->capacity == 0) ? 1024 : bc->capacity * 2; bc->code = realloc(bc->code, sizeof(Instruction)*bc->capacity); }
+    if (bc->count >= bc->capacity) { bc->capacity = (bc->capacity == 0) ? 1024 : bc->capacity * 2; bc->code = glow_must(realloc(bc->code, sizeof(Instruction)*bc->capacity)); }
     int idx = bc->count;
     bc->code[idx].op = op;
     bc->code[idx].original_op = op;
@@ -302,7 +302,7 @@ Bytecode* bc_new(FuncEntry *owner) {
 }
 
 static void bc_add_handler(Bytecode *bc, int start, int end, int handler, int exc_reg) {
-    bc->exception_table = realloc(bc->exception_table, sizeof(ExceptionEntry) * (bc->exception_count + 1));
+    bc->exception_table = glow_must(realloc(bc->exception_table, sizeof(ExceptionEntry) * (bc->exception_count + 1)));
     bc->exception_table[bc->exception_count].start_pc = start;
     bc->exception_table[bc->exception_count].end_pc = end;
     bc->exception_table[bc->exception_count].handler_pc = handler;
@@ -397,9 +397,9 @@ static void func_add_local(FuncEntry *fe, const char *name) {
     for (int i=0; i<fe->local_count; i++) if (strcmp(fe->local_names[i], name) == 0) return;
     if (fe->local_count >= fe->local_capacity) {
         fe->local_capacity = (fe->local_capacity == 0) ? 8 : fe->local_capacity * 2;
-        fe->local_names = realloc(fe->local_names, sizeof(char*) * fe->local_capacity);
-        fe->local_regs = realloc(fe->local_regs, sizeof(int) * fe->local_capacity);
-        fe->local_types = realloc(fe->local_types, fe->local_capacity);
+        fe->local_names = glow_must(realloc(fe->local_names, sizeof(char*) * fe->local_capacity));
+        fe->local_regs = glow_must(realloc(fe->local_regs, sizeof(int) * fe->local_capacity));
+        fe->local_types = glow_must(realloc(fe->local_types, fe->local_capacity));
     }
     if (next_free_reg < fe->reg_floor) next_free_reg = fe->reg_floor;
     int reg = next_free_reg++;
@@ -694,7 +694,7 @@ static void hoist_locals(FuncEntry *fe, Node *n) {
         Node **rights = malloc(sizeof(Node*) * cap);
         Node *cur = n;
         while (cur && cur->type == NODE_SEQ) {
-            if (cnt == cap) { cap *= 2; rights = realloc(rights, sizeof(Node*) * cap); }
+            if (cnt == cap) { cap *= 2; rights = glow_must(realloc(rights, sizeof(Node*) * cap)); }
             rights[cnt++] = cur->right;
             cur = cur->left;
         }
@@ -1038,7 +1038,7 @@ static void note_method_compiled(const char *m) {
     GlowCompiled *c = &glow_vm->compiled;
     if (c->method_count == c->method_cap) {
         c->method_cap = c->method_cap ? c->method_cap * 2 : 64;
-        c->methods = realloc(c->methods, sizeof(char*) * (size_t)c->method_cap);
+        c->methods = glow_must(realloc(c->methods, sizeof(char*) * (size_t)c->method_cap));
     }
     c->methods[c->method_count++] = m;
 }
@@ -1066,7 +1066,7 @@ static void def_seen(const char *name, Node *def) {
         if (strcmp(defs_seen[i].name, name) == 0) { defs_seen[i].count++; return; }
     if (defs_seen_count == defs_seen_cap) {
         defs_seen_cap = defs_seen_cap ? defs_seen_cap * 2 : 64;
-        defs_seen = realloc(defs_seen, sizeof(DefSeen) * (size_t)defs_seen_cap);
+        defs_seen = glow_must(realloc(defs_seen, sizeof(DefSeen) * (size_t)defs_seen_cap));
     }
     defs_seen[defs_seen_count++] = (DefSeen){ name, def, 1 };
 }
@@ -1129,7 +1129,7 @@ static void collect_named_defs(Node *program) {
         } else if (glow_name_reassigned(s->name)) continue;
         if (c->def_count == c->def_cap) {
             c->def_cap = c->def_cap ? c->def_cap * 2 : 64;
-            c->defs = realloc(c->defs, sizeof(NamedDef) * (size_t)c->def_cap);
+            c->defs = glow_must(realloc(c->defs, sizeof(NamedDef) * (size_t)c->def_cap));
         }
         char buf[300];
         snprintf(buf, sizeof buf, "__named:%.200s:%d", s->name, c->def_count);
@@ -1285,7 +1285,7 @@ static void compile_stmt(Node *n) {
             Node **rights = malloc(sizeof(Node*) * cap);
             Node *cur = n;
             while (cur && cur->type == NODE_SEQ) {
-                if (cnt == cap) { cap *= 2; rights = realloc(rights, sizeof(Node*) * cap); }
+                if (cnt == cap) { cap *= 2; rights = glow_must(realloc(rights, sizeof(Node*) * cap)); }
                 rights[cnt++] = cur->right;
                 cur = cur->left;
             }

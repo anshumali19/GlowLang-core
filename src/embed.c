@@ -216,7 +216,7 @@ void glow_embed_set_c_body(const char *name, GlowCBody fn) {
     if (!name || !fn) return;
     for (int i = 0; i < c_body_count; i++)
         if (strcmp(c_bodies[i].name, name) == 0) { c_bodies[i].fn = fn; return; }
-    c_bodies = realloc(c_bodies, sizeof(*c_bodies) * (size_t)(c_body_count + 1));
+    c_bodies = glow_must(realloc(c_bodies, sizeof(*c_bodies) * (size_t)(c_body_count + 1)));
     c_bodies[c_body_count].name = strdup(name);
     c_bodies[c_body_count].fn = fn;
     c_body_count++;

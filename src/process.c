@@ -1677,7 +1677,7 @@ static Value os_read_stdin(int argc, Value *args) {
     char *buf = malloc(cap);
     glow_gil_release();
     for (;;) {
-        if (n + 4096 > cap) { cap *= 2; buf = realloc(buf, cap); }
+        if (n + 4096 > cap) { cap *= 2; buf = glow_must(realloc(buf, cap)); }
         size_t got = fread(buf + n, 1, 4096, stdin);
         n += got;
         if (got == 0) break;

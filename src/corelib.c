@@ -361,7 +361,7 @@ sorted:
 static void buf_append(char **buf, size_t *len, size_t *cap, const char *s, size_t n) {
     if (*len + n + 1 > *cap) {
         while (*len + n + 1 > *cap) *cap = *cap ? *cap * 2 : 64;
-        *buf = realloc(*buf, *cap);
+        *buf = glow_must(realloc(*buf, *cap));
     }
     memcpy(*buf + *len, s, n);
     *len += n;

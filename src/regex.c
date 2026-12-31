@@ -78,7 +78,7 @@ typedef struct {
 static RxNode *rx_node(RxCompiler *rc, int type) {
     if (rc->nnodes == rc->cap_nodes) {
         rc->cap_nodes = rc->cap_nodes ? rc->cap_nodes * 2 : 32;
-        rc->nodes = realloc(rc->nodes, sizeof(RxNode*) * (size_t)rc->cap_nodes);
+        rc->nodes = glow_must(realloc(rc->nodes, sizeof(RxNode*) * (size_t)rc->cap_nodes));
     }
     RxNode *n = calloc(1, sizeof(RxNode));
     n->type = type;
@@ -89,7 +89,7 @@ static RxNode *rx_node(RxCompiler *rc, int type) {
 static int rx_new_set(RxCompiler *rc) {
     if (rc->nsets == rc->cap_sets) {
         rc->cap_sets = rc->cap_sets ? rc->cap_sets * 2 : 8;
-        rc->sets = realloc(rc->sets, sizeof(RxSet) * (size_t)rc->cap_sets);
+        rc->sets = glow_must(realloc(rc->sets, sizeof(RxSet) * (size_t)rc->cap_sets));
     }
     memset(&rc->sets[rc->nsets], 0, sizeof(RxSet));
     return rc->nsets++;
@@ -109,7 +109,7 @@ static void set_add_cp_range(RxSet *s, int lo, int hi) {
     if (lo < 0x80) lo = 0x80;
     if (s->nranges == s->cap_ranges) {
         s->cap_ranges = s->cap_ranges ? s->cap_ranges * 2 : 4;
-        s->ranges = realloc(s->ranges, sizeof(int32_t) * 2 * (size_t)s->cap_ranges);
+        s->ranges = glow_must(realloc(s->ranges, sizeof(int32_t) * 2 * (size_t)s->cap_ranges));
     }
     s->ranges[2 * s->nranges] = lo;
     s->ranges[2 * s->nranges + 1] = hi;
@@ -262,7 +262,7 @@ static RxNode *rx_parse_atom(RxCompiler *rc) {
             rc->p++;
             if (rc->ngroups >= RX_MAX_GROUPS) { rc->err = "too many groups"; return NULL; }
             group = ++rc->ngroups;
-            rc->names = realloc(rc->names, sizeof(char*) * (size_t)rc->ngroups);
+            rc->names = glow_must(realloc(rc->names, sizeof(char*) * (size_t)rc->ngroups));
             rc->names[group - 1] = malloc(nlen + 1);
             memcpy(rc->names[group - 1], name, nlen);
             rc->names[group - 1][nlen] = '\0';
@@ -274,7 +274,7 @@ static RxNode *rx_parse_atom(RxCompiler *rc) {
         } else {
             if (rc->ngroups >= RX_MAX_GROUPS) { rc->err = "too many groups"; return NULL; }
             group = ++rc->ngroups;
-            rc->names = realloc(rc->names, sizeof(char*) * (size_t)rc->ngroups);
+            rc->names = glow_must(realloc(rc->names, sizeof(char*) * (size_t)rc->ngroups));
             rc->names[group - 1] = NULL;
         }
         if (++rc->depth > 200) { rc->err = "pattern nested too deeply"; return NULL; }
@@ -397,7 +397,7 @@ static int rx_emit(RxCompiler *rc, int op, int c, int x, int y) {
     if (rc->nprog >= RX_MAX_PROGRAM) { rc->err = "pattern too large"; return -1; }
     if (rc->nprog == rc->cap_prog) {
         rc->cap_prog = rc->cap_prog ? rc->cap_prog * 2 : 64;
-        rc->prog = realloc(rc->prog, sizeof(RxInst) * (size_t)rc->cap_prog);
+        rc->prog = glow_must(realloc(rc->prog, sizeof(RxInst) * (size_t)rc->cap_prog));
     }
     RxInst *in = &rc->prog[rc->nprog];
     in->op = (unsigned char)op; in->c = (unsigned char)c; in->x = x; in->y = y;
@@ -558,13 +558,13 @@ static int rx_exec(RxMatcher *m, int from, int *caps) {
                         m->visited[bit >> 3] |= (uint8_t)(1u << (bit & 7));
                         if (m->ntouched == m->cap_touched) {
                             m->cap_touched = m->cap_touched ? m->cap_touched * 2 : 64;
-                            m->touched = realloc(m->touched, sizeof(size_t) * m->cap_touched);
+                            m->touched = glow_must(realloc(m->touched, sizeof(size_t) * m->cap_touched));
                         }
                         m->touched[m->ntouched++] = bit;
                     }
                     if (sp == m->stack_cap) {
                         m->stack_cap *= 2;
-                        m->stack = realloc(m->stack, sizeof(RxState) * (size_t)m->stack_cap);
+                        m->stack = glow_must(realloc(m->stack, sizeof(RxState) * (size_t)m->stack_cap));
                     }
                     if (in->op == RX_SPLIT) {
                         m->stack[sp].pc = in->y; m->stack[sp].pos = pos; sp++;
