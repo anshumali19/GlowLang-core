@@ -73,3 +73,50 @@ try:
 catch e:
     show e
 end
+
+# Over a generator the step runs the generator's body from compiled code.
+let log = []
+func steps(n, bad):
+    let k = 0
+    try:
+        while k < n:
+            when k == bad:
+                throw "step " + str(k)
+            end
+            yield "v" + str(k)
+            k = k + 1
+        end
+    finally:
+        # Not after stopping early: that runs when the collector finds it.
+        when k == n or k == bad:
+            log.push(k)
+        end
+    end
+end
+func walk(n, bad, last):
+    let i = "none yet"
+    let x = "none yet"
+    let seen = 0
+    try:
+        for each i, x in steps(n, bad):
+            for each j, y in steps(2, -1):
+                seen = seen + i * 10 + j + len(y)
+            end
+            when i == last:
+                stop
+            end
+        end
+    catch e:
+        return [i, x, seen, e]
+    end
+    return [i, x, seen]
+end
+same = true
+let wanted = [walk(0, -1, -1), walk(4, -1, -1), walk(4, 2, -1), walk(4, 0, -1), walk(4, -1, 1)]
+every r from 1 to 3000:
+    when [walk(0, -1, -1), walk(4, -1, -1), walk(4, 2, -1), walk(4, 0, -1), walk(4, -1, 1)] != wanted:
+        same = false
+    end
+end
+show same, wanted
+show len(log), log[0:12]

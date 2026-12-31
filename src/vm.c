@@ -2312,7 +2312,8 @@ Value jit_iter_next(Value vit, Instruction *pc) {
         if (type == VAL_LIST) {
             List *l = AS_LIST(coll);
             if (pc->type == ITER_NUMBERED) {
-                /* A shadowed range produced a snapshot of key/value pairs. */
+                /* __pairs_flat's snapshot [a0, b0, a1, b1, ...] of a list, dict
+                   or text: this is b, and jit_iter_index gives a. */
                 if (it->index + 1 >= l->size) return JIT_ITER_DONE;
                 it->index += 2;
                 return l->items[it->index - 1];
@@ -2565,38 +2566,14 @@ static int gen_save(Bytecode *bc, Value *R, Instruction *next) {
     return 1;
 }
 
-/* Only reached after a successful numbered step. A shadowed range
-   can return a generator or any collection that __pairs_flat snapshots. */
+/* The first value of `for each a, b in x`. Only reached after a successful
+   numbered step, over a counter, a generator or a snapshot by __pairs_flat. */
 Value jit_iter_index(Value vit) {
     GCObject *obj = (GCObject*)(uintptr_t)(vit & MASK_PAYLOAD);
     if (obj->type == OBJ_COUNTER) return value_int(((Counter*)obj)->index++);
     Iterator *it = (Iterator*)obj;
     if (GET_TYPE(it->iterable) == VAL_LIST) return AS_LIST(it->iterable)->items[it->index - 2];
     return value_int(it->index++);
-}
-
-/* `for each a, b in x` walks a flat list [a0, b0, a1, b1, ...] that
-   __pairs_flat(x) built (OP_ITER_NEXT2). The first half of a step returns
-   the next `a`, or JIT_ITER_DONE; the second half returns its `b` and moves
-   on. Nothing else can reach that list, so it cannot change under the loop. */
-Value jit_iter_pair_first(Value vit) {
-    if (GET_TYPE(vit) != VAL_OBJECT || !(vit & MASK_PAYLOAD)) return JIT_ITER_DONE;
-    GCObject *obj = (GCObject*)(uintptr_t)(vit & MASK_PAYLOAD);
-    if (obj->type != OBJ_ITERATOR) return JIT_ITER_DONE;
-    Iterator *it = (Iterator*)obj;
-    /* A generator: compiled code leaves the step to the interpreter
-       (OP_ITER_NEXT2), which runs it and numbers its values. */
-    if (glow_is_generator(it->iterable)) return VAL_DEOPT_SENTINEL;
-    if (GET_TYPE(it->iterable) != VAL_LIST) return JIT_ITER_DONE;
-    List *l = AS_LIST(it->iterable);
-    return it->index + 1 < l->size ? l->items[it->index] : JIT_ITER_DONE;
-}
-
-Value jit_iter_pair_second(Value vit) {
-    Iterator *it = (Iterator*)(uintptr_t)(vit & MASK_PAYLOAD);
-    Value v = AS_LIST(it->iterable)->items[it->index + 1];
-    it->index += 2;
-    return v;
 }
 
 /* `not`, `in` and slicing, shared by the interpreter and compiled code. */
@@ -4970,26 +4947,11 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     }
     l_OP_ITER_INDEX: R(pc->r0) = jit_iter_index(R(pc->r1)); pc++; goto l_DISPATCH;
     l_OP_ITER_NEXT2: {
-        Value _vit2 = R(pc->r1);
-        Iterator *_it2 = (GET_TYPE(_vit2) == VAL_OBJECT && (_vit2 & MASK_PAYLOAD) && GET_OBJ_TYPE(_vit2) == OBJ_ITERATOR) ? (Iterator*)(uintptr_t)(_vit2 & MASK_PAYLOAD) : NULL;
-        if (_it2 && glow_is_generator(_it2->iterable)) {
-            /* for each i, x in a generator: i counts from 0, as for a list. */
-            int _done;
-            call_stack[my_frame_idx].pc = pc;
-            Value v = glow_gen_resume((Generator*)(uintptr_t)(_it2->iterable & MASK_PAYLOAD), &_done);
-            if (has_exception) goto l_OP_THROW;
-            if (!_done) {
-                R(pc->r0) = value_int(_it2->index);
-                R(pc->r2) = v;
-                _it2->index++;
-                pc++; goto l_DISPATCH;
-            }
-            pc = bc->code + pc->arg; DISPATCH();
-        }
-        Value first = jit_iter_pair_first(R(pc->r1));
-        if (first != JIT_ITER_DONE) {
-            R(pc->r0) = first;
-            R(pc->r2) = jit_iter_pair_second(R(pc->r1));
+        Value second = jit_iter_next(R(pc->r1), pc);
+        if (second == VAL_DEOPT_SENTINEL) goto l_OP_THROW;
+        if (second != JIT_ITER_DONE) {
+            R(pc->r0) = jit_iter_index(R(pc->r1));
+            R(pc->r2) = second;
             pc++; goto l_DISPATCH;
         }
         if (pc->arg < 0 || pc->arg >= bc->count) { pending_exception = value_string_copy("ITER_NEXT jump out of bounds"); has_exception = 1; goto l_OP_THROW; }

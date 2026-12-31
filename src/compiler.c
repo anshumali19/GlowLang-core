@@ -1636,7 +1636,7 @@ static void compile_stmt(Node *n) {
             } else {
                 jf_idx = bc_emit_reg(compiling_bc, n->second_name ? OP_ITER_NEXT2 : OP_ITER_NEXT, val_reg, iter_reg, val2_reg);
             }
-            compiling_bc->code[jf_idx].type = counts;
+            compiling_bc->code[jf_idx].type = n->second_name ? ITER_NUMBERED : counts;
 
             if (val_reg != var_reg) emit_store_name(n->name, val_reg, OP_STORE_VAR);
             if (n->second_name && val2_reg != var2_reg) emit_store_name(n->second_name, val2_reg, OP_STORE_VAR);
