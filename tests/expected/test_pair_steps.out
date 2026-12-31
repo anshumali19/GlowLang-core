@@ -2,3 +2,5 @@ true [[0, 3], [0, 6], [1, none, none], [none, none, none], [1, none, 3], 15, "Ca
 [] [] [0, "a", 1, "é"] [0, [1, 2]]
 [0, "p", 1, "q"]
 pairs() needs a list, dict or string
+true [["none yet", "none yet", 0], [3, "v3", 140], [1, "v1", 30, "step 2"], ["none yet", "none yet", 0, "step 0"], [1, "v1", 30]]
+36012 [0, 2, 2, 2, 2, 4, 2, 2, 2, 0, 2, 2]

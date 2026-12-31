@@ -298,7 +298,7 @@ typedef struct {
     int64_t next, stop, step, index;
 } Counter;
 
-enum { ITER_NUMBERED = 2 };  /* OP_ITER_NEXT followed by OP_ITER_INDEX */
+enum { ITER_NUMBERED = 2 };  /* a step whose first value jit_iter_index gives */
 
 /* What calling a function that contains `yield` returns. The function's body
    runs in the interpreter a piece at a time (glow_gen_resume): each `yield`
@@ -466,8 +466,6 @@ void call_stack_push(struct FuncEntry *fe, struct Instruction *pc);
 void call_stack_pop(void);
 
 extern TypeSignature compute_signature(Value *regs, int count);
-extern Value jit_iter_pair_first(Value vit);
-extern Value jit_iter_pair_second(Value vit);
 extern Value glow_not(Value v);
 extern Value glow_in(Value elem, Value coll);
 extern Value glow_slice(Value obj, Value startV, Value endV);
@@ -682,7 +680,7 @@ typedef enum {
     OP_GTE_INT,
     OP_EQ_INT,
     OP_CALL_METHOD,
-    OP_ITER_NEXT2,
+    OP_ITER_NEXT2,  /* r0, r2 = the next pair of r1 (always ITER_NUMBERED) */
     OP_BITAND,      /* r0 = r1 & r2 */
     OP_BITOR,       /* r0 = r1 | r2 */
     OP_BITXOR,      /* r0 = r1 ^ r2 */

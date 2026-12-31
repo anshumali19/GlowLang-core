@@ -3201,19 +3201,18 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
             case OP_ITER_NEXT2: {
                 uint32_t have = emit_iter_next_fast(&buf, pc->r1, pc->r2);
                 emit_mov_arg1_reg(&buf, pc->r1);
-                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_first);
+                emit_mov_arg2_imm64(&buf, (uintptr_t)orig_pc);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_next);
                 emit_call_rax(&buf);
-                emit_deopt_check(&buf, i);   /* a generator: the interpreter steps it */
+                emit_deopt_check(&buf, i);   /* a generator raised an error */
                 emit_mov_rcx_imm64(&buf, JIT_ITER_DONE);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x39); jit_emit_byte(&buf, 0xc8); // cmp rax, rcx
                 jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x84);                          // je: the pairs are used up
                 jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++;
-                emit_mov_reg_rax(&buf, pc->r0);
-                emit_mov_arg1_reg(&buf, pc->r1);
-                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_second);
-                emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r2);
-                emit_mov_rax_reg(&buf, pc->r0);
+                emit_mov_arg1_reg(&buf, pc->r1);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_index);
+                emit_call_rax(&buf);
                 emit_jmp_here(&buf, have);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
@@ -3743,19 +3742,18 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
             case OP_ITER_NEXT2: {
                 uint32_t have = emit_iter_next_fast(&buf, pc->r1, pc->r2);
                 emit_mov_arg1_reg(&buf, pc->r1);
-                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_first);
+                emit_mov_arg2_imm64(&buf, (uintptr_t)orig_pc);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_next);
                 emit_call_rax(&buf);
-                emit_deopt_check(&buf, i);   /* a generator: the interpreter steps it */
+                emit_deopt_check(&buf, i);   /* a generator raised an error */
                 emit_mov_rcx_imm64(&buf, JIT_ITER_DONE);
                 jit_emit_byte(&buf, 0x48); jit_emit_byte(&buf, 0x39); jit_emit_byte(&buf, 0xc8); // cmp rax, rcx
                 jit_emit_byte(&buf, 0x0f); jit_emit_byte(&buf, 0x84);                          // je: the pairs are used up
                 jumps[jump_count].instr_idx = pc->arg; jumps[jump_count].patch_pos = buf.size; jit_emit_u32(&buf, 0); jump_count++;
-                emit_mov_reg_rax(&buf, pc->r0);
-                emit_mov_arg1_reg(&buf, pc->r1);
-                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_pair_second);
-                emit_call_rax(&buf);
                 emit_mov_reg_rax(&buf, pc->r2);
-                emit_mov_rax_reg(&buf, pc->r0);
+                emit_mov_arg1_reg(&buf, pc->r1);
+                emit_mov_rax_imm64(&buf, (uintptr_t)jit_iter_index);
+                emit_call_rax(&buf);
                 emit_jmp_here(&buf, have);
                 emit_mov_reg_rax(&buf, pc->r0);
                 break;
@@ -5592,17 +5590,16 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
             case OP_ITER_NEXT2: {
                 uint32_t have = a64_iter_next_fast(A, pc->r1, pc->r2);
                 a64_load_reg(A, 0, pc->r1);
-                a64_call(A, (const void*)jit_iter_pair_first);
-                a64_deopt_check(A, i);   /* a generator: the interpreter steps it */
+                a64_mov_imm(A, 1, (uintptr_t)orig_pc);
+                a64_call(A, (const void*)jit_iter_next);
+                a64_deopt_check(A, i);   /* a generator raised an error */
                 a64_mov_imm(A, 9, JIT_ITER_DONE);
                 a64_emit(A, a64_cmp(0, 9));
                 a64_emit(A, a64_b_cond(A64_NE, 8));   /* not over: skip the exit */
                 jumps[njumps].instr_idx = pc->arg; jumps[njumps].patch_pos = a64_b_fwd(A); njumps++;
-                a64_store_reg(A, 0, pc->r0);
-                a64_load_reg(A, 0, pc->r1);
-                a64_call(A, (const void*)jit_iter_pair_second);
                 a64_store_reg(A, 0, pc->r2);
-                a64_load_reg(A, 0, pc->r0);
+                a64_load_reg(A, 0, pc->r1);
+                a64_call(A, (const void*)jit_iter_index);
                 a64_link_here(A, have);
                 a64_store_reg(A, 0, pc->r0);
                 break;
