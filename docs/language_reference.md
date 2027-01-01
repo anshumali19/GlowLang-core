@@ -1884,7 +1884,9 @@ Client: `request(method, url, options)` returns `{"status", "body", "headers", "
 and host name against the system's trusted roots; `"verify": false` turns
 that off for test servers. Chunked responses are decoded. A failure raises an
 error that says what went wrong (cannot resolve host, timed out, certificate
-not trusted, ...). `lib/http_client.glow` builds on this. A redirect to
+not trusted, ...), and so does a control character such as a line break in the
+method, the URL or a header; a space in the URL is sent as `%20`.
+`lib/http_client.glow` builds on this. A redirect to
 another host or port does not get the `Authorization`, `Cookie` and
 `Proxy-Authorization` headers; one from `http` to `https` on the same host does.
 

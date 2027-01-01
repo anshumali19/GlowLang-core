@@ -1,0 +1,16 @@
+[23, "GET /plain?x=1 HTTP/1.1", true, false]
+[33, "GET /two%20words?q=a%20b HTTP/1.1", true, false]
+[20, "M-SEARCH /é HTTP/1.1", true, false]
+[914, "GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true, false]
+[1114, "GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true, false]
+[50014, "GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true, false]
+http.request: the URL contains a control character
+http.request: the URL contains a control character
+http.request: the URL contains a control character
+http.request: the URL contains a control character
+http.request: the method must be a word such as GET
+http.request: the method must be a word such as GET
+http.request: the method must be a word such as GET
+http.request: the method must be a word such as GET
+http.request: the method must be a word such as GET
+http.request: 127.0.0.1 sent no valid HTTP response

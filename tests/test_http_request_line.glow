@@ -1,0 +1,42 @@
+# The first line of a request holds the method and the address as they were
+# meant: nothing in them adds a header, and a long address is not cut.
+let listener = http.listen(0)
+func serve():
+    while true:
+        let c = http.accept(listener)
+        let request = http.read(c, 10)
+        when request is none or request.starts_with("QUIT"):
+            http.close(c)
+            stop
+        end
+        let lines = request.split("\r\n")
+        let body = json.stringify([len(lines[0]), lines[0].slice(0, 60), lines[1].starts_with("Host: 127.0.0.1:"), request.contains("X-Evil")])
+        http.send(c, "HTTP/1.1 200 OK\r\nContent-Length: " + str(body.byte_len()) + "\r\n\r\n" + body)
+        http.close(c)
+    end
+end
+let base = "http://127.0.0.1:" + str(http.port(listener))
+spawn serve()
+func ask(method, path):
+    try:
+        show http.request(method, base + path, {"timeout": 10})["body"]
+    catch e:
+        show e
+    end
+end
+ask("get", "/plain?x=1#part")
+ask("GET", "/two words?q=a b")
+ask("M-SEARCH", "/é")
+for each n in [900, 1100, 50000]:
+    ask("GET", "/" + "a" * n)
+end
+ask("GET", "/x\r\nX-Evil: 1")
+ask("GET", "/x\nX-Evil: 1")
+ask("GET", "/tab\there")
+ask("GET", "/" + chr(127))
+for each method in ["GET /a HTTP/1.1\r\nX-Evil: 1\r\n", "", "G T", "GÉT", "AVERYLONGMETHODNAME"]:
+    ask(method, "/")
+end
+ask("QUIT", "/")
+threads.join_all()
+http.close(listener)
