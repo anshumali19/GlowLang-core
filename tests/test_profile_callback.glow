@@ -1,0 +1,5 @@
+# A callback compiled before profiling must still count its source lines.
+let r = process.run([process.executable, "tests/modules/profile_map.glow"], {})
+let out = r.stdout.replace("\r\n", "\n").replace("\\", "/")
+show r.code, out.split("\n")[0]
+show out.contains("profile_map.glow:2\n")

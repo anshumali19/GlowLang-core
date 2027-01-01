@@ -308,7 +308,7 @@ GLOW_PLAIN_LOOPS GLOW_INLINE Value call_function(FuncEntry *fe, int captures, Cl
          int saved_top = vm_stack_top;
          vm_stack_top = needed;
 
-         if (captures && glow_closure_stack_low()) {
+         if (glow_nojitexec || (captures && glow_closure_stack_low())) {
              Value res = run_bytecode(fe->body, fe->body->code, c, new_base);
              vm_stack_top = saved_top;
              return res;
@@ -703,7 +703,7 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
         /* Before the machine stack is low the interpreter takes over: it needs
            none for the calls below. It is given a start because without one
            run_bytecode goes back to the compiled code. */
-        if (jit && !glow_closure_stack_low()) {
+        if (jit && !glow_nojitexec && !glow_closure_stack_low()) {
             typedef Value (*JITFunc)(Value *R, int *pc_idx);
             int deopt_pc = 0;
             call_stack_push(fe, NULL);
