@@ -1508,6 +1508,7 @@ void dict_set(Dict *d, const char *key, Value val);
 void dict_set_h(Dict *d, const char *key, size_t len, uint32_t h, Value val);
 /* d[key] = val for a string value key, which becomes the key if new. */
 void dict_set_v(Dict *d, Value key, Value val);
+void dict_set_named(Dict *d, const char *n, Value v, struct Instruction *pc);
 int dict_get_idx_h(Dict *d, const char *key, size_t len, uint32_t h);
 int dict_get_idx_v(Dict *d, Value key);
 int dict_get_idx_shared(Dict *d, Value name);

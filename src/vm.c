@@ -4171,7 +4171,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         if(GET_TYPE(o)==VAL_OBJECT && (o & MASK_PAYLOAD) && GET_OBJ_TYPE(o)==OBJ_INSTANCE) {
             instance_set_cached(AS_INSTANCE(o), n, v, pc);
         }
-        else if(GET_TYPE(o)==VAL_DICT) dict_set(AS_DICT(o), n, v);
+        else if(GET_TYPE(o)==VAL_DICT) dict_set_named(AS_DICT(o), n, v, pc);
         pc++; goto l_DISPATCH;
     }
     l_OP_CALL_VALUE: {

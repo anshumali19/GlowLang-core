@@ -1,0 +1,100 @@
+# d["name"] and d.name = x with a fixed name, in compiled code: the same
+# results as with a name worked out while running.
+func fixed(d):
+    return [d["a"], d["b"], d["name"], d["zz"], d["é"]]
+end
+func worked(d, ks):
+    return [d[ks[0]], d[ks[1]], d[ks[2]], d[ks[3]], d[ks[4]]]
+end
+let ks = ["a", "b", "na" + "me", "z" + "z", "é"]
+let bad = 0
+func check(d):
+    when fixed(d) != worked(d, ks):
+        bad += 1
+    end
+end
+
+# Dicts of every size, so that names share a place in the index, with keys
+# that are literals, texts made while running, and removed ones.
+for round in range(40):
+    let d = {}
+    check(d)
+    for i in range(70):
+        d["k" + str(i * 7 + round)] = i
+        when i % 9 == 3:
+            d["b"] = i
+        end
+        when i % 9 == 5:
+            d["na" + "me"] = none
+        end
+        when i % 9 == 6:
+            d["na" + "me"] = str(i)
+        end
+        when i % 11 == 4:
+            d.remove("b")
+        end
+        when i == 30:
+            d["z" + "z"] = [i]
+        end
+        check(d)
+    end
+    for each k in d.keys():
+        d.remove(k)
+        check(d)
+    end
+    check(d)
+end
+show bad
+
+let parsed = json.parse("{\"a\": 1, \"name\": \"x\", \"é\": 2}")
+for i in range(300):
+    check(parsed)
+end
+show bad, fixed(parsed), parsed
+
+# A name of a built-in method: the entry, else the method.
+func size_of(d):
+    return d["keys"]
+end
+for i in range(300):
+    when size_of({"keys": 5}) != 5:
+        bad += 1
+    end
+end
+show bad, len(size_of({"a": 1})()), len(size_of({"keys": none, "a": 1})())
+
+# Other values in the same place of the code.
+class_name = "x"
+blueprint Box:
+    func init():
+        self.a = 1
+    end
+end
+func first(x):
+    return x["a"]
+end
+for i in range(300):
+    first({"a": i})
+end
+show first({"a": 1}), first({}), first({"b": 1})
+for each x in [[1, 2], "text", 5, none]:
+    try:
+        show first(x)
+    catch e:
+        show e
+    end
+end
+
+# d.name = x: adds, changes, keeps the order, and mixes with d["name"].
+func put(d, v):
+    d.name = v
+    d.b = d["name"]
+    return d
+end
+for i in range(300):
+    let d = put({"a": 0, "na" + "me": 1}, i)
+    when d["name"] != i or d.b != i or d.keys() != ["a", "name", "b"]:
+        bad += 1
+    end
+end
+show bad, put({}, 7), put(put({"b": 1}, 2), 3)
