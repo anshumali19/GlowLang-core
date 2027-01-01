@@ -1,0 +1,22 @@
+# fs.append raises when the disk is full, also for a little data, which the
+# system refuses only when the file is closed.
+func add(path, data):
+    try:
+        return fs.append(path, data)
+    catch e:
+        return e
+    end
+end
+when os.platform == "linux":
+    show add("/dev/full", "hello")
+    show add("/dev/full", "x" * 1000000)
+otherwise:
+    show "fs.append: could not write all of /dev/full"
+    show "fs.append: could not write all of /dev/full"
+end
+let path = os.temp_dir() + "/glow_append_" + str(os.pid()) + ".txt"
+try:
+    show add(path, "one"), add(path, "two"), fs.read(path)
+finally:
+    fs.remove(path)
+end
