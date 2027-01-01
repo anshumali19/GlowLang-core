@@ -1400,6 +1400,7 @@ typedef struct GlowThreadCtx {
     /* Lowest address recursion may reach before it must raise a recursion
        error instead of overflowing the machine stack (limit plus a margin). */
     void *stack_limit;
+    void *compile_limit;   /* the same for the compiler, which calls nothing deep: half the reserve */
     Closure *closure;   /* what compiled code of a nested function runs with, or NULL */
 } GlowThreadCtx;
 /* One frame of a call that run_bytecode makes without recursing in C. */
@@ -1499,6 +1500,9 @@ void bc_free(Bytecode *bc);
 int bc_emit(Bytecode *bc, OpCode op, int arg, intptr_t ptr);
 void optimize_bytecode(Bytecode *bc);
 void compile(Node *n);
+/* Ask after compiling: nonzero, with the syntax error reported, when the code
+   was nested too deeply to compile. It must not run then. */
+int glow_compile_failed(void);
 /* Around every parse and compile: one thread at a time (compiler.c). */
 void glow_compile_begin(void);
 void glow_compile_end(void);
