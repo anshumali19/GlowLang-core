@@ -66,29 +66,6 @@ BigInt* bigint_from_int64(int64_t v) {
     return b;
 }
 
-BigInt* bigint_from_string(const char *s) {
-    while (*s == ' ' || *s == '+' || *s == '-') { if (*s == '-') break; s++; }
-    int neg = 0;
-    if (*s == '-') { neg = 1; s++; }
-    size_t digits = 0;
-    while (s[digits] >= '0' && s[digits] <= '9') digits++;
-    BigInt *b = bigint_alloc((int)(digits / 9) + 1, neg);   /* 10^9 < 2^32 */
-    int n = 1;   /* limbs in use */
-    for (size_t i = 0; i < digits; ) {
-        uint32_t ten = 1;
-        uint64_t carry = 0;
-        do { carry = carry * 10 + (uint64_t)(s[i++] - '0'); ten *= 10; } while (i < digits && ten < 1000000000u);
-        for (int k = 0; k < n; k++) {
-            uint64_t cur = (uint64_t)b->limbs[k] * ten + carry;
-            b->limbs[k] = (uint32_t)cur;
-            carry = cur >> 32;
-        }
-        if (carry) b->limbs[n++] = (uint32_t)carry;
-    }
-    bigint_normalize(b);
-    return b;
-}
-
 int bigint_cmp(BigInt *a, BigInt *b) {
     if (a->neg != b->neg) return a->neg ? -1 : 1;
     int r = 0;
@@ -318,6 +295,11 @@ static uint32_t limbs_sub(uint32_t *u, int n, const uint32_t *x, int nx) {
     return (uint32_t)borrow;
 }
 
+/* r = a * b, whichever is longer. */
+static void limbs_must_mul(uint32_t *r, const uint32_t *a, int la, const uint32_t *b, int lb) {
+    if (la < lb ? !limbs_mul(r, b, lb, a, la) : !limbs_mul(r, a, la, b, lb)) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+}
+
 enum { DIVIDE_LIMBS = 80 };   /* from this many limbs in the quotient on, dividing by halves is faster */
 
 static uint32_t limbs_divide(uint32_t *q, uint32_t *u, int m, const uint32_t *v, int n);
@@ -327,7 +309,7 @@ static uint32_t limbs_divide(uint32_t *q, uint32_t *u, int m, const uint32_t *v,
 static uint32_t limbs_divide_top(uint32_t *q, uint32_t *u, int m, const uint32_t *v, int n, int k) {
     uint32_t over = limbs_divide(q, u + k, m, v + k, n - k);
     uint32_t *low = glow_must(malloc((size_t)(m + k) * sizeof(uint32_t)));
-    if (m < k ? !limbs_mul(low, v, k, q, m) : !limbs_mul(low, q, m, v, k)) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    limbs_must_mul(low, q, m, v, k);
     uint32_t borrow = limbs_sub(u, n, low, m + k);
     free(low);
     if (over) borrow += limbs_sub(u + m, n - m, v, k);
@@ -487,42 +469,160 @@ static inline void bi_by_billions(uint32_t *w, int wl, uint64_t *rem, int times)
     }
 }
 
-char* bigint_to_new_string(BigInt *b) {
-    if (b->nlimbs == 1 && b->limbs[0] == 0) {
-        char *s = (char*)glow_must(malloc(2));
-        s[0] = '0'; s[1] = '\0';
-        return s;
+static uint32_t *limbs_room(size_t n) { return glow_must(malloc(n * sizeof(uint32_t))); }
+
+/* r = x moved up by sh bits (0 to 31), in n + 1 limbs. */
+static void limbs_up(uint32_t *r, const uint32_t *x, int n, int sh) {
+    uint32_t low = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t both = (uint64_t)x[i] << sh;
+        r[i] = (uint32_t)both | low;
+        low = (uint32_t)(both >> 32);
     }
-    /* Worst-case decimal length is nlimbs*10 (2^32 < 10^10), and the last
-       pass may add zeros. */
-    size_t cap = (size_t)b->nlimbs * 10 + 4 * 9 + 2;
-    char *buf = (char*)glow_must(malloc(cap + 1));
-    uint32_t *w = (uint32_t*)glow_must(malloc(sizeof(uint32_t) * (size_t)b->nlimbs));
-    int wl = b->nlimbs;
-    for (int i = 0; i < wl; i++) w[i] = b->limbs[i];
-    int tlen = 0;
-    while (!(wl == 1 && w[0] == 0)) {
+    r[n] = low;
+}
+
+/* A long number goes to text and back in halves, cut at a power of ten: that
+   uses the fast products and divisions. */
+typedef struct { uint32_t *v; int n; size_t digits; } TenPower;   /* v = 10^digits, in n limbs */
+enum { TEXT_DIGITS = 2000, POWER_DIGITS = 576, MOST_POWERS = 32 };   /* shorter texts are faster digit by digit */
+
+/* The n limbs of 10^POWER_DIGITS and its squares, as long as they have fewer
+   digits than asked. Returns how many; their limbs are the caller's to free. */
+static int ten_powers(TenPower *p, size_t digits) {
+    int count = 0;
+    if (digits < TEXT_DIGITS) return 0;
+    for (size_t d = POWER_DIGITS; d < digits && count < MOST_POWERS; d *= 2, count++) {
+        uint32_t *x;
+        int n = 1;
+        if (!count) {
+            x = limbs_room(POWER_DIGITS / 9 + 1);
+            x[0] = 1;
+            for (int i = 0; i < POWER_DIGITS / 9; i++) {
+                uint64_t carry = 0;
+                for (int k = 0; k < n; k++) { carry += (uint64_t)x[k] * 1000000000u; x[k] = (uint32_t)carry; carry >>= 32; }
+                if (carry) x[n++] = (uint32_t)carry;
+            }
+        } else {
+            n = 2 * p[count - 1].n;
+            x = limbs_room(n);
+            limbs_must_mul(x, p[count - 1].v, n / 2, p[count - 1].v, n / 2);
+            if (!x[n - 1]) n--;
+        }
+        p[count] = (TenPower){ x, n, d };
+    }
+    return count;
+}
+
+/* Writes x, of n limbs and less than 10^digits, as that many digits, with zeros
+   in front. x is used up. */
+static void limbs_text(char *out, size_t digits, uint32_t *x, int n, const TenPower *p, int count) {
+    while (count > 0 && p[count - 1].digits >= digits) count--;
+    if (digits < TEXT_DIGITS) count = 0;
+    while (n > 0 && !x[n - 1]) n--;
+    if (count > 0 && n > 0) {
+        p += --count;
+        size_t high = digits - p->digits;
+        if (n < p->n) {
+            memset(out, '0', high);
+        } else {
+            int m = n - p->n + 1, sh = __builtin_clz(p->v[p->n - 1]);
+            uint32_t *u = limbs_room((size_t)2 * (n + 1) + 1), *v = u + n + 1, *q = v + p->n + 1;
+            limbs_up(u, x, n, sh);
+            limbs_up(v, p->v, p->n, sh);
+            limbs_divide(q, u, m, v, p->n);
+            limbs_text(out, high, q, m, p - count, count);
+            n = p->n;
+            for (int i = 0; i < n; i++) x[i] = (uint32_t)(((uint64_t)(i + 1 < n ? u[i + 1] : 0) << 32 | u[i]) >> sh);
+            free(u);
+        }
+        limbs_text(out + high, p->digits, x, n, p - count, count);
+        return;
+    }
+    while (digits > 0) {
+        while (n > 0 && !x[n - 1]) n--;
+        if (!n) { memset(out, '0', digits); return; }
         uint64_t rem[4] = {0};
-        int times = wl > 4 ? 4 : 1;   /* a short number is over before four pay off */
-        if (times == 4) bi_by_billions(w, wl, rem, 4);
-        else bi_by_billions(w, wl, rem, 1);
-        while (wl > 1 && w[wl - 1] == 0) wl--;
-        int last = wl == 1 && w[0] == 0;
+        int times = n > 4 ? 4 : 1;   /* a short number is over before four pay off */
+        if (times == 4) bi_by_billions(x, n, rem, 4);
+        else bi_by_billions(x, n, rem, 1);
         for (int k = 0; k < times; k++)
-            for (int n = 0; last && k == times - 1 ? rem[k] != 0 : n < 9; n++, rem[k] /= 10) buf[tlen++] = (char)('0' + (int)(rem[k] % 10));
+            for (int i = 0; i < 9 && digits > 0; i++, rem[k] /= 10) out[--digits] = (char)('0' + (int)(rem[k] % 10));
     }
-    while (buf[tlen - 1] == '0') tlen--;
-    free(w);
-    for (int i = 0, j = tlen - 1; i < j; i++, j--) {
-        char c = buf[i]; buf[i] = buf[j]; buf[j] = c;
-    }
-    if (b->neg) {
-        memmove(buf + 1, buf, (size_t)tlen);
-        buf[0] = '-';
-        tlen++;
-    }
-    buf[tlen] = '\0';
+}
+
+char* bigint_to_new_string(BigInt *b) {
+    int n = b->nlimbs;
+    /* At least the number of digits, and one more at most: log10(2) is a little
+       less than 0.30103. */
+    size_t digits = b->limbs[n - 1] ? ((size_t)n * 32 - (size_t)__builtin_clz(b->limbs[n - 1])) * 30103 / 100000 + 1 : 1;
+    char *buf = (char*)glow_must(malloc(digits + 2)), *out = buf + b->neg;
+    uint32_t *x = limbs_room(n);
+    memcpy(x, b->limbs, (size_t)n * sizeof(uint32_t));
+    TenPower p[MOST_POWERS];
+    int count = ten_powers(p, digits);
+    limbs_text(out, digits, x, n, p, count);
+    while (count > 0) free(p[--count].v);
+    free(x);
+    size_t zeros = 0;
+    while (zeros + 1 < digits && out[zeros] == '0') zeros++;
+    if (zeros) memmove(out, out + zeros, digits - zeros);
+    out[digits - zeros] = '\0';
+    if (b->neg) buf[0] = '-';
     return buf;
+}
+
+/* The number that the digits at s stand for, into r, which has room for
+   digits / 9 + 1 limbs; returns how many are in use. */
+static int limbs_from_text(uint32_t *r, const char *s, size_t digits, const TenPower *p, int count) {
+    while (count > 0 && p[count - 1].digits >= digits) count--;
+    int n = 1;
+    r[0] = 0;
+    if (count > 0 && digits >= TEXT_DIGITS) {
+        size_t low = p[count - 1].digits;
+        int hn = limbs_from_text(r, s, digits - low, p, count), pn = p[count - 1].n;
+        uint32_t *all = limbs_room((size_t)hn + pn);
+        limbs_must_mul(all, r, hn, p[count - 1].v, pn);
+        int ln = limbs_from_text(r, s + digits - low, low, p, count);
+        uint64_t carry = 0;
+        for (int i = 0; i < hn + pn && (i < ln || carry); i++) {
+            carry += (uint64_t)all[i] + (i < ln ? r[i] : 0);
+            all[i] = (uint32_t)carry;
+            carry >>= 32;
+        }
+        n = hn + pn;
+        while (n > 1 && !all[n - 1]) n--;
+        memcpy(r, all, (size_t)n * sizeof(uint32_t));
+        free(all);
+        return n;
+    }
+    for (size_t i = 0; i < digits; ) {
+        uint32_t ten = 1;
+        uint64_t carry = 0;
+        do { carry = carry * 10 + (uint64_t)(s[i++] - '0'); ten *= 10; } while (i < digits && ten < 1000000000u);
+        for (int k = 0; k < n; k++) {
+            uint64_t cur = (uint64_t)r[k] * ten + carry;
+            r[k] = (uint32_t)cur;
+            carry = cur >> 32;
+        }
+        if (carry) r[n++] = (uint32_t)carry;
+    }
+    return n;
+}
+
+BigInt* bigint_from_string(const char *s) {
+    while (*s == ' ' || *s == '+') s++;
+    int neg = *s == '-';
+    if (neg) s++;
+    size_t digits = 0;
+    while (s[digits] >= '0' && s[digits] <= '9') digits++;
+    BigInt *b = bigint_alloc((int)(digits / 9) + 1, neg);   /* 10^9 < 2^32 */
+    TenPower p[MOST_POWERS];
+    int count = ten_powers(p, digits);
+    b->nlimbs = limbs_from_text(b->limbs, s, digits, p, count);
+    while (count > 0) free(p[--count].v);
+    bigint_normalize(b);
+    return b;
 }
 
 /* 2 ** n (n >= 0). */
