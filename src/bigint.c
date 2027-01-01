@@ -222,28 +222,45 @@ BigInt* bigint_negate(BigInt *a) {
     return r;
 }
 
+/* Numbers are multiplied in the widest words whose product the compiler has a
+   type for. Two limbs are one 64-bit word on a little-endian machine. */
+#if defined(__SIZEOF_INT128__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+typedef uint64_t Word;
+typedef unsigned __int128 Product;
+#else
+typedef uint32_t Word;
+typedef uint64_t Product;
+#endif
+#define WORD_LIMBS ((int)(sizeof(Word) / sizeof(uint32_t)))
+
+/* Word k of x; above the last limb its bits are 0. */
+static inline Word bi_word(const BigInt *x, int k) {
+    Word w = 0;
+    int left = x->nlimbs - k * WORD_LIMBS;
+    memcpy(&w, x->limbs + k * WORD_LIMBS, left < WORD_LIMBS ? sizeof(uint32_t) : sizeof w);
+    return w;
+}
+
 BigInt* bigint_mul(BigInt *a, BigInt *b) {
-    int n = a->nlimbs + b->nlimbs;
-    BigInt *r = bigint_alloc(n, a->neg ^ b->neg);
-    for (int i = 0; i < a->nlimbs; i++) {
-        uint64_t ai = a->limbs[i];
-        uint64_t carry = 0;
-        for (int j = 0; j < b->nlimbs; j++) {
-            uint64_t cur = (uint64_t)r->limbs[i + j] + ai * (uint64_t)b->limbs[j] + carry;
-            r->limbs[i + j] = (uint32_t)(cur & 0xFFFFFFFFu);
-            carry = cur >> 32;
+    if (a->nlimbs < b->nlimbs) { BigInt *t = a; a = b; b = t; }   /* the longer one in the inner loop */
+    int na = (a->nlimbs + WORD_LIMBS - 1) / WORD_LIMBS, nb = (b->nlimbs + WORD_LIMBS - 1) / WORD_LIMBS;
+    BigInt *r = bigint_alloc((na + nb) * WORD_LIMBS, a->neg ^ b->neg);
+    Word top = bi_word(a, na - 1);
+    for (int i = 0; i < nb; i++) {
+        Word bi = bi_word(b, i), carry = 0, at, w;
+        uint32_t *to = r->limbs + i * WORD_LIMBS;
+        for (int j = 0; j < na; j++, to += WORD_LIMBS) {
+            if (j < na - 1) memcpy(&w, a->limbs + j * WORD_LIMBS, sizeof w);
+            else w = top;
+            memcpy(&at, to, sizeof at);
+            Product cur = (Product)w * bi + at + carry;
+            at = (Word)cur;
+            memcpy(to, &at, sizeof at);
+            carry = (Word)(cur >> (8 * sizeof(Word)));
         }
-        uint64_t c = carry;
-        int k = i + b->nlimbs;
-        while (c) {
-            uint64_t cur = (uint64_t)r->limbs[k] + c;
-            r->limbs[k] = (uint32_t)(cur & 0xFFFFFFFFu);
-            c = cur >> 32;
-            k++;
-        }
+        memcpy(to, &carry, sizeof carry);
     }
     bigint_normalize(r);
-    if (r->nlimbs == 1 && r->limbs[0] == 0) r->neg = 0;
     return r;
 }
 
@@ -277,30 +294,45 @@ double bigint_to_double(BigInt *b) {
     return b->neg ? -d : d;
 }
 
+/* Divides the wl limbs of w by 10^9 times over, in one pass: each division
+   takes the digit of the one before, so the processor works on them together. */
+static inline void bi_by_billions(uint32_t *w, int wl, uint64_t *rem, int times) {
+    for (int i = wl - 1; i >= 0; i--) {
+        uint64_t d = w[i];
+        for (int k = 0; k < times; k++) {
+            uint64_t cur = rem[k] << 32 | d;
+            d = cur / 1000000000u;
+            rem[k] = cur - d * 1000000000u;
+        }
+        w[i] = (uint32_t)d;
+    }
+}
+
 char* bigint_to_new_string(BigInt *b) {
     if (b->nlimbs == 1 && b->limbs[0] == 0) {
         char *s = (char*)malloc(2);
         s[0] = '0'; s[1] = '\0';
         return s;
     }
-    /* Worst-case decimal length is nlimbs*10 (2^32 < 10^10). */
-    size_t cap = (size_t)b->nlimbs * 10 + 2;
+    /* Worst-case decimal length is nlimbs*10 (2^32 < 10^10), and the last
+       pass may add zeros. */
+    size_t cap = (size_t)b->nlimbs * 10 + 4 * 9 + 2;
     char *buf = (char*)malloc(cap + 1);
     uint32_t *w = (uint32_t*)malloc(sizeof(uint32_t) * (size_t)b->nlimbs);
     int wl = b->nlimbs;
     for (int i = 0; i < wl; i++) w[i] = b->limbs[i];
     int tlen = 0;
     while (!(wl == 1 && w[0] == 0)) {
-        uint64_t rem = 0;
-        for (int i = wl - 1; i >= 0; i--) {
-            uint64_t cur = (rem << 32) | w[i];
-            w[i] = (uint32_t)(cur / 1000000000u);
-            rem = cur % 1000000000u;
-        }
+        uint64_t rem[4] = {0};
+        int times = wl > 4 ? 4 : 1;   /* a short number is over before four pay off */
+        if (times == 4) bi_by_billions(w, wl, rem, 4);
+        else bi_by_billions(w, wl, rem, 1);
         while (wl > 1 && w[wl - 1] == 0) wl--;
         int last = wl == 1 && w[0] == 0;
-        for (int k = 0; last ? rem != 0 : k < 9; k++, rem /= 10) buf[tlen++] = (char)('0' + (int)(rem % 10));
+        for (int k = 0; k < times; k++)
+            for (int n = 0; last && k == times - 1 ? rem[k] != 0 : n < 9; n++, rem[k] /= 10) buf[tlen++] = (char)('0' + (int)(rem[k] % 10));
     }
+    while (buf[tlen - 1] == '0') tlen--;
     free(w);
     for (int i = 0, j = tlen - 1; i < j; i++, j--) {
         char c = buf[i]; buf[i] = buf[j]; buf[j] = c;
