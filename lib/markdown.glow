@@ -61,33 +61,67 @@ func _md_bracket(text, i):
     return -1
 end
 
-# The (url "title") that starts at i: [url, title, index after it], or none.
-func _md_target(text, i):
-    let n = len(text)
-    when i >= n or text[i] != "(":
-        return none
-    end
+# Where the closing ) for the ( at i is, or -1: on the same line, with at most
+# 32 open at once.
+func _md_round(text, i):
     let depth = 0
-    let j = i
-    while j < n:
-        let c = text[j]
+    let n = len(text)
+    while i < n and depth <= 32:
+        let c = text[i]
         when c == "\\":
-            j = j + 1
+            i = i + 1
         eif c == "(":
             depth = depth + 1
         eif c == ")":
             depth = depth - 1
             when depth == 0:
-                stop
+                return i
             end
         eif c == "\n":
-            return none
+            return -1
         end
-        j = j + 1
+        i = i + 1
     end
-    when j >= n:
-        return none
+    return -1
+end
+
+# {position: position of its closing bracket} for every [ and ( of the text:
+# what _md_bracket and _md_round find, in one pass.
+func _md_pairs(text):
+    let pairs = {}
+    let squares = []
+    let rounds = []
+    let n = len(text)
+    let i = 0
+    while i < n:
+        let c = text[i]
+        when c == "\\":
+            i = i + 1
+        eif c == "[":
+            squares.push(i)
+        eif c == "]":
+            when len(squares) > 0:
+                pairs[squares.pop()] = i
+            end
+        eif c == "(":
+            rounds.push(i)
+            when len(rounds) > 32:
+                rounds = rounds[1:]
+            end
+        eif c == ")":
+            when len(rounds) > 0:
+                pairs[rounds.pop()] = i
+            end
+        eif c == "\n":
+            rounds = []
+        end
+        i = i + 1
     end
+    return pairs
+end
+
+# The (url "title") that starts at i: [url, title, index after it], or none.
+func _md_target(text, i, j):
     let inside = text.slice(i + 1, j).trim()
     let m = re.fullmatch("(<[^>]*>|\\S*)(?:\\s+(\"[^\"]*\"|'[^']*'))?", inside)
     when m is none:
@@ -107,6 +141,8 @@ end
 func _md_inline(text):
     let out = []
     let failed = {}
+    let pairs = none
+    let not_links = 0
     let n = len(text)
     let i = 0
     while i < n:
@@ -168,12 +204,31 @@ func _md_inline(text):
             when image:
                 open = i + 1
             end
-            let close = _md_bracket(text, open)
+            let close = -1
+            when pairs is none:
+                close = _md_bracket(text, open)
+            otherwise:
+                close = pairs.get(open, -1)
+            end
             let target = none
-            when close >= 0:
-                target = _md_target(text, close + 1)
+            when close >= 0 and close + 1 < n and text[close + 1] == "(":
+                let last = -1
+                when pairs is none:
+                    last = _md_round(text, close + 1)
+                otherwise:
+                    last = pairs.get(close + 1, -1)
+                end
+                when last >= 0:
+                    target = _md_target(text, close + 1, last)
+                end
             end
             when target is none:
+                # Searching on for each of many [ would take the square of
+                # the length.
+                not_links = not_links + 1
+                when not_links == 50:
+                    pairs = _md_pairs(text)
+                end
                 out.push(_md_escape(c))
                 i = i + 1
             otherwise:
