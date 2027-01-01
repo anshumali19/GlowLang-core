@@ -135,6 +135,7 @@ class Gen:
             (6, lambda: f"{r.choice(['min', 'max', 'math.min', 'math.max'])}({e()}, {e()})"),
             (3, lambda: f"{r.choice(['abs', 'math.abs'])}({e()})"),
             (6, lambda: f"math.sqrt({e()})"),
+            (6, lambda: f"math.{r.choice(['sin', 'cos', 'tan', 'exp', 'log'])}({e()})"),
             (6, lambda: f"float({e()})"),
             (4, lambda: r.choice(["math.pi", "math.e", "D.f", "D.n"])),
             (2, lambda: f"({e()} * {r.choice(['1e15', '94906267.0', '4.5e15', '1.5e18', '1e19'])})"),
@@ -203,7 +204,7 @@ class Gen:
             f"{dict(zip(KINDS, ['xs', 'ys', 'ts', 'gs']))[kind]}[{self.index()}] = {e}",
             f"d[{self.expr('text', 2)}] = {self.whole(2)}",
             f'd.remove("{r.choice("abc")}")',
-            f"math.sqrt = {'SQRT' if r.random() < 0.9 else r.choice(['math.floor', 'bump'])}",
+            r.choice([f"math.sqrt = {'SQRT' if r.random() < 0.9 else r.choice(['math.floor', 'bump'])}", f"math.sin = {'SIN' if r.random() < 0.9 else r.choice(['math.cos', 'bump'])}"]),
             r.choice(["D.f = 0.5", "D.f = 1.5", "D.n = 4", f"D.n = {self.whole(2)}", 'D.remove("g")', f"D[{self.expr('text', 2)}] = 3", 'D = {"n": 3, "f": 1.5}', 'D = {"f": 1.5, "n": 3, "g": 1.5}']),
             f"b[{self.index()}] = {self.expr('int', 2)} % 1000",
             f"q = {r.choice(['p', 'os[' + self.index() + ']', 'q.o'])}",
@@ -458,7 +459,7 @@ class Gen:
         r = self.r
         self.put(0, "use json", "let INF = 1e300 * 1e300", "let NAN = INF - INF", 'let ZERO = json.parse("\\"a\\\\u0000b\\"")', 'let ROPE = ""',
                  "repeat 300 times:", '    ROPE = ROPE + "ab z"', "end", "let GN = 1", 'let GT = "a"',
-                 "func bump(v):", "    return v + 1", "end", "let SQRT = math.sqrt", 'let D = {"f": 1.5, "n": 3, "g": 1.5}',
+                 "func bump(v):", "    return v + 1", "end", "let SQRT = math.sqrt", "let SIN = math.sin", 'let D = {"f": 1.5, "n": 3, "g": 1.5}',
                  "func same(u, v):", "    return u == v", "end")
         for name, kind in (("h0", "int"), ("h1", "int"), ("h2", "float"), ("h3", "text")):
             self.small(name, kind)

@@ -1999,8 +1999,8 @@ NativeFuncPtr glow_method_lookup(Value v, const char *name, Instruction *pc, Val
 
 /* ---- math ---- */
 
-static Value m_exp(int argc, Value *args) { return argc && is_num(args[0]) ? value_from_double(exp(val_to_double(args[0]))) : raise("exp() needs a number"); }
-static Value m_log(int argc, Value *args) {
+Value math_exp(int argc, Value *args) { return argc && is_num(args[0]) ? value_from_double(exp(val_to_double(args[0]))) : raise("exp() needs a number"); }
+Value math_log(int argc, Value *args) {
     if (!argc || !is_num(args[0])) return raise("log() needs a number");
     double x = val_to_double(args[0]);
     if (x <= 0) return raise("log() of a number that is not positive");
@@ -2011,7 +2011,7 @@ static Value m_log10(int argc, Value *args) {
     if (!argc || !is_num(args[0]) || val_to_double(args[0]) <= 0) return raise("log10() needs a positive number");
     return value_from_double(log10(val_to_double(args[0])));
 }
-static Value m_tan(int argc, Value *args) { return argc && is_num(args[0]) ? value_from_double(tan(val_to_double(args[0]))) : raise("tan() needs a number"); }
+Value math_tan(int argc, Value *args) { return argc && is_num(args[0]) ? value_from_double(tan(val_to_double(args[0]))) : raise("tan() needs a number"); }
 static Value m_asin(int argc, Value *args) { return argc && is_num(args[0]) ? value_from_double(asin(val_to_double(args[0]))) : raise("asin() needs a number"); }
 static Value m_acos(int argc, Value *args) { return argc && is_num(args[0]) ? value_from_double(acos(val_to_double(args[0]))) : raise("acos() needs a number"); }
 static Value m_atan(int argc, Value *args) { return argc && is_num(args[0]) ? value_from_double(atan(val_to_double(args[0]))) : raise("atan() needs a number"); }
@@ -2044,10 +2044,10 @@ void glow_corelib_init(void) {
     Value math = var_get("math");
     if (GET_TYPE(math) == VAL_DICT) {
         Dict *m = AS_DICT(math);
-        dict_set(m, "exp", native_func_new("exp", m_exp));
-        dict_set(m, "log", native_func_new("log", m_log));
+        dict_set(m, "exp", native_func_new("exp", math_exp));
+        dict_set(m, "log", native_func_new("log", math_log));
         dict_set(m, "log10", native_func_new("log10", m_log10));
-        dict_set(m, "tan", native_func_new("tan", m_tan));
+        dict_set(m, "tan", native_func_new("tan", math_tan));
         dict_set(m, "asin", native_func_new("asin", m_asin));
         dict_set(m, "acos", native_func_new("acos", m_acos));
         dict_set(m, "atan", native_func_new("atan", m_atan));

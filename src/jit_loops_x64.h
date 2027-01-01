@@ -683,6 +683,31 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
     }
 }
 
+/* A call may change all registers but r12 to r15 and rbx, so what is needed of the others waits on the stack. */
+static void lc_math(LoopCode *c, double (*fn)(double), int from) {
+    enum { SHADOW = 32 };   /* room that a Windows function may write to */
+    JITBuffer *b = c->buf;
+    int regs[sizeof(loop_homes) / sizeof(*loop_homes) + 1], floats[sizeof(loop_float_homes) / sizeof(*loop_float_homes)];
+    int n = lc_in_use(c, 0, regs), nfloats = lc_in_use(c, 1, floats);
+    if (x_mark(c) != RAX) regs[n++] = x_mark(c);
+    int room = (SHADOW + (n + nfloats) * 8 + 15) & ~15;
+    lc_float(b, 0, from);
+    x_ri(b, X_SUB, 4, room);                /* sub rsp */
+    for (int load = 0; load < 2; load++) {
+        for (int k = 0; k < n; k++) {
+            if (regs[k] == RBX || regs[k] >= 12) continue;
+            jit_emit_byte(b, (uint8_t)(0x48 | (regs[k] >> 3) << 2)); jit_emit_byte(b, load ? 0x8b : 0x89); x_at(b, regs[k], 4, SHADOW + k * 8);
+        }
+        for (int k = 0; k < nfloats; k++) {   /* movsd */
+            jit_emit_byte(b, 0xf2);
+            if (floats[k] > 7) jit_emit_byte(b, 0x44);
+            jit_emit_byte(b, 0x0f); jit_emit_byte(b, load ? 0x10 : 0x11); x_at(b, floats[k], 4, SHADOW + (n + k) * 8);
+        }
+        if (!load) { emit_mov_rax_imm64(b, (uintptr_t)fn); emit_call_rax(b); }
+    }
+    x_ri(b, X_ADD, 4, room);
+}
+
 /* How many floating-point registers have to be as before when the copy is left; saves (op 0x11) or loads (0x10) them. */
 static int x_kept(const LoopCode *c) {
     int last = LOOP_KEEP_XMM - 1;

@@ -577,6 +577,23 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
     }
 }
 
+/* A call may change all registers that the copy uses but x19, so what is needed of them waits on the stack. */
+static void lc_math(LoopCode *c, double (*fn)(double), int from) {
+    JITBuffer *b = c->buf;
+    int regs[sizeof(loop_homes) / sizeof(*loop_homes) + 2], floats[sizeof(loop_float_homes) / sizeof(*loop_float_homes)];
+    int n = lc_in_use(c, 0, regs), nfloats = lc_in_use(c, 1, floats);
+    regs[n++] = 15; regs[n++] = 30;
+    uint32_t room = ((uint32_t)(n + nfloats) * 8 + 15) & ~15u;
+    lc_float(b, 0, from);
+    a64_emit(b, a64_sub_imm(31, 31, room));   /* sp */
+    for (int k = 0; k < n; k++) a64_emit(b, a64_str(regs[k], 31, (uint32_t)k * 8));
+    for (int k = 0; k < nfloats; k++) a64_emit(b, a64_str_d(floats[k], 31, (uint32_t)(n + k) * 8));
+    a64_call(b, (const void *)fn);
+    for (int k = 0; k < n; k++) a64_emit(b, a64_ldr(regs[k], 31, (uint32_t)k * 8));
+    for (int k = 0; k < nfloats; k++) a64_emit(b, a64_ldr_d(floats[k], 31, (uint32_t)(n + k) * 8));
+    a64_emit(b, a64_add_imm(31, 31, room));
+}
+
 /* The way in: goes to the ordinary code unless every variable is what the copy
    needs, and loads the CPU registers. */
 static int lc_enter(LoopCode *c, const unsigned int *misses) {

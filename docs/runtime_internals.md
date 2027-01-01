@@ -116,7 +116,8 @@ Compiled code counts the rounds of its inner loops over numbers, bools, texts, l
 CPU registers and contains the small functions and methods it calls, also the
 built-in `min`, `max`, `abs`, `int`, `float`, `floor`, `ceil` and `round` of a number, `len` of a list or text,
 and `ord` and `chr` of an ASCII character. The same
-functions called as `math.floor(x)` are written in too, and so is `math.sqrt`; the copy can also keep a number, bool,
+functions called as `math.floor(x)` are written in too, and so is `math.sqrt`. For `math.sin`, `cos`, `tan`, `exp` and `log` of one
+number the copy calls the C library directly. The copy can also keep a number, bool,
 text or list from a global module or dict. It checks the field on entry and after yielding to another thread.
 It reads the current list size and items each time, so changes through another name are visible.
 It reads the characters of an ASCII

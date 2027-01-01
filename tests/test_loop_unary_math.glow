@@ -1,0 +1,162 @@
+# Keep whole and fractional values live across all three calls.
+func totals(n):
+    let a = 0.5
+    let b = 1.5
+    let c = 2.5
+    let count = 0
+    for each i in range(n):
+        let x = i % 4
+        a = a + math.sin(x)
+        b = b + math.exp(x)
+        c = c + math.log(x + 1)
+        count = count + x
+    end
+    return [int(a), int(b), int(c), count]
+end
+show totals(40000), totals(4)
+
+func logs(n, x):
+    let s = 0.0
+    let i = 0
+    while i < n:
+        s = s + math.log(x)
+        i = i + 1
+    end
+    return s
+end
+show logs(30000, 1), logs(3, 1)
+for each bad in [0, -1, "bad"]:
+    try:
+        show logs(3, bad)
+    catch e:
+        show e
+    end
+end
+show math.log(8, 2)
+
+func use_sin(n):
+    let s = 0
+    every i from 1 to n:
+        s = s + math.sin(0)
+    end
+    return s
+end
+show use_sin(30000)
+let saved = math.sin
+try:
+    math.sin = math.exp
+    show use_sin(7)
+finally:
+    math.sin = saved
+end
+show use_sin(7)
+
+# More variables than registers, whole and fractional, all needed after the call.
+func many(n):
+    let a = 1
+    let b = 2
+    let c = 3
+    let d = 4
+    let e = 5
+    let f = 6
+    let g = 7
+    let h = 8
+    let k = 9
+    let p = 0.5
+    let q = 1.5
+    let r = 2.5
+    let s = 3.5
+    let t = 4.5
+    let u = 5.5
+    let v = 6.5
+    let w = 7.5
+    let x = 8.5
+    let y = 9.5
+    let z = 10.5
+    for each i in range(n):
+        a = (a + b) % 1000003
+        b = (b + c) % 1000003
+        c = (c + d) % 1000003
+        d = (d + e) % 1000003
+        e = (e + f) % 1000003
+        f = (f + g) % 1000003
+        g = (g + h) % 1000003
+        h = (h + k) % 1000003
+        k = (k + i) % 1000003
+        p = p * 0.5 + math.cos(q)
+        q = q * 0.5 + r * 0.25
+        r = r * 0.5 + s * 0.25
+        s = s * 0.5 + t * 0.25
+        t = t * 0.5 + u * 0.25
+        u = u * 0.5 + v * 0.25
+        v = v * 0.5 + w * 0.25
+        w = w * 0.5 + x * 0.25
+        x = x * 0.5 + math.tan(y * 0.01)
+        y = y * 0.5 + math.exp(0 - z)
+        z = z * 0.5 + math.sin(p) + a % 3
+    end
+    return [a, b, c, d, e, f, g, h, k, int((p + q + r + s + t + u + v + w + x + y + z) * 1000000)]
+end
+show many(30000)
+
+# Lists, texts, fields and a result that is not finite in the middle of a loop.
+blueprint Wave:
+    action init(step):
+        self.step = step
+        self.sum = 0
+    end
+    action add(x):
+        self.sum = self.sum + math.cos(x * self.step)
+        return self.sum
+    end
+end
+func mixed(items, text, n):
+    let w = Wave(0.25)
+    let huge = 0
+    let size = 0
+    for each i in range(n):
+        let x = items[i % len(items)]
+        w.add(x)
+        when math.exp(x) > 1e300:
+            huge = huge + 1
+        end
+        when text[i % len(text)] == "a":
+            size = size + math.log(x + 1)
+        end
+    end
+    return [int(w.sum * 1000000), huge, int(size * 1000000)]
+end
+show mixed([1, 2.5, 3, 0.125], "abca", 40000)
+show mixed([1, 2.5, 800, 3], "abca", 40000)
+
+# The same results as calls outside a loop, to the last bit.
+func differences(f, call, n):
+    let wrong = 0
+    for each i in range(n):
+        let x = i * 0.37 + 0.01
+        when call(x) != f(x):
+            wrong = wrong + 1
+        end
+    end
+    return wrong
+end
+func by_sin(x):
+    return math.sin(x)
+end
+func by_cos(x):
+    return math.cos(x)
+end
+func by_tan(x):
+    return math.tan(x)
+end
+func by_log(x):
+    return math.log(x)
+end
+func by_exp(x):
+    return math.exp(x * 0.01)
+end
+func exp_of(x):
+    let f = math.exp
+    return f(x * 0.01)
+end
+show differences(math.sin, by_sin, 20000), differences(math.cos, by_cos, 20000), differences(math.tan, by_tan, 20000), differences(math.log, by_log, 20000), differences(exp_of, by_exp, 20000)

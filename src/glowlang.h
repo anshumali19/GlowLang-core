@@ -625,6 +625,7 @@ typedef enum {
     OP_MATH_FLOOR,
     OP_MATH_CEIL,
     OP_MATH_SQRT,   /* r0 = the square root of the number r1; only in the fast copies of loops (jit_loops.h) */
+    OP_MATH_CALL,   /* r0 = a function of the C library (loop_math[arg]) of the number r1; only there as well */
     OP_STR_UPPER,
     OP_STR_LOWER,
     OP_STR_TRIM,
@@ -1669,6 +1670,11 @@ FuncEntry *glow_class_method(Class *k, const char *name);
 Value native_int(int argc, Value *args);
 Value math_sqrt(int argc, Value *args);
 Value math_floor(int argc, Value *args);
+Value math_sin(int argc, Value *args);
+Value math_cos(int argc, Value *args);
+Value math_tan(int argc, Value *args);
+Value math_exp(int argc, Value *args);
+Value math_log(int argc, Value *args);
 Value math_ceil(int argc, Value *args);
 Value math_round(int argc, Value *args);
 Value core_abs(int argc, Value *args);
