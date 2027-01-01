@@ -3119,13 +3119,12 @@ static int unclosed_block(const char *file, char *out, size_t cap) {
 
 /* ---- number literals: 1_000, 0xff, 0b1010, 0o17 ---- */
 
-/* The literal without its _ separators (a static buffer, used at once). */
-const char *glow_strip_underscores(const char *text) {
-    static char buf[4096];
-    size_t o = 0;
-    for (const char *p = text; *p && o + 1 < sizeof buf; p++) if (*p != '_') buf[o++] = *p;
-    buf[o] = '\0';
-    return buf;
+/* Takes the _ separators out of the literal. */
+const char *glow_strip_underscores(char *text) {
+    char *o = text;
+    for (const char *p = text; *p; p++) if (*p != '_') *o++ = *p;
+    *o = '\0';
+    return text;
 }
 
 /* 0x / 0b / 0o literal -> its value as decimal text (interned), exact at

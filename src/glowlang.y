@@ -1429,13 +1429,12 @@ int glow_main(int argc, char **argv) {
             else { fprintf(stderr, "glowlang build: unexpected '%s'\n%s", argv[i], usage); return 1; }
         }
         if (!src || !to_c) { fprintf(stderr, "%s", usage); return 1; }
-        yyin = fopen(src, "r");
-        if (!yyin) { fprintf(stderr, "Error: Could not open source '%s'\n", src); return 1; }
+        FILE *program = fopen(src, "r");
+        if (!program) { fprintf(stderr, "Error: Could not open source '%s'\n", src); return 1; }
         glow_compile_begin();
         compiling_file = src;
         root = NULL;
-        int parse_res = yyparse();
-        fclose(yyin); yyin = NULL;
+        int parse_res = glow_parse_file(program);
         if (parse_res != 0) { glow_compile_end(); return 1; }
         /* The C file and the runtime built from it go next to the output
            (or the program) and are removed once the package is written. */
@@ -1538,15 +1537,14 @@ int glow_main(int argc, char **argv) {
 #endif
                 glow_compiling_perms = limits;
             }
-            yyin = fopen(filename, "r");
-            if (yyin) {
+            FILE *program = fopen(filename, "r");
+            if (program) {
                 glow_compile_begin();
                 compiling_file = filename;
                 root = NULL;
-                int parse_res = yyparse();
+                int parse_res = glow_parse_file(program);
                 if (parse_res != 0) {
                     glow_compile_end();
-                    if (yyin) fclose(yyin);
                     std_cleanup();
                     return 1;
                 }
@@ -1591,7 +1589,6 @@ int glow_main(int argc, char **argv) {
                         printf("Syntax Check: OK\n");
                     }
                 }
-                if (yyin) fclose(yyin);
             } else {
                 fprintf(stderr, "Error: Could not open file '%s'\n", filename);
                 return 1;
@@ -1608,15 +1605,14 @@ int glow_main(int argc, char **argv) {
             return 1;
         }
         glow_pass_script_args(filename, argc, argv);
-        yyin = fopen(filename, "r");
-        if (yyin) {
+        FILE *program = fopen(filename, "r");
+        if (program) {
             glow_compile_begin();
             compiling_file = filename;
             root = NULL;
-            int parse_res = yyparse();
+            int parse_res = glow_parse_file(program);
             if (parse_res != 0) {
                 glow_compile_end();
-                if (yyin) fclose(yyin);
                 std_cleanup();
                 return 1;
             }
@@ -1638,7 +1634,6 @@ int glow_main(int argc, char **argv) {
                 glow_threads_join_all();
                 glow_gen_close_all();
             }
-            if (yyin) fclose(yyin);
         } else {
             fprintf(stderr, "Usage: glow [run|repl|check] <file>\n");
             return 1;

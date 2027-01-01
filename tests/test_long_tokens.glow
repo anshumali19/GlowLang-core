@@ -1,0 +1,16 @@
+# A long number in a program keeps all of its digits, and a long text or
+# comment is read in time that grows with its length, not with its square.
+let script = fs.join(os.temp_dir(), "glow_long_" + str(os.pid()) + ".glow")
+func run(program):
+    fs.write(script, program)
+    let started = os.time()
+    let r = process.run([process.executable, script])
+    show r["code"], r["stdout"].trim(), r["stderr"].trim(), os.time() - started < 10
+end
+try:
+    run("show len(str(" + "9" * 5000 + ")), str(" + "1_0" * 5000 + ") == \"10\" * 5000")
+    run("show 0." + "0" * 5000 + "25e5002, 1" + "0" * 5000 + ".5e-5000")
+    run("# " + "x" * 6000000 + "\nshow len(\"" + "é" * 3000000 + "\")")
+finally:
+    fs.remove(script)
+end
