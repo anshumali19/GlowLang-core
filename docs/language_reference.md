@@ -1860,21 +1860,29 @@ and headers must arrive within that time, and the body may pause no longer than 
 `read` gives `none`, so a client that sends a byte now and then cannot hold the connection. Without
 `seconds` it waits as long as it takes. Headers over 64 KB raise an error starting
 `http.read: headers`, and a `Content-Length` over `max_body` bytes (64 MB when left out) raises
-one starting `http.read: body`, before the body is read. Data whose first line does not hold
+one starting `http.read: body`, before the body is read. So do a `Content-Length` that is not one
+plain number and a `Transfer-Encoding` header (chunked bodies are not supported). Data whose first line does not hold
 `HTTP/` is returned as soon as a line of it arrives, or when the client closes the connection.
 `wait(sockets, ms)` waits up to `ms` milliseconds (`none`: no limit) until one of the listed
 sockets has data to read, a connection to accept, or was closed by the other side, and returns
 the list of those: `[]` when the time ran out, and at once for an empty list. `pair()` returns
 two sockets `[a, b]` connected to each other: what is sent on one can be read on the other, so
-another thread can wake a `wait` by sending on `b`.
+another thread can wake a `wait` by sending on `b`. A third argument, a list of sockets to send
+on, makes `wait` also return those that take data again.
+`take(client, text, want, max_body)` and `give(client, text, sent)` are `read` and `send` that
+never wait. `take` adds what has arrived to `text` (`""` at first) and returns `[want, text]` to
+call it with again (`want` is -1 at first), `[0, request, rest]` once the request is whole, or
+`none` when the connection is closed. `give` sends what fits from byte `sent` on and returns how
+many bytes are sent in all, or -1 when the connection is closed.
 GlowWeb waits for all of its connections in one `wait` and answers a request in a thread of its
-own once it has begun to arrive, at most 100 at once; a connection that has sent nothing yet, or
-is idle between requests, holds no thread. It keeps a connection open for the next request (HTTP
+own once it has arrived whole, at most 100 at once; a connection that is still sending its
+request, is slow to read its answer, or is idle between requests, holds no thread. It keeps a connection open for the next request (HTTP
 keep-alive) and closes it after 5 idle seconds, when the client asks, or when a handler sets
 `Connection: close`. Its `Server` has limits a program may change before `start()`: `timeout`
 (10 seconds for a request to arrive), `max_body` (10 MB; a larger body is answered with 413) and
 `max_connections` (500 open at once, idle ones included; more wait to be accepted). Headers over
-64 KB are answered with 431. `shutdown()` stops taking connections; the server answers the ones
+64 KB are answered with 431, a length that is not one plain number with 400, and a chunked body
+with 411. A client that takes nothing of its answer for 60 seconds is cut off. `shutdown()` stops taking connections; the server answers the ones
 open, then closes its port, so a client that connects after that is refused.
 
 Client: `request(method, url, options)` returns `{"status", "body", "headers", "url"}`

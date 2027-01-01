@@ -1,0 +1,22 @@
+[GlowWeb] Listening on a free port (this computer only)
+beside 120 half requests: true true
+one of them finishes: true
+beside a client that does not read: true
+read late: 12000000 true
+the next request on it: true
+after one that left: true
+300,000 letters: got 300001 of 600001
+length "-1" HTTP/1.1 400 Bad Request
+length "+3" HTTP/1.1 400 Bad Request
+length "3x" HTTP/1.1 400 Bad Request
+length "0x3" HTTP/1.1 400 Bad Request
+length "" HTTP/1.1 400 Bad Request
+length "3, 3" HTTP/1.1 400 Bad Request
+length "1 2" HTTP/1.1 400 Bad Request
+length "3\r\nContent-Length: 4" HTTP/1.1 400 Bad Request
+length given twice: HTTP/1.1 200 OK
+length too large: HTTP/1.1 413 Content Too Large
+chunked: HTTP/1.1 411 Length Required
+both: HTTP/1.1 411 Length Required
+more than the length: true
+[GlowWeb] Server stopped

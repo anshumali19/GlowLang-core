@@ -7038,20 +7038,32 @@ static int http_name_is(const char *hdr, const char *name, size_t len) {
     return 1;
 }
 
-/* The Content-Length in the header block hdr[0..n), or -1 when there is none. */
-static long long http_content_length(const char *hdr, size_t n) {
-    static const char name[] = "content-length:";
-    size_t len = sizeof(name) - 1;
-    for (size_t i = 0; i + len <= n; i++) {
-        if ((i == 0 || hdr[i - 1] == '\n') && http_name_is(hdr + i, name, len)) {
-            size_t j = i + len;
-            while (j < n && (hdr[j] == ' ' || hdr[j] == '\t')) j++;
-            long long v = 0; int digits = 0;
-            while (j < n && hdr[j] >= '0' && hdr[j] <= '9' && digits < 15) { v = v * 10 + (hdr[j] - '0'); j++; digits++; }
-            return digits ? v : -1;
+/* The bytes of body the header block hdr[0..n) announces, or an error. Two
+   readers that disagree on where a request ends can be made to see different
+   requests, so a length that is not one plain number is refused. */
+static const char *http_body_length(const char *hdr, size_t n, long long *body) {
+    static const char length[] = "content-length", coding[] = "transfer-encoding";
+    *body = -1;
+    for (size_t i = 0; i < n; ) {
+        const char *nl = memchr(hdr + i, '\n', n - i);
+        size_t end = nl ? (size_t)(nl - hdr) : n;
+        const char *colon = memchr(hdr + i, ':', end - i);
+        size_t name = colon ? (size_t)(colon - hdr) - i : 0, at = i + name + 1;
+        while (name && (hdr[i + name - 1] == ' ' || hdr[i + name - 1] == '\t')) name--;
+        if (name == sizeof(coding) - 1 && http_name_is(hdr + i, coding, name)) return "http.read: a Transfer-Encoding is not supported, only a Content-Length";
+        if (name == sizeof(length) - 1 && http_name_is(hdr + i, length, name)) {
+            long long v = 0;
+            int digits = 0;
+            while (at < end && (hdr[at] == ' ' || hdr[at] == '\t')) at++;
+            for (; at < end && hdr[at] >= '0' && hdr[at] <= '9'; at++, digits++) v = v > LLONG_MAX / 100 ? v : v * 10 + (hdr[at] - '0');
+            while (at < end && (hdr[at] == ' ' || hdr[at] == '\t' || hdr[at] == '\r')) at++;
+            if (!digits || at < end || (*body >= 0 && *body != v)) return "http.read: the Content-Length is not valid";
+            *body = v;
         }
+        i = end + 1;
     }
-    return -1;
+    if (*body < 0) *body = 0;
+    return NULL;
 }
 
 static const char *http_find_crlf2(const char *p, size_t n) {
@@ -7068,18 +7080,46 @@ static int http_first_line_is_http(const char *buf, size_t n) {
     return 0;
 }
 
+/* How far the request in buf[0..n) is: 1 when it is whole, 0 when more must
+   come, -1 when it is refused (the reason is in msg). *want is its size in
+   bytes once its headers have arrived, else -1. Data that does not start like
+   an HTTP request is whole as soon as a line has arrived. */
+#define HTTP_READ_MAX_HEADERS (64 * 1024)
+static int http_frame(const char *buf, size_t n, long long max_body, long long *want, char *msg, size_t msgsz) {
+    if (*want < 0) {
+        const char *end = http_find_crlf2(buf, n);
+        if (!end) {
+            int http_like = http_first_line_is_http(buf, n);
+            if (!http_like && (memchr(buf, '\n', n) || n >= HTTP_READ_MAX_HEADERS)) { *want = (long long)n; return 1; }
+            if (n < HTTP_READ_MAX_HEADERS) return 0;
+            snprintf(msg, msgsz, "http.read: headers are over the limit of %d bytes", HTTP_READ_MAX_HEADERS);
+            return -1;
+        }
+        size_t head = (size_t)(end - buf) + 4;
+        long long body;
+        const char *bad = http_body_length(buf, head, &body);
+        if (bad) { snprintf(msg, msgsz, "%s", bad); return -1; }
+        if (body > max_body) {
+            snprintf(msg, msgsz, "http.read: body of %lld bytes is over the limit of %lld", body, max_body);
+            return -1;
+        }
+        *want = (long long)head + body;
+    }
+    return (long long)n >= *want;
+}
+
 /* http.read(client, seconds, max_body): one whole HTTP request, the headers
    and the Content-Length bytes of body. With seconds, the client must send
    the request line and headers within that time, and may pause no longer
    than that while it sends the body; without it, the wait has no end. A
    client that sends a byte now and then can no longer hold a connection
    open. Headers over 64 KB, or a body over max_body bytes (64 MB when left
-   out), raise an error starting "http.read:", before the body is read.
+   out), raise an error starting "http.read:", before the body is read, and
+   so does a body whose length is not one plain Content-Length.
    Returns none when the connection closes or the time runs out before the
    whole request has arrived: a part of a request is not a request. Data
    that does not start like an HTTP request is returned as soon as it
    arrives. */
-#define HTTP_READ_MAX_HEADERS (64 * 1024)
 #define HTTP_READ_MAX_BODY (64LL * 1024 * 1024)
 static Value http_read(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_INT) return value_none();
@@ -7100,8 +7140,8 @@ static Value http_read(int argc, Value *args) {
     char *buf = malloc(cap);
     if (!buf) return value_none();
     long long want = -1;          /* total bytes of the request, once known */
-    long long too_big = -1;       /* the Content-Length over max_body */
     int complete = 0, closed = 0;
+    char msg[160];
     double deadline = secs >= 0 ? glow_monotonic_s() + secs : 0;
     int got = 0, held = 1;
 #ifndef _WIN32
@@ -7111,22 +7151,7 @@ static Value http_read(int argc, Value *args) {
 #endif
     for (;;) {
         if (got > 0) n += (size_t)got;
-        if (got > 0 && want < 0) {
-            const char *end = http_find_crlf2(buf, n);
-            if (!end) {
-                /* Not HTTP (no "HTTP/" in the first line): hand it over. */
-                int http_like = http_first_line_is_http(buf, n);
-                if (memchr(buf, '\n', n) && !http_like) { complete = 1; break; }
-                if (n >= HTTP_READ_MAX_HEADERS) { complete = !http_like; break; }
-            } else {
-                size_t head = (size_t)(end - buf) + 4;
-                long long body = http_content_length(buf, head);
-                if (body < 0) body = 0;
-                if (body > max_body) { too_big = body; break; }
-                want = (long long)head + body;
-            }
-        }
-        if (want >= 0 && (long long)n >= want) { complete = 1; break; }
+        if (got > 0 && (complete = http_frame(buf, n, max_body, &want, msg, sizeof(msg))) != 0) break;
         if (held) { glow_gil_release(); held = 0; }
         if (secs >= 0) {
             /* The headers by the deadline; then no pause longer than secs. */
@@ -7143,10 +7168,7 @@ static Value http_read(int argc, Value *args) {
         if (got <= 0) { closed = 1; break; }
     }
     if (!held) glow_gil_acquire();
-    if (too_big >= 0 || (!complete && n >= HTTP_READ_MAX_HEADERS && want < 0)) {
-        char msg[160];
-        if (too_big >= 0) snprintf(msg, sizeof(msg), "http.read: body of %lld bytes is over the limit of %lld", too_big, max_body);
-        else snprintf(msg, sizeof(msg), "http.read: headers are over the limit of %d bytes", HTTP_READ_MAX_HEADERS);
+    if (complete < 0) {
         free(buf);
         pending_exception = value_string_copy(msg);
         has_exception = 1;
@@ -7160,6 +7182,99 @@ static Value http_read(int argc, Value *args) {
     free(buf);
     return r;
 }
+static Value http_raise(const char *msg) {
+    pending_exception = value_string_copy(msg);
+    has_exception = 1;
+    return value_none();
+}
+
+/* Turns waiting on or off for a socket where MSG_DONTWAIT does not do it: on
+   Windows, which has none, and on macOS, where send() waits in spite of it. */
+static void http_may_wait(int fd, int yes) {
+#ifdef _WIN32
+    u_long off = !yes;
+    ioctlsocket((SOCKET)fd, FIONBIO, &off);
+#elif !defined(__linux__)
+    int flags = fcntl(fd, F_GETFL);
+    if (flags >= 0) fcntl(fd, F_SETFL, yes ? flags & ~O_NONBLOCK : flags | O_NONBLOCK);
+#else
+    (void)fd; (void)yes;
+#endif
+}
+#ifdef _WIN32
+#define HTTP_NO_WAIT 0
+#define http_would_wait() (WSAGetLastError() == WSAEWOULDBLOCK)
+#else
+#define HTTP_NO_WAIT MSG_DONTWAIT
+#define http_would_wait() (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+#endif
+
+/* http.take(client, text, want, max_body): adds what has arrived to text, the
+   start of a request taken before, without waiting. Returns [want, text] while
+   more must come: want is the size of the request in bytes, -1 until its
+   headers are whole; give both back with the next call. Returns [0, request,
+   rest] once it is whole, and none when the connection is closed. Raises what
+   http.read raises. GlowWeb collects its requests with it, so a slow client
+   costs no thread. */
+static Value http_take(int argc, Value *args) {
+    if (argc < 4 || GET_TYPE(args[0]) != VAL_INT || GET_TYPE(args[1]) != VAL_STRING || GET_TYPE(args[2]) != VAL_INT || GET_TYPE(args[3]) != VAL_INT)
+        return http_raise("http.take(client, text, want, max_body): needs a socket, text and two numbers");
+    int fd = (int)AS_INT(args[0]);
+    long long want = AS_INT(args[2]);
+    char buf[65536], msg[160];
+    http_may_wait(fd, 0);
+    int got = (int)recv(fd, buf, sizeof(buf), HTTP_NO_WAIT);
+    int later = got < 0 && http_would_wait();
+    http_may_wait(fd, 1);
+    if (got <= 0 && !later) return value_none();
+    List *out = list_new(3);
+    Value result = value_list(out);
+    Value text = args[1];
+    if (got > 0) {
+        text = value_string_copy_len(buf, (size_t)got);
+        if ((args[1] & MASK_PAYLOAD) && rope_length(args[1])) text = rope_new(args[1], text);
+    }
+    size_t n = (text & MASK_PAYLOAD) ? rope_length(text) : 0;
+    int whole = has_exception || got <= 0 || (want >= 0 && (long long)n < want) ? 0 : http_frame(AS_STRING(text), n, AS_INT(args[3]), &want, msg, sizeof(msg));
+    if (whole > 0) {
+        list_push(out, value_int(0));
+        if ((long long)n > want) {
+            list_push(out, value_string_copy_len(AS_STRING(text), (size_t)want));
+            list_push(out, value_string_copy_len(AS_STRING(text) + want, n - (size_t)want));
+        } else {
+            list_push(out, text);
+            list_push(out, value_string_copy(""));
+        }
+    } else if (whole == 0) {
+        list_push(out, value_int(want));
+        list_push(out, text);
+    }
+    return whole < 0 ? http_raise(msg) : result;
+}
+
+/* http.give(client, text, sent): sends what the connection takes at once of
+   text, from byte sent on. Returns how many bytes of it are sent now, or -1
+   when the connection is closed. */
+static Value http_give(int argc, Value *args) {
+    if (argc < 3 || GET_TYPE(args[0]) != VAL_INT || GET_TYPE(args[1]) != VAL_STRING || GET_TYPE(args[2]) != VAL_INT)
+        return http_raise("http.give(client, text, sent): needs a socket, text and a number");
+    int fd = (int)AS_INT(args[0]);
+    size_t total = (args[1] & MASK_PAYLOAD) ? rope_length(args[1]) : 0, sent = (size_t)AS_INT(args[2]);
+    const char *text = total ? AS_STRING(args[1]) : "";
+    http_may_wait(fd, 0);
+    while (sent < total) {
+        int res = (int)send(fd, text + sent, (int)(total - sent), HTTP_NO_WAIT);
+        if (res <= 0) {
+            if (res < 0 && http_would_wait()) break;
+            http_may_wait(fd, 1);
+            return value_int(-1);
+        }
+        sent += (size_t)res;
+    }
+    http_may_wait(fd, 1);
+    return value_int((int64_t)sent);
+}
+
 static Value http_write(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[0]) != VAL_INT || GET_TYPE(args[1]) != VAL_STRING) return value_int(-1);
     int fd = AS_INT(args[0]);
@@ -7187,15 +7302,10 @@ static Value http_write(int argc, Value *args) {
     return value_none();
 }
 
-static Value http_raise(const char *msg) {
-    pending_exception = value_string_copy(msg);
-    has_exception = 1;
-    return value_none();
-}
-
-/* http.wait(sockets, ms): the sockets of the list that have data to read, a
-   connection to accept, or were closed by the peer, after waiting up to ms
-   milliseconds for one (none: no limit). An empty list when the time runs
+/* http.wait(sockets, ms, senders): the sockets of the list that have data to
+   read, a connection to accept, or were closed by the peer, and those of the
+   list senders that take data again, after waiting up to ms milliseconds for
+   one (none: no limit). An empty list when the time runs
    out, or at once for an empty list. GlowWeb waits here for all of its
    connections at once, so one waiting for a request holds no thread. */
 #ifdef _WIN32
@@ -7207,14 +7317,16 @@ static Value http_wait(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_LIST) return http_raise("http.wait(sockets, ms): sockets must be a list");
     List *l = AS_LIST(args[0]);
     double ms = argc >= 2 && GET_TYPE(args[1]) != VAL_NONE ? val_to_double(args[1]) : -1;
-    int n = l->size;
+    List *senders = argc >= 3 && GET_TYPE(args[2]) == VAL_LIST ? AS_LIST(args[2]) : NULL;
+    int readers = l->size, n = readers + (senders ? senders->size : 0);
     if (n == 0) return value_list(list_new(0));
     struct pollfd *p = calloc((size_t)n, sizeof *p);
     if (!p) return http_raise("http.wait: out of memory");
     for (int i = 0; i < n; i++) {
-        if (GET_TYPE(l->items[i]) != VAL_INT) { free(p); return http_raise("http.wait: a socket must be an int"); }
-        p[i].fd = (http_sock_t)AS_INT(l->items[i]);
-        p[i].events = POLLIN;
+        Value s = i < readers ? l->items[i] : senders->items[i - readers];
+        if (GET_TYPE(s) != VAL_INT) { free(p); return http_raise("http.wait: a socket must be an int"); }
+        p[i].fd = (http_sock_t)AS_INT(s);
+        p[i].events = i < readers ? POLLIN : POLLOUT;
     }
     glow_gil_release();
     double end = glow_monotonic_s() + ms / 1000;
@@ -9830,6 +9942,8 @@ void std_init(void) {
     dict_set(http, "send", native_func_new("send", http_write));
     dict_set(http, "close", native_func_new("close", socket_close));
     dict_set(http, "wait", native_func_new("wait", http_wait));
+    dict_set(http, "take", native_func_new("take", http_take));
+    dict_set(http, "give", native_func_new("give", http_give));
     dict_set(http, "pair", native_func_new("pair", http_pair));
     dict_set(http, "request", native_func_new("request", http_request_native));
     dict_set(http, "url_decode", native_func_new("url_decode", http_url_decode));
