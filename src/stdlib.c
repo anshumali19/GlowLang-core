@@ -2702,28 +2702,28 @@ Value value_to_string_value(Value v) {
     return r;
 }
 
+static void push_pair(List *out, Value a, Value b) {
+    List *p = list_new(2);   /* new, so young: no write barrier */
+    p->items[0] = a; p->items[1] = b; p->size = 2;
+    list_push(out, value_list(p));
+}
+
 /* pairs(coll): [index, item] for each element of a list or character of a
    string, [key, value] for each entry of a dict. Backs `for each a, b in x`. */
 static Value native_pairs(int argc, Value *args) {
     if (argc < 1) return value_list(list_new(0));
     Value coll = args[0];
-    List *out = list_new(8);
+    List *out = list_new(GET_TYPE(coll) == VAL_LIST ? AS_LIST(coll)->size : GET_TYPE(coll) == VAL_DICT ? AS_DICT(coll)->size : 8);
     Value out_v = value_list(out);
+    if (has_exception) return out_v;   /* no memory for it */
     if (GET_TYPE(coll) == VAL_LIST) {
         List *l = AS_LIST(coll);
-        for (int i = 0; i < l->size; i++) {
-            List *p = list_new(2); Value pv = value_list(p);
-            list_push(p, value_int(i)); list_push(p, l->items[i]);
-            list_push(out, pv);
-        }
+        for (int i = 0; i < l->size; i++) push_pair(out, value_int(i), l->items[i]);
     } else if (GET_TYPE(coll) == VAL_DICT) {
         Dict *d = AS_DICT(coll);
         for (int i = 0; i < d->capacity; i++) {
             if (GET_TYPE(d->keys[i]) == VAL_NONE) continue;
-            List *p = list_new(2); Value pv = value_list(p);
-            list_push(p, d->keys[i]);
-            list_push(p, d->values[i]);
-            list_push(out, pv);
+            push_pair(out, d->keys[i], d->values[i]);
         }
     } else if (GET_TYPE(coll) == VAL_STRING) {
         const char *s = AS_STRING(coll);
@@ -2731,9 +2731,7 @@ static Value native_pairs(int argc, Value *args) {
         int64_t ci = 0;
         for (size_t i = 0; i < n; ci++) {
             size_t next = glow_utf8_step(s, i, n);
-            List *p = list_new(2); Value pv = value_list(p);
-            list_push(p, value_int(ci)); list_push(p, value_char(s + i, next - i));
-            list_push(out, pv);
+            push_pair(out, value_int(ci), value_char(s + i, next - i));
             i = next;
             s = AS_STRING(coll);
         }

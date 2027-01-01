@@ -1,0 +1,5 @@
+[["b", [1]], ["a", 2], ["none", none]] true
+[[0, "x"], [1, 2.5], [2, none]] [[0, "a"], [1, "é"], [2, "z"]] [] [] [] []
+[["b", [1, 2], "more"], ["a", "changed"], ["none", none], "end"] {"b": [1, 2], "a": 2, "none": none} 3
+wrong 0 [20000, 20000, 20000]
+pairs() needs a list, dict or string
