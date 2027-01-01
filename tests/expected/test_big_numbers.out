@@ -29,3 +29,6 @@ int int int
 100000000000000000008 inf nan
 sum() needs a list of numbers
 0
+true true 1 true true
+true true 100 true
+true 1125899906842624 inf -1 1 0 inf
