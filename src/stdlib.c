@@ -1977,6 +1977,41 @@ int dict_get_idx_shared(Dict *d, Value name) {
     return e;
 }
 
+/* The entry of key for a loop copy (lc_dict), -1 when there is none, or -2 when
+   the ordinary code has to look. Makes no object and raises no error. */
+static int dict_entry_in_loop(Value dict, Value key) {
+    if (IS_INT(key)) {
+        int64_t n = AS_INT(key);
+        if (n >= 0 && n < GLOW_NUMBER_KEYS && !(key = glow_vm->number_keys[n])) return -2;
+    } else if (GET_TYPE(key) != VAL_STRING || !(key & MASK_PAYLOAD) || GET_OBJ_TYPE(key) != OBJ_STRING) return -2;
+    Dict *d = AS_DICT(dict);
+    if (GET_TYPE(key) == VAL_STRING && d->capacity) {   /* by address first, as emit_index_key does */
+        uint32_t mask = (uint32_t)(d->index_cap - 1), s = ((GCString*)(uintptr_t)(key & MASK_PAYLOAD))->key_hash & mask;
+        for (int32_t e; (e = d->index[s]) >= 0; s = (s + 1) & mask) if (d->keys[e] == key) return e;
+    }
+    return dict_get_idx_v(d, key);
+}
+/* These three give VAL_DEOPT_SENTINEL where the ordinary code has to do it.
+   dict[key]: for a method, which is a new object. */
+Value glow_dict_read_in_loop(Value dict, Value key) {
+    int e = dict_entry_in_loop(dict, key);
+    Value v = e >= 0 ? AS_DICT(dict)->values[e] : value_none();
+    return e == -2 || (GET_TYPE(v) == VAL_NONE && glow_dict_method(key)) ? VAL_DEOPT_SENTINEL : v;
+}
+/* key in dict. */
+Value glow_dict_has_in_loop(Value dict, Value key) {
+    int e = dict_entry_in_loop(dict, key);
+    return e == -2 ? VAL_DEOPT_SENTINEL : value_bool(e >= 0);
+}
+/* dict[key] = v, and true: for a key that is there. */
+Value glow_dict_write_in_loop(Value dict, Value key, Value v) {
+    int e = dict_entry_in_loop(dict, key);
+    if (e < 0) return VAL_DEOPT_SENTINEL;
+    AS_DICT(dict)->values[e] = v;
+    gc_write_barrier((GCObject*)AS_DICT(dict), v);
+    return value_bool(1);
+}
+
 /* Remove key; returns 1 and its value in *out if it was there. */
 int dict_remove_h(Dict *d, const char *key, size_t len, uint32_t h, Value *out) {
     if (!d || d->capacity == 0) return 0;

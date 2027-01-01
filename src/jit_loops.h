@@ -31,6 +31,10 @@
    are such ones (LoopPlan.chars), they are equal when they are the same
    object.
 
+   A dict is read and written by a call of the C function for it (lc_dict), or
+   for a literal key by the copy itself. Storing under a new key and a method
+   such as d.keys are left to the ordinary code.
+
    A field of an object is read and written at the place where the ordinary
    code found it last (Instruction.cache). That it is there is checked before
    the loop for an object that stays the same (lc_enter_fields), else each
@@ -64,7 +68,7 @@
 
 /* What the copy knows about a variable. A whole number may be in a CPU
    register, and a number that may have a fraction is; all others stay in R. */
-enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_TEXT_ITER, LV_COUNTER, LV_NONE, LV_ANY };   /* LV_ITER and LV_TEXT_ITER: a list and a flat ASCII text, LV_COUNTER: over a range, whose next number is in the CPU register, LV_NONE: the global none, see loop_none_before */
+enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_DICT, LV_OBJECT, LV_ITER, LV_TEXT_ITER, LV_COUNTER, LV_NONE, LV_ANY };   /* LV_ITER and LV_TEXT_ITER: a list and a flat ASCII text, LV_COUNTER: over a range, whose next number is in the CPU register, LV_NONE: the global none, see loop_none_before */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
 /* What is written in for a call or a module field. The copy is right
@@ -430,6 +434,9 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             if (p->type) return 0;   /* a buffer so far; for a text see loop_texts */
             o->w = p->r0; o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->rkind[0] = LV_LIST; o->rkind[1] = LV_INT;
             return 1;
+        case OP_IN:   /* in a dict (loop_texts) */
+            o->w = p->r0; o->wkind = LV_BOOL; o->n = 2; o->r[0] = p->r2; o->r[1] = p->r1; o->rkind[0] = LV_DICT;
+            return 1;
         case OP_STORE_INDEX:
             if (p->type) return 0;
             o->n = 3; o->r[0] = p->r0; o->r[1] = p->r1; o->r[2] = p->r2; o->rkind[0] = LV_LIST; o->rkind[1] = LV_INT;
@@ -568,6 +575,11 @@ static int loop_saw_text(const LoopPlan *l, int v) {
     if (r >= LOOP_REGS) return GET_TYPE(glow_vm->globals.values[r - LOOP_REGS]) == VAL_STRING;
     return r < l->own_regs && l->bc->loop_floats && l->bc->loop_floats[r] == 2;
 }
+static int loop_saw_dict(const LoopPlan *l, int v) {
+    int r = l->reg[v];
+    if (r >= LOOP_REGS) return GET_TYPE(glow_vm->globals.values[r - LOOP_REGS]) == VAL_DICT;
+    return r < l->own_regs && l->bc->loop_floats && l->bc->loop_floats[r] == 3;
+}
 /* Is what variable v has at the start of a round what its register had then? */
 static int loop_at_head(const LoopPlan *l, int v) {
     if (l->name[v] < LOOP_REGS + l->globals) return 1;
@@ -670,21 +682,27 @@ static int loop_split_at(LoopPlan *l, int i) {
 
 /* Which of the instructions that take lists or numbers get texts here: those
    whose variable held one and does not change in the loop, or gets a literal
-   or a character of a text. */
-static void loop_texts(const LoopPlan *l, LoopOp *ops) {
+   or a character of a text. The same for lists and dicts, without the last.
+   Returns 0 when it left an `in` to the ordinary code, as it is not in a dict. */
+static int loop_texts(const LoopPlan *l, LoopOp *ops, unsigned char *leave) {
     int n = l->end - l->head + 1;
-    uint64_t texts = 0, writes = 0, before;
+    uint64_t texts = 0, dicts = 0, writes = 0, before;
     for (int i = 0; i < n; i++) if (l->run[i] == LR_FAST && ops[i].w >= 0) writes |= loop_bit(ops[i].w);
-    for (int v = 0; v < l->n; v++) if (!(writes & loop_bit(v)) && loop_saw_text(l, v)) texts |= loop_bit(v);
+    for (int v = 0; v < l->n; v++) if (!(writes & loop_bit(v))) {
+        if (loop_saw_text(l, v)) texts |= loop_bit(v);
+        if (loop_saw_dict(l, v)) dicts |= loop_bit(v);
+    }
     do {
-        before = texts;
+        before = texts | dicts;
         for (int i = 0; i < n; i++) {
             LoopOp *o = &ops[i];
             if (l->run[i] != LR_FAST) continue;
             if (o->wkind == LV_TEXT) texts |= loop_bit(o->w);
             if (!o->n) continue;
             int op = l->bc->code[l->head + i].op;
+            if (o->moves && (dicts & loop_bit(o->r[0]))) dicts |= loop_bit(o->w);
             if (o->moves && (texts & loop_bit(o->r[0]))) texts |= loop_bit(o->w);
+            else if ((op == OP_INDEX || op == OP_STORE_INDEX) && (dicts & loop_bit(o->r[0]))) { o->rkind[0] = LV_DICT; o->rkind[1] = LV_UNKNOWN; }
             else if ((op == OP_INDEX || op == OP_LEN) && (texts & loop_bit(o->r[0]))) {
                 o->rkind[0] = LV_TEXT;
                 if (op == OP_INDEX) o->wkind = LV_TEXT;
@@ -693,7 +711,11 @@ static void loop_texts(const LoopPlan *l, LoopOp *ops) {
                 o->numbers = 0; o->rkind[0] = o->rkind[1] = LV_TEXT;
             }
         }
-    } while (texts != before);
+    } while ((texts | dicts) != before);
+    int ok = 1;
+    for (int i = 0; i < n; i++)
+        if (l->run[i] == LR_FAST && l->bc->code[l->head + i].op == OP_IN && !(dicts & loop_bit(ops[i].r[0]))) { leave[i] = 1; ok = 0; }
+    return ok;
 }
 
 /* Finds every variable's kind. An instruction that needs a variable to be
@@ -717,7 +739,10 @@ again:
         if (o->w >= 0 && (o->w = loop_var(l, o->w, 1)) < 0) goto conflict;
         for (int k = 0; k < o->n; k++) if ((o->r[k] = loop_var(l, o->r[k], 1)) < 0) goto conflict;
     }
-    loop_texts(l, ops);
+    if (!loop_texts(l, ops, leave)) {
+        while (l->n) l->at[loop_place(l, l->name[--l->n])] = 0;
+        goto again;
+    }
     for (int pass = 0; pass < 3; pass++) {
         /* A number is a whole one until something shows it may have a fraction.
            0: what the instructions need. 1: what only decides a jump is a
@@ -1157,6 +1182,7 @@ static void lc_count(JITBuffer *b, int store, int m, int r);   /* the next numbe
 static void lc_class(LoopCode *c, int object, intptr_t number);   /* fails unless object is of this class */
 static void lc_field(LoopCode *c, int object, const Instruction *p);   /* the values of object's fields into LC_SPARE, once it is known to have p's */
 static void lc_math(LoopCode *c, double (*fn)(double), int from);   /* 0 = fn(from) */
+static void lc_dict(LoopCode *c, const void *fn, int dict, int key, int value);   /* LC_RESULT = fn(dict, key), or fn(dict, key, value) when that is not -1 */
 static int lc_enter(LoopCode *c, const unsigned int *misses);   /* 0: too few floating-point registers */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses);
 
@@ -1325,6 +1351,13 @@ static Value lc_literal(const LoopCode *c, int i) {
     const Instruction *p = &c->l->bc->code[i];
     return p->op == OP_CONST_STRING ? jit_const_string((const char *)p->ptr) : *(const Value *)p->ptr;
 }
+/* The literal text that v is, with its hash in it, or 0. */
+static Value lc_literal_key(const LoopCode *c, int v) {
+    Value key = c->late[v].how == LATE_VALUE ? lc_literal(c, c->late[v].arg) : 0;
+    if (GET_TYPE(key) != VAL_STRING || !(key & MASK_PAYLOAD)) return 0;
+    glow_string_key_hash(key);
+    return key;
+}
 /* Is v a shared character? */
 static int lc_char(const LoopCode *c, int v) { return (c->l->chars & loop_bit(v)) != 0; }
 /* The shared characters, all of them made. */
@@ -1443,7 +1476,7 @@ static int lc_callee(LoopCode *c, int k, int step) {
 }
 
 /* The top 16 bits of a value of this kind. */
-static uint32_t lc_tag(int kind) { return kind == LV_INT ? 0x7ff8 : kind == LV_BOOL ? 0x7ffa : kind == LV_TEXT ? 0x7ffb : kind == LV_LIST ? 0x7ffc : kind == LV_NONE ? 0x7fff : 0x7ffe; }
+static uint32_t lc_tag(int kind) { return kind == LV_INT ? 0x7ff8 : kind == LV_BOOL ? 0x7ffa : kind == LV_TEXT ? 0x7ffb : kind == LV_LIST ? 0x7ffc : kind == LV_DICT ? 0x7ffd : kind == LV_NONE ? 0x7fff : 0x7ffe; }
 
 /* The result of this instruction, in LC_RESULT: a shifted whole number, or a value as R holds it. */
 static void lc_set_int(LoopCode *c, uint64_t live, int w) {

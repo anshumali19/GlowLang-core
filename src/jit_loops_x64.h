@@ -10,11 +10,13 @@
 
 enum { RAX, RCX, RDX, RBX };
 #ifdef GLOW_JIT_WIN64
-enum { ARG1 = RCX, ARG2 = RDX };
+enum { ARG1 = RCX, ARG2 = RDX, ARG3 = 8 };
 #else
-enum { ARG1 = 7, ARG2 = 6 };
+enum { ARG1 = 7, ARG2 = 6, ARG3 = RDX };
 #endif
 static const int loop_homes[] = { 6, 7, 8, 9, 10, 11, 14, RBX };   /* the last two hold constants (emit_pins) that need restoring */
+
+static const int loop_call_homes[] = { RBX, 14, 6, 7, 8, 9, 10, 11 };   /* where the copy makes calls: first those that a call keeps */
 
 static void x_rr(JITBuffer *b, int op, int reg, int rm) {
     jit_emit_byte(b, (uint8_t)(0x48 | (reg >> 3) << 2 | rm >> 3)); jit_emit_byte(b, (uint8_t)op);
@@ -570,7 +572,16 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             lc_mov(b, RAX, RDX); x_shift(b, X_SHL, RAX, 16);
             lc_set_int(c, live, w);
             return;
+        case OP_IN:
+            lc_dict(c, (const void *)glow_dict_has_in_loop, v[0], v[1], -1);
+            lc_set(c, live, w);
+            return;
         case OP_INDEX:
+            if (l->kind[v[0]] == LV_DICT) {
+                lc_dict(c, (const void *)glow_dict_read_in_loop, v[0], v[1], -1);
+                lc_take(c, live, w);
+                return;
+            }
             lc_item(c, v[0], v[1]);
             if (l->kind[v[0]] == LV_TEXT) {
                 X(b, "\x0f\xb6\x4c\x08"); jit_emit_byte(b, offsetof(GCString, chars));   /* movzx ecx, byte [rax + rcx + chars] */
@@ -660,6 +671,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             else lc_set(c, live, w);
             return;
         case OP_STORE_INDEX: {
+            if (l->kind[v[0]] == LV_DICT) { lc_dict(c, (const void *)glow_dict_write_in_loop, v[0], v[1], v[2]); lc_settle(c, live, -1); return; }
             lc_item(c, v[0], v[1]);
             /* The write barrier, as in emit_fast_store_index. It is for the
                collector, which does not look for numbers and bools. */
@@ -683,29 +695,91 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
     }
 }
 
-/* A call may change all registers but r12 to r15 and rbx, so what is needed of the others waits on the stack. */
-static void lc_math(LoopCode *c, double (*fn)(double), int from) {
-    enum { SHADOW = 32 };   /* room that a Windows function may write to */
+enum { X_SHADOW = 40 };   /* room that a Windows function may write to, and 8 bytes for lc_dict */
+/* A call may change all registers but r12 to r15 and rbx, so what is needed of
+   the others waits on the stack: before it (load 0) and after it (1). */
+static void x_around_call(LoopCode *c, int load) {
     JITBuffer *b = c->buf;
     int regs[sizeof(loop_homes) / sizeof(*loop_homes) + 1], floats[sizeof(loop_float_homes) / sizeof(*loop_float_homes)];
     int n = lc_in_use(c, 0, regs), nfloats = lc_in_use(c, 1, floats);
     if (x_mark(c) != RAX) regs[n++] = x_mark(c);
-    int room = (SHADOW + (n + nfloats) * 8 + 15) & ~15;
-    lc_float(b, 0, from);
-    x_ri(b, X_SUB, 4, room);                /* sub rsp */
-    for (int load = 0; load < 2; load++) {
-        for (int k = 0; k < n; k++) {
-            if (regs[k] == RBX || regs[k] >= 12) continue;
-            jit_emit_byte(b, (uint8_t)(0x48 | (regs[k] >> 3) << 2)); jit_emit_byte(b, load ? 0x8b : 0x89); x_at(b, regs[k], 4, SHADOW + k * 8);
-        }
-        for (int k = 0; k < nfloats; k++) {   /* movsd */
-            jit_emit_byte(b, 0xf2);
-            if (floats[k] > 7) jit_emit_byte(b, 0x44);
-            jit_emit_byte(b, 0x0f); jit_emit_byte(b, load ? 0x10 : 0x11); x_at(b, floats[k], 4, SHADOW + (n + k) * 8);
-        }
-        if (!load) { emit_mov_rax_imm64(b, (uintptr_t)fn); emit_call_rax(b); }
+    int room = (X_SHADOW + (n + nfloats) * 8 + 15) & ~15;
+    if (!load) x_ri(b, X_SUB, 4, room);     /* sub rsp */
+    for (int k = 0; k < n; k++) {
+        if (regs[k] == RBX || regs[k] >= 12) continue;
+        jit_emit_byte(b, (uint8_t)(0x48 | (regs[k] >> 3) << 2)); jit_emit_byte(b, load ? 0x8b : 0x89); x_at(b, regs[k], 4, X_SHADOW + k * 8);
     }
-    x_ri(b, X_ADD, 4, room);
+    for (int k = 0; k < nfloats; k++) {   /* movsd */
+        jit_emit_byte(b, 0xf2);
+        if (floats[k] > 7) jit_emit_byte(b, 0x44);
+        jit_emit_byte(b, 0x0f); jit_emit_byte(b, load ? 0x10 : 0x11); x_at(b, floats[k], 4, X_SHADOW + (n + k) * 8);
+    }
+    if (load) x_ri(b, X_ADD, 4, room);
+}
+static void lc_math(LoopCode *c, double (*fn)(double), int from) {
+    lc_float(c->buf, 0, from);
+    x_around_call(c, 0);
+    emit_mov_rax_imm64(c->buf, (uintptr_t)fn); emit_call_rax(c->buf);
+    x_around_call(c, 1);
+}
+
+/* rax = R[r][key] for a dict and a literal key that is where it is looked for
+   first and not none. Returns where the jump for that is; else goes on, with nothing done. */
+static uint32_t x_literal_entry(JITBuffer *b, int r, Value key) {
+    GCString *g = (GCString *)(uintptr_t)(key & MASK_PAYLOAD);
+    uint32_t other[5];
+    lc_load(b, RAX, r); x_shift(b, X_SHL, RAX, 16); x_shift(b, X_SHR, RAX, 16);
+    X(b, "\x83"); x_at(b, 7, RAX, offsetof(Dict, capacity)); jit_emit_byte(b, 0);   /* cmp dword [rax + capacity], 0: no index yet */
+    other[0] = lc_hop(b, CC_E);
+    X(b, "\x8b"); x_at(b, RDX, RAX, offsetof(Dict, index_cap));                     /* mov edx, [rax + index_cap] */
+    X(b, "\xff\xca\x81\xe2"); jit_emit_u32(b, g->key_hash);                        /* dec edx; and edx, hash */
+    x_mem(b, 0x8b, RCX, RAX, offsetof(Dict, index));
+    X(b, "\x48\x63\x0c\x91");                                                      /* movsxd rcx, dword [rcx + rdx*4] */
+    x_rr(b, X_TEST, RCX, RCX);
+    other[1] = lc_hop(b, CC_L);
+    x_mem(b, 0x8b, RDX, RAX, offsetof(Dict, keys));
+    X(b, "\x81\x3c\xca"); jit_emit_u32(b, (uint32_t)key);                          /* cmp dword [rdx + rcx*8], key */
+    other[2] = lc_hop(b, CC_NE);
+    X(b, "\x81\x7c\xca\x04"); jit_emit_u32(b, (uint32_t)(key >> 32));              /* cmp dword [rdx + rcx*8 + 4], key >> 32 */
+    other[3] = lc_hop(b, CC_NE);
+    x_mem(b, 0x8b, RAX, RAX, offsetof(Dict, values));
+    X(b, "\x48\x8b\x04\xc8");                                                      /* mov rax, [rax + rcx*8] */
+    lc_imm(b, RDX, (int64_t)value_none());
+    x_rr(b, X_CMP, RAX, RDX);
+    other[4] = lc_hop(b, CC_E);
+    uint32_t found = lc_hop(b, CC_ALWAYS);
+    for (int k = 0; k < 5; k++) lc_patch(b, other[k], b->size);
+    return found;
+}
+
+/* rax = what fn, one of the three in stdlib.c, gives for dict, key and, when it is not -1, value. */
+static void lc_dict(LoopCode *c, const void *fn, int dict, int key, int value) {
+    JITBuffer *b = c->buf;
+    int r = c->l->reg[lc_source(c, dict)], writes = value >= 0;
+    if (!(c->checked & loop_bit(lc_source(c, dict)))) {
+        lc_load(b, RAX, r); x_shift(b, X_SHR, RAX, 48);
+        jit_emit_byte(b, 0x3d); jit_emit_u32(b, lc_tag(LV_DICT));   /* cmp eax, tag */
+        lc_fail(c, CC_NE);
+    }
+    for (int k = 0; writes && k < c->l->ncalls; k++) {   /* a module: what was written in may be read from there */
+        if (!c->l->callee[k].dict) continue;
+        lc_load(b, RAX, r); lc_imm(b, RDX, (int64_t)value_dict(c->l->callee[k].dict));
+        x_rr(b, X_CMP, RAX, RDX);
+        lc_fail(c, CC_E);
+    }
+    Value literal = fn == (const void *)glow_dict_read_in_loop ? lc_literal_key(c, key) : 0;
+    uint32_t found = literal ? x_literal_entry(b, r, literal) : 0;
+    x_around_call(c, 0);
+    if (writes) { lc_boxed(c, RAX, value); x_mem(b, 0x89, RAX, 4, X_SHADOW - 8); }
+    lc_boxed(c, RAX, key); lc_mov(b, ARG2, RAX);
+    if (writes) x_mem(b, 0x8b, ARG3, 4, X_SHADOW - 8);
+    lc_load(b, ARG1, r);
+    emit_mov_rax_imm64(b, (uintptr_t)fn); emit_call_rax(b);
+    x_around_call(c, 1);
+    lc_imm(b, RDX, (int64_t)VAL_DEOPT_SENTINEL);
+    x_rr(b, X_CMP, RAX, RDX);
+    lc_fail(c, CC_E);
+    if (literal) lc_patch(b, found, b->size);
 }
 
 /* How many floating-point registers have to be as before when the copy is left; saves (op 0x11) or loads (0x10) them. */
@@ -722,12 +796,24 @@ static void x_keep(JITBuffer *b, int op, int n) {
     }
 }
 
+/* Does the copy call a function in every round? */
+static int loop_makes_calls(LoopPlan *l) {
+    for (int i = l->head; i <= l->end; i++) {
+        int op = l->bc->code[i].op;
+        LoopOp o;
+        if (l->run[i - l->head] != LR_FAST || (op != OP_INDEX && op != OP_STORE_INDEX && op != OP_IN && op != OP_MATH_CALL)) continue;
+        loop_op(l, i, &o);
+        if (op == OP_MATH_CALL || l->kind[loop_var(l, o.r[0], 0)] == LV_DICT) return 1;
+    }
+    return 0;
+}
+
 /* The way in: goes to the ordinary code unless every variable is what the copy
    needs, and loads the CPU registers. */
 static int lc_enter(LoopCode *c, const unsigned int *misses) {
     LoopPlan *l = c->l;
     JITBuffer *b = c->buf;
-    loop_assign(l, LV_INT, loop_homes, sizeof(loop_homes) / sizeof(*loop_homes), c->home);
+    loop_assign(l, LV_INT, loop_makes_calls(l) ? loop_call_homes : loop_homes, sizeof(loop_homes) / sizeof(*loop_homes), c->home);
     loop_assign(l, LV_NUM, loop_float_homes, sizeof(loop_float_homes) / sizeof(*loop_float_homes), c->home);
     for (int v = 0; v < l->n; v++) if (l->kind[v] == LV_NUM && c->home[v] < 0) return 0;
     emit_mov_rax_imm64(b, (uintptr_t)misses);
@@ -780,7 +866,7 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
             jit_emit_byte(b, 0x3d); jit_emit_u32(b, lc_tag(LV_LIST));
             lc_jump(c, CC_NE, NO_COPY, 0);
         }
-        if (l->kind[v] == LV_LIST && !(l->written & loop_bit(v))) c->checked |= loop_bit(v);
+        if ((l->kind[v] == LV_LIST || l->kind[v] == LV_DICT) && !(l->written & loop_bit(v))) c->checked |= loop_bit(v);
     }
     lc_enter_fields(c);
     for (int v = 0; v < l->n; v++) {

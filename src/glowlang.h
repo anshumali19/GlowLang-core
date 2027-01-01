@@ -510,6 +510,9 @@ extern Value jit_set_property_helper(Value o, const char *n, Value v, struct Ins
 extern Value packed_array_get_jit(Value v_pa, Value v_idx);
 extern void packed_array_set_jit(Value v_pa, Value v_idx, Value v_val);
 extern Value glow_index_jit(Value coll, Value v_idx);
+extern Value glow_dict_read_in_loop(Value dict, Value key);
+extern Value glow_dict_has_in_loop(Value dict, Value key);
+extern Value glow_dict_write_in_loop(Value dict, Value key, Value v);
 extern Value glow_store_index_jit(Value coll, Value v_idx, Value v_val);
 extern Value glow_index_key_jit(Value coll, Value v_idx);
 extern Value glow_store_index_key_jit(Value coll, Value v_idx, Value v_val);
@@ -1645,6 +1648,7 @@ static inline int glow_is_dict_key(Value k) {
 typedef struct { const char *text; size_t len; uint32_t hash; char num[GLOW_INT_TEXT]; char *owned; } DictKey;
 int glow_dict_key(Value k, DictKey *out);
 Value glow_dict_missing(Value d, Value key);
+NativeFuncPtr glow_dict_method(Value key);
 int glow_dict_store(Dict *d, Value k, Value v);
 int glow_arity_error(const char *name, int given, int params);
 Value native_tensor_shape(int argc, Value *args);

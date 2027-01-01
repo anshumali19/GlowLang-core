@@ -2676,10 +2676,9 @@ int glow_dict_key(Value k, DictKey *out) {
     return 0;
 }
 
-/* d[key] when the dict has no such key, or has none there: the dict method
-   of that name, or none. */
-Value glow_dict_missing(Value d, Value key) {
-    if (GET_TYPE(key) != VAL_STRING) return value_none();
+/* The dict method that key names, or NULL. */
+NativeFuncPtr glow_dict_method(Value key) {
+    if (GET_TYPE(key) != VAL_STRING) return NULL;
     const char *name = AS_STRING(key);
     NativeFuncPtr fn = NULL;
     switch (name[0]) {   /* most missing keys end here, after one byte */
@@ -2689,7 +2688,14 @@ Value glow_dict_missing(Value d, Value key) {
         case 'r': if (strcmp(name, "remove") == 0) fn = native_dict_remove; break;
         case 'm': if (strcmp(name, "merge") == 0) fn = native_dict_merge; break;
     }
-    return fn && strlen(name) == rope_length(key) ? bound_native_method_new(d, fn) : value_none();
+    return fn && strlen(name) == rope_length(key) ? fn : NULL;
+}
+
+/* d[key] when the dict has no such key, or has none there: the dict method
+   of that name, or none. */
+Value glow_dict_missing(Value d, Value key) {
+    NativeFuncPtr fn = glow_dict_method(key);
+    return fn ? bound_native_method_new(d, fn) : value_none();
 }
 
 /* d[k] = v: a string key that is new becomes the key itself; a number or

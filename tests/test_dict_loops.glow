@@ -1,0 +1,220 @@
+# Dicts read, written and searched in number loops, which compiled code runs
+# from a second copy (src/jit_loops.h) after 10,000 rounds (LOOP_HOT_ROUNDS). Each
+# part runs long enough for that and then meets what the copy leaves to the ordinary code.
+
+func sums(d, n):
+    let t = 0
+    let u = 1
+    every i from 1 to n:
+        u = (u * 31 + i) % 10007
+        t = t + d[i % 8] * 2 - (u & 7)
+    end
+    return t
+end
+let numbers = {}
+for each i in range(8):
+    numbers[i] = i * i
+end
+show sums(numbers, 30000)
+numbers[3] = 2.5
+show sums(numbers, 20000)
+numbers[3] = "x"
+try:
+    show sums(numbers, 20000)
+catch e:
+    show "error: " + e
+end
+# A list or a text where the dict was.
+show sums([1, 2, 3, 4, 5, 6, 7, 8], 20000)
+numbers[3] = 9
+show sums(numbers, 20000)
+
+# Keys from 1,024 on, below 0, with a fraction, true, and joined texts.
+func look(d, n):
+    let found = 0
+    let t = 0
+    every i from 1 to n:
+        let k = i % 2100 - 30
+        when k in d:
+            found = found + 1
+            t = t + d[k]
+        end
+    end
+    return [found, t]
+end
+let wide = {}
+for each i in range(0, 2100, 7):
+    wide[i - 30] = i
+end
+show look(wide, 21000)
+show look({}, 21000)
+
+func odd(d, n):
+    let t = 0
+    let k = 0.5
+    let b = true
+    every i from 1 to n:
+        t = t + d[k] + d[b] + d["a" + str(i % 3)]
+        when k in d:
+            t = t + 1
+        end
+        k = k + 1
+        when k > 3:
+            k = 0.5
+        end
+    end
+    return t
+end
+show odd({"0.5": 1, "1.5": 2, "2.5": 3, "true": 10, "a0": 100, "a1": 200, "a2": 300}, 30000)
+
+# New keys, keys removed, none as a value, and names of methods.
+func fill(d, n):
+    every i from 1 to n:
+        let k = i % 50
+        when k in d:
+            d[k] = d[k] + 1
+        otherwise:
+            d[k] = 1
+        end
+        when i % 977 == 0:
+            d.remove(k)
+        end
+    end
+    return d
+end
+let filled = fill({}, 20000)
+let total = 0
+for each k, v in filled:
+    total = total + v
+end
+show str(len(filled)) + " " + str(total)
+
+func nones(d, n):
+    let gone = 0
+    every i from 1 to n:
+        let v = d[i % 4]
+        when v == none:
+            gone = gone + 1
+        end
+    end
+    return gone
+end
+show nones({0: 1, 1: none, 2: 3}, 30000)
+
+# Missing text keys; "keys" is the name of a method, which is not none.
+func missing(d, names, n):
+    let gone = 0
+    let t = 0
+    every i from 1 to n:
+        when d[names[i % 5]] == none:
+            gone = gone + 1
+        end
+        t = t + (d[i % 7] ?? 100) + (d["zz"] ?? 1)
+        when d["keys"] == none:
+            gone = gone + 1000000
+        end
+        when d["b"] == none:
+            gone = gone + 1
+        end
+    end
+    return [gone, t]
+end
+show missing({"a": 1, "b": none, 3: 5}, ["a", "b", "keys", "kez", ""], 35000)
+
+func named(d, n):
+    let t = 0
+    every i from 1 to n:
+        t = t + d["size"] + d["keys"]
+    end
+    return t
+end
+show named({"size": 1, "keys": 2}, 30000)
+try:
+    show named({"size": 1}, 30000)
+catch e:
+    show "error raised"
+end
+
+# Values that are objects, held only by the dict while the collector runs.
+func lists(d, n):
+    let t = 0
+    every i from 1 to n:
+        d[i % 16] = [i, i + 1]
+        t = t + d[i % 16][1]
+    end
+    return t
+end
+let kept = {}
+for each i in range(16):
+    kept[i] = [0, 0]
+end
+show lists(kept, 30000)
+show kept[5]
+
+# A dict in a global, and one that changes in the loop.
+let counts = {"a": 0, "b": 0}
+let names = ["a", "b"]
+func count(n):
+    every i from 1 to n:
+        counts[names[i % 2]] = counts[names[i % 2]] + 1
+    end
+end
+count(30001)
+show counts
+func swap(a, b, n):
+    let t = 0
+    let d = a
+    every i from 1 to n:
+        t = t + d[i % 2]
+        when i % 100 == 0:
+            d = b
+        eif i % 50 == 0:
+            d = a
+        end
+    end
+    return t
+end
+show swap({0: 1, 1: 2}, {0: 10, 1: 20}, 30000)
+show swap({0: 1, 1: 2}, [10, 20], 30000)
+
+# The copy takes a field of a dict in a global for a constant: it may be written.
+let part = {"step": 3}
+func fields(m, n):
+    let t = 0
+    every i from 1 to n:
+        t = t + part.step
+        m["step"] = i % 5
+    end
+    return t
+end
+show fields({"step": 0}, 30000)
+show fields(part, 30000)
+
+# More numbers than there are registers, across the calls.
+func many(d, n):
+    let a = 1
+    let b = 2
+    let c = 3
+    let e = 4
+    let f = 5
+    let g = 6
+    let h = 7
+    let x = 0.5
+    let y = 1.5
+    let z = 2.5
+    every i from 1 to n:
+        a = (a + d[i % 4]) % 1000
+        b = (b + a) % 1000
+        c = (c + b) % 1000
+        e = (e + c) % 1000
+        f = (f + e) % 1000
+        g = (g + f) % 1000
+        h = (h + g) % 1000
+        x = x + d["half"]
+        y = y + x * 0.001
+        z = z + y * 0.001
+        d[i % 4] = h % 10
+    end
+    return [a, b, c, e, f, g, h, round(x), round(y), round(z), d]
+end
+show many({0: 1, 1: 2, 2: 3, 3: 4, "half": 0.5}, 30000)

@@ -454,7 +454,16 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             a64_emit(b, a64_lsl_imm(0, 2, 16));
             lc_set_int(c, live, w);
             return;
+        case OP_IN:
+            lc_dict(c, (const void *)glow_dict_has_in_loop, v[0], v[1], -1);
+            lc_set(c, live, w);
+            return;
         case OP_INDEX:
+            if (l->kind[v[0]] == LV_DICT) {
+                lc_dict(c, (const void *)glow_dict_read_in_loop, v[0], v[1], -1);
+                lc_take(c, live, w);
+                return;
+            }
             lc_item(c, v[0], v[1]);
             if (l->kind[v[0]] == LV_TEXT) {
                 a64_emit(b, a64_add_imm(0, 0, offsetof(GCString, chars)));
@@ -552,6 +561,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             else lc_set(c, live, w);
             return;
         case OP_STORE_INDEX:
+            if (l->kind[v[0]] == LV_DICT) { lc_dict(c, (const void *)glow_dict_write_in_loop, v[0], v[1], v[2]); lc_settle(c, live, -1); return; }
             lc_item(c, v[0], v[1]);
             /* The write barrier, as in a64_list_put. It is for the collector,
                which does not look for numbers and bools. */
@@ -577,21 +587,88 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
     }
 }
 
-/* A call may change all registers that the copy uses but x19, so what is needed of them waits on the stack. */
-static void lc_math(LoopCode *c, double (*fn)(double), int from) {
+/* A call may change all registers that the copy uses but x19, so what is needed
+   of them waits on the stack: before it (load 0) and after it (1). The first
+   8 bytes there are for lc_dict. */
+static void a64_around_call(LoopCode *c, int load) {
     JITBuffer *b = c->buf;
     int regs[sizeof(loop_homes) / sizeof(*loop_homes) + 2], floats[sizeof(loop_float_homes) / sizeof(*loop_float_homes)];
     int n = lc_in_use(c, 0, regs), nfloats = lc_in_use(c, 1, floats);
     regs[n++] = 15; regs[n++] = 30;
-    uint32_t room = ((uint32_t)(n + nfloats) * 8 + 15) & ~15u;
-    lc_float(b, 0, from);
-    a64_emit(b, a64_sub_imm(31, 31, room));   /* sp */
-    for (int k = 0; k < n; k++) a64_emit(b, a64_str(regs[k], 31, (uint32_t)k * 8));
-    for (int k = 0; k < nfloats; k++) a64_emit(b, a64_str_d(floats[k], 31, (uint32_t)(n + k) * 8));
-    a64_call(b, (const void *)fn);
-    for (int k = 0; k < n; k++) a64_emit(b, a64_ldr(regs[k], 31, (uint32_t)k * 8));
-    for (int k = 0; k < nfloats; k++) a64_emit(b, a64_ldr_d(floats[k], 31, (uint32_t)(n + k) * 8));
-    a64_emit(b, a64_add_imm(31, 31, room));
+    uint32_t room = ((uint32_t)(1 + n + nfloats) * 8 + 15) & ~15u;
+    if (!load) a64_emit(b, a64_sub_imm(31, 31, room));   /* sp */
+    for (int k = 0; k < n; k++) a64_emit(b, load ? a64_ldr(regs[k], 31, (uint32_t)(1 + k) * 8) : a64_str(regs[k], 31, (uint32_t)(1 + k) * 8));
+    for (int k = 0; k < nfloats; k++) a64_emit(b, load ? a64_ldr_d(floats[k], 31, (uint32_t)(1 + n + k) * 8) : a64_str_d(floats[k], 31, (uint32_t)(1 + n + k) * 8));
+    if (load) a64_emit(b, a64_add_imm(31, 31, room));
+}
+static void lc_math(LoopCode *c, double (*fn)(double), int from) {
+    lc_float(c->buf, 0, from);
+    a64_around_call(c, 0);
+    a64_call(c->buf, (const void *)fn);
+    a64_around_call(c, 1);
+}
+
+/* x0 = R[r][key] for a dict and a literal key that is where it is looked for
+   first and not none. Returns where the jump for that is; else goes on, with nothing done. */
+static uint32_t a64_literal_entry(JITBuffer *b, int r, Value key) {
+    GCString *g = (GCString *)(uintptr_t)(key & MASK_PAYLOAD);
+    uint32_t other[4];
+    lc_load(b, 0, r);
+    a64_emit(b, a64_ubfx(0, 0, 0, 48));
+    a64_emit(b, a64_ldr_w(1, 0, offsetof(Dict, capacity)));
+    a64_emit(b, a64_cmp_imm(1, 0));                          /* no index yet */
+    other[0] = lc_hop(b, A64_EQ);
+    a64_emit(b, a64_ldr_w(1, 0, offsetof(Dict, index_cap)));
+    a64_emit(b, a64_sub_imm(1, 1, 1));
+    a64_mov_imm(b, 2, g->key_hash);
+    a64_emit(b, a64_and(1, 1, 2));
+    a64_emit(b, a64_add(1, 1, 1));
+    a64_emit(b, a64_add(1, 1, 1));
+    a64_emit(b, a64_ldr(2, 0, offsetof(Dict, index)));
+    a64_emit(b, a64_add(1, 1, 2));
+    a64_emit(b, a64_ldr_w(1, 1, 0));
+    a64_emit(b, a64_sbfx(1, 1, 0, 32));                      /* x1 = the entry */
+    a64_emit(b, a64_cmp_imm(1, 0));
+    other[1] = lc_hop(b, A64_LT);
+    a64_emit(b, a64_ldr(2, 0, offsetof(Dict, keys)));
+    a64_emit(b, a64_ldr_elem(2, 2, 1));
+    a64_mov_imm(b, 9, key);
+    a64_emit(b, a64_cmp(2, 9));
+    other[2] = lc_hop(b, A64_NE);
+    a64_emit(b, a64_ldr(0, 0, offsetof(Dict, values)));
+    a64_emit(b, a64_ldr_elem(0, 0, 1));
+    lc_imm(b, 2, (int64_t)value_none());
+    a64_emit(b, a64_cmp(0, 2));
+    other[3] = lc_hop(b, A64_EQ);
+    uint32_t found = lc_hop(b, CC_ALWAYS);
+    for (int k = 0; k < 4; k++) lc_patch(b, other[k], b->size);
+    return found;
+}
+
+/* x0 = what fn, one of the three in stdlib.c, gives for dict, key and, when it is not -1, value. */
+static void lc_dict(LoopCode *c, const void *fn, int dict, int key, int value) {
+    JITBuffer *b = c->buf;
+    int r = c->l->reg[lc_source(c, dict)], writes = value >= 0;
+    if (!(c->checked & loop_bit(lc_source(c, dict)))) { lc_load(b, 0, r); lc_is(b, 0, LV_DICT); lc_fail(c, A64_NE); }
+    for (int k = 0; writes && k < c->l->ncalls; k++) {   /* a module: what was written in may be read from there */
+        if (!c->l->callee[k].dict) continue;
+        lc_load(b, 0, r); lc_imm(b, 2, (int64_t)value_dict(c->l->callee[k].dict));
+        a64_emit(b, a64_cmp(0, 2));
+        lc_fail(c, A64_EQ);
+    }
+    Value literal = fn == (const void *)glow_dict_read_in_loop ? lc_literal_key(c, key) : 0;
+    uint32_t found = literal ? a64_literal_entry(b, r, literal) : 0;
+    a64_around_call(c, 0);
+    if (writes) { lc_boxed(c, 0, value); a64_emit(b, a64_str(0, 31, 0)); }
+    lc_boxed(c, 0, key); lc_mov(b, 1, 0);
+    if (writes) a64_emit(b, a64_ldr(2, 31, 0));
+    lc_load(b, 0, r);
+    a64_call(b, fn);
+    a64_around_call(c, 1);
+    lc_imm(b, 2, (int64_t)VAL_DEOPT_SENTINEL);
+    a64_emit(b, a64_cmp(0, 2));
+    lc_fail(c, A64_EQ);
+    if (literal) lc_patch(b, found, b->size);
 }
 
 /* The way in: goes to the ordinary code unless every variable is what the copy
@@ -649,7 +726,7 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
             lc_is(b, 0, LV_LIST);
             lc_jump(c, A64_NE, NO_COPY, 0);
         }
-        if (l->kind[v] == LV_LIST && !(l->written & loop_bit(v))) c->checked |= loop_bit(v);
+        if ((l->kind[v] == LV_LIST || l->kind[v] == LV_DICT) && !(l->written & loop_bit(v))) c->checked |= loop_bit(v);
     }
     lc_enter_fields(c);
     for (int v = 0; v < l->n; v++) {
