@@ -1,0 +1,39 @@
+# l[a:b] against a loop, for lists of many sizes and every kind of position.
+func by_hand(l, a, b):
+    let n = len(l)
+    when a < 0:
+        a = a + n
+    end
+    when b < 0:
+        b = b + n
+    end
+    let out = []
+    for each i in range(n):
+        when i >= a and i < b:
+            out.append(l[i])
+        end
+    end
+    return out
+end
+let wrong = 0
+for each n in [0, 1, 4, 5, 16, 17, 40]:
+    let l = ["v" + str(i) for each i in range(n)]
+    for each a in range(-n - 2, n + 3):
+        for each b in range(-n - 2, n + 3):
+            when l[a:b] != by_hand(l, a, b):
+                wrong = wrong + 1
+            end
+        end
+    end
+    let whole = l[:]
+    whole.append("more")
+    when len(l) != n or len(whole) != n + 1 or whole[:n] != l:
+        wrong = wrong + 1
+    end
+end
+show wrong
+let inner = [[1], [2], [3]]
+let part = inner[1:]
+part[0].append(9)
+part[1] = 0
+show inner, part, "abc"[:-9], "abc"[-9:-5] == "", [1, 2][:-9]
