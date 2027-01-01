@@ -28,6 +28,33 @@ for each a in [31, 32, 33, 63, 64, 65, 95, 96, 97, 127, 128, 129, 191, 192, 193,
         end
     end
 end
+# Long numbers, multiplied in halves: all bits set, few bits set, and bits that alternate.
+for each a in [2496, 2560, 2624, 2688, 5184, 10303, 20544]:
+    for each b in [2496, 2560, 2561, 2624, 5120, 7777, 20544]:
+        let x = (1 << a) - 1
+        let y = (1 << b) - 1
+        when x * y != (1 << (a + b)) - (1 << a) - (1 << b) + 1:
+            wrong = wrong + 1
+        end
+        let m = (1 << (a // 2)) + 1
+        let k = (1 << b) - (1 << (b // 2)) + 5
+        when m * k != (k << (a // 2)) + k or -m * k != 0 - (k << (a // 2)) - k:
+            wrong = wrong + 1
+        end
+        let p = x // 3 + 7
+        let q = y // 5 - 11
+        when p * q % 1000000007 != (p % 1000000007) * (q % 1000000007) % 1000000007 or (p + q) * (p - q) != p * p - q * q:
+            wrong = wrong + 1
+        end
+    end
+end
+# A sum carries, and a difference borrows, through every word.
+for each a in [64, 96, 128, 2560, 20544]:
+    let x = (1 << a) - 1
+    when x + 1 != 1 << a or (1 << a) - 1 != x or x + x != (1 << (a + 1)) - 2 or x - (1 << a) != -1 or (1 << a) + (1 << 32) - x != (1 << 32) + 1:
+        wrong = wrong + 1
+    end
+end
 show "wrong", wrong
 show 2 ** 64 * 0, 0 * -(2 ** 200), 2 ** 200 * 1, 2 ** 100 * -1
 
