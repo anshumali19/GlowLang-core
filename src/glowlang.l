@@ -472,3 +472,21 @@ YY_BUFFER_STATE get_current_buffer(void) {
     return NULL;
     #endif
 }
+
+/* Parses the program in f and closes f. The file is read whole first: flex
+   reads 8 KB at a time and scans a long text or comment again after each
+   read, which takes the square of its length. */
+int glow_parse_file(FILE *f) {
+    size_t len = 0, cap = 65536, n;
+    char *text = glow_must(malloc(cap));
+    while ((n = fread(text + len, 1, cap - len, f)) > 0) {
+        len += n;
+        if (len == cap) text = glow_must(realloc(text, cap *= 2));
+    }
+    fclose(f);
+    YY_BUFFER_STATE b = yy_scan_bytes(text, len);
+    free(text);
+    int failed = yyparse();
+    yy_delete_buffer(b);
+    return failed;
+}
