@@ -182,7 +182,7 @@ int bc_emit(Bytecode *bc, OpCode op, int arg, intptr_t ptr) {
        glow_embed_eval add each new chunk to the main body, which may have
        been compiled while an earlier chunk ran. */
     if (bc->jit_code || bc->baseline_jit_code || bc->osr_code) bc_drop_jit(bc);
-    if (bc->count >= bc->capacity) { bc->capacity = (bc->capacity == 0) ? 1024 : bc->capacity * 2; bc->code = glow_must(realloc(bc->code, sizeof(Instruction)*bc->capacity)); }
+    if (bc->count >= bc->capacity) { bc->capacity *= 2; bc->code = glow_must(realloc(bc->code, sizeof(Instruction)*bc->capacity)); }
     int idx = bc->count;
     bc->code[idx].op = op;
     bc->code[idx].original_op = op;
@@ -290,9 +290,9 @@ void func_entry_cleanup(FuncEntry *fe) {
 
 
 Bytecode* bc_new(FuncEntry *owner) {
-    Bytecode *bc = calloc(1, sizeof(Bytecode));
-    bc->capacity = 1024;
-    bc->code = calloc(bc->capacity, sizeof(Instruction));
+    Bytecode *bc = glow_must(calloc(1, sizeof(Bytecode)));
+    bc->capacity = 32;   /* most functions are small, and a program can have thousands */
+    bc->code = glow_must(calloc(bc->capacity, sizeof(Instruction)));
     bc->owner = owner;
     bc->perms = glow_compiling_perms;
     bc->exception_table = NULL;
@@ -444,6 +444,10 @@ static int reg_restore(int base) {
     if (compiling_func && base < compiling_func->reg_floor) return compiling_func->reg_floor;
     return base;
 }
+
+/* A list or dict written out in the program puts this many of its values in
+   registers; the rest are added one at a time. Register numbers have 16 bits. */
+#define MAX_LITERAL_REGS 256
 
 static void analyze_escapes(Bytecode *bc) {
     if (!bc) return;
@@ -1021,6 +1025,7 @@ typedef struct NamedDef { const char *name; Node *def; const char *flag; } Named
 typedef struct { const char *name; Node *def; int count; } DefSeen;
 static DefSeen *defs_seen = NULL;
 static int defs_seen_count = 0, defs_seen_cap = 0;
+static int *defs_index = NULL;   /* 2 * defs_seen_cap slots by name: a place in defs_seen plus 1, or 0 */
 static Node *named_slow_call = NULL;   /* the call being compiled as the fallback */
 
 static void set_global_bool(const char *name, int v) {
@@ -1061,14 +1066,29 @@ static Node *class_own_init(Node *c) {
     }
     return init;
 }
+static unsigned name_hash(const char *s) {
+    unsigned h = 2166136261u;
+    while (*s) { h ^= (unsigned char)*s++; h *= 16777619u; }
+    return h;
+}
+/* The slot of defs_index for name: 0 in it when name was not seen. */
+static int *def_slot(const char *name) {
+    unsigned mask = (unsigned)defs_seen_cap * 2 - 1, i = name_hash(name) & mask;
+    while (defs_index[i] && strcmp(defs_seen[defs_index[i] - 1].name, name) != 0) i = (i + 1) & mask;
+    return &defs_index[i];
+}
 static void def_seen(const char *name, Node *def) {
-    for (int i = 0; i < defs_seen_count; i++)
-        if (strcmp(defs_seen[i].name, name) == 0) { defs_seen[i].count++; return; }
     if (defs_seen_count == defs_seen_cap) {
         defs_seen_cap = defs_seen_cap ? defs_seen_cap * 2 : 64;
         defs_seen = glow_must(realloc(defs_seen, sizeof(DefSeen) * (size_t)defs_seen_cap));
+        free(defs_index);
+        defs_index = glow_must(calloc((size_t)defs_seen_cap * 2, sizeof(int)));
+        for (int i = 0; i < defs_seen_count; i++) *def_slot(defs_seen[i].name) = i + 1;
     }
+    int *slot = def_slot(name);
+    if (*slot) { defs_seen[*slot - 1].count++; return; }
     defs_seen[defs_seen_count++] = (DefSeen){ name, def, 1 };
+    *slot = defs_seen_count;
 }
 /* Every definition that makes a function by its plain name: not methods
    (written directly in a class or trait), but nested functions too. */
@@ -1106,6 +1126,7 @@ static void named_def_compiled(const char *name, Node *def);
 static void collect_named_defs(Node *program) {
     GlowCompiled *c = &glow_vm->compiled;
     defs_seen_count = 0;
+    if (defs_index) memset(defs_index, 0, sizeof(int) * (size_t)defs_seen_cap * 2);
     collect_defs(program, 0);
     /* A field or dict key named m here (a module, a later REPL line) may now
        answer to o.m: the earlier programs' calls of a method m stop using
@@ -1119,11 +1140,7 @@ static void collect_named_defs(Node *program) {
         if (strncmp(s->name, "field ", 6) == 0) continue;
         if (s->name[0] == '.') {
             const char *m = s->name + 1;
-            if (m[0] == '@' || method_compiled_before(m)) continue;
-            int field = 0;
-            for (int j = 0; j < defs_seen_count; j++)
-                if (strncmp(defs_seen[j].name, "field ", 6) == 0 && strcmp(defs_seen[j].name + 6, m) == 0) { field = 1; break; }
-            if (field) continue;
+            if (m[0] == '@' || method_compiled_before(m) || *def_slot(keyed("field ", m))) continue;
         } else if (strncmp(s->name, "class ", 6) == 0) {
             if (glow_name_reassigned(s->name + 6)) continue;
         } else if (glow_name_reassigned(s->name)) continue;
@@ -2744,11 +2761,18 @@ static int compile_expr(Node *n, int target_reg) {
         }
         case NODE_LIST_LITERAL: {
             int base = next_free_reg;
-            next_free_reg += n->element_count;
-            for (int i=0; i<n->element_count; i++) compile_expr(n->elements[i], base + i);
-            int idx = bc_emit(compiling_bc, OP_LIST_LITERAL, n->element_count, 0);
-            compiling_bc->code[idx].r0 = reg;
+            int first = n->element_count < MAX_LITERAL_REGS ? n->element_count : MAX_LITERAL_REGS;
+            next_free_reg += first;
+            for (int i=0; i<first; i++) compile_expr(n->elements[i], base + i);
+            int list = first < n->element_count ? base : reg;   /* a later item may still read what reg holds */
+            int idx = bc_emit(compiling_bc, OP_LIST_LITERAL, first, 0);
+            compiling_bc->code[idx].r0 = list;
             compiling_bc->code[idx].r1 = base;
+            for (int i=first; i<n->element_count; i++) {
+                next_free_reg = reg_restore(base + 1);
+                bc_emit_reg(compiling_bc, OP_APPEND, list, compile_expr(n->elements[i], -1), 0);
+            }
+            if (list != reg) bc_emit_reg(compiling_bc, OP_MOVE, reg, list, 0);
             next_free_reg = reg_restore(base); // Restore pool
             break;
         }
@@ -2817,14 +2841,23 @@ static int compile_expr(Node *n, int target_reg) {
         }
         case NODE_DICT_LITERAL: {
             int base = next_free_reg;
-            next_free_reg += n->dict_count * 2;
-            for (int i=0; i<n->dict_count; i++) {
+            int first = n->dict_count < MAX_LITERAL_REGS / 2 ? n->dict_count : MAX_LITERAL_REGS / 2;
+            next_free_reg += first * 2;
+            for (int i=0; i<first; i++) {
                 compile_expr(n->dict_keys[i], base + i * 2);
                 compile_expr(n->dict_values[i], base + i * 2 + 1);
             }
-            int idx = bc_emit(compiling_bc, OP_DICT_LITERAL, n->dict_count, 0);
-            compiling_bc->code[idx].r0 = reg;
+            int dict = first < n->dict_count ? base : reg;
+            int idx = bc_emit(compiling_bc, OP_DICT_LITERAL, first, 0);
+            compiling_bc->code[idx].r0 = dict;
             compiling_bc->code[idx].r1 = base;
+            for (int i=first; i<n->dict_count; i++) {
+                next_free_reg = reg_restore(base + 1);
+                int key = compile_expr(n->dict_keys[i], -1);
+                int val = compile_expr(n->dict_values[i], -1);
+                bc_emit_reg(compiling_bc, OP_STORE_INDEX, dict, key, val);
+            }
+            if (dict != reg) bc_emit_reg(compiling_bc, OP_MOVE, reg, dict, 0);
             next_free_reg = reg_restore(base); // Restore pool
             break;
         }
@@ -2892,12 +2925,6 @@ static int compile_expr(Node *n, int target_reg) {
    reach whatever it holds now; calls to functions never assigned to stay
    direct. The set only grows: a module or REPL input compiled later adds
    to it. Each interpreter has its own (GlowCompiled). */
-
-static unsigned name_hash(const char *s) {
-    unsigned h = 2166136261u;
-    while (*s) { h ^= (unsigned char)*s++; h *= 16777619u; }
-    return h;
-}
 
 int glow_name_reassigned(const char *name) {
     GlowCompiled *c = &glow_vm->compiled;

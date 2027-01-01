@@ -1,0 +1,41 @@
+# Long lists and dictionaries written out in a program keep every item, in
+# order, and take memory in step with their length.
+let script = fs.join(os.temp_dir(), "glow_big_" + str(os.pid()) + ".glow")
+func joined(n, make):
+    return [make(i) for each i in range(n)].join(", ")
+end
+func number(i):
+    return str(i)
+end
+func pair(i):
+    return "\"k" + str(i) + "\": [" + str(i) + ", {\"n\": " + str(i) + "}]"
+end
+func row(i):
+    return "[" + str(i) + ", \"n" + str(i) + "\"]"
+end
+func small(i):
+    return "func f" + str(i) + "(a):\n    return a + " + str(i) + "\nend\n"
+end
+func run(program):
+    fs.write(script, program)
+    let r = process.run([process.executable, script])
+    show r["code"], r["stdout"].trim(), r["stderr"].trim().split("\n")[0].trim()
+end
+try:
+    for each n in [255, 256, 257, 300]:
+        let list = "[" + joined(n, number) + "]"
+        run("let a = " + list + "\nshow len(a), a == [i for each i in range(" + str(n) + ")], a[254:]")
+        run("func f(a):\n    a = [" + joined(n, number) + ", a[1], len(a)]\n    return a[" + str(n - 1) + ":]\nend\nshow f([7, 8])")
+        run("func f():\n    let rows = [" + joined(n, row) + "]\n    return [len(rows), rows[0], rows[-1][1]]\nend\nshow f(), f()")
+    end
+    for each n in [127, 128, 129, 200]:
+        run("func f(d):\n    d = {" + joined(n, pair) + ", \"old\": d[\"x\"], \"k1\": \"last\"}\n    return [len(d), d[\"k" + str(n - 1) + "\"], d[\"old\"], d[\"k1\"], d.keys()[0]]\nend\nshow f({\"x\": 5}), f({\"x\": 6})")
+    end
+    run("let a = [" + joined(300, number) + ", 1 / 0]\nshow a")
+    run("let d = {" + joined(200, pair) + ", [1]: 2}\nshow d")
+    run("let a = [" + joined(70000, number) + "]\nshow len(a), a[65535], a[65536], a[69999]")
+    run("let d = {" + joined(40000, pair) + "}\nshow len(d), d[\"k32768\"], d[\"k39999\"]")
+    run(joined(3000, small).replace(", ", "") + "show f0(1), f2999(1)")
+finally:
+    fs.remove(script)
+end

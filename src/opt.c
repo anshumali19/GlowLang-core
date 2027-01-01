@@ -151,11 +151,13 @@ static int opt_operands(Instruction *p, unsigned short *o[3]) {
 }
 
 /* The MOVE that put into register x what instruction i finds there, when
-   nothing in between can change x or where it was copied from; else -1. */
+   nothing in between can change x or where it was copied from; else -1.
+   shortcut: looks at the last 256 instructions only. In a dictionary with
+   thousands of entries, looking further took the square of its length. */
 static int opt_copied_by(const Bytecode *bc, const signed char *targets, int i, int x) {
     int b = i;
     do {
-        if (targets[b] || --b < 0) return -1;
+        if (targets[b] || --b < 0 || i - b > 256) return -1;
     } while (!op_may_write(&bc->code[b], x));
     if (bc->code[b].op != OP_MOVE) return -1;
     for (int k = b + 1; k < i; k++) if (op_may_write(&bc->code[k], bc->code[b].r1)) return -1;

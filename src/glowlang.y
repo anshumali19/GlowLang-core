@@ -348,6 +348,13 @@ static Node *unpack_node(Node **targets, int count, Node **values, int nvalues, 
     return u;
 }
 static void list_push_node(Node ***nodes, int *count, Node *n);
+/* Room for one more item in an array of the arena that has count items. It
+   doubles when count is a power of two: the arena keeps every old copy, so a
+   copy for each item would take the square of the length. */
+static void *arena_grow(void *items, int count, size_t size) {
+    if (count & (count - 1)) return items;
+    return arena_realloc(items, size * (size_t)count, size * (count ? (size_t)count * 2 : 1));
+}
 /* A call of runtime helper fn with the given arguments. */
 static Node *helper_call(const char *fn, Node **args, int count, int line) {
     Node *n = node_new(NODE_CALL);
@@ -639,7 +646,7 @@ static Node *unpack_loop(Node **names, int count, Node *coll, Node *body) {
 }
 /* A list of two or more names or places, from `a, b` or `x, y, z`. */
 static void list_push_node(Node ***nodes, int *count, Node *n) {
-    *nodes = arena_realloc(*nodes, sizeof(Node*) * (*count), sizeof(Node*) * (*count + 1));
+    *nodes = arena_grow(*nodes, *count, sizeof(Node*));
     (*nodes)[(*count)++] = n;
 }
 %}
@@ -759,7 +766,7 @@ stmt: postfix ASSIGN expr { $$ = assign_node($1, $3); if (!$$) YYERROR; }
     | WRITE expr_list { $$ = newWriteNode($2.nodes, $2.count); }
     | expr { $$ = newExprStmtNode($1); };
 
-expr_list: expr { $$.count = 1; $$.nodes = arena_alloc(sizeof(Node*)); $$.nodes[0] = $1; } | expr_list COMMA expr { $$.nodes = arena_realloc($$.nodes, sizeof(Node*)*($1.count), sizeof(Node*)*($1.count+1)); $$.nodes[$1.count] = $3; $$.count = $1.count + 1; };
+expr_list: expr { $$.count = 1; $$.nodes = arena_alloc(sizeof(Node*)); $$.nodes[0] = $1; } | expr_list COMMA expr { $$.nodes = arena_grow($1.nodes, $1.count, sizeof(Node*)); $$.nodes[$1.count] = $3; $$.count = $1.count + 1; };
 arg_list: item_list { $$ = $1; };
 /* Call arguments and list items: an expression, ...spread, or (only in a
    call) name = value. */
@@ -789,9 +796,9 @@ param_list: param { $$ = $1; }
         if ($1.rest & REST_KW) { error_at(line_num, "The **name parameter must be the last one"); YYERROR; }
         if (($1.rest & REST_LIST) && !($3.rest & REST_KW)) { error_at(line_num, "The ...rest parameter must be the last one (only a **name parameter can follow it)"); YYERROR; }
         int n = $1.count;
-        $$.names = arena_realloc($1.names, sizeof(char*)*n, sizeof(char*)*(n+1)); $$.names[n] = $3.names[0];
-        $$.defaults = arena_realloc($1.defaults, sizeof(Node*)*n, sizeof(Node*)*(n+1)); $$.defaults[n] = $3.defaults[0];
-        $$.types = arena_realloc($1.types, sizeof(GlowType)*n, sizeof(GlowType)*(n+1)); $$.types[n] = $3.types[0];
+        $$.names = arena_grow($1.names, n, sizeof(char*)); $$.names[n] = $3.names[0];
+        $$.defaults = arena_grow($1.defaults, n, sizeof(Node*)); $$.defaults[n] = $3.defaults[0];
+        $$.types = arena_grow($1.types, n, sizeof(GlowType)); $$.types[n] = $3.types[0];
         $$.count = n + 1;
         $$.rest = $1.rest | $3.rest;
     };
@@ -923,7 +930,7 @@ primary: ID { $$ = newVarNode($1); } | INT_LIT { $$ = newIntNodeStr($1); } | STR
    xs.map(lambda(x): ... end) keeps counting its `(`. */
 block_end: { lexer_block_pop(); };
 
-dict_elements: expr COLON expr { $$.count = 1; $$.keys = arena_alloc(sizeof(Node*)); $$.keys[0] = $1; $$.values = arena_alloc(sizeof(Node*)); $$.values[0] = $3; } | dict_elements COMMA expr COLON expr { $$.keys = arena_realloc($$.keys, sizeof(Node*)*($1.count), sizeof(Node*)*($1.count+1)); $$.keys[$1.count] = $3; $$.values = arena_realloc($$.values, sizeof(Node*)*($1.count), sizeof(Node*)*($1.count+1)); $$.values[$1.count] = $5; $$.count = $1.count + 1; };
+dict_elements: expr COLON expr { $$.count = 1; $$.keys = arena_alloc(sizeof(Node*)); $$.keys[0] = $1; $$.values = arena_alloc(sizeof(Node*)); $$.values[0] = $3; } | dict_elements COMMA expr COLON expr { $$.keys = arena_grow($1.keys, $1.count, sizeof(Node*)); $$.keys[$1.count] = $3; $$.values = arena_grow($1.values, $1.count, sizeof(Node*)); $$.values[$1.count] = $5; $$.count = $1.count + 1; };
 
 
 %%
