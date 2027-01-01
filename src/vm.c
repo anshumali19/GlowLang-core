@@ -893,13 +893,20 @@ static inline Value num_mul(Value a, Value b) {
 static inline Value num_div(Value a, Value b) { return num_from_double(val_to_double(a) / val_to_double(b)); }
 /* `a ** b`: exact for integer bases and non-negative integer exponents
    (repeated squaring through the numeric tower, so 2 ** 100 is a big
-   integer); otherwise floating point, as before. */
+   integer) while the result has at most 2 ** 24 bits, which
+   takes about a second; otherwise floating point. */
 static Value num_pow(Value a, Value b) {
     int64_t base, e;
-    if (value_exact_int64(a, &base) && value_exact_int64(b, &e) && e >= 0) {
-        if (base == 0 || base == 1) return value_int(e == 0 ? 1 : base);
-        if (base == -1) return value_int((e & 1) ? -1 : 1);
-        if (e <= 65536) {
+    int small_a = value_exact_int64(a, &base);
+    if ((small_a || is_bigint(a)) && value_exact_int64(b, &e) && e >= 0) {
+        if (small_a && (base == 0 || base == 1)) return value_int(e == 0 ? 1 : base);
+        if (small_a && base == -1) return value_int((e & 1) ? -1 : 1);
+        int exact = small_a && e <= 65536;
+        if (!exact) {
+            int64_t bits = small_a ? 64 - __builtin_clzll(base < 0 ? 0 - (uint64_t)base : (uint64_t)base) : (int64_t)AS_BIGINT(a)->nlimbs * 32;
+            exact = e <= ((int64_t)1 << 24) / bits;
+        }
+        if (exact) {
             Value result = value_int(1), sq = a;
             while (e > 0) {
                 if (e & 1) result = num_mul(result, sq);

@@ -185,7 +185,7 @@ in (`def`, `var`, `When`, braces).
 | `/` | Division | `15 / 4` → `3.75` |
 | `//` | Floor division: the whole number at or below the quotient (exact for integers of any size) | `15 // 4` → `3`, `-7 // 2` → `-4`, `7.5 // 2` → `3` |
 | `%` | Modulo (sign of the divisor) | `17 % 5` → `2`, `-7 % 3` → `2` |
-| `**` | Power (exact for integers) | `2 ** 10` → `1024`, `2 ** -1` → `0.5` |
+| `**` | Power (exact for whole numbers up to at least 2.5 million digits; a much longer result is a float, so `inf`) | `2 ** 10` → `1024`, `2 ** -1` → `0.5` |
 
 Arithmetic on values that are not numbers raises an error (`none * 2` →
 "Cannot apply '*' to none and int"). Division and modulo by zero raise errors.
