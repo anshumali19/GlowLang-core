@@ -433,6 +433,27 @@ class Gen:
         self.put(1, "return [n, m, x, y, c, g, type(n), type(x), type(c), d, b.to_list(), p.all(), q.all()]")
         self.put(0, "end")
 
+    def fields(self):
+        r = self.r
+        owner = r.choice(["D", "math"])
+        label = r.choice(['"abc"', '"z"', 'ZERO', 'ROPE', '"\u00e9"'])
+        step = r.randint(2, 9)
+        # First run a stable loop. Later calls change the field or mutate its alias.
+        self.put(0, f"{owner}.label = {label}", f"{owner}.items = [2, 4, 6]",
+                 "func read_fields(n):", "    let total = 0", "    let i = 0", "    while i < n:",
+                 f"        total = total + len({owner}.label) + {owner}.items[i % 3]",
+                 "        i = i + 1", "    end", "    return total", "end",
+                 "func fields(n):", f"    let a = {owner}.items", "    let total = 0",
+                 "    let i = 0", "    while i < n:",
+                 f"        total = total + len({owner}.label) + len({owner}.items) + {owner}.items[i % 3]",
+                 f"        when i % {step} == 0:",
+                 "            a.append(i)", "            a[0] = i",
+                 f"            total = total + len({owner}.items) + {owner}.items[0]",
+                 f'            {owner}.label = {owner}.label + "x"',
+                 f"            {owner}.items = [i, 2, 3]", f"            a = {owner}.items",
+                 "        end", "        i = i + 1", "    end", "    return total", "end",
+                 "show read_fields(300)", "show fields(80)", "show read_fields(100)")
+
     def program(self):
         r = self.r
         self.put(0, "use json", "let INF = 1e300 * 1e300", "let NAN = INF - INF", 'let ZERO = json.parse("\\"a\\\\u0000b\\"")', 'let ROPE = ""',
@@ -461,6 +482,8 @@ class Gen:
             self.put(0, "every t from 0 to 54:", "    " + self.call(k, 0), "end")
             for _ in range(20):
                 self.put(0, self.call(k, r.choice([1, 1, 2, 4])))
+        if r.randrange(3) == 0:
+            self.fields()
         return self.lines
 
 

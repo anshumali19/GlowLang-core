@@ -116,8 +116,10 @@ Compiled code counts the rounds of its inner loops over numbers, bools, texts, l
 CPU registers and contains the small functions and methods it calls, also the
 built-in `min`, `max`, `abs`, `int`, `float`, `floor`, `ceil` and `round` of a number, `len` of a list or text,
 and `ord` and `chr` of an ASCII character. The same
-functions called as `math.floor(x)` are written in too, and so is `math.sqrt`; a number or bool of a
-module or dict in a global, such as `math.pi`, is a constant in the copy. It reads the characters of an ASCII
+functions called as `math.floor(x)` are written in too, and so is `math.sqrt`; the copy can also keep a number, bool,
+text or list from a global module or dict. It checks the field on entry and after yielding to another thread.
+It reads the current list size and items each time, so changes through another name are visible.
+It reads the characters of an ASCII
 text and compares short texts, counts places below 0 from the end, and reads and writes the fields an object already has. Where the copy meets
 something it cannot do (another
 text, an overflow, an error), the ordinary code goes on from the same instruction. In a function that was written in, it
