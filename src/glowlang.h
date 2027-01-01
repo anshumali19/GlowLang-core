@@ -1219,6 +1219,7 @@ static inline void gc_write_barrier_list(List *l, int index) {
     else if (index < l->dirty_from) l->dirty_from = index;
 }
 void gc_full_collect(void);
+int gc_make_room(void);
 void gc_minor_collect(void);
 void gc_collect_external(void);
 void gc_register_constant_root(Value v);
@@ -1520,6 +1521,7 @@ List* list_new(int sz);
 List* list_alloc(int sz, int stack);
 void list_free_storage(List *l);
 void list_push(List *l, Value val);
+int list_reserve(List *l, size_t need);
 List *list_joined(List *a, List *b);
 PackedArray* packed_array_new(PackedType type, int capacity);
 Value packed_array_get(PackedArray *pa, int idx);
@@ -1678,7 +1680,8 @@ int list_contains(List *l, Value val);
 void list_sort(List *l);
 void list_reverse(List *l);
 Value value_string_copy(const char *s);
-Value value_string_alloc(size_t len, char **chars);
+Value value_string_alloc(size_t len, char **chars);   /* *chars is NULL, and an error raised, without memory for it */
+void glow_no_memory(void);
 Value value_string_copy_len(const char *s, size_t len);
 /* A new flat string with the text of string s, which is left as it was
    (a rope is not flattened). */

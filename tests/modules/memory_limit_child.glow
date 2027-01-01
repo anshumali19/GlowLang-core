@@ -1,0 +1,95 @@
+# Run by test_out_of_memory.glow with a limit on its memory. Each of these
+# needs more than it may have; the program has to catch the error and go on.
+func attempt(name, work):
+    try:
+        let r = work()
+        show name, "finished"
+    catch e:
+        show name, str(e)
+    end
+end
+
+let word = "0123456789abcdef"
+let block = word * 4000000          # 64 MB
+let many = range(4000000)     # 32 MB
+
+func repeat_text():
+    return word * 60000000
+end
+func repeat_list():
+    return [1, 2, 3, 4] * 50000000
+end
+func join_texts():
+    return block.join([block, block, block, block, block, block, block, block])
+end
+func replace_text():
+    return block.replace("0", word * 16)
+end
+func grow_list():
+    let out = []
+    loop when true:
+        out.extend(many)
+    end
+end
+func push_items():
+    let out = []
+    let i = 0
+    try:
+        loop when true:
+            out.push(i)
+            i += 1
+        end
+    catch e:
+        show "push:", str(e), len(out) == i, out[-1] == i - 1
+    end
+end
+func endless():
+    loop when true:
+        yield 1
+    end
+end
+func comprehension():
+    return [x for x in endless()]
+end
+func grow_set():
+    let s = {1}
+    let i = 2
+    try:
+        loop when true:
+            s.add(i)
+            i += 1
+        end
+    catch e:
+        show "set:", str(e), len(s) == i - 1, s.has(i - 1), s.has(i)
+    end
+end
+func make_json():
+    return json.stringify([block, block, block, block, block, block, block, block])
+end
+func parse_json():
+    return json.parse("[" + "1," * 80000000 + "1]")
+end
+func read_file():
+    return fs.read(os.args[len(os.args) - 1])
+end
+
+attempt("repeat text:", repeat_text)
+attempt("repeat list:", repeat_list)
+attempt("join:", join_texts)
+attempt("replace:", replace_text)
+push_items()
+attempt("extend:", grow_list)
+attempt("comprehension:", comprehension)
+grow_set()
+attempt("json:", make_json)
+attempt("parse:", parse_json)
+attempt("fs.read:", read_file)
+
+# What failed gave its memory back, and a slice that had no room changed nothing.
+let keep = range(30000000)
+func widen():
+    keep[10:20] = keep
+end
+attempt("slice:", widen)
+show len(keep), keep[9], keep[10], keep[-1]
+show len(block), len(many), (word * 1000000).count("f")

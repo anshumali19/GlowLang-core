@@ -1,0 +1,56 @@
+# A text, list, set or dict that there is no memory for raises an error that
+# can be caught, and the program goes on. It used to stop the program. Linux
+# is where a test can limit a program's memory; elsewhere nothing is tried.
+let dir = fs.join(os.temp_dir(), "glow_memory_test_" + str(os.pid()))
+# A sanitizer build cannot run under the limit: it gets one on each request.
+let limited = "ulimit -v 1000000; \"$0\" --version >/dev/null 2>&1 || exit 99; exec \"$0\" \"$1\" \"$2\""
+let sanitizer = "allocator_may_return_null=1:max_allocation_size_mb=300:detect_leaks=0:detect_stack_use_after_return=0"
+let output = ""
+let dict_output = ""
+try:
+    when os.platform == "linux":
+        fs.mkdir(dir)
+        let big = fs.join(dir, "big")
+        process.run(["truncate", "-s", "1200M", big], {"timeout": 60})      # takes no room on the disk
+        let r = process.run(["sh", "-c", limited, process.executable, "tests/modules/memory_limit_child.glow", big], {"timeout": 250})
+        when r["code"] == 99:
+            r = process.run([process.executable, "tests/modules/memory_limit_child.glow", big], {"env": {"ASAN_OPTIONS": sanitizer, "TSAN_OPTIONS": sanitizer}, "timeout": 250})
+        eif os.getenv("GLOWLANG_GC_STRESS") != "1":     # a collection for every 64 KB of its 150 MB would take minutes
+            let other = process.run(["sh", "-c", limited, process.executable, "tests/modules/memory_limit_dict.glow", ""], {"timeout": 250})
+            dict_output = other["stdout"] + "exit code: " + str(other["code"])
+        end
+        output = r["stdout"] + "exit code: " + str(r["code"])
+    end
+finally:
+    when fs.exists(dir):
+        fs.remove_all(dir)
+    end
+end
+
+let expected = """repeat text: out of memory
+repeat list: out of memory
+join: out of memory
+replace: out of memory
+push: out of memory true true
+extend: out of memory
+comprehension: out of memory
+set: out of memory true true false
+json: out of memory
+parse: out of memory
+fs.read: out of memory
+slice: out of memory
+30000000 9 10 29999999
+64000000 4000000 1000000
+exit code: 0"""
+let expected_dict = """rebuilt: 2000000 0123456789abcdef1999999
+texts: out of memory
+big: out of memory
+dict: out of memory true 0 true false
+exit code: 0"""
+when output != "" and output != expected:
+    show output
+end
+when dict_output != "" and dict_output != expected_dict:
+    show dict_output
+end
+show "done"

@@ -1746,7 +1746,7 @@ static FILE *fopen_utf8(const char *path, const char *mode) {
 }
 
 /* fs.read(path): the file's bytes, exactly as stored, or none when it cannot
-   be read. Like fs.write, fs.append and fs.copy it uses binary mode, so a
+   be read; an error when it does not fit in memory. Like fs.write, fs.append and fs.copy it uses binary mode, so a
    file reads the same on every system and may hold any bytes. */
 static Value fs_read(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_none();
@@ -1766,9 +1766,10 @@ static Value fs_read(int argc, Value *args) {
             cap *= 2;
         }
     }
-    int failed = !buf || ferror(f);
+    int failed = buf && ferror(f);
     fclose(f);
-    if (failed) { free(buf); return value_none(); }
+    if (!buf) glow_no_memory();
+    if (!buf || failed) { free(buf); return value_none(); }
     Value res = value_string_copy_len(buf, n);
     free(buf);
     return res;

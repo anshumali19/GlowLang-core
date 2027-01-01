@@ -942,6 +942,7 @@ static int seq_repeat(Value a, Value b, Value *out) {
         const char *src = AS_STRING(seq);
         char *buf;
         *out = value_string_alloc(len * (size_t)n, &buf);
+        if (!buf) return 1;
         for (int64_t i = 0; i < n; i++) memcpy(buf + (size_t)i * len, src, len);
     } else {
         List *src = AS_LIST(seq);
@@ -949,6 +950,7 @@ static int seq_repeat(Value a, Value b, Value *out) {
         int count = src->size;
         List *l = list_new((int)(count * n) + 1);
         Value lv = value_list(l);
+        if (!l->items) { *out = value_none(); return 1; }
         for (int64_t i = 0; i < n; i++) for (int j = 0; j < count; j++) list_push(l, src->items[j]);
         *out = lv;
     }
@@ -2682,14 +2684,15 @@ Value glow_dict_missing(Value d, Value key) {
 }
 
 /* d[k] = v: a string key that is new becomes the key itself; a number or
-   bool goes in as its text. Returns 0 with the error raised for a bad key. */
+   bool goes in as its text. Returns 0 with the error raised for a bad key, or
+   when there is no memory. */
 int glow_dict_store(Dict *d, Value k, Value v) {
-    if (GET_TYPE(k) == VAL_STRING) { dict_set_v(d, k, v); return 1; }
+    if (GET_TYPE(k) == VAL_STRING) { dict_set_v(d, k, v); return !has_exception; }
     DictKey key;
     if (!glow_dict_key(k, &key)) return 0;
     dict_set_h(d, key.text, key.len, key.hash, v);
     free(key.owned);
-    return 1;
+    return !has_exception;
 }
 
 /* The position of the first item of l that equals v, or -1. */
@@ -4171,7 +4174,10 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         if(GET_TYPE(o)==VAL_OBJECT && (o & MASK_PAYLOAD) && GET_OBJ_TYPE(o)==OBJ_INSTANCE) {
             instance_set_cached(AS_INSTANCE(o), n, v, pc);
         }
-        else if(GET_TYPE(o)==VAL_DICT) dict_set_named(AS_DICT(o), n, v, pc);
+        else if(GET_TYPE(o)==VAL_DICT) {
+            dict_set_named(AS_DICT(o), n, v, pc);
+            if (has_exception) goto l_OP_THROW;
+        }
         pc++; goto l_DISPATCH;
     }
     l_OP_CALL_VALUE: {
@@ -4583,8 +4589,8 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         pthread_detach(t); pc++; goto l_DISPATCH;
     }
     l_OP_LEN: { Value v = R(pc->r1); if(GET_TYPE(v)==VAL_STRING) R(pc->r0) = value_int(glow_str_len(v)); else if(GET_TYPE(v)==VAL_LIST) R(pc->r0) = value_int(AS_LIST(v)->size); else if (is_set(v)) R(pc->r0) = value_int(glow_set_size(v)); else R(pc->r0) = value_int(0); pc++; goto l_DISPATCH; }
-    l_OP_RANGE: { int n = (int)AS_INT(R(pc->r1)); if (n < 0 || n > 10000000) n = 0; List *l = list_new(n); for(int i=0; i<n; i++) list_push(l, value_int(i)); R(pc->r0) = value_list(l); pc++; goto l_DISPATCH; }
-    l_OP_APPEND: { Value v = R(pc->r1), l = R(pc->r0); if(GET_TYPE(l)==VAL_LIST) list_push(AS_LIST(l), v); pc++; goto l_DISPATCH; }
+    l_OP_RANGE: { int n = (int)AS_INT(R(pc->r1)); if (n < 0 || n > 10000000) n = 0; List *l = list_new(n); for(int i=0; i<n; i++) list_push(l, value_int(i)); if (!l->items) goto l_OP_THROW; R(pc->r0) = value_list(l); pc++; goto l_DISPATCH; }
+    l_OP_APPEND: { Value v = R(pc->r1), l = R(pc->r0); if(GET_TYPE(l)==VAL_LIST) { list_push(AS_LIST(l), v); if (has_exception) goto l_OP_THROW; } pc++; goto l_DISPATCH; }
     l_OP_TYPE: {
         Value v = R(pc->r1);
         R(pc->r0) = native_type(1, &v);
@@ -4812,7 +4818,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     l_OP_STR_STARTSWITH: pc++; goto l_DISPATCH;
     l_OP_STR_ENDSWITH: pc++; goto l_DISPATCH;
     l_OP_STR_SPLIT: pc++; goto l_DISPATCH;
-    l_OP_LIST_PUSH: { Value v = R(pc->r1), l = R(pc->r0); if(GET_TYPE(l)==VAL_LIST) list_push(AS_LIST(l), v); pc++; goto l_DISPATCH; }
+    l_OP_LIST_PUSH: { Value v = R(pc->r1), l = R(pc->r0); if(GET_TYPE(l)==VAL_LIST) { list_push(AS_LIST(l), v); if (has_exception) goto l_OP_THROW; } pc++; goto l_DISPATCH; }
     l_OP_LIST_POP: { Value l = R(pc->r1); if(GET_TYPE(l)==VAL_LIST) R(pc->r0) = list_pop(AS_LIST(l)); else R(pc->r0) = value_none(); pc++; goto l_DISPATCH; }
     l_OP_LIST_INSERT: pc++; goto l_DISPATCH;
     l_OP_LIST_REMOVE: pc++; goto l_DISPATCH;

@@ -578,6 +578,8 @@ Value jit_get_property_helper(Value o, const char *n, Instruction *pc) {
     return missing ? VAL_DEOPT_SENTINEL : v;
 }
 
+/* shortcut: compiled code does not look for an error here, as that would cost
+   every field store; a dict with no memory to grow raises it at the next look. */
 Value jit_set_property_helper(Value o, const char *n, Value v, Instruction *pc) {
     if(GET_TYPE(o)==VAL_OBJECT && (o & MASK_PAYLOAD) && GET_OBJ_TYPE(o)==OBJ_INSTANCE) {
         instance_set_cached(AS_INSTANCE(o), n, v, pc);
@@ -787,6 +789,13 @@ Value glow_index_jit(Value coll, Value v_idx) {
     return value_none();
 }
 
+/* A dict had no memory to grow and is unchanged: the interpreter runs the
+   statement again and raises the error there. */
+static GLOW_NOINLINE Value store_again(void) {
+    has_exception = 0;
+    return VAL_DEOPT_SENTINEL;
+}
+
 /* `coll[idx] = val` from compiled code. Returns the deopt sentinel, before
    changing anything, for cases the interpreter must handle (errors). */
 Value glow_store_index_jit(Value coll, Value v_idx, Value v_val) {
@@ -804,7 +813,7 @@ Value glow_store_index_jit(Value coll, Value v_idx, Value v_val) {
         int64_t i;
         if (!glow_buffer_pos(AS_BUFFER(coll), v_idx, &i) || !glow_buffer_put(AS_BUFFER(coll), i, v_val)) return VAL_DEOPT_SENTINEL;
     } else if (GET_TYPE(coll) == VAL_DICT && glow_is_dict_key(v_idx)) {
-        glow_dict_store(AS_DICT(coll), v_idx, v_val);
+        if (!glow_dict_store(AS_DICT(coll), v_idx, v_val)) return store_again();
     } else {
         return VAL_DEOPT_SENTINEL;
     }
@@ -837,6 +846,18 @@ static GLOW_NOINLINE void text_too_long(void) {
     has_exception = 1;
 }
 
+/* Raises "out of memory". A large request that fails ends here, and its
+   caller gives back something empty or unchanged; the program goes on and can
+   catch the error. Small requests stop the program (glow_must): without
+   memory for them, nothing could run the error's handler either. */
+GLOW_NOINLINE void glow_no_memory(void) {
+    /* A value being copied to a worker is made in a heap of its own, where no error can be raised. */
+    if (glow_heap->transfer) glow_must(NULL);
+    if (has_exception) return;
+    pending_exception = value_string_copy("out of memory");
+    has_exception = 1;
+}
+
 Value value_string_copy(const char *s) {
     return value_string_copy_len(s, s ? strlen(s) : 0);
 }
@@ -844,10 +865,16 @@ Value value_string_copy(const char *s) {
 /* Build a GCString directly from a length-delimited span (which need not be
    NUL-terminated), allocating the string once. Lets callers that already know
    the length (slice, split, JSON keys) avoid a temp malloc + second copy.
-   Raises an error and gives an empty text when len is over INT_MAX. */
+   Raises an error and gives an empty text when len is over INT_MAX or there
+   is no memory for it. */
 Value value_string_copy_len(const char *s, size_t len) {
     if (!s) { s = ""; len = 0; }
-    if (__builtin_expect(len > INT_MAX, 0)) { text_too_long(); len = 0; }
+    if (__builtin_expect(len > 65536, 0)) {   /* only a large object (see gc_alloc_or_null) can fail */
+        char *chars;
+        Value big = value_string_alloc(len, &chars);
+        if (chars) { memcpy(chars, s, len); return big; }
+        len = 0;
+    }
     GCString *gs = gc_alloc(sizeof(GCString) + len + 1, OBJ_STRING);
     gs->size = (int)len;
     /* memcpy is already vectorised by the C runtime for whatever the CPU
@@ -858,12 +885,14 @@ Value value_string_copy_len(const char *s, size_t len) {
 }
 
 /* A new string of len bytes (plus the terminator) for the caller to fill:
-   *chars points at its buffer. Raises an error when len is over INT_MAX; the
-   buffer is there all the same, for callers that fill it without looking. */
+   *chars points at its buffer. When len is over INT_MAX or there is no memory
+   for it, *chars is NULL, an error is raised and the result is none. */
 Value value_string_alloc(size_t len, char **chars) {
-    if (len > INT_MAX) text_too_long();
-    GCString *gs = gc_alloc(sizeof(GCString) + len + 1, OBJ_STRING);
-    gs->size = len > INT_MAX ? 0 : (int)len;
+    *chars = NULL;
+    if (len > INT_MAX) { text_too_long(); return value_none(); }
+    GCString *gs = gc_alloc_or_null(sizeof(GCString) + len + 1, OBJ_STRING);
+    if (!gs) { glow_no_memory(); return value_none(); }
+    gs->size = (int)len;
     gs->chars[len] = '\0';
     *chars = gs->chars;
     return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
@@ -1569,12 +1598,18 @@ void dict_free_storage(Dict *d) {
     d->keys = NULL; d->values = NULL; d->index = NULL;
 }
 
-/* Fill a freshly allocated Dict with room for about sz entries. */
+/* Fill a freshly allocated Dict with room for about sz entries; for a few,
+   with an error raised, when there is no memory for them. */
 void dict_init(Dict *d, int sz) {
     int cap = 8; while (cap < sz) cap *= 2;
     d->size = 0; d->used = 0;
     void *block = malloc(DICT_BLOCK_SIZE(cap));
-    if (!block) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    if (!block && gc_make_room()) block = malloc(DICT_BLOCK_SIZE(cap));
+    if (!block) {
+        glow_no_memory();
+        cap = 8;
+        block = glow_must(malloc(DICT_BLOCK_SIZE(cap)));
+    }
     dict_set_block(d, block, cap);
 }
 
@@ -1620,8 +1655,11 @@ static void dict_index_insert(Dict *d, int e, uint32_t h) {
 }
 
 /* Make room for one more entry: drop removed entries (keeping order),
-   grow if the dict is more than half full, and rebuild the index. */
-static void dict_grow(Dict *d) {
+   grow if the dict is more than half full, and rebuild the index. Without
+   memory for that it raises an error, leaves d as it is and returns 0 (see
+   list_grow). */
+static int dict_grow(Dict *d) {
+    if (has_exception) return 0;
     int cap = d->capacity;
     if ((d->size + 1) * 2 > cap) cap *= 2;
     Value *old_keys = d->keys, *old_values = d->values;
@@ -1636,7 +1674,8 @@ static void dict_grow(Dict *d) {
         block = d + 1;
     } else {
         block = malloc(DICT_BLOCK_SIZE(cap));
-        if (!block) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+        if (!block && gc_make_room()) block = malloc(DICT_BLOCK_SIZE(cap));
+        if (!block) { glow_no_memory(); return 0; }
     }
     dict_set_block(d, block, cap);
     int n = 0;
@@ -1650,12 +1689,14 @@ static void dict_grow(Dict *d) {
     }
     d->used = n; d->size = n;
     for (int e=0; e<n; e++) dict_index_insert(d, e, DICT_KEY_HASH(d, e));
+    return 1;
 }
 
 /* A new dict with the entries of src, in order. */
 Dict* dict_copied(const Dict *src) {
     int cap = src->capacity, whole = src->used == src->size && cap >= DICT_INLINE_CAP && cap <= 4 * (src->size + DICT_INLINE_CAP);
     Dict *d = dict_new(whole ? cap : 2 * src->size);   /* new, so young: no write barrier */
+    if (d->capacity < src->size) return d;   /* no memory: the error is raised */
     if (whole) {
         /* Nothing was removed and it is not mostly empty: the same slots and index. */
         memcpy(d->keys, src->keys, DICT_BLOCK_SIZE(cap));
@@ -1675,7 +1716,7 @@ Dict* dict_copied(const Dict *src) {
 /* Add key, a flat string with its key_hash set, which d does not have. */
 static void dict_append(Dict *d, Value key, Value val) {
     gc_write_barrier((GCObject*)d, key);
-    if (d->used >= d->capacity) dict_grow(d);
+    if (d->used >= d->capacity && !dict_grow(d)) return;
     int e = d->used++;
     d->keys[e] = key;
     d->values[e] = val;
@@ -1713,17 +1754,18 @@ void dict_set_v(Dict *d, Value key, Value val) {
 }
 
 /* d[key] = val for a shared string with its hash in it. It mostly is the key
-   that d has, in the first place looked at. */
-static inline void dict_set_shared(Dict *d, Value key, Value val) {
+   that d has, in the first place looked at. 0 when there was no memory. */
+static inline int dict_set_shared(Dict *d, Value key, Value val) {
     if (d->capacity) {
         int e = d->index[((GCString*)(uintptr_t)(key & MASK_PAYLOAD))->key_hash & (uint32_t)(d->index_cap - 1)];
         if (e >= 0 && d->keys[e] == key) {
             gc_write_barrier((GCObject*)d, val);
             d->values[e] = val;
-            return;
+            return 1;
         }
     }
     dict_set_v(d, key, val);
+    return !has_exception;
 }
 
 /* The shared string of the name n that OP_SET_PROPERTY pc sets, made once and
@@ -1784,6 +1826,7 @@ static GLOW_NOINLINE void instance_set_cached_miss(Instance *inst, const char *n
         d->values[e] = v;
     } else {
         dict_append(d, k, v);
+        if (has_exception) return;
         e = d->used - 1;
         if (d->size > inst->klass->field_hint) inst->klass->field_hint = d->size;
     }
@@ -1810,8 +1853,7 @@ Value glow_index_key_jit(Value coll, Value v_idx) {
 
 Value glow_store_index_key_jit(Value coll, Value v_idx, Value v_val) {
     if (GET_TYPE(coll) != VAL_DICT) return glow_store_index_jit(coll, v_idx, v_val);
-    dict_set_shared(AS_DICT(coll), v_idx, v_val);
-    return value_none();
+    return dict_set_shared(AS_DICT(coll), v_idx, v_val) ? value_none() : store_again();
 }
 
 Value dict_get(Dict *d, const char *key) {
@@ -1878,6 +1920,9 @@ int dict_remove_h(Dict *d, const char *key, size_t len, uint32_t h, Value *out) 
 #define LIST_INLINE_MAX 16
 static int list_is_inline(List *l) { return (void*)l->items == (void*)(l + 1); }
 
+/* Without memory for sz items it raises an error, and the list has no items
+   array: it stays empty whatever is pushed. Code that writes to ->items
+   itself has to look first. */
 List* list_alloc(int sz, int stack) {
     if (sz < 0) sz = 0;
     List *l;
@@ -1897,7 +1942,12 @@ List* list_alloc(int sz, int stack) {
     } else {
         l = stack ? gc_alloc_stack(sizeof(List), OBJ_LIST) : gc_alloc(sizeof(List), OBJ_LIST);
         l->items = calloc((size_t)sz, sizeof(Value));
-        if (!l->items) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+        if (!l->items && gc_make_room()) l->items = calloc((size_t)sz, sizeof(Value));
+        if (!l->items) {
+            glow_no_memory();
+            l->capacity = l->size = 0;
+            return l;
+        }
         glow_advise_huge_pages(l->items, (size_t)sz * sizeof(Value));
         gc_note_external_storage(&l->obj);
         gc_count_outside((int64_t)sz * (int64_t)sizeof(Value));
@@ -1917,23 +1967,37 @@ void list_free_storage(List *l) {
     }
     l->items = NULL;
 }
-/* A function of its own: written into list_push it would slow every push. */
-static GLOW_NOINLINE void list_grow_push(List *l, Value v) {
-    int cap = l->capacity < 4 ? 8 : l->capacity * 2;
-    Value *items;
-    if (list_is_inline(l) || !l->items) {
-        items = malloc(sizeof(Value) * (size_t)cap);
-        if (items && l->size) memcpy(items, l->items, sizeof(Value) * (size_t)l->size);
+/* Gives l room for cap items, more than it has; 0, with an error raised and l
+   as it was, without memory for them. With an error raised already it does not
+   try: a loop that still has millions of items to push ends soon. */
+static int list_grow(List *l, size_t cap) {
+    if (!l->items || has_exception) return 0;   /* no items: list_alloc had no memory for them */
+    int was_inline = list_is_inline(l);
+    Value *old = was_inline ? NULL : l->items, *items = NULL;
+    if (cap <= INT_MAX) {
+        items = realloc(old, sizeof(Value) * cap);
+        if (!items && gc_make_room()) items = realloc(old, sizeof(Value) * cap);
+    }
+    if (!items) { glow_no_memory(); return 0; }
+    if (was_inline) {
+        memcpy(items, l->items, sizeof(Value) * (size_t)l->size);
         gc_note_external_storage(&l->obj);
         gc_count_outside((int64_t)cap * (int64_t)sizeof(Value));
     } else {
-        items = realloc(l->items, sizeof(Value) * (size_t)cap);
-        gc_count_outside((int64_t)(cap - l->capacity) * (int64_t)sizeof(Value));
+        gc_count_outside(((int64_t)cap - l->capacity) * (int64_t)sizeof(Value));
     }
-    if (!items) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
-    glow_advise_huge_pages(items, sizeof(Value) * (size_t)cap);
-    l->items = items; l->capacity = cap;
-    items[l->size++] = v;
+    glow_advise_huge_pages(items, sizeof(Value) * cap);
+    l->items = items; l->capacity = (int)cap;
+    return 1;
+}
+/* Makes room for need items at once; 0 as list_grow. */
+int list_reserve(List *l, size_t need) {
+    size_t twice = (size_t)l->capacity * 2;
+    return need <= (size_t)l->capacity || list_grow(l, need > twice ? need : twice);
+}
+/* A function of its own: written into list_push it would slow every push. */
+static GLOW_NOINLINE void list_grow_push(List *l, Value v) {
+    if (list_grow(l, l->capacity < 4 ? 8 : (size_t)l->capacity * 2)) l->items[l->size++] = v;
 }
 void list_push(List *l, Value v) {
     gc_write_barrier_list(l, l->size);
@@ -1944,8 +2008,9 @@ void list_push(List *l, Value v) {
 /* A new list with the items of a and then those of b. */
 List *list_joined(List *a, List *b) {
     int64_t n = (int64_t)a->size + b->size;
-    if (n > INT_MAX) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    if (n > INT_MAX) { glow_no_memory(); return list_new(0); }
     List *l = list_new((int)n);
+    if (!l->items) return l;
     memcpy(l->items, a->items, sizeof(Value) * (size_t)a->size);   /* new, so young: no write barrier */
     memcpy(l->items + a->size, b->items, sizeof(Value) * (size_t)b->size);
     l->size = (int)n;
@@ -2663,6 +2728,7 @@ static Value native_pairs_flat(int argc, Value *args) {
     if (GET_TYPE(coll) == VAL_LIST) {
         List *l = AS_LIST(coll);
         List *out = list_new(l->size * 2 + 2);
+        if (!out->items) return value_none();
         for (int i = 0; i < l->size; i++) { out->items[2 * i] = value_int(i); out->items[2 * i + 1] = l->items[i]; }   /* new, so young: no write barrier */
         out->size = l->size * 2;
         return value_list(out);
@@ -2825,6 +2891,7 @@ static Value native_glow_slice(int argc, Value *args) {
         int64_t n = slice_count(i, stop, step);
         List *out = list_new((int)n);
         Value result = value_list(out);
+        if (!out->items) return result;
         for (int64_t k = 0; k < n; k++, i += step) out->items[k] = l->items[i];   /* new, so young: no write barrier */
         out->size = (int)n;
         return result;
@@ -2837,6 +2904,7 @@ static Value native_glow_slice(int argc, Value *args) {
             int64_t i = slice_clamp(a, ga, size, step, 1), left = slice_count(i, slice_clamp(b, gb, size, step, 0), step);
             char *to;
             Value r = value_string_alloc((size_t)left, &to);
+            if (!to) return r;
             for (; left > 0; left--, i += step) *to++ = from[i];
             glow_str_mark_ascii(r);
             return r;
@@ -2845,6 +2913,7 @@ static Value native_glow_slice(int argc, Value *args) {
         size_t n = (obj & MASK_PAYLOAD) ? rope_length(obj) : 0;
         /* Byte offset of each character, so walking is by characters. */
         size_t *starts = malloc(sizeof(size_t) * (n + 1));
+        if (!starts) { glow_no_memory(); return value_none(); }
         int64_t len = 0;
         for (size_t k = 0; k < n; ) { starts[len++] = k; k = glow_utf8_step(p, k, n); }
         starts[len] = n;
@@ -2853,7 +2922,12 @@ static Value native_glow_slice(int argc, Value *args) {
         char *buf = malloc(cap);
         for (; step > 0 ? i < stop : i > stop; i += step) {
             size_t cl = starts[i + 1] - starts[i];
-            if (used + cl + 1 > cap) { while (used + cl + 1 > cap) cap *= 2; buf = glow_must(realloc(buf, cap)); }
+            if (used + cl + 1 > cap) {
+                while (used + cl + 1 > cap) cap *= 2;
+                char *more = realloc(buf, cap);
+                if (!more) { glow_no_memory(); break; }
+                buf = more;
+            }
             memcpy(buf + used, p + starts[i], cl);
             used += cl;
         }
@@ -2894,11 +2968,18 @@ static Value native_glow_slice_set(int argc, Value *args) {
     /* Copy the new items first: they may come from the list being changed
        (xs[1:] = xs). */
     Value *items = malloc(sizeof(Value) * (size_t)(m > 0 ? m : 1));
+    if (!items) { glow_no_memory(); return value_none(); }
     if (m > 0) memcpy(items, src->items, sizeof(Value) * (size_t)m);
     if (step == 1) {
         if (stop < i) stop = i;
         int64_t tail = len - stop, keep = i;
+        /* All the room first: an error halfway would lose the items after the slice. */
         Value *rest = malloc(sizeof(Value) * (size_t)(tail > 0 ? tail : 1));
+        if (!rest || !list_reserve(l, (size_t)(keep + m + tail))) {
+            glow_no_memory();
+            free(rest); free(items);
+            return value_none();
+        }
         if (tail > 0) memcpy(rest, l->items + stop, sizeof(Value) * (size_t)tail);
         l->size = (int)keep;
         for (int64_t k = 0; k < m; k++) list_push(l, items[k]);
@@ -2943,6 +3024,7 @@ static Value native_range(int argc, Value *args) {
     if (count > 100000000) return range_fail("range() would make more than 100 million numbers");
     List *l = list_new((int)(count > 0 ? count : 1));
     Value result = value_list(l);
+    if (!l->items) return result;
     int64_t x = start;
     for (int64_t i = 0; i < count; i++, x += step) list_push(l, int_value_from_int64(x));
     return result;
@@ -3735,10 +3817,13 @@ static Value native_media_png_dims(int argc, Value *args) {
 typedef struct { char *p; size_t n, cap; int failed; } JsonBuf;
 
 static void jb_add(JsonBuf *b, const char *s, size_t n) {
+    if (b->failed) return;
     if (b->n + n + 1 > b->cap) {
         size_t cap = b->cap ? b->cap : 256;
         while (cap < b->n + n + 1) cap *= 2;
-        b->p = glow_must(realloc(b->p, cap));
+        char *more = realloc(b->p, cap);
+        if (!more) { glow_no_memory(); b->failed = 1; return; }
+        b->p = more;
         b->cap = cap;
     }
     memcpy(b->p + b->n, s, n);
@@ -3969,6 +4054,7 @@ static Value json_read_number(JsonIn *in) {
 static Value json_read_value(JsonIn *in, JsonBuf *tmp) {
     json_ws(in);
     if (in->p >= in->end) { in->err = "unexpected end of input"; return value_none(); }
+    if (has_exception) { in->err = "out of memory"; return value_none(); }   /* from the value before */
     char c = *in->p;
     if (c == '{' || c == '[') {
         if (++in->depth > JSON_MAX_DEPTH) { in->err = "nested too deeply"; return value_none(); }
@@ -4051,6 +4137,7 @@ static Value native_json_parse(int argc, Value *args) {
     if (!in.err) { json_ws(&in); if (in.p < in.end) in.err = "unexpected text after the JSON value"; }
     free(tmp.p);
     free(in.keys);
+    if (has_exception) return value_none();   /* no memory */
     if (in.err) {
         int line = 1, col = 1;
         for (const char *q = in.start; q < in.p; q++) { if (*q == '\n') { line++; col = 1; } else col++; }
@@ -4067,6 +4154,7 @@ static Value native_json_stringify(int argc, Value *args) {
     JsonBuf b = { 0 };
     jb_add(&b, "", 0);
     json_write(args[0], &b, 0);
+    if (has_exception) { free(b.p); return value_none(); }   /* no memory */
     if (b.failed) { free(b.p); return json_error("json.stringify: nested too deeply (does a list or dict contain itself?)"); }
     Value res = value_string_copy_len(b.p, b.n);
     free(b.p);
@@ -6424,8 +6512,10 @@ typedef struct GlowRegex GlowRegex;
 typedef struct { char *p; size_t n, cap; } ReBuf;
 static void rb_add(ReBuf *b, const char *s, size_t n) {
     if (b->n + n + 1 > b->cap) {
-        b->cap = (b->n + n + 1) * 2;
-        b->p = glow_must(realloc(b->p, b->cap));
+        size_t cap = (b->n + n + 1) * 2;
+        char *more = realloc(b->p, cap);
+        if (!more) { glow_no_memory(); return; }
+        b->p = more; b->cap = cap;
     }
     memcpy(b->p + b->n, s, n);
     b->n += n;
@@ -6510,7 +6600,7 @@ static int re_collect(void *ctx, const int *caps) {
     if (c->mode == 0) {
         int64_t a = re_char_pos(c, (size_t)caps[0]), b = re_char_pos(c, (size_t)caps[1]);
         list_push(c->out, re_match_dict(c->re, c->text, caps, a, b));
-        return 0;
+        return has_exception;
     }
     int ng = glow_regex_groups(c->re);
     if (ng == 0) {
@@ -6523,7 +6613,7 @@ static int re_collect(void *ctx, const int *caps) {
         }
         list_push(c->out, ng == 1 ? row->items[0] : value_list(row));
     }
-    return 0;
+    return has_exception;
 }
 
 /* re_native.find(pattern, text): the first match or none. */
@@ -6563,7 +6653,7 @@ typedef struct {
 static int re_replace_one(void *ctx, const int *caps) {
     ReReplace *r = ctx;
     rb_add(&r->sb, r->text + r->last, (size_t)(caps[0] - r->last));
-    if (r->plain) { rb_add(&r->sb, r->repl, r->repl_len); r->last = caps[1]; return 0; }
+    if (r->plain) { rb_add(&r->sb, r->repl, r->repl_len); r->last = caps[1]; return has_exception; }
     int ng = glow_regex_groups(r->re);
     for (const char *p = r->repl, *stop = p + r->repl_len; p < stop; p++) {
         if (*p != '\\' || !p[1]) { rb_add(&r->sb, p, 1); continue; }
@@ -6592,7 +6682,7 @@ static int re_replace_one(void *ctx, const int *caps) {
         if (s >= 0 && e >= 0) rb_add(&r->sb, r->text + s, (size_t)(e - s));
     }
     r->last = caps[1];
-    return 0;
+    return has_exception;   /* no memory: stop */
 }
 
 /* re_native.replace(pattern, text, replacement, count): count 0 replaces
@@ -6628,7 +6718,7 @@ static int re_split_one(void *ctx, const int *caps) {
         list_push(s->out, a >= 0 && b >= 0 ? value_string_copy_len(s->text + a, (size_t)(b - a)) : value_none());
     }
     s->last = caps[1];
-    return 0;
+    return has_exception;
 }
 
 /* re_native.split(pattern, text, maxsplit): maxsplit 0 splits at every
@@ -7433,8 +7523,9 @@ static Value native_sqlite_query(int argc, Value *args) {
     Value rows_v = value_list(rows);
     vm_stack[vm_stack_top++] = rows_v;   /* keep the list alive while rows are built */
     int rc;
-    while ((rc = sqlite3_step(res)) == SQLITE_ROW) list_push(rows, glow_sqlite_row(res));
+    while ((rc = sqlite3_step(res)) == SQLITE_ROW && !has_exception) list_push(rows, glow_sqlite_row(res));
     vm_stack_top--;
+    if (has_exception) { sqlite3_finalize(res); return value_none(); }   /* no memory */
     if (rc != SQLITE_DONE) { Value e = sqlite_error("query", sqlite3_errmsg(db)); sqlite3_finalize(res); return e; }
     sqlite3_finalize(res);
     return rows_v;
