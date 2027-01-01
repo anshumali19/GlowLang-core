@@ -2907,8 +2907,7 @@ static Value native_input(int argc, Value *args) {
     /* Only a byte-order mark before the end of input: no line was read. */
     if (len == 0 && !newline) { free(buf); return value_none(); }
     if (len > 0 && buf[len - 1] == '\r') len--;
-    buf[len] = '\0';
-    Value v = value_string_copy(buf);
+    Value v = value_string_copy_len(buf, len);
     free(buf);
     return v;
 }
@@ -2919,7 +2918,7 @@ Value native_str(int argc, Value *args) {
 }
 
 void print_value(Value v) {
-    if (GET_TYPE(v) == VAL_STRING && (v & MASK_PAYLOAD)) { fputs(AS_STRING(v), stdout); return; }
+    if (GET_TYPE(v) == VAL_STRING && (v & MASK_PAYLOAD)) { fwrite(AS_STRING(v), 1, rope_length(v), stdout); return; }
     char *s = value_to_new_cstring(v);
     fputs(s, stdout);
     free(s);
