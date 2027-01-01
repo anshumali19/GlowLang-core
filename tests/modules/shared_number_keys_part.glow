@@ -1,0 +1,8 @@
+# Run in a worker by tests/test_shared_number_keys.glow.
+func tally(first):
+    let t = {}
+    every x from first to first + 99:
+        t[x % 7] = t.get(x % 7, 0) + 1
+    end
+    return t
+end

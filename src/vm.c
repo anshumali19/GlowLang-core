@@ -535,6 +535,14 @@ Value value_char(const char *s, size_t len) {
     return *shared;
 }
 
+Value glow_number_key_new(int64_t n) {
+    char text[GLOW_INT_TEXT];
+    glow_int_to_text(n, text);
+    Value v = vm_get_const_string(intern_string(text));
+    glow_string_key_hash(v);   /* kept in it */
+    return glow_vm->number_keys[n] = v;
+}
+
 /* Forward declarations for the numeric-tower helpers defined below (used by
    val_eq / comparisons which appear earlier in this file). */
 static inline int value_exact_int64(Value v, int64_t *out);
@@ -2643,6 +2651,7 @@ int glow_arity_error(const char *name, int given, int params) {
    frees out->owned. */
 int glow_dict_key(Value k, DictKey *out) {
     out->owned = NULL;
+    k = glow_number_key(k);
     if (GET_TYPE(k) == VAL_STRING) {
         out->hash = glow_string_key_hash(k);
         out->text = (k & MASK_PAYLOAD) ? AS_STRING(k) : "";
@@ -2687,7 +2696,14 @@ Value glow_dict_missing(Value d, Value key) {
    bool goes in as its text. Returns 0 with the error raised for a bad key, or
    when there is no memory. */
 int glow_dict_store(Dict *d, Value k, Value v) {
+    if (GET_TYPE(k) != VAL_STRING) k = glow_number_key(k);
     if (GET_TYPE(k) == VAL_STRING) { dict_set_v(d, k, v); return !has_exception; }
+    if (GET_TYPE(k) == VAL_INT) {
+        char text[GLOW_INT_TEXT];
+        size_t len = (size_t)glow_int_to_text(AS_INT(k), text);
+        dict_set_h(d, text, len, glow_key_hash(text, len), v);
+        return !has_exception;
+    }
     DictKey key;
     if (!glow_dict_key(k, &key)) return 0;
     dict_set_h(d, key.text, key.len, key.hash, v);
