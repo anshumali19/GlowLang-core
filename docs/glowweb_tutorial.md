@@ -40,9 +40,13 @@ changed before `start()`:
 | `app.max_body` | 10 MB | the largest request body in bytes; a larger one is answered with 413 before it is read |
 | `app.max_connections` | 500 | connections open at once, WebSockets and idle keep-alive ones included; more wait to be accepted until one closes |
 
-Headers over 64 KB are answered with 431. A connection holds a thread only
-while a request on it is answered (at most 100 at once, WebSockets
-included): one that has sent nothing yet, or is idle between requests, waits
+Headers over 64 KB are answered with 431, a `Content-Length` that is not one
+plain number with 400, and a chunked body with 411 (send a `Content-Length`).
+Requests that are still arriving may hold 100 times `max_body` in all; over
+that, 503. A client that takes nothing of its answer for 60 seconds is cut
+off. A connection holds a thread only while a request on it is answered (at
+most 100 at once, WebSockets included): one that is still sending its
+request, is slow to read its answer, or is idle between requests, waits
 without one.
 
 A server only accepts connections from this computer unless you ask for more:

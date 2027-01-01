@@ -1,8 +1,9 @@
 # GlowWeb — a small web framework: router, middleware, request/response
 # objects, JSON helpers and static files (with path traversal blocked).
-# One loop waits on every open connection at once, and a request that has
-# begun to arrive is answered in a thread of its own; threads take turns
-# under the GIL. A connection stays open for the client's next request
+# One loop waits on every open connection at once. It collects each request,
+# which is answered in a thread of its own once it has arrived whole, and
+# sends what a slow client has not taken of its answer yet; threads take
+# turns under the GIL. A connection stays open for the client's next request
 # (keep-alive) without holding a thread. It
 # speaks plain HTTP: in production put it behind a reverse proxy (nginx,
 # Caddy) for TLS, compression and load balancing.
@@ -18,6 +19,9 @@ use "websocket"
 # Requests and WebSockets a Server answers at once, a thread each: the
 # interpreter has 128 threads in all.
 let _WEB_THREADS = 100
+
+# Seconds a client may take nothing of its answer before it is cut off.
+let _WEB_SEND_PAUSE = 60
 
 # ─── String Helpers ───
 func _ends_with(s, suffix):
@@ -288,6 +292,8 @@ blueprint Response:
             return "Not Found"
         eif self.status_code == 405:
             return "Method Not Allowed"
+        eif self.status_code == 411:
+            return "Length Required"
         eif self.status_code == 413:
             return "Content Too Large"
         eif self.status_code == 429:
@@ -331,32 +337,14 @@ blueprint Response:
 end
 
 # Whether the connection can carry another request after this one: the
-# client asked for keep-alive (the default in HTTP/1.1) and http.read got
-# exactly this request. Extra bytes (a second request sent before the first
-# was answered) or a chunked body would be lost, so those close instead.
-func _web_keep_alive(req):
-    when req.raw is none or req.method == "":
+# client asked for keep-alive (the default in HTTP/1.1). `rest` is what came
+# after the request: a second one sent before the first was answered would be
+# lost, so that closes instead.
+func _web_keep_alive(req, rest):
+    when rest != "" or req.raw is none or req.method == "":
         return false
     end
-    let conn = ""
-    let length = 0
-    for each k in req.headers.keys():
-        let name = k.lower()
-        when name == "connection":
-            conn = req.headers[k].lower()
-        eif name == "content-length":
-            try:
-                length = int(req.headers[k].trim())
-            catch e:
-                return false
-            end
-        eif name == "transfer-encoding":
-            return false
-        end
-    end
-    when req.body.byte_len() != length:
-        return false
-    end
+    let conn = (req.get_header("Connection") ?? "").lower()
     let eol = req.raw.find("\r\n")
     when eol < 0:
         return false
@@ -612,14 +600,17 @@ blueprint Server:
     #                    then to send the headers, and the longest pause
     #                    while it sends the body (10)
     #   max_body         the largest request body in bytes; a larger one is
-    #                    answered with 413 (10 MB)
+    #                    answered with 413 (10 MB). Requests still arriving
+    #                    may hold 100 times that in all, then 503
     #   max_connections  connections open at once, WebSockets and ones
     #                    waiting for a request included; more wait to be
     #                    accepted until one closes (500)
     # At most 100 requests and WebSockets are answered at once, each in its
     # own thread; a connection with a request waiting gets its turn when one
     # of them ends.
-    # Headers over 64 KB are answered with 431.
+    # Headers over 64 KB are answered with 431, a length that is not one
+    # plain Content-Length with 400, and a chunked body with 411. A client
+    # that takes nothing of its answer for 60 seconds is cut off.
     action init(port, host = none):
         self.port = port
         self.host = host
@@ -803,10 +794,17 @@ blueprint Server:
         self.running = true
         self.wake = http.pair()
         # Open connections waiting for a request, by socket: [socket, the
-        # os.time() it is closed at if none has begun, seconds the rest of
-        # the request may take]. One http.wait watches them, the listener and
-        # the wake socket; a thread is taken only when a request arrives.
+        # os.time() it is closed at, seconds the rest of a request may take,
+        # what has arrived of it, and its size (see http.take)]. One http.wait
+        # watches them, the listener and the wake socket; a thread is taken
+        # only when a request has arrived whole.
         self.waiting = {}
+        # Bytes of unfinished requests in there.
+        self.held = 0
+        # Connections whose client has not taken all of its answer: [socket,
+        # the os.time() it is cut off at, the answer, the bytes sent,
+        # whether the connection stays open after it].
+        self.sending = {}
         self.accept_failed = false
         # Once running is false (shutdown() wakes the loop to see it) no
         # connection is taken, and the loop ends when the open ones are
@@ -822,9 +820,19 @@ blueprint Server:
                 watch.push(self.listener)
             end
             let next = none
+            self.held = 0
             for each key in self.waiting.keys():
                 let w = self.waiting[key]
                 watch.push(w[0])
+                self.held = self.held + w[3].byte_len()
+                when next is none or w[1] < next:
+                    next = w[1]
+                end
+            end
+            let senders = []
+            for each key in self.sending.keys():
+                let w = self.sending[key]
+                senders.push(w[0])
                 when next is none or w[1] < next:
                     next = w[1]
                 end
@@ -837,7 +845,7 @@ blueprint Server:
                     ms = 0
                 end
             end
-            let ready = http.wait(watch, ms)
+            let ready = http.wait(watch, ms, senders)
             let now = os.time()
             for each s in ready:
                 when s == self.wake[0]:
@@ -846,13 +854,15 @@ blueprint Server:
                     http.read(s, 1)
                 eif s == self.listener:
                     self._accept(now)
+                eif self.sending.has(str(s)):
+                    self._send_on(str(s), now)
                 otherwise:
-                    self._start(s)
+                    self._collect(s, now)
                 end
             end
             self._expire(now)
             self.slots.acquire()
-            serving = self.running or self.busy > 0 or len(self.waiting) > 0
+            serving = self.running or self.busy > 0 or len(self.waiting) > 0 or len(self.sending) > 0
             when not serving:
                 # A client that connects from now on is refused, not left
                 # waiting; start() listens again.
@@ -876,58 +886,111 @@ blueprint Server:
             self.accept_failed = true
         otherwise:
             self.connections = self.connections + 1
-            self.waiting[str(client)] = [client, now + self.timeout, self.timeout]
+            self.waiting[str(client)] = [client, now + self.timeout, self.timeout, "", -1]
         end
         self.slots.release()
     end
 
-    # A request has begun to arrive on a waiting connection: answer it in
-    # a thread.
-    action _start(client):
-        self.slots.acquire()
+    # More of a request has arrived on a waiting connection, or the client has
+    # closed it: a whole request is answered in a thread.
+    action _collect(client, now):
         let w = self.waiting[str(client)]
+        let got = none
+        try:
+            got = http.take(client, w[3], w[4], self.max_body)
+        catch err:
+            self._refuse_request(client, str(err))
+        end
+        when got is none:
+            self._drop(self.waiting, str(client))
+            return none
+        end
+        when len(got) == 2:
+            # Slow uploads on every connection must not fill the memory.
+            when self.held > _WEB_THREADS * (self.max_body + 65536):
+                self._refuse(client, 503, "Service Unavailable")
+                self._drop(self.waiting, str(client))
+                return none
+            end
+            # The headers get one timeout from their first byte on, and the
+            # body one more from each piece.
+            when w[3] == "" or got[0] >= 0:
+                w[1] = now + w[2]
+            end
+            w[3] = got[1]
+            w[4] = got[0]
+            return none
+        end
+        self.slots.acquire()
         self.waiting.remove(str(client))
         self.busy = self.busy + 1
         self.slots.release()
         try:
-            spawn self.handle_client(client, w[2])
+            spawn self.handle_client(client, got[1], got[2])
         catch err:
             # No thread for it: the program's own threads use up the
             # interpreter's limit.
             show "[GlowWeb] Error: " + str(err)
             self._refuse(client, 503, "Service Unavailable")
             http.close(client)
-            self._done(false)
+            self._done(client, false)
         end
     end
 
-    # Closes the waiting connections whose time has run out.
-    action _expire(now):
-        self.slots.acquire()
-        for each key in self.waiting.keys():
-            let w = self.waiting[key]
-            when w[1] <= now:
-                http.close(w[0])
-                self.waiting.remove(key)
-                self.connections = self.connections - 1
-                self.accept_failed = false
-            end
+    # The client takes data again: send more of its answer.
+    action _send_on(key, now):
+        let w = self.sending[key]
+        let sent = http.give(w[0], w[2], w[3])
+        when sent < 0 or (sent == w[2].byte_len() and not w[4]):
+            self._drop(self.sending, key)
+        eif sent == w[2].byte_len():
+            self.slots.acquire()
+            self.sending.remove(key)
+            self.waiting[key] = [w[0], now + 5, self.timeout, "", -1]
+            self.slots.release()
+        eif sent > w[3]:
+            w[3] = sent
+            w[1] = now + _WEB_SEND_PAUSE
         end
+    end
+
+    # Closes a connection that `held`, waiting or sending, has.
+    action _drop(held, key):
+        self.slots.acquire()
+        http.close(held[key][0])
+        held.remove(key)
+        self.connections = self.connections - 1
+        self.accept_failed = false
         self.slots.release()
     end
 
+    # Closes the connections whose time has run out.
+    action _expire(now):
+        for each held in [self.waiting, self.sending]:
+            for each key in held.keys():
+                when held[key][1] <= now:
+                    self._drop(held, key)
+                end
+            end
+        end
+    end
+
     # A thread has finished with a connection: it stays open (`kept`) for the
-    # next request, unless the server is stopping, or it has been closed.
+    # next request, unless the server is stopping, or it has been closed. When
+    # only `sent` bytes of its answer `text` are sent, the loop sends the rest.
     # The loop is woken when its http.wait must watch something new: this
     # connection, or the listener it left out while no connection could be
     # taken.
-    action _done(kept, client = none):
+    action _done(client, kept, text = "", sent = 0):
         self.slots.acquire()
         self.busy = self.busy - 1
         let wake = not self.running
-        when kept and self.running:
+        when sent < text.byte_len():
+            self.sending[str(client)] = [client, os.time() + _WEB_SEND_PAUSE, text, sent, kept]
+            wake = true
+        eif kept and self.running:
             # Idle for 5 seconds, it is closed.
-            self.waiting[str(client)] = [client, os.time() + 5, self.timeout]
+            self.waiting[str(client)] = [client, os.time() + 5, self.timeout, "", -1]
             wake = true
         otherwise:
             when kept:
@@ -945,59 +1008,50 @@ blueprint Server:
     end
 
     # Answers one request on the connection; with keep-alive it goes back to
-    # wait for the next one.
-    action handle_client(client, seconds):
-        let kept = false
+    # wait for the next one. `rest` is what came after the request.
+    action handle_client(client, raw, rest):
+        let end_state = [false, "", 0]
         try:
-            let raw = self._read(client, seconds)
-            when raw is none:
-                http.close(client)
-            otherwise:
-                kept = self._respond(client, raw)
-            end
+            end_state = self._respond(client, raw, rest)
         finally:
-            self._done(kept, client)
+            self._done(client, end_state[0], end_state[1], end_state[2])
         end
     end
 
-    # The next request on the connection, or none when there is none to
-    # answer: the client closed it, was too slow, or sent one over the
-    # limits, which gets 413 or 431 here.
-    action _read(client, seconds):
-        try:
-            return http.read(client, seconds, self.max_body)
-        catch err:
-            let text = str(err)
-            when text.starts_with("http.read: body"):
-                self._refuse(client, 413, "Content Too Large")
-            eif text.starts_with("http.read: headers"):
-                self._refuse(client, 431, "Request Header Fields Too Large")
-            otherwise:
-                throw err
-            end
-            return none
+    # Answers a request that http.take refused.
+    action _refuse_request(client, why):
+        when why.starts_with("http.read: body"):
+            self._refuse(client, 413, "Content Too Large")
+        eif why.starts_with("http.read: headers"):
+            self._refuse(client, 431, "Request Header Fields Too Large")
+        eif why.contains("Transfer-Encoding"):
+            self._refuse(client, 411, "Length Required")
+        otherwise:
+            self._refuse(client, 400, "Bad Request")
         end
     end
 
-    # Sends an error response that ends the connection.
+    # Sends an error response that ends the connection, without waiting for a
+    # client that does not read.
     action _refuse(client, code, text):
         let res = Response()
         res.status(code).send_json({"error": text})
         res.headers["Connection"] = "close"
-        http.send(client, res.build())
+        http.give(client, res.build(), 0)
     end
 
-    # Answers one request. Returns whether the connection stays open; when
-    # it does not, it has been closed or handed to a WebSocket handler.
-    action _respond(client, raw):
+    # Answers one request. Returns [whether the connection stays open, the
+    # answer, the bytes of it that are sent]; once it is all sent, one that
+    # does not stay open has been closed or handed to a WebSocket handler.
+    action _respond(client, raw, rest):
         let req = Request(raw)
 
         # An upgrade to a WebSocket route: the connection is the handler's.
         when self.ws_routes.has(req.path):
             for each k in req.headers.keys():
                 when k.lower() == "upgrade" and req.headers[k].lower() == "websocket":
-                    self._websocket(client, raw, req)
-                    return false
+                    self._websocket(client, raw + rest, req)
+                    return [false, "", 0]
                 end
             end
         end
@@ -1055,7 +1109,7 @@ blueprint Server:
         self.middleware.run_after(req, res)
 
         # Send response
-        let keep = _web_keep_alive(req)
+        let keep = _web_keep_alive(req, rest)
         for each k in res.headers.keys():
             when k.lower() == "connection":
                 keep = keep and res.headers[k].lower() != "close"
@@ -1067,13 +1121,16 @@ blueprint Server:
         otherwise:
             res.headers["Connection"] = "close"
         end
-        when http.send(client, res.build()) == -1:
-            keep = false
+        let text = res.build()
+        let sent = http.give(client, text, 0)
+        when sent >= 0 and sent < text.byte_len():
+            return [keep, text, sent]
         end
-        when not keep:
+        when sent < 0 or not keep:
             http.close(client)
+            return [false, "", 0]
         end
-        return keep
+        return [true, "", 0]
     end
 
     action shutdown():
