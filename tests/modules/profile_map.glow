@@ -1,0 +1,10 @@
+func increment(x):
+    return x + 1
+end
+let items = [1, 2, 3, 4]
+repeat 100 times:
+    items.map(increment)
+end
+debug.profile_start()
+show items.map(increment)
+debug.profile_stop()

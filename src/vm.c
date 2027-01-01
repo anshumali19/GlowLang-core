@@ -4873,7 +4873,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
 
     l_OP_TRACE_ENTER: {
         Trace *t = (Trace*)pc->trace;
-        if (!t || !t->jit_code) {
+        if (glow_nojitexec || !t || !t->jit_code) {
             pc->op = pc->original_op;
             DISPATCH_CURRENT();
         }

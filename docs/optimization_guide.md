@@ -41,9 +41,10 @@ program runs, on x86-64 and ARM64. There is nothing to turn on and no need to
 | `fib(32)`, recursive | 268 ms | 58 ms |
 | adding up a list | 109 ms | 25 ms |
 
-(`GLOW_NOJITEXEC=1` runs a program without compiled code, to compare or to
-look for a bug.) [Runtime internals](runtime_internals.md) describes when and
-how it compiles.
+`GLOW_NOJITEXEC=1` runs a program in the interpreter. Profiling also uses the
+interpreter, including for callbacks such as the function passed to `list.map`
+that may already have compiled code. [Runtime internals](runtime_internals.md)
+describes when and how GlowLang compiles.
 
 ## Use the built-in that does the whole job
 
