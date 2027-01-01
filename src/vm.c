@@ -1585,7 +1585,7 @@ const char *op_names[] = {
     "FOR_EACH", "FOR_EACH_PAIR", "STOP", "SKIP", "POP", "PUSH_SCOPE", "POP_SCOPE",
     "STORE_LET", "LOAD_LOCAL", "STORE_LOCAL", "DICT_KEYS", "DICT_VALUES", "DICT_HAS",
     "DICT_REMOVE", "DICT_MERGE", "MATH_ABS", "MATH_MIN", "MATH_MAX", "MATH_ROUND",
-    "MATH_FLOOR", "MATH_CEIL", "MATH_SQRT", "STR_UPPER", "STR_LOWER", "STR_TRIM",
+    "MATH_FLOOR", "MATH_CEIL", "MATH_SQRT", "MATH_CALL", "STR_UPPER", "STR_LOWER", "STR_TRIM",
     "STR_FIND", "STR_REPLACE", "STR_STARTSWITH", "STR_ENDSWITH", "STR_SPLIT",
     "LIST_PUSH", "LIST_POP", "LIST_INSERT", "LIST_REMOVE", "LIST_CONTAINS", "LIST_SORT",
     "LIST_REVERSE", "FILE_READ", "FILE_WRITE", "FILE_APPEND", "JOIN_TEXT", "LIST_COMP",
@@ -3200,7 +3200,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         &&l_OP_PUSH_SCOPE, &&l_OP_POP_SCOPE, &&l_OP_STORE_LET,
         &&l_OP_LOAD_LOCAL, &&l_OP_STORE_LOCAL,
         &&l_OP_DICT_KEYS, &&l_OP_DICT_VALUES, &&l_OP_DICT_HAS, &&l_OP_DICT_REMOVE, &&l_OP_DICT_MERGE,
-        &&l_OP_MATH_ABS, &&l_OP_MATH_MIN, &&l_OP_MATH_MAX, &&l_OP_MATH_ROUND, &&l_OP_MATH_FLOOR, &&l_OP_MATH_CEIL, &&l_OP_MATH_SQRT,
+        &&l_OP_MATH_ABS, &&l_OP_MATH_MIN, &&l_OP_MATH_MAX, &&l_OP_MATH_ROUND, &&l_OP_MATH_FLOOR, &&l_OP_MATH_CEIL, &&l_OP_MATH_SQRT, &&l_OP_MATH_CALL,
         &&l_OP_STR_UPPER, &&l_OP_STR_LOWER, &&l_OP_STR_TRIM, &&l_OP_STR_FIND, &&l_OP_STR_REPLACE, &&l_OP_STR_STARTSWITH, &&l_OP_STR_ENDSWITH, &&l_OP_STR_SPLIT,
         &&l_OP_LIST_PUSH, &&l_OP_LIST_POP, &&l_OP_LIST_INSERT, &&l_OP_LIST_REMOVE, &&l_OP_LIST_CONTAINS, &&l_OP_LIST_SORT, &&l_OP_LIST_REVERSE,
         &&l_OP_FILE_READ, &&l_OP_FILE_WRITE, &&l_OP_FILE_APPEND,
@@ -3339,6 +3339,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
         case OP_MATH_FLOOR: goto l_OP_MATH_FLOOR; \
         case OP_MATH_CEIL: goto l_OP_MATH_CEIL; \
         case OP_MATH_SQRT: goto l_OP_MATH_SQRT; \
+        case OP_MATH_CALL: goto l_OP_MATH_CALL; \
         case OP_STR_UPPER: goto l_OP_STR_UPPER; \
         case OP_STR_LOWER: goto l_OP_STR_LOWER; \
         case OP_STR_TRIM: goto l_OP_STR_TRIM; \
@@ -4813,6 +4814,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     l_OP_MATH_FLOOR: pc++; goto l_DISPATCH;
     l_OP_MATH_CEIL: pc++; goto l_DISPATCH;
     l_OP_MATH_SQRT: pc++; goto l_DISPATCH;
+    l_OP_MATH_CALL: pc++; goto l_DISPATCH;
     l_OP_STR_UPPER: pc++; goto l_DISPATCH;
     l_OP_STR_LOWER: pc++; goto l_DISPATCH;
     l_OP_STR_TRIM: pc++; goto l_DISPATCH;

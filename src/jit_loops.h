@@ -43,7 +43,8 @@
    (loop_widen). Nothing it does can be seen from outside, so when something
    in it cannot be done, the ordinary code makes the call from its start. The
    built-in min, max, abs, len, int, floor, ceil and round are such functions too (loop_builtins),
-   and math.sqrt, float, ord and chr; those in a module are called as math.floor(x) as well. A
+   and math.sqrt, float, ord and chr; those in a module are called as math.floor(x) as well. For
+   math.sin, cos, tan, exp and log the copy calls the C library (lc_math). A
    module field can supply a guarded value. List contents are still read at each use.
 
    This part finds out what the copy needs to know; jit_loops_x64.h and
@@ -173,6 +174,9 @@ enum LoopWhole { WHOLE_INT, WHOLE_FLOOR, WHOLE_CEIL, WHOLE_ROUND };   /* toward 
 static Instruction loop_int[] = LOOP_WHOLE(WHOLE_INT), loop_floor[] = LOOP_WHOLE(WHOLE_FLOOR), loop_ceil[] = LOOP_WHOLE(WHOLE_CEIL), loop_round[] = LOOP_WHOLE(WHOLE_ROUND);
 #define LOOP_ONE(does) { {.op = does, .r0 = 1, .r1 = 0}, {.op = OP_RETURN, .r0 = 1} }
 static Instruction loop_len[] = LOOP_ONE(OP_LEN), loop_sqrt[] = LOOP_ONE(OP_MATH_SQRT), loop_float[] = LOOP_ONE(OP_TO_FLOAT), loop_ord[] = LOOP_ONE(OP_ORD), loop_chr[] = LOOP_ONE(OP_CHR);
+static double (*const loop_math[])(double) = { sin, cos, tan, exp, log };   /* what stdlib.c and corelib.c call too */
+#define LOOP_MATH(k) { {.op = OP_MATH_CALL, .r0 = 1, .r1 = 0, .arg = k}, {.op = OP_RETURN, .r0 = 1} }
+static Instruction loop_sin[] = LOOP_MATH(0), loop_cos[] = LOOP_MATH(1), loop_tan[] = LOOP_MATH(2), loop_exp[] = LOOP_MATH(3), loop_log[] = LOOP_MATH(4);
 #define LOOP_BODY(code_, regs) { .code = code_, .count = sizeof(code_) / sizeof(*code_), .local_count = regs }
 static const struct { Value (*func)(int argc, Value *args); int argc; Bytecode body; } loop_builtins[] = {
     { core_min, 2, LOOP_BODY(loop_min, 3) }, { core_max, 2, LOOP_BODY(loop_max, 3) },
@@ -181,6 +185,8 @@ static const struct { Value (*func)(int argc, Value *args); int argc; Bytecode b
     { math_ceil, 1, LOOP_BODY(loop_ceil, 2) }, { math_round, 1, LOOP_BODY(loop_round, 2) },
     { math_sqrt, 1, LOOP_BODY(loop_sqrt, 2) }, { core_float, 1, LOOP_BODY(loop_float, 2) },
     { core_ord, 1, LOOP_BODY(loop_ord, 2) }, { core_chr, 1, LOOP_BODY(loop_chr, 2) },
+    { math_sin, 1, LOOP_BODY(loop_sin, 2) }, { math_cos, 1, LOOP_BODY(loop_cos, 2) }, { math_tan, 1, LOOP_BODY(loop_tan, 2) },
+    { math_exp, 1, LOOP_BODY(loop_exp, 2) }, { math_log, 1, LOOP_BODY(loop_log, 2) },
 };
 
 /* Fills in c for what the module that instruction load loads from a global has under this name; 0 when that is nothing. */
@@ -446,7 +452,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_WHOLE:
             o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->numbers = 1;
             return 1;
-        case OP_MATH_SQRT:
+        case OP_MATH_SQRT: case OP_MATH_CALL:
             o->w = p->r0; o->result = LV_NUM; o->n = 1; o->r[0] = p->r1; o->numbers = 1;
             return l->floats;
         case OP_TO_FLOAT:   /* not a result: 2.0 stays a float */
@@ -1150,6 +1156,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
 static void lc_count(JITBuffer *b, int store, int m, int r);   /* the next number of the Counter in R[r]: into register m, or from there */
 static void lc_class(LoopCode *c, int object, intptr_t number);   /* fails unless object is of this class */
 static void lc_field(LoopCode *c, int object, const Instruction *p);   /* the values of object's fields into LC_SPARE, once it is known to have p's */
+static void lc_math(LoopCode *c, double (*fn)(double), int from);   /* 0 = fn(from) */
 static int lc_enter(LoopCode *c, const unsigned int *misses);   /* 0: too few floating-point registers */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses);
 
@@ -1402,6 +1409,21 @@ static uint64_t lc_live_inside(const LoopCode *c, int i) {
     return live;
 }
 
+/* The CPU registers (or the floating-point ones) whose values are still needed when this
+   instruction is done, or when it fails and the ordinary code makes the call; returns how many. */
+static int lc_in_use(const LoopCode *c, int floats, int *regs) {
+    const LoopPlan *l = c->l;
+    uint64_t live = loop_live_after(l, c->i) | l->live[l->start ? l->start[c->i] : c->i], seen = 0;
+    int n = 0;
+    for (int v = 0; v < l->n; v++) {
+        int s = lc_source(c, v), home = c->home[s];
+        if (!(live & loop_bit(v)) || home < 0 || (l->kind[s] == LV_NUM) != floats || seen >> home & 1) continue;
+        seen |= (uint64_t)1 << home;
+        regs[n++] = home;
+    }
+    return n;
+}
+
 /* What was written in for call or field k is right when LC_RESULT and LC_SPARE
    are the same after each step; 0 when there are no more. */
 static int lc_callee(LoopCode *c, int k, int step) {
@@ -1533,6 +1555,12 @@ static int lc_instruction(LoopCode *c, int i) {
             lc_set(c, live, w);
             return 1;
         }
+        case OP_MATH_CALL:   /* without a finite result the ordinary code makes the call, and raises the error */
+            lc_math(c, loop_math[p->arg], lc_number(c, 0, v[0]));
+            lc_fail(c, lc_exponent(c->buf, 0, EXPONENT_ALL));
+            if (lc_given(c, w)) lc_imm(c->buf, LC_RESULT, (int64_t)value_int(0));
+            lc_set_number(c, live, w);
+            return 1;
         case OP_TO_FLOAT:
             lc_float(c->buf, 0, lc_number(c, 0, v[0]));
             lc_bits(c->buf, LC_RESULT, 0);

@@ -106,6 +106,8 @@ static inline uint32_t a64_br(int rn) { return 0xD61F0000u | (A64_R(rn) << 5); }
 static inline uint32_t a64_ret(void) { return 0xD65F03C0u; }
 
 /* Scalar double precision */
+static inline uint32_t a64_str_d(int dt, int rn, uint32_t off) { return 0xFD000000u | ((off / 8) << 10) | (A64_R(rn) << 5) | A64_R(dt); }
+static inline uint32_t a64_ldr_d(int dt, int rn, uint32_t off) { return 0xFD400000u | ((off / 8) << 10) | (A64_R(rn) << 5) | A64_R(dt); }
 static inline uint32_t a64_fmov_d_x(int dd, int xn) { return 0x9E670000u | (A64_R(xn) << 5) | A64_R(dd); }
 static inline uint32_t a64_fmov_x_d(int xd, int dn) { return 0x9E660000u | (A64_R(dn) << 5) | A64_R(xd); }
 static inline uint32_t a64_scvtf(int dd, int xn) { return 0x9E620000u | (A64_R(xn) << 5) | A64_R(dd); }

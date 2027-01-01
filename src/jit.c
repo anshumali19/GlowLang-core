@@ -1,5 +1,6 @@
 #include "jit.h"
 #include "opt.h"
+#include <math.h>
 #ifndef _WIN32
 #include <sys/mman.h>
 #else
