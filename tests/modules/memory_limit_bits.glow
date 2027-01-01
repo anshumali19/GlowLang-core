@@ -1,0 +1,4 @@
+# Run by tests/test_out_of_memory.glow with little memory.
+let a = 1 << 60000000
+let more = [a + i for each i in range(4)]
+show (a ^ 1) > a

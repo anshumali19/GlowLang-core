@@ -1479,7 +1479,7 @@ StackTrace *stack_trace_from_text(const char *text) {
 }
 char *stack_trace_text(const StackTrace *t) {
     if (t->text) return strdup(t->text);
-    char *buf = malloc(((size_t)t->shown + 3) * 256);
+    char *buf = glow_must(malloc(((size_t)t->shown + 3) * 256));
     buf[0] = '\0';
     strcat(buf, "Stack Trace:\n");
     for (int i = 0; i < t->shown; i++) {
@@ -2030,7 +2030,7 @@ static char *module_text(const char *path, const char *importer, const char **fi
     char *text;
     *file = path;
     if (packed) {
-        text = malloc(len + 1);
+        text = glow_must(malloc(len + 1));
         memcpy(text, packed, len);
     } else {
         const char *local = locked_module("Glow.lock", 3, path);
@@ -2043,7 +2043,7 @@ static char *module_text(const char *path, const char *importer, const char **fi
             snprintf(err, errn, "File too large or invalid: %s", path);
             return NULL;
         }
-        text = malloc((size_t)sz + 1);
+        text = glow_must(malloc((size_t)sz + 1));
         len = fread(text, 1, (size_t)sz, f);
         fclose(f);
     }

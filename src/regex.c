@@ -444,7 +444,7 @@ static int rx_gen(RxCompiler *rc, RxNode *n) {
                 else { rc->prog[split].x = out; rc->prog[split].y = body; }
             } else {
                 int opt = n->max - n->min;
-                int *splits = malloc(sizeof(int) * (size_t)(opt > 0 ? opt : 1));
+                int *splits = glow_must(malloc(sizeof(int) * (size_t)(opt > 0 ? opt : 1)));
                 for (int i = 0; i < opt; i++) {
                     splits[i] = rx_emit(rc, RX_SPLIT, 0, 0, 0);
                     if (splits[i] < 0) { free(splits); return 0; }
@@ -648,7 +648,7 @@ GlowRegex *glow_regex_compile(const char *pattern, char *err, size_t errlen) {
     re->ngroups = rc.ngroups;
     re->names = rc.names;
     re->anchored = rc.nprog > 0 && rc.prog[0].op == RX_BOL;
-    re->split_id = malloc(sizeof(int) * (size_t)rc.nprog);
+    re->split_id = glow_must(malloc(sizeof(int) * (size_t)rc.nprog));
     for (int i = 0; i < rc.nprog; i++) re->split_id[i] = rc.prog[i].op == RX_SPLIT ? re->nsplit++ : -1;
     rx_compiler_free(&rc, 1);
     if (!re->anchored) rx_find_first(re);
@@ -681,10 +681,10 @@ int glow_regex_each(const GlowRegex *re, const char *text, int len, int limit,
     RxMatcher m;
     memset(&m, 0, sizeof(m));
     m.re = re; m.text = text; m.len = len;
-    m.visited = calloc((size_t)re->nsplit * (size_t)(len + 1) / 8 + 1, 1);
+    m.visited = glow_must(calloc((size_t)re->nsplit * (size_t)(len + 1) / 8 + 1, 1));
     m.stack_cap = 64;
-    m.stack = malloc(sizeof(RxState) * (size_t)m.stack_cap);
-    int *caps = malloc(sizeof(int) * (size_t)(2 * (re->ngroups + 1)));
+    m.stack = glow_must(malloc(sizeof(RxState) * (size_t)m.stack_cap));
+    int *caps = glow_must(malloc(sizeof(int) * (size_t)(2 * (re->ngroups + 1))));
     int count = 0, pos = 0;
     while (pos <= len && (limit <= 0 || count < limit)) {
         if (!rx_exec(&m, pos, caps)) break;
