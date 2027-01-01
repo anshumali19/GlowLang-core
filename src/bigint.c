@@ -455,6 +455,25 @@ double bigint_to_double(BigInt *b) {
     return b->neg ? -d : d;
 }
 
+/* a / b as the nearest double, rounded once (b must not be 0).
+   shortcut: a result next to the smallest double with full precision, about
+   2^-1022, can be rounded twice. */
+double bigint_divide(BigInt *a, BigInt *b) {
+    if (a->nlimbs == 1 && a->limbs[0] == 0) return 0.0;
+    int64_t up = ((int64_t)b->nlimbs - a->nlimbs) * 32 + __builtin_clz(a->limbs[a->nlimbs - 1]) - __builtin_clz(b->limbs[b->nlimbs - 1]) + 66;
+    if (up > 1076) up = 1076;   /* no double needs more places */
+    BigInt *q, *r;
+    if (up > 0) a = bigint_mul(a, bigint_pow2(up));
+    else if (up < 0) b = bigint_mul(b, bigint_pow2(-up));
+    int neg = a->neg != b->neg;
+    if (a->neg) a = bigint_negate(a);
+    if (b->neg) b = bigint_negate(b);
+    bigint_floor_divmod(a, b, &q, &r);
+    if (r->nlimbs > 1 || r->limbs[0]) q->limbs[0] |= 1;   /* not exact: no tie */
+    double d = ldexp(bigint_to_double(q), (int)-up);
+    return neg ? -d : d;
+}
+
 /* Divides the wl limbs of w by 10^9 times over, in one pass: each division
    takes the digit of the one before, so the processor works on them together. */
 static inline void bi_by_billions(uint32_t *w, int wl, uint64_t *rem, int times) {
