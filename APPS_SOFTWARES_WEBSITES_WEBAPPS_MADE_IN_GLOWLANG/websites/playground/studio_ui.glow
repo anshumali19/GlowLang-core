@@ -2096,7 +2096,7 @@ html, body {
       const errText = (data.stderr || data.error || '').trim();
       if (data.timed_out) {
         stderrEl.classList.remove('hidden');
-        stderrEl.textContent = (errText ? errText + '\n' : '') + 'Stopped: the program ran past the time limit. Look for a loop that never ends.';
+        stderrEl.textContent = (errText ? errText + '\n' : '') + 'Stopped at the time limit. The program needs more time than the playground gives it, or has a loop that never ends.';
         exitBadge.className = 'badge err';
         exitBadge.textContent = 'TIMEOUT';
       } else if (errText) {
