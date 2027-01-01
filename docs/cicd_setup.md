@@ -29,7 +29,7 @@ jobs:
 ```
 
 To stay on one version, replace `latest/download` with
-`download/v1.17.5` or whichever release you use.
+`download/v1.17.6` or whichever release you use.
 
 ## This repository
 
