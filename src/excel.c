@@ -237,9 +237,20 @@ static const char *save(const char *path, List *list, int count, const ExcelRow 
     int cleanup_failed = error && !DeleteFileW(temp);
     free(dest);
 #else
-    if (!error && link(temp, path))
-        error = errno == EEXIST ? EXCEL_EXISTS : "excel: could not publish workbook";
-    int cleanup_failed = unlink(temp) != 0;
+    int moved = 0;
+    if (!error && link(temp, path)) {
+        /* USB sticks and some network folders have no hard links. Take the
+           name with a new empty file there, so that an existing one is still
+           never replaced, and move the workbook over it. */
+        int fresh = errno == EEXIST ? -1 : open(path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0664);
+        if (fresh >= 0) {
+            close(fresh);
+            moved = rename(temp, path) == 0;
+            if (!moved) unlink(path);
+        }
+        if (!moved) error = fresh < 0 && errno == EEXIST ? EXCEL_EXISTS : "excel: could not publish workbook";
+    }
+    int cleanup_failed = !moved && unlink(temp) != 0;
 #endif
     if (cleanup_failed) {
         /* A row error can already be in message. Append without copying
