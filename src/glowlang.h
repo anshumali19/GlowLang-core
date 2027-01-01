@@ -118,7 +118,6 @@ typedef struct Instance Instance;
 typedef struct BoundMethod BoundMethod;
 typedef struct Trait Trait;
 typedef struct NativeFunc NativeFunc;
-typedef struct Shape Shape;
 typedef struct Node Node;
 typedef struct Bytecode Bytecode;
 typedef struct Instruction Instruction;
@@ -135,7 +134,7 @@ typedef struct {
  *  GC & OBJECTS
  * ================================================================ */
 typedef enum {
-    OBJ_STRING, OBJ_ROPE, OBJ_LIST, OBJ_DICT, OBJ_CLOSURE, OBJ_CLASS, OBJ_INSTANCE, OBJ_BOUND_METHOD, OBJ_SHAPE, OBJ_TRAIT, OBJ_NATIVE_FUNC, OBJ_PACKED_ARRAY, OBJ_ITERATOR, OBJ_STRING_BUILDER, OBJ_BIGINT, OBJ_SQLITE_ITER, OBJ_SQLITE_HANDLE,
+    OBJ_STRING, OBJ_ROPE, OBJ_LIST, OBJ_DICT, OBJ_CLOSURE, OBJ_CLASS, OBJ_INSTANCE, OBJ_BOUND_METHOD, OBJ_TRAIT, OBJ_NATIVE_FUNC, OBJ_PACKED_ARRAY, OBJ_ITERATOR, OBJ_STRING_BUILDER, OBJ_BIGINT, OBJ_SQLITE_ITER, OBJ_SQLITE_HANDLE,
     OBJ_SET,
     OBJ_GENERATOR,
     OBJ_LOCK,
@@ -1058,22 +1057,23 @@ struct Trait {
     Dict *methods;
 };
 
-struct Shape {
-    GCObject obj;
-    struct Shape *parent;
-    const char *name;
-    int offset;
-    Dict *transitions;
-};
+/* The fields of a class's objects in the order they are first set, with the
+   index over them: an object holds only its values while it sets the same
+   fields in the same order. Keys are shared strings, which live for good. */
+#define LAYOUT_FIELDS 32
+typedef struct FieldLayout {
+    int used;
+    Value keys[LAYOUT_FIELDS];
+    int32_t index[2 * LAYOUT_FIELDS];
+} FieldLayout;
 
 struct Class {
     GCObject obj;
     const char *name;
     struct Class *parent;
     Dict *methods;
-    Shape *root_shape;
-    Shape *stable_shape;
-    int instances_created;
+    FieldLayout *layout;
+    int own_keys;       /* its objects do not fit the layout: each gets keys of its own */
     int field_hint;     /* most fields an instance has had: new ones start that big */
     Value init_method;  /* class_init_method's cache, valid while init_epoch == glow_vm->method_epoch */
     unsigned init_epoch;
@@ -1121,14 +1121,18 @@ struct Dict {
 #define DICT_REMOVED (-2)
 
 /* An instance's fields are a dict embedded in the instance (properties
-   points at `fields`), and the dict's first slots follow the instance in
-   the same allocation, so creating an object is one GC allocation. The
+   points at `fields`), so creating an object is one GC allocation. While
+   `slots` is not 0 the values follow the instance, with room for that many,
+   keys and index are those of the class's layout, and `capacity` is the
+   number of fields set: that is how far the keys count for this object.
+   Else the keys are its own, as in any dict. The
    embedded dict is not a GC object of its own: the instance traces and
    frees it. Nothing hands `properties` out as a value. */
 struct Instance {
     GCObject obj;
     struct Class *klass;
     Dict *properties;
+    int slots;
     struct Dict fields;     /* must stay last: its inline slots follow it */
 };
 void dict_init(Dict *d, int sz);
@@ -1713,6 +1717,7 @@ Value class_init_method(Class *k);
 Instance* instance_new(Class *c);
 Value instance_get(Instance *inst, const char *name);
 void instance_set(Instance *inst, const char *name, Value val);
+int instance_field(Instance *inst, const char *name);
 void instance_set_cached(Instance *inst, const char *n, Value v, Instruction *pc);
 Trait* trait_new(const char *name);
 Value bound_method_new(Value inst, FuncEntry *fe);

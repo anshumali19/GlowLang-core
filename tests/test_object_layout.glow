@@ -1,0 +1,183 @@
+# Objects of a class share the names of their fields while they set them in the same order.
+blueprint Point:
+    action init(x, y):
+        self.x = x
+        self.y = y
+    end
+    action note():
+        return "the method"
+    end
+    action total():
+        return self.x + self.y
+    end
+end
+
+# The class has seen `note` and `z`; an object that did not set them must not have them.
+let full = Point(1, 2)
+full.note = "a field"
+full.z = 3
+let plain = Point(4, 5)
+show full.note, full.z, plain.note(), plain.total()
+func read_z(points):
+    let sum = 0
+    every p in points:
+        sum = sum + p.z
+    end
+    return sum
+end
+let many = []
+every i from 1 to 400:
+    let p = Point(i, i)
+    p.note = i
+    p.z = i
+    many.append(p)
+end
+show read_z(many), read_z(many)
+many.append(plain)
+try:
+    show read_z(many)
+catch e:
+    show e
+end
+try:
+    show plain.z
+catch e:
+    show e
+end
+plain.z = 7
+show plain.z, plain.note(), read_z(many)
+
+# Another order, and a field set again before the next one.
+blueprint Mixed:
+    action init(i):
+        when i % 2 == 0:
+            self.a = i
+            self.b = -i
+        otherwise:
+            self.b = -i
+            self.a = i
+        end
+        self.a = self.a * 2
+        self.c = str(i)
+    end
+end
+let sum = 0
+let mixed = []
+every i from 1 to 300:
+    mixed.append(Mixed(i))
+end
+every m in mixed:
+    sum = sum + m.a + m.b + len(m.c)
+end
+show sum, mixed[0].a, mixed[1].b, mixed[298].c
+
+# More fields than the shared layout holds, added in methods long after init.
+blueprint Wide:
+    action init(i):
+        self.f0 = i
+    end
+    action grow(i):
+        self.f1 = i + 1
+        self.f2 = i + 2
+        self.f3 = i + 3
+        self.f4 = i + 4
+        self.f5 = i + 5
+        self.f6 = i + 6
+        self.f7 = i + 7
+        self.f8 = i + 8
+        self.f9 = i + 9
+        self.f10 = i + 10
+        self.f11 = i + 11
+        self.f12 = i + 12
+        self.f13 = i + 13
+        self.f14 = i + 14
+        self.f15 = i + 15
+        self.f16 = i + 16
+        self.f17 = i + 17
+        self.f18 = i + 18
+        self.f19 = i + 19
+        self.f20 = i + 20
+        self.f21 = i + 21
+        self.f22 = i + 22
+        self.f23 = i + 23
+        self.f24 = i + 24
+        self.f25 = i + 25
+        self.f26 = i + 26
+        self.f27 = i + 27
+        self.f28 = i + 28
+        self.f29 = i + 29
+        self.f30 = i + 30
+        self.f31 = i + 31
+        self.f32 = i + 32
+        self.f33 = i + 33
+        self.f34 = i + 34
+        self.f35 = i + 35
+        self.f36 = i + 36
+        self.f37 = i + 37
+        self.f38 = i + 38
+        self.f39 = i + 39
+    end
+    action check():
+        return self.f0 + self.f1 + self.f2 + self.f3 + self.f4 + self.f5 + self.f6 + self.f7 + self.f8 + self.f9 + self.f10 + self.f11 + self.f12 + self.f13 + self.f14 + self.f15 + self.f16 + self.f17 + self.f18 + self.f19 + self.f20 + self.f21 + self.f22 + self.f23 + self.f24 + self.f25 + self.f26 + self.f27 + self.f28 + self.f29 + self.f30 + self.f31 + self.f32 + self.f33 + self.f34 + self.f35 + self.f36 + self.f37 + self.f38 + self.f39
+    end
+end
+let wide = []
+every i from 1 to 20:
+    let w = Wide(i)
+    w.grow(i)
+    wide.append(w)
+end
+sum = 0
+every w in wide:
+    sum = sum + w.check()
+end
+show sum, wide[19].f39
+
+# A class made from another has a layout of its own.
+blueprint Deep extends Point:
+    action init(x):
+        self.depth = x
+        self.x = x
+        self.y = 1
+    end
+end
+let deep = Deep(10)
+show deep.total(), deep.depth, Point(8, 9).total()
+
+# A function kept in a field, set by some objects only.
+func twice(n):
+    return n * 2
+end
+blueprint Button:
+    action init(i):
+        self.id = i
+        when i > 1:
+            self.on_click = twice
+        end
+    end
+end
+show Button(2).on_click(21)
+try:
+    Button(1).on_click(21)
+catch e:
+    show e
+end
+
+# Values stay alive through many collections, in new objects and in old ones.
+let old = []
+every i from 1 to 2000:
+    old.append(Point("x" + str(i), [i]))
+end
+every k from 1 to 30:
+    every i from 0 to 1999:
+        old[i].y = [i, k]
+        let junk = Point(str(i), [k])
+    end
+end
+let right = 0
+every i from 0 to 1999:
+    when old[i].x == "x" + str(i + 1) and old[i].y[0] == i and old[i].y[1] == 30:
+        right = right + 1
+    end
+end
+show right

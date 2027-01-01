@@ -1756,7 +1756,7 @@ Value glow_get_property(Value o, const char *n, Instruction *pc, int *missing) {
         if (idx >= 0 && idx < d->capacity && GET_TYPE(d->keys[idx]) == VAL_STRING && pc->cache[0].key == (void*)(uintptr_t)(d->keys[idx] & MASK_PAYLOAD)) {
             v = d->values[idx];
         } else {
-            int new_idx = dict_get_idx(d, n);
+            int new_idx = instance_field(inst, n);
             if (new_idx != -1) {
                 if (pc) {
                     pc->cache[0].val = new_idx + 1;
@@ -4319,8 +4319,8 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
                 if (!fe) {
                     // No method by this name: fall back to a callable instance field
                     // (e.g. a handler stored on the object and invoked as obj.handler(...)).
-                    Value field = dict_get(inst->properties, mname);
-                    if (GET_TYPE(field) != VAL_NONE) fallback_callee = field;
+                    int e = instance_field(inst, mname);
+                    if (e >= 0 && GET_TYPE(inst->properties->values[e]) != VAL_NONE) fallback_callee = inst->properties->values[e];
                 }
             }
         }
