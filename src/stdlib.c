@@ -5217,13 +5217,18 @@ static int http_exchange(const HttpUrl *u, const char *method, const char *extra
     size_t body_start = hlen + 4;
     hb_add(&r->body, resp.p + body_start, resp.n - body_start);
     free(resp.p);
+    /* These have no body, and may still say how long it would be. */
+    if (strcmp(method, "HEAD") == 0 || r->status == 204 || r->status == 304) return 1;
     char val[256];
     if (http_header(r->headers_raw.p, "Transfer-Encoding", val, sizeof(val)) && strstr(val, "chunked")) {
         if (!http_dechunk(&r->body)) { snprintf(err, errsz, "%s sent a malformed chunked body", u->host); return 0; }
     } else if (http_header(r->headers_raw.p, "Content-Length", val, sizeof(val))) {
-        size_t cl = (size_t)strtoull(val, NULL, 10);
-        if (cl < r->body.n) { r->body.n = cl; r->body.p[cl] = '\0'; }
-        else if (cl > r->body.n && timed_out) { snprintf(err, errsz, "%s stopped sending before the end of the body (timed out)", u->host); return 0; }
+        char *end;
+        size_t cl = (size_t)strtoull(val, &end, 10);
+        if (!isdigit((unsigned char)val[0]) || end[strspn(end, " \t")]) { snprintf(err, errsz, "%s sent a malformed Content-Length", u->host); return 0; }
+        if (cl > r->body.n) { snprintf(err, errsz, "%s stopped sending before the end of the body%s", u->host, timed_out ? " (timed out)" : ""); return 0; }
+        r->body.n = cl;
+        r->body.p[cl] = '\0';
     }
     return 1;
 }
