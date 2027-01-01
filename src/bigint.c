@@ -310,15 +310,15 @@ static inline void bi_by_billions(uint32_t *w, int wl, uint64_t *rem, int times)
 
 char* bigint_to_new_string(BigInt *b) {
     if (b->nlimbs == 1 && b->limbs[0] == 0) {
-        char *s = (char*)malloc(2);
+        char *s = (char*)glow_must(malloc(2));
         s[0] = '0'; s[1] = '\0';
         return s;
     }
     /* Worst-case decimal length is nlimbs*10 (2^32 < 10^10), and the last
        pass may add zeros. */
     size_t cap = (size_t)b->nlimbs * 10 + 4 * 9 + 2;
-    char *buf = (char*)malloc(cap + 1);
-    uint32_t *w = (uint32_t*)malloc(sizeof(uint32_t) * (size_t)b->nlimbs);
+    char *buf = (char*)glow_must(malloc(cap + 1));
+    uint32_t *w = (uint32_t*)glow_must(malloc(sizeof(uint32_t) * (size_t)b->nlimbs));
     int wl = b->nlimbs;
     for (int i = 0; i < wl; i++) w[i] = b->limbs[i];
     int tlen = 0;
@@ -371,8 +371,7 @@ static void bi_twos(const BigInt *a, uint32_t *out, int n) {
    a negative number behaves as two's complement with endless sign bits. */
 BigInt* bigint_bitop(BigInt *a, BigInt *b, char op) {
     int n = (a->nlimbs > b->nlimbs ? a->nlimbs : b->nlimbs) + 1;
-    uint32_t *x = malloc(sizeof(uint32_t) * (size_t)n * 2);
-    if (!x) return bigint_from_int64(0);
+    uint32_t *x = glow_must(malloc(sizeof(uint32_t) * (size_t)n * 2));
     uint32_t *y = x + n;
     bi_twos(a, x, n);
     bi_twos(b, y, n);

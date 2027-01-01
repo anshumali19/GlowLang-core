@@ -2805,7 +2805,7 @@ static Value native_pairs_flat(int argc, Value *args) {
 static Value native_input(int argc, Value *args) {
     if (argc >= 1 && GET_TYPE(args[0]) != VAL_NONE) { print_value(args[0]); fflush(stdout); }
     size_t cap = 256, len = 0;
-    char *buf = malloc(cap);
+    char *buf = glow_must(malloc(cap));
     int c, got = 0, newline = 0;
     glow_gil_release();
     while ((c = fgetc(stdin)) != EOF) {
@@ -2953,7 +2953,7 @@ static Value native_glow_slice(int argc, Value *args) {
         starts[len] = n;
         int64_t i = slice_clamp(a, ga, len, step, 1), stop = slice_clamp(b, gb, len, step, 0);
         size_t cap = 16, used = 0;
-        char *buf = malloc(cap);
+        char *buf = glow_must(malloc(cap));
         for (; step > 0 ? i < stop : i > stop; i += step) {
             size_t cl = starts[i + 1] - starts[i];
             if (used + cl + 1 > cap) {
@@ -3223,7 +3223,7 @@ Value glow_format_value(Value v, const char *spec) {
             snprintf(f, sizeof f, "%%.*%c", conv);
             /* 'f' of a large number writes all its digits: ask for the size first. */
             int need = isnan(x) || isinf(x) ? 4 : snprintf(NULL, 0, f, pr, x);
-            body = malloc((size_t)need + 2);   /* and a '%' */
+            body = glow_must(malloc((size_t)need + 2));   /* and a '%' */
             if (isnan(x)) strcpy(body, "nan");
             else if (isinf(x)) strcpy(body, x < 0 ? "-inf" : "inf");
             else snprintf(body, (size_t)need + 1, f, pr, x);
@@ -3236,7 +3236,7 @@ Value glow_format_value(Value v, const char *spec) {
             while (*end && isdigit((unsigned char)*end)) end++;
             size_t digits = (size_t)(end - body);
             if (digits > 3) {
-                char *grouped = malloc(strlen(body) + digits / 3 + 1);
+                char *grouped = glow_must(malloc(strlen(body) + digits / 3 + 1));
                 size_t o = 0;
                 for (size_t i = 0; i < digits; i++) { if (i && (digits - i) % 3 == 0) grouped[o++] = group; grouped[o++] = body[i]; }
                 strcpy(grouped + o, end);
@@ -3250,7 +3250,7 @@ Value glow_format_value(Value v, const char *spec) {
     const char *signs = neg ? "-" : (is_num && type != 's' && sign == '+') ? "+" : (is_num && type != 's' && sign == ' ') ? " " : "";
     size_t len = glow_utf8_count(body, strlen(body)) + strlen(signs);
     size_t pad = (size_t)width > len ? (size_t)width - len : 0;
-    char *out = malloc(strlen(body) + strlen(signs) + pad + 1);
+    char *out = glow_must(malloc(strlen(body) + strlen(signs) + pad + 1));
     size_t o = 0;
     size_t left = align == '<' ? 0 : align == '^' ? pad / 2 : pad;
     size_t right = pad - left;
@@ -3417,7 +3417,7 @@ Value native_int(int argc, Value *args) {
         int64_t i = neg ? (int64_t)(0ULL - u) : (int64_t)u;
         return int_value_from_int64(i);
     }
-    char *buf = malloc(n + 2);
+    char *buf = glow_must(malloc(n + 2));
     buf[0] = '-';
     memcpy(buf + 1, digits, n); buf[n + 1] = '\0';
     Value out = value_bigint(bigint_from_string(neg ? buf : buf + 1));
@@ -4486,7 +4486,7 @@ static const char *http_parse_url(const char *url, HttpUrl *u) {
     const char *path_end = strchr(p, '#');
     size_t plen = path_end ? (size_t)(path_end - p) : strlen(p);
     int need_slash = plen == 0 || p[0] != '/';
-    u->path = malloc(plen + 2);
+    u->path = glow_must(malloc(plen + 2));
     snprintf(u->path, plen + 2, "%s%.*s", need_slash ? "/" : "", (int)plen, p);
     return NULL;
 }
@@ -4511,7 +4511,7 @@ static void http_drop_credentials(HttpBuf *h) {
 static char *http_resolve_location(const HttpUrl *base, const char *loc) {
     if (strncmp(loc, "http://", 7) == 0 || strncmp(loc, "https://", 8) == 0) return strdup(loc);
     size_t n = strlen(base->host) + strlen(loc) + strlen(base->path) + 32;
-    char *out = malloc(n);
+    char *out = glow_must(malloc(n));
     const char *scheme = base->ssl ? "https" : "http";
     int default_port = base->port == (base->ssl ? 443 : 80);
     char hostport[300];
@@ -5181,7 +5181,7 @@ static Value http_request_native(int argc, Value *args) {
         }
         v = dict_get(o, "body");
         const unsigned char *bytes = text_or_uint8_bytes(v, &body_len);
-        if (bytes) { body = malloc(body_len + 1); memcpy(body, bytes, body_len); body[body_len] = '\0'; }
+        if (bytes) { body = glow_must(malloc(body_len + 1)); memcpy(body, bytes, body_len); body[body_len] = '\0'; }
         else if (GET_TYPE(v) != VAL_NONE) { char *s = value_to_new_cstring(v); body = s; body_len = s ? strlen(s) : 0; }
     }
     if (!has_ua) { const char *ua = "User-Agent: GlowLang\r\n"; hb_add(&hdrs, ua, strlen(ua)); }
@@ -5517,7 +5517,7 @@ static int pg_open(PgConn *c, const PgOpts *o, char *err, size_t errsz) {
             if (len < 8) { free(body); snprintf(err, errsz, "malformed MD5 request"); return 0; }
             unsigned char d[16]; char hex1[33], hex2[33];
             size_t pl = strlen(o->password), ul = strlen(o->user);
-            char *pu = malloc(pl + ul + 1); memcpy(pu, o->password, pl); memcpy(pu + pl, o->user, ul);
+            char *pu = glow_must(malloc(pl + ul + 1)); memcpy(pu, o->password, pl); memcpy(pu + pl, o->user, ul);
             EVP_Digest(pu, pl + ul, d, NULL, EVP_md5(), NULL); free(pu);
             for (int i = 0; i < 16; i++) snprintf(hex1 + 2 * i, 3, "%02x", d[i]);
             unsigned char salt_in[36]; memcpy(salt_in, hex1, 32); memcpy(salt_in + 32, body + 4, 4);
@@ -5566,7 +5566,7 @@ static int pg_open(PgConn *c, const PgOpts *o, char *err, size_t errsz) {
             size_t a = pg_begin(&out, 'p'); hb_add(&out, final_msg, strlen(final_msg)); pg_end(&out, a);
         } else if (code == 12) {   /* SASLFinal: check the server knows the password too */
             char v64[128]; unsigned char v[64], server_key[32], expect[32];
-            char *sf = malloc(len - 4 + 1); memcpy(sf, body + 4, len - 4); sf[len - 4] = 0;
+            char *sf = glow_must(malloc(len - 4 + 1)); memcpy(sf, body + 4, len - 4); sf[len - 4] = 0;
             int got = pg_scram_attr(sf, 'v', v64, sizeof(v64));
             free(sf);
             if (!got || pg_unb64(v64, v, sizeof(v)) != 32 || !auth_message[0]) { free(body); snprintf(err, errsz, "the server's SCRAM signature is missing"); return 0; }
@@ -5787,7 +5787,7 @@ static int pg_parse_array(uint32_t elem, const char *s, size_t n, Value *out) {
     List *l = list_new(0);
     Value result = value_list(l);
     size_t i = 1;
-    char *buf = malloc(n + 1);
+    char *buf = glow_must(malloc(n + 1));
     while (i < n - 1) {
         size_t k = 0;
         int quoted = 0;
@@ -6085,7 +6085,7 @@ static unsigned char *b64_decode(const char *in, size_t n, size_t *outn) {
     if (k % 4 == 1) { free(t); return NULL; }
     size_t pad = (4 - k % 4) % 4;
     for (size_t i = 0; i < pad; i++) t[k++] = '=';
-    unsigned char *out = malloc(k / 4 * 3 + 1);
+    unsigned char *out = glow_must(malloc(k / 4 * 3 + 1));
     int r = k ? EVP_DecodeBlock(out, (unsigned char*)t, (int)k) : 0;
     free(t);
     if (r < 0) { free(out); return NULL; }
@@ -8698,7 +8698,7 @@ static Value native_string_builder_new(int argc, Value *args) {
     StringBuilder *sb = gc_alloc(sizeof(StringBuilder), OBJ_STRING_BUILDER);
     sb->capacity = 32;
     sb->size = 0;
-    sb->buffer = malloc(sb->capacity);
+    sb->buffer = glow_must(malloc(sb->capacity));
     sb->buffer[0] = '\0';
     return make_value(VAL_OBJECT, (uint64_t)(uintptr_t)sb);
 }

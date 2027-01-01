@@ -7,6 +7,7 @@ let limited = "ulimit -v 1000000; \"$0\" --version >/dev/null 2>&1 || exit 99; e
 let sanitizer = "allocator_may_return_null=1:max_allocation_size_mb=300:detect_leaks=0:detect_stack_use_after_return=0"
 let output = ""
 let dict_output = ""
+let wrong_bits = ""
 try:
     when os.platform == "linux":
         fs.mkdir(dir)
@@ -18,6 +19,13 @@ try:
         eif os.getenv("GLOWLANG_GC_STRESS") != "1":     # a collection for every 64 KB of its 150 MB would take minutes
             let other = process.run(["sh", "-c", limited, process.executable, "tests/modules/memory_limit_dict.glow", ""], {"timeout": 250})
             dict_output = other["stdout"] + "exit code: " + str(other["code"])
+            # With too little memory for a ^ 1 on a big number the program stops. It used to go on with 0.
+            for each kb in range(60000, 100000, 4000):
+                let bits = process.run(["sh", "-c", "ulimit -c 0; ulimit -v " + str(kb) + "; exec \"$0\" \"$1\"", process.executable, "tests/modules/memory_limit_bits.glow"], {"timeout": 60})
+                when "false" in bits["stdout"]:
+                    wrong_bits = wrong_bits + str(kb) + " "
+                end
+            end
         end
         output = r["stdout"] + "exit code: " + str(r["code"])
     end
@@ -52,5 +60,8 @@ when output != "" and output != expected:
 end
 when dict_output != "" and dict_output != expected_dict:
     show dict_output
+end
+when wrong_bits != "":
+    show "wrong number with", wrong_bits, "KB"
 end
 show "done"

@@ -573,7 +573,7 @@ static Value ffi_call_native(int argc, Value *args) {
             else if (is_str(v)) {
                 /* A copy: the GC may run while the call releases the GIL. */
                 size_t n = rope_length(v);
-                char *c = malloc(n + 1);
+                char *c = glow_must(malloc(n + 1));
                 memcpy(c, AS_STRING(v), n);
                 c[n] = '\0';
                 strings[nstrings++] = c;
@@ -713,7 +713,7 @@ static Value ffi_string(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[1]) == VAL_NONE) return value_string_copy(s);
     if (GET_TYPE(args[1]) != VAL_INT || AS_INT(args[1]) < 0 || AS_INT(args[1]) > INT_MAX) return ffi_error("ffi.string: the length must be a whole number up to 2147483647");
     size_t n = (size_t)AS_INT(args[1]);
-    char *tmp = malloc(n + 1);
+    char *tmp = glow_must(malloc(n + 1));
     memcpy(tmp, s, n);
     tmp[n] = '\0';
     /* value_string_copy stops at a NUL; build the string with its length. */

@@ -1166,7 +1166,7 @@ static Value process_send(int argc, Value *args) {
 
 /* Take bytes [pos, pos+n) out of the buffer as a string. */
 static char *take(Proc *p, size_t n, size_t skip, size_t *outn) {
-    char *s = malloc(n + 1);
+    char *s = glow_must(malloc(n + 1));
     memcpy(s, p->buf.p + p->pos, n);
     s[n] = '\0';
     *outn = n;
@@ -1674,7 +1674,7 @@ static Value os_isatty(int argc, Value *args) {
 static Value os_read_stdin(int argc, Value *args) {
     (void)argc; (void)args;
     size_t cap = 4096, n = 0;
-    char *buf = malloc(cap);
+    char *buf = glow_must(malloc(cap));
     glow_gil_release();
     for (;;) {
         if (n + 4096 > cap) { cap *= 2; buf = glow_must(realloc(buf, cap)); }
@@ -1754,7 +1754,7 @@ static Value fs_read(int argc, Value *args) {
     FILE *f = fopen_utf8(AS_STRING(args[0]), "rb");
     if (!f) return value_none();
     size_t cap = 65536, n = 0, got;
-    char *buf = malloc(cap);
+    char *buf = glow_must(malloc(cap));
     /* Read to the end instead of trusting the size: pipes and /proc files
        report 0. */
     while (buf && (got = fread(buf + n, 1, cap - n, f)) > 0) {
@@ -2535,7 +2535,7 @@ static Value fs_basename(int argc, Value *args) {
     NEED_STR(args[0], "fs.basename", &p);
     size_t n;
     const char *b = base_of(p, &n);
-    char *s = malloc(n + 1); memcpy(s, b, n); s[n] = '\0';
+    char *s = glow_must(malloc(n + 1)); memcpy(s, b, n); s[n] = '\0';
     Value v = value_string_copy(s); free(s);
     return v;
 }
@@ -2549,7 +2549,7 @@ static Value fs_dirname(int argc, Value *args) {
     size_t d = (size_t)(b - p);
     while (d > 1 && (p[d - 1] == '/' || p[d - 1] == '\\') && !(d == 3 && p[1] == ':')) d--;
     if (d == 0) return value_string_copy(".");
-    char *s = malloc(d + 1); memcpy(s, p, d); s[d] = '\0';
+    char *s = glow_must(malloc(d + 1)); memcpy(s, p, d); s[d] = '\0';
     Value v = value_string_copy(s); free(s);
     return v;
 }
@@ -2563,7 +2563,7 @@ static Value fs_extension(int argc, Value *args) {
     const char *b = base_of(p, &n);
     for (size_t i = n; i > 1; i--) {
         if (b[i - 1] == '.') {
-            char *s = malloc(n - i + 2); memcpy(s, b + i - 1, n - i + 1); s[n - i + 1] = '\0';
+            char *s = glow_must(malloc(n - i + 2)); memcpy(s, b + i - 1, n - i + 1); s[n - i + 1] = '\0';
             Value v = value_string_copy(s); free(s);
             return v;
         }
@@ -2596,7 +2596,7 @@ static Value fs_abspath(int argc, Value *args) {
     /* Resolve . and .. and doubled slashes by name (as GetFullPathNameW
        does on Windows); links are not followed. */
     size_t n = strlen(j);
-    char *out = malloc(n + 2);
+    char *out = glow_must(malloc(n + 2));
     size_t o = 0;
     for (char *seg = j; *seg; ) {
         while (*seg == '/') seg++;
