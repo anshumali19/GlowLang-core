@@ -62,6 +62,8 @@ Errors start with `jwt:`, for example `jwt: the token has expired` or
 ### Built-in protections
 
 - `alg: none` (an unsigned token) is always refused, in any letter case.
+- A token with a `crit` header is refused: it names rules the reader must
+  know, and none are supported.
 - The token cannot choose a weaker algorithm: only those in `algorithms`
   are accepted.
 - An HMAC algorithm refuses a PEM key as its secret. This blocks the

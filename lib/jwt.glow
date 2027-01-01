@@ -139,6 +139,10 @@ blueprint Jwt:
         if type(alg) != "string" or alg == "" or alg.lower() == "none":
             _jwt_fail("the token is not signed (alg none) and is refused")
         end
+        # RFC 7515: crit names rules the reader must know, and this knows none.
+        if header.has("crit"):
+            _jwt_fail("the token has a crit header, which is not supported")
+        end
         let chosen = key
         if type(key) == "dict":
             let kid = header.get("kid", none)

@@ -3,6 +3,7 @@
 == tampering
 == claims
 == RSA and EC
+== crit
 == JWK
 
-passed: 85   failed: 0
+passed: 86   failed: 0
