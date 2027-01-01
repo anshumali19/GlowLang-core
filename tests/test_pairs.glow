@@ -1,0 +1,30 @@
+# pairs() and items(): new lists of two that can be changed on their own.
+let d = {"b": [1], "a": 2, "none": none, "gone": 4}
+d.remove("gone")
+show d.items(), pairs(d) == d.items()
+show pairs(["x", 2.5, none]), pairs("aéz"), pairs([]), pairs({}), pairs(""), {}.items()
+let p = d.items()
+p[0].push("more")
+p[0][1].push(2)
+p[1][1] = "changed"
+p.push("end")
+show p, d, len(d.items())
+# Many, while the collector runs: every pair keeps its own values.
+let big = {}
+for each i in range(20000):
+    big["k" + str(i)] = "v" + str(i)
+end
+let kept = [big.items(), pairs(big.values()), pairs("ab" * 10000)]
+let junk = [str(i) for each i in range(200000)]
+let wrong = 0
+for each i in range(20000):
+    when kept[0][i] != ["k" + str(i), "v" + str(i)] or kept[1][i] != [i, "v" + str(i)] or kept[2][i] != [i, "ab"[i % 2]]:
+        wrong = wrong + 1
+    end
+end
+show "wrong", wrong, [len(k) for each k in kept]
+try:
+    pairs(5)
+catch e:
+    show e
+end
