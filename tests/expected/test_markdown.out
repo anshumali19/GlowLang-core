@@ -188,3 +188,13 @@ lines</p>
 
 --- unmatched emphasis stays fast
 true true
+--- unmatched brackets stay fast
+60008 120008
+true
+## "[[a](b) [c [d](e\\)f) ![g](h(i)) [j](k\n) [l]\\(m) [n](o"
+<p>[<a href="b">a</a> [c <a href="e\)f">d</a> <img src="h(i)" alt="g"> [j](k
+) [l](m) [n](o</p>
+
+## "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ [a](b(c)) [d]( [e](f\\)g) ![h](i)"
+<p>[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ <a href="b(c)">a</a> [d]( <a href="f\)g">e</a> <img src="i" alt="h"></p>
+

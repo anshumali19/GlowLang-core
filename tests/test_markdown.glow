@@ -63,3 +63,10 @@ end
 let start = os.time()
 let html = markdown.to_html(many)
 show len(html) > 9000, os.time() - start < 5
+
+show "--- unmatched brackets stay fast"
+start = os.time()
+show len(markdown.to_html("[" * 60000)), len(markdown.to_html("[a](" * 30000))
+show os.time() - start < 5
+md("[[a](b) [c [d](e\\)f) ![g](h(i)) [j](k\n) [l]\\(m) [n](o")
+md("[" * 60 + " [a](b(c)) [d]( [e](f\\)g) ![h](i)")
