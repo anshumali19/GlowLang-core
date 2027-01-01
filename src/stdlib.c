@@ -4538,6 +4538,8 @@ typedef struct {
 /* Splits http(s)://host[:port][/path?query]; returns an error or NULL. */
 static const char *http_parse_url(const char *url, HttpUrl *u) {
     memset(u, 0, sizeof(*u));
+    for (const unsigned char *c = (const unsigned char *)url; *c; c++)
+        if (*c < 0x20 || *c == 0x7f) return "the URL contains a control character";   /* a line break would start a header */
     const char *p;
     if (strncmp(url, "https://", 8) == 0) { u->ssl = 1; p = url + 8; u->port = 443; }
     else if (strncmp(url, "http://", 7) == 0) { p = url + 7; u->port = 80; }
@@ -4569,8 +4571,13 @@ static const char *http_parse_url(const char *url, HttpUrl *u) {
     const char *path_end = strchr(p, '#');
     size_t plen = path_end ? (size_t)(path_end - p) : strlen(p);
     int need_slash = plen == 0 || p[0] != '/';
-    u->path = glow_must(malloc(plen + 2));
-    snprintf(u->path, plen + 2, "%s%.*s", need_slash ? "/" : "", (int)plen, p);
+    char *to = u->path = glow_must(malloc(plen * 3 + 2));
+    if (need_slash) *to++ = '/';
+    for (size_t i = 0; i < plen; i++) {   /* a space would end the path in the request line */
+        if (p[i] == ' ') { memcpy(to, "%20", 3); to += 3; }
+        else *to++ = p[i];
+    }
+    *to = '\0';
     return NULL;
 }
 
@@ -5156,11 +5163,14 @@ static int http_exchange(const HttpUrl *u, const char *method, const char *extra
         }
     }
     HttpBuf req = { NULL, 0, 0 };
-    char line[1024];
+    char line[400];   /* the host has at most 255 bytes */
     int default_port = u->port == (u->ssl ? 443 : 80);
     int v6 = strchr(u->host, ':') != NULL;
-    if (default_port) snprintf(line, sizeof(line), "%s %s HTTP/1.1\r\nHost: %s%s%s\r\n", method, u->path, v6 ? "[" : "", u->host, v6 ? "]" : "");
-    else snprintf(line, sizeof(line), "%s %s HTTP/1.1\r\nHost: %s%s%s:%d\r\n", method, u->path, v6 ? "[" : "", u->host, v6 ? "]" : "", u->port);
+    hb_add(&req, method, strlen(method));
+    hb_add(&req, " ", 1);
+    hb_add(&req, u->path, strlen(u->path));
+    if (default_port) snprintf(line, sizeof(line), " HTTP/1.1\r\nHost: %s%s%s\r\n", v6 ? "[" : "", u->host, v6 ? "]" : "");
+    else snprintf(line, sizeof(line), " HTTP/1.1\r\nHost: %s%s%s:%d\r\n", v6 ? "[" : "", u->host, v6 ? "]" : "", u->port);
     hb_add(&req, line, strlen(line));
     hb_add(&req, extra_headers, strlen(extra_headers));
     if (body) { snprintf(line, sizeof(line), "Content-Length: %zu\r\n", body_len); hb_add(&req, line, strlen(line)); }
@@ -5226,8 +5236,19 @@ static Value http_request_native(int argc, Value *args) {
         return value_none();
     }
     char method[16];
-    snprintf(method, sizeof(method), "%s", AS_STRING(args[0]));
-    for (char *c = method; *c; c++) *c = (char)toupper((unsigned char)*c);
+    size_t method_len = rope_length(args[0]);
+    int plain = method_len > 0 && method_len < sizeof(method);
+    for (size_t i = 0; plain && i < method_len; i++) {
+        unsigned char c = (unsigned char)AS_STRING(args[0])[i];
+        plain = c < 0x80 && (isalnum(c) || c == '-' || c == '_');
+        method[i] = (char)toupper(c);
+    }
+    if (!plain || strlen(AS_STRING(args[1])) != rope_length(args[1])) {
+        pending_exception = value_string_copy(plain ? "http.request: the URL contains a control character" : "http.request: the method must be a word such as GET");
+        has_exception = 1;
+        return value_none();
+    }
+    method[method_len] = '\0';
     Value options = argc > 2 ? args[2] : value_none();
     double timeout = 30;
     int follow = 1, max_redirects = 10, verify = 1;
