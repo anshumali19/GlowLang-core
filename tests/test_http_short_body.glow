@@ -1,0 +1,39 @@
+# A response that ends before its Content-Length is an error, not a shorter
+# body, and a length must be a number. An answer to HEAD, a 204 and a 304 have
+# no body, whatever length they announce.
+let answers = {
+    "/whole": "200 OK\r\nContent-Length: 5\r\n\r\nhello",
+    "/longer": "200 OK\r\nContent-Length: 5 \r\n\r\nhello, and more",
+    "/short": "200 OK\r\nContent-Length: 50\r\n\r\nhello",
+    "/none": "200 OK\r\nContent-Length: 50\r\n\r\n",
+    "/word": "200 OK\r\nContent-Length: five\r\n\r\nhello",
+    "/minus": "200 OK\r\nContent-Length: -1\r\n\r\nhello",
+    "/open": "200 OK\r\n\r\nhello",
+    "/304": "304 Not Modified\r\nContent-Length: 50\r\n\r\n",
+    "/204": "204 No Content\r\n\r\n",
+    "/chunked": "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+}
+let listener = http.listen(0)
+func serve():
+    for each n in range(len(answers) + 2):
+        let c = http.accept(listener)
+        let request = http.read(c, 10) ?? ""
+        http.send(c, "HTTP/1.1 " + answers[request.split(" ")[1]])
+        http.close(c)
+    end
+end
+spawn serve()
+func ask(method, path):
+    try:
+        let r = http.request(method, "http://127.0.0.1:" + str(http.port(listener)) + path, {"timeout": 10})
+        show method, path, r["status"], json.stringify(r["body"])
+    catch e:
+        show method, path, e
+    end
+end
+for each path in answers.keys():
+    ask("GET", path)
+end
+ask("HEAD", "/none")
+ask("HEAD", "/chunked")
+http.close(listener)

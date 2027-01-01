@@ -1,0 +1,12 @@
+GET /whole 200 "hello"
+GET /longer 200 "hello"
+GET /short http.request: 127.0.0.1 stopped sending before the end of the body
+GET /none http.request: 127.0.0.1 stopped sending before the end of the body
+GET /word http.request: 127.0.0.1 sent a malformed Content-Length
+GET /minus http.request: 127.0.0.1 sent a malformed Content-Length
+GET /open 200 "hello"
+GET /304 304 ""
+GET /204 204 ""
+GET /chunked http.request: 127.0.0.1 sent a malformed chunked body
+HEAD /none 200 ""
+HEAD /chunked 200 ""
