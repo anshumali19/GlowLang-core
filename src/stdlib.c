@@ -607,6 +607,20 @@ static GLOW_NOINLINE GLOW_PLAIN_LOOPS Value call_native_method(NativeFuncPtr fn,
     return fn(argc + 1, copy);
 }
 
+/* The native function that this call found in a module the last time
+   (see glow_method_lookup), if it is still there. */
+static inline NativeFunc *module_function(Value obj, const char *n, const Instruction *pc) {
+    if (!pc || GET_TYPE(obj) != VAL_DICT || pc->cache[3].key != (void*)AS_DICT(obj)) return NULL;
+    const Dict *d = AS_DICT(obj);
+    intptr_t e = pc->cache[3].val - 1;
+    if (e < 0 || e >= d->used || GET_TYPE(d->keys[e]) != VAL_STRING) return NULL;
+    Value f = d->values[e];
+    if (GET_TYPE(f) != VAL_OBJECT || !(f & MASK_PAYLOAD) || GET_OBJ_TYPE(f) != OBJ_NATIVE_FUNC) return NULL;
+    const GCString *k = (const GCString*)(uintptr_t)(d->keys[e] & MASK_PAYLOAD);
+    for (int i = 0; i < k->size; i++) if (k->chars[i] != n[i] || !n[i]) return NULL;
+    return n[k->size] ? NULL : AS_NATIVE_FUNC(f);
+}
+
 GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc, Value *args, Instruction *pc) {
     extern THREAD_LOCAL Bytecode *g_dbg_bc;
     extern THREAD_LOCAL Instruction *g_dbg_pc;
@@ -615,6 +629,17 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
     NativeFuncPtr native_fe = NULL;
     int is_native_dict_str_method = 0;
     Value fallback_callee = value_none();
+
+    NativeFunc *known = module_function(obj, n, pc);
+    if (known) {
+        if (call_stack_ptr > 0) call_stack[call_stack_ptr - 1].pc = pc;
+        g_dbg_pc = pc;
+        int old_top = vm_stack_top, top = (int)(args - vm_stack) + 256;
+        if (top > old_top) vm_stack_top = top;
+        Value res = glow_call_native(known, argc, args + pc->is_method);
+        vm_stack_top = old_top;
+        return res;
+    }
 
     /* Resolve the target exactly as the interpreter's OP_CALL_METHOD does.
        If there is nothing this helper can run, return the deopt sentinel

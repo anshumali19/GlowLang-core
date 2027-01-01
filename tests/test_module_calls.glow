@@ -1,0 +1,74 @@
+# The same call in a loop while what it finds changes: a function of a module,
+# another one, one of the program, none, and another dict with the same name.
+func calls(m, x, n):
+    let last = none
+    for each i in range(n):
+        last = m.sin(x)
+    end
+    return last
+end
+show calls(math, 0, 30000)
+let saved = math.sin
+func mine(x):
+    return "mine " + str(x)
+end
+try:
+    math.sin = math.cos
+    show calls(math, 0, 30000)
+    math.sin = mine
+    show calls(math, 0, 3), calls(math, 1, 30000)
+    math.sin = 5
+    try:
+        show calls(math, 0, 3)
+    catch e:
+        show "error:", str(e) != ""
+    end
+    math.remove("sin")
+    try:
+        show calls(math, 0, 3)
+    catch e:
+        show "error:", str(e) != ""
+    end
+finally:
+    math.sin = saved
+end
+show calls(math, 0, 30000)
+show calls({"a": 1, "sin": math.exp}, 0, 30000), calls({"sin": math.cos}, 0, 30000), calls(math, 0, 3)
+
+# Dicts that come and go, at addresses used before.
+let wrong = 0
+for each round in range(3000):
+    let f = math.cos
+    when round % 2 == 0:
+        f = math.exp
+    end
+    let d = {"x" + str(round % 7): 1, "sin": f}
+    when calls(d, 1, 2) != f(1):
+        wrong = wrong + 1
+    end
+end
+show "wrong", wrong
+
+# A key called type is not what d.type() calls.
+func kinds(d, n):
+    let r = none
+    for each i in range(n):
+        r = d.type()
+    end
+    return r
+end
+show kinds({"type": math.cos}, 20000), kinds({}, 3)
+
+# Errors raised in a module function, with its line.
+func fails(n):
+    let caught = 0
+    for each i in range(n):
+        try:
+            json.parse("{")
+        catch e:
+            caught = caught + 1
+        end
+    end
+    return caught
+end
+show fails(20000), math.sin(), math.pow(2, 10), calls(math, 0.0, 2)
