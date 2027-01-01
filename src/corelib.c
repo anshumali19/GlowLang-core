@@ -48,6 +48,7 @@ static Value call_value(Value fn, int argc, Value *args) {
 static Value list_value_copy(List *src) {
     int n = src->size;
     List *l = list_new(n > 0 ? n : 1);
+    if (!l->items) return value_none();
     memcpy(l->items, src->items, sizeof(Value) * (size_t)n);   /* new, so young: no write barrier */
     l->size = n;
     return value_list(l);
@@ -331,6 +332,11 @@ static int sort_list(List *l, Value key_fn, int descending) {
     Value *keys = malloc(sizeof(Value) * n), *ti = malloc(sizeof(Value) * n), *tk = malloc(sizeof(Value) * n);
     /* Keys computed by GlowLang code are kept in a list so the collector sees them. */
     List *key_list = list_new(n);
+    if (!keys || !ti || !tk || !key_list->items) {
+        free(keys); free(ti); free(tk);
+        glow_no_memory();
+        return 0;
+    }
     volatile Value key_list_v = value_list(key_list);
     for (int i = 0; i < n; i++) {
         Value k = call_value(key_fn, 1, &l->items[i]);
@@ -360,8 +366,11 @@ sorted:
 /* Append the text of v to a growing buffer. */
 static void buf_append(char **buf, size_t *len, size_t *cap, const char *s, size_t n) {
     if (*len + n + 1 > *cap) {
-        while (*len + n + 1 > *cap) *cap = *cap ? *cap * 2 : 64;
-        *buf = glow_must(realloc(*buf, *cap));
+        size_t room = *cap ? *cap : 64;
+        while (*len + n + 1 > room) room *= 2;
+        char *more = realloc(*buf, room);
+        if (!more) { glow_no_memory(); return; }
+        *buf = more; *cap = room;
     }
     memcpy(*buf + *len, s, n);
     *len += n;
@@ -397,6 +406,7 @@ static Value join_values(List *l, const char *sep, size_t seplen) {
     if (k == n) {
         char *out;
         Value r = value_string_alloc(total, &out);
+        if (!out) return r;
         for (int i = 0; i < n; i++) {
             if (i) out = copy_text(out, sep, seplen);
             out = copy_text(out, AS_STRING(l->items[i]), rope_length(l->items[i]));
@@ -404,7 +414,7 @@ static Value join_values(List *l, const char *sep, size_t seplen) {
         return r;
     }
     char *buf = NULL; size_t len = 0, cap = 0;
-    for (int i = 0; i < l->size; i++) {
+    for (int i = 0; i < l->size && !has_exception; i++) {
         if (i) buf_append(&buf, &len, &cap, sep, seplen);
         Value s = value_to_string_value(l->items[i]);
         buf_append(&buf, &len, &cap, AS_STRING(s), rope_length(s));
@@ -521,6 +531,7 @@ static Value core_reversed(int argc, Value *args) {
         const char *s = AS_STRING(args[0]);
         char *out;
         Value r = value_string_alloc(n, &out);
+        if (!out) return r;
         for (size_t i = 0, next; i < n; i = next) {   /* whole characters, not bytes */
             next = glow_utf8_step(s, i, n);
             memcpy(out + n - next, s + i, next - i);
@@ -749,6 +760,7 @@ static Value str_case(Value s, int upper) {
     }
     char *out;
     Value r = value_string_alloc(n, &out);
+    if (!out) return r;
     src = (const unsigned char*)AS_STRING(s);
     i = 0;
     for (; i + 16 <= n; i += 16) {
@@ -797,6 +809,7 @@ static Value trim_impl(Value s, int left, int right) {
     if (b - a == n && n) return s;   /* a text never changes */
     char *out;
     Value r = value_string_alloc(b - a, &out);
+    if (!out) return r;
     memcpy(out, AS_STRING(s) + a, b - a);
     return r;
 }
@@ -829,6 +842,7 @@ static Value trim_chars(Value s, Value chars, int left, int right) {
     }
     char *out;
     Value r = value_string_alloc(b - a, &out);
+    if (!out) return r;
     memcpy(out, p + a, b - a);
     return r;
 }
@@ -874,6 +888,7 @@ static GLOW_NOINLINE Value replace_byte(Value *args, size_t first) {
     size_t n = rope_length(args[0]), i = first;
     char *out;
     Value r = value_string_alloc(n, &out);
+    if (!out) return r;
     const char *s = AS_STRING(args[0]);
     memcpy(out, s, first);
     /* Eight bytes at a time: a byte of same is 0 where the text has from, and
@@ -929,6 +944,7 @@ static GLOW_NOINLINE Value replace_text(Value *args, size_t first) {
     }
     char *out;
     Value r = value_string_alloc(size, &out);
+    if (!out) { if (at != few) free(at); return r; }
     s = AS_STRING(args[0]);
     const char *to = AS_STRING(args[2]);
     const char *p = s, *end = s + n;
@@ -1044,6 +1060,7 @@ static Value l_insert(int argc, Value *args) {
     if (i < 0) i = 0;
     if (i > l->size) i = l->size;
     list_push(l, value_none());
+    if (has_exception) return value_none();
     memmove(&l->items[i + 1], &l->items[i], sizeof(Value) * (size_t)(l->size - 1 - i));
     l->items[i] = args[2];
     gc_write_barrier_list(l, (int)i);   /* items from i on moved up one */
@@ -1100,6 +1117,7 @@ static Value l_extend(int argc, Value *args) {
     if (argc < 2 || GET_TYPE(args[1]) != VAL_LIST) return raise("extend() needs a list");
     List *l = AS_LIST(args[0]), *src = AS_LIST(args[1]);
     int n = src->size;
+    if (!list_reserve(l, (size_t)l->size + (size_t)n)) return value_none();
     for (int i = 0; i < n; i++) list_push(l, src->items[i]);   /* list_push runs the barrier */
     return args[0];
 }
@@ -1121,6 +1139,7 @@ static Value l_map(int argc, Value *args) {
     List *src = AS_LIST(args[0]);
     List *out = list_new(src->size > 0 ? src->size : 1);
     Value out_v = value_list(out);
+    if (!out->items) return out_v;
     for (int i = 0; i < src->size; i++) {
         Value r = call_value(args[1], 1, &src->items[i]);
         if (has_exception) return value_none();
@@ -1138,6 +1157,7 @@ static Value l_filter(int argc, Value *args) {
         Value r = call_value(args[1], 1, &item);
         if (has_exception) return value_none();
         if (value_truthy(r)) list_push(out, item);
+        if (has_exception) return value_none();
     }
     return out_v;
 }
@@ -1241,11 +1261,14 @@ static int set_find(const GlowSet *s, Value x, uint32_t hash) {
     }
     return -1;
 }
-/* A new block with room for capacity items: without the removed ones, in the same order. */
-static void set_resize(GlowSet *s, int capacity) {
+/* A new block with room for capacity items: without the removed ones, in the same order.
+   0, with an error raised and s as it was, without memory for it (see list_grow). */
+static int set_resize(GlowSet *s, int capacity) {
+    if (has_exception) return 0;
     size_t bytes = (size_t)capacity * (sizeof(SetEntry) + 2 * sizeof(int32_t));
     SetEntry *entries = malloc(bytes);
-    if (!entries) { fprintf(stderr, "Fatal: out of memory\n"); abort(); }
+    if (!entries && gc_make_room()) entries = malloc(bytes);
+    if (!entries) { glow_no_memory(); return 0; }
     int32_t *index = (int32_t*)(entries + capacity);
     memset(index, 0xff, (size_t)capacity * 2 * sizeof(int32_t));   /* DICT_EMPTY */
     uint32_t mask = (uint32_t)capacity * 2 - 1;
@@ -1261,10 +1284,11 @@ static void set_resize(GlowSet *s, int capacity) {
     s->used = n; s->capacity = capacity;
     gc_note_external_storage(&s->obj);
     glow_heap->allocated += bytes;   /* so that a loop that makes many starts a collection */
+    return 1;
 }
 static void set_insert(GlowSet *s, Value x, uint32_t hash) {
     if (set_find(s, x, hash) >= 0) return;
-    if (s->used == s->capacity) set_resize(s, s->capacity ? s->capacity << (s->size >= s->capacity / 2) : 8);
+    if (s->used == s->capacity && !set_resize(s, s->capacity ? s->capacity << (s->size >= s->capacity / 2) : 8)) return;
     gc_write_barrier(&s->obj, x);
     uint32_t mask = (uint32_t)s->capacity * 2 - 1, i = hash & mask;
     while (s->index[i] >= 0) i = (i + 1) & mask;
@@ -1288,7 +1312,7 @@ int glow_set_add(Value s, Value x) {
         return 0;
     }
     set_insert(AS_SET(s), x, hash);
-    return 1;
+    return !has_exception;
 }
 int glow_set_has(Value s, Value x) {
     uint32_t hash;
@@ -1474,6 +1498,7 @@ static Value pad_impl(int argc, Value *args, int at_start, const char *name) {
     size_t add = (size_t)(width - have);
     char *out;
     Value r = value_string_alloc(n + add * fl, &out);
+    if (!out) return r;
     char *o = out;
     if (!at_start) { memcpy(o, s, n); o += n; }
     for (size_t i = 0; i < add; i++) { memcpy(o, fill, fl); o += fl; }
@@ -1518,6 +1543,7 @@ static Value s_remove_prefix(int argc, Value *args) {
     if (m == 0 || m > n || memcmp(AS_STRING(args[0]), AS_STRING(args[1]), m) != 0) return args[0];
     char *out;
     Value r = value_string_alloc(n - m, &out);
+    if (!out) return r;
     memcpy(out, AS_STRING(args[0]) + m, n - m);
     return r;
 }
@@ -1527,6 +1553,7 @@ static Value s_remove_suffix(int argc, Value *args) {
     if (m == 0 || m > n || memcmp(AS_STRING(args[0]) + (n - m), AS_STRING(args[1]), m) != 0) return args[0];
     char *out;
     Value r = value_string_alloc(n - m, &out);
+    if (!out) return r;
     memcpy(out, AS_STRING(args[0]), n - m);
     return r;
 }
@@ -1561,6 +1588,7 @@ static Value recase_words(Value s, int every_word) {
     }
     char *out;
     Value r = value_string_alloc(len, &out);
+    if (!out) { free(buf); return r; }
     memcpy(out, buf, len);
     free(buf);
     return r;

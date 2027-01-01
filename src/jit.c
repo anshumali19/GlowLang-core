@@ -3258,6 +3258,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
                 emit_mov_arg2_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_append);
                 emit_call_rax(&buf);
+                emit_exception_check(&buf, i);
                 emit_jmp_here(&buf, done);
                 break;
             }
@@ -3793,6 +3794,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
                 emit_mov_arg2_reg(&buf, pc->r1);
                 emit_mov_rax_imm64(&buf, (uintptr_t)jit_append);
                 emit_call_rax(&buf);
+                emit_exception_check(&buf, i);
                 emit_jmp_here(&buf, done);
                 break;
             }
@@ -5735,6 +5737,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
                 a64_load_reg(A, 0, pc->r0);
                 a64_load_reg(A, 1, pc->r1);
                 a64_call(A, (const void*)jit_append);
+                a64_exception_check(A, i);
                 a64_link_here(A, done);
                 break;
             }

@@ -1425,6 +1425,24 @@ it. An error raised inside `always` is not caught by its own `catch`; it
 goes to the enclosing `attempt`. An error that passes through an `always` is
 reported at the line where it was raised.
 
+### Out of memory
+A text, list, set or dict too big for the memory that is left raises the error
+`out of memory`, which `catch` handles like any other. The value that was
+being made larger stays as it was, and the program goes on:
+```glow
+let log = ""
+attempt:
+    log = fs.read("server.log")
+catch e:
+    show "too big to read at once:", e
+end
+```
+Some requests still end the program with `Fatal: out of memory`: a small
+object when nothing at all is left even after a collection, and a text made longer with `+=` when its
+pieces are put together. On Linux the system may also promise memory
+it does not have and then end the program itself, so a limit of
+your own on the size of untrusted input is still needed.
+
 ### Using (or `with`)
 `using a as b:` and `with a as b:` are the same. They use a resource for the
 length of a block and let go of it however the block is left: when it ends,

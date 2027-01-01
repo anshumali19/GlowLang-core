@@ -500,9 +500,10 @@ static void gc_block_os_free(void *p, int keep) {
     }
 }
 
+/* NULL when the system has no memory for it. */
 static GCBlock* gc_block_new(void) {
     GCBlock *b = gc_block_os_alloc();
-    if (!b) { fprintf(stderr, "Fatal: out of memory allocating GC block\n"); abort(); }
+    if (!b) return NULL;
     b->size = GC_BLOCK_DATA_SIZE;
     b->used = 0;
     b->bump = 0;
@@ -571,15 +572,19 @@ static int gc_block_next_hole(GCBlock *b, size_t sz) {
 }
 
 /* The current block if it has room for sz bytes, else the next block not
-   yet searched since the last collection that has, else a new block. */
+   yet searched since the last collection that has, else a new block. When the
+   system has none left, dead objects are freed first. */
 static GCBlock* gc_block_find_fit(size_t sz) {
-    GCBlock *b = glow_heap->current_block;
-    if (b && gc_block_next_hole(b, sz)) return b;
-    while ((b = glow_heap->alloc_scan)) {
-        glow_heap->alloc_scan = b->next;
-        if (gc_block_next_hole(b, sz)) return b;
+    for (int collected = 0;; collected = 1) {
+        GCBlock *b = glow_heap->current_block;
+        if (b && gc_block_next_hole(b, sz)) return b;
+        while ((b = glow_heap->alloc_scan)) {
+            glow_heap->alloc_scan = b->next;
+            if (gc_block_next_hole(b, sz)) return b;
+        }
+        if ((b = gc_block_new())) return b;
+        if (collected || !gc_make_room()) { fprintf(stderr, "Fatal: out of memory allocating GC block\n"); abort(); }
     }
-    return gc_block_new();
 }
 
 /* Blocks with nothing live after a sweep go to the shared pool (see
@@ -1274,10 +1279,20 @@ void gc_collect_external(void) {
     if (glow_heap->external && glow_heap->footprint + glow_heap->external > glow_heap->major_threshold) gc_collect(1);
 }
 
+static int gc_nogc;   /* GLOW_NOGC: never collect */
+
+/* A large request failed: frees the dead objects, which may hold the memory it
+   needs. 0 when there can be no collection now, so trying again is no use. */
+GC_NOINLINE int gc_make_room(void) {
+    if (gc_nogc || glow_heap->in_collection || glow_heap->transfer) return 0;
+    gc_collect(1);
+    return 1;
+}
+
 /* gc_alloc and gc_alloc_or_null. Inlined into both: every object made comes
    through here. NULL when a large object cannot be had. */
 GC_INLINE void* alloc_object(size_t sz, ObjType type) {
-    static int gc_env_checked = 0, gc_nogc = 0, gc_forcefull = 0;
+    static int gc_env_checked = 0, gc_forcefull = 0;
     if (!gc_env_checked) {
         gc_env_checked = 1;
         const char *stress = getenv("GLOWLANG_GC_STRESS");
@@ -1312,8 +1327,9 @@ GC_INLINE void* alloc_object(size_t sz, ObjType type) {
         if (gc_type_always_final(type)) gc_block_set_final(b, obj);
     } else {
         obj = calloc(1, sz);
-        glow_advise_huge_pages(obj, sz);
+        if (!obj && gc_make_room()) obj = calloc(1, sz);
         if (!obj) return NULL;
+        glow_advise_huge_pages(obj, sz);
         obj->is_block_allocated = 0;
         obj->block_ptr = NULL;
         obj->sz = sz;

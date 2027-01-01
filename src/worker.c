@@ -187,8 +187,10 @@ static Value unpack(const unsigned char **p) {
     case 'a': {
         size_t n = up_u64(p);
         List *l = list_new(n ? (int)n : 1);   /* new, so young: no write barrier */
-        memcpy(l->items, *p, sizeof(Value) * n);
-        l->size = (int)n;
+        if (l->items) {   /* else there was no memory, and the error is raised */
+            memcpy(l->items, *p, sizeof(Value) * n);
+            l->size = (int)n;
+        }
         *p += sizeof(Value) * n;
         return value_list(l);
     }

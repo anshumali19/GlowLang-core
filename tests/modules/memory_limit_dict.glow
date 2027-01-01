@@ -1,0 +1,49 @@
+# Run by test_out_of_memory.glow with a limit on its memory. The dict is full
+# before the rest of the memory is filled, so that the store which has to make
+# it bigger is what fails: the dict keeps what it has, and the statement after
+# the store does not run.
+let word = "0123456789abcdef"
+func many_texts():
+    let l = []
+    for each i in range(2000000):
+        l.push(word + str(i))
+    end
+    return l
+end
+# Each list fits twice, not three times: the dead ones have to go in time.
+let kept = []
+for each i in range(4):
+    kept = many_texts()
+end
+show "rebuilt:", len(kept), kept[-1]
+kept = []
+
+let d = {}
+let i = 0
+loop when i < 1048576:
+    d["k" + str(i)] = i
+    i += 1
+end
+let full = []
+try:
+    loop when true:
+        full.push(word * 1000000)
+    end
+catch e:
+    show "texts:", str(e)
+end
+full.pop()
+let big = ""
+try:
+    big = word * 60000000      # too much, but dead texts are freed first
+catch e:
+    show "big:", str(e)
+end
+try:
+    loop when true:
+        d["k" + str(i)] = i
+        i += 1
+    end
+catch e:
+    show "dict:", str(e), len(d) == i, d["k0"], d["k" + str(i - 1)] == i - 1, d.has("k" + str(i))
+end
