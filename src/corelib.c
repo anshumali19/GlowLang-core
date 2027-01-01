@@ -1445,6 +1445,11 @@ static Value set_m_remove(int argc, Value *args) {
     }
     return value_none();
 }
+/* add_all(items, ...): items as set() takes them */
+static Value set_m_add_all(int argc, Value *args) {
+    for (int i = 1; i < argc; i++) if (!set_add_all(args[0], args[i])) break;
+    return value_none();
+}
 static Value set_m_discard(int argc, Value *args) { if (argc >= 2) set_remove(args[0], args[1]); return value_none(); }
 static Value set_m_has(int argc, Value *args) { return value_bool(argc >= 2 && glow_set_has(args[0], args[1])); }
 /* The set given to a method, made from a list and the like if need be; none
@@ -1839,7 +1844,7 @@ static const MethodEntry list_methods[] = {
 };
 static const MethodEntry set_methods[] = {
     {"in_order", core_sorted},
-    {"add", set_m_add}, {"remove", set_m_remove}, {"discard", set_m_discard},
+    {"add", set_m_add}, {"add_all", set_m_add_all}, {"update", set_m_add_all}, {"remove", set_m_remove}, {"discard", set_m_discard},
     {"has", set_m_has}, {"contains", set_m_has}, {"union", set_m_union},
     {"intersection", set_m_intersection}, {"difference", set_m_difference},
     {"symmetric_difference", set_m_symmetric}, {"is_subset", set_m_is_subset},
