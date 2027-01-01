@@ -1751,13 +1751,15 @@ static FILE *fopen_utf8(const char *path, const char *mode) {
 static Value fs_read(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_STRING) return value_none();
     if (!glow_check_os_text(args[0], "fs.read")) return value_none();
-    FILE *f = fopen_utf8(AS_STRING(args[0]), "rb");
-    if (!f) return value_none();
+    const char *path = AS_STRING(args[0]);
     size_t cap = 65536, n = 0, got;
     char *buf = glow_must(malloc(cap));
+    /* A pipe with no writer, or a slow disk, holds up only this thread. */
+    glow_gil_release();
+    FILE *f = fopen_utf8(path, "rb");
     /* Read to the end instead of trusting the size: pipes and /proc files
        report 0. */
-    while (buf && (got = fread(buf + n, 1, cap - n, f)) > 0) {
+    while (f && buf && (got = fread(buf + n, 1, cap - n, f)) > 0) {
         n += got;
         if (n == cap) {
             char *bigger = realloc(buf, cap * 2);
@@ -1766,8 +1768,9 @@ static Value fs_read(int argc, Value *args) {
             cap *= 2;
         }
     }
-    int failed = buf && ferror(f);
-    fclose(f);
+    int failed = !f || ferror(f);
+    if (f) fclose(f);
+    glow_gil_acquire();
     if (!buf) glow_no_memory();
     if (!buf || failed) { free(buf); return value_none(); }
     Value res = value_string_copy_len(buf, n);
