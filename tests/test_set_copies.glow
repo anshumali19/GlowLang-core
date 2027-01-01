@@ -1,0 +1,36 @@
+# Sets made from other sets: what is in them, in which order, and that each has items of its own.
+let a = set(range(40))
+for each i in range(0, 40, 2):
+    a.remove(i)
+end
+let b = a.copy()
+let c = set(a)
+let d = a | {100, 1, 101}
+a.add(7000)
+b.remove(1)
+show len(a), len(b), len(c), len(d), 7000 in b, 1 in c, d.to_list()[-3:]
+show b.to_list() == [i for each i in range(3, 40, 2)], c.to_list() == [i for each i in range(1, 40, 2)]
+
+# Nothing left in one of them, and one joined to itself.
+let empty = set([1, 2])
+empty.remove(1)
+empty.remove(2)
+show empty.copy(), empty | empty, empty | {5}, {5} | empty, set(empty), {5} ^ empty, {5} - empty, {5} & empty
+let same = {3, 1, 2}
+show same, same | same, same ^ same, same - same, same & same
+empty.add(9)
+show empty, empty.copy() == {9}
+
+# Every size around the places where a set gets more room, against a list.
+let ok = true
+for each n in range(70):
+    let items = ["k" + str(i) for each i in range(n)]
+    let s = set(items)
+    let more = s | {"z"}
+    more.add("y")
+    when more.to_list() != items + ["z", "y"] or s.copy().to_list() != items or (s - {"k0"}).to_list() != items[1:] or (s & more).to_list() != items or (more ^ s).to_list() != ["z", "y"]:
+        ok = false
+        show "differs at", n
+    end
+end
+show ok

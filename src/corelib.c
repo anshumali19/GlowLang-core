@@ -1261,9 +1261,10 @@ static int set_find(const GlowSet *s, Value x, uint32_t hash) {
     }
     return -1;
 }
-/* A new block with room for capacity items: without the removed ones, in the same order.
+/* A new block for s with room for capacity items and those of from, s itself or
+   any set while s is empty: without the removed ones, in the same order.
    0, with an error raised and s as it was, without memory for it (see list_grow). */
-static int set_resize(GlowSet *s, int capacity) {
+static int set_fill(GlowSet *s, const GlowSet *from, int capacity) {
     if (has_exception) return 0;
     size_t bytes = (size_t)capacity * (sizeof(SetEntry) + 2 * sizeof(int32_t));
     SetEntry *entries = malloc(bytes);
@@ -1273,28 +1274,42 @@ static int set_resize(GlowSet *s, int capacity) {
     memset(index, 0xff, (size_t)capacity * 2 * sizeof(int32_t));   /* DICT_EMPTY */
     uint32_t mask = (uint32_t)capacity * 2 - 1;
     int n = 0;
-    for (int e = 0; (e = glow_set_next(s, e)) >= 0; e++) {
-        uint32_t i = s->entries[e].hash & mask;
+    for (int e = 0; (e = glow_set_next(from, e)) >= 0; e++) {
+        uint32_t i = from->entries[e].hash & mask;
         while (index[i] >= 0) i = (i + 1) & mask;
         index[i] = n;
-        entries[n++] = s->entries[e];
+        entries[n++] = from->entries[e];
     }
     free(s->entries);
     s->entries = entries; s->index = index;
-    s->used = n; s->capacity = capacity;
+    s->size = s->used = n; s->capacity = capacity;
     gc_note_external_storage(&s->obj);
     glow_heap->allocated += bytes;   /* so that a loop that makes many starts a collection */
     return 1;
 }
-static void set_insert(GlowSet *s, Value x, uint32_t hash) {
-    if (set_find(s, x, hash) >= 0) return;
-    if (s->used == s->capacity && !set_resize(s, s->capacity ? s->capacity << (s->size >= s->capacity / 2) : 8)) return;
+/* Adds x, which s does not have. */
+static void set_append(GlowSet *s, Value x, uint32_t hash) {
+    if (s->used == s->capacity && !set_fill(s, s, s->capacity ? s->capacity << (s->size >= s->capacity / 2) : 8)) return;
     gc_write_barrier(&s->obj, x);
     uint32_t mask = (uint32_t)s->capacity * 2 - 1, i = hash & mask;
     while (s->index[i] >= 0) i = (i + 1) & mask;
     s->index[i] = s->used;
     s->entries[s->used++] = (SetEntry){ x, hash, 1 };
     s->size++;
+}
+static void set_insert(GlowSet *s, Value x, uint32_t hash) {
+    if (set_find(s, x, hash) < 0) set_append(s, x, hash);
+}
+/* Adds the items of from. */
+static void set_join(GlowSet *s, const GlowSet *from) {
+    if (!from->size) return;
+    if (!s->used) {
+        int capacity = 8;
+        while (capacity < from->size) capacity *= 2;
+        set_fill(s, from, capacity);
+        return;
+    }
+    for (int i = 0; (i = glow_set_next(from, i)) >= 0; i++) set_insert(s, from->entries[i].item, from->entries[i].hash);
 }
 
 Value glow_set_new(void) {
@@ -1349,14 +1364,15 @@ int glow_set_eq(Value a, Value b) {
 Value glow_set_op(Value a, Value b, char op) {
     Value out = glow_set_new();
     GlowSet *s = AS_SET(a), *u = AS_SET(b), *o = AS_SET(out);
+    if (op == '|') { set_join(o, s); set_join(o, u); return out; }
     for (int i = 0; (i = glow_set_next(s, i)) >= 0; i++) {
         SetEntry e = s->entries[i];
-        if (op == '|' || (set_find(u, e.item, e.hash) >= 0) == (op == '&')) set_insert(o, e.item, e.hash);
+        if ((set_find(u, e.item, e.hash) >= 0) == (op == '&')) set_append(o, e.item, e.hash);
     }
-    if (op == '|' || op == '^') {
+    if (op == '^') {
         for (int i = 0; (i = glow_set_next(u, i)) >= 0; i++) {
             SetEntry e = u->entries[i];
-            if (set_find(s, e.item, e.hash) < 0) set_insert(o, e.item, e.hash);
+            if (set_find(s, e.item, e.hash) < 0) set_append(o, e.item, e.hash);
         }
     }
     return out;
@@ -1379,11 +1395,10 @@ static int set_add_all(Value s, Value src) {
         }
         return 1;
     }
-    if (is_set(src) || GET_TYPE(src) == VAL_DICT) {
-        Value items;
-        if (is_set(src)) items = glow_set_to_list(src);
-        else { Value a[1] = { src }; items = native_dict_keys(1, a); }
-        return set_add_all(s, items);
+    if (is_set(src)) { set_join(AS_SET(s), AS_SET(src)); return !has_exception; }
+    if (GET_TYPE(src) == VAL_DICT) {
+        Value a[1] = { src };
+        return set_add_all(s, native_dict_keys(1, a));
     }
     char msg[120];
     snprintf(msg, sizeof msg, "set() needs a list, string, set or dict, not a %s", glow_type_name(src));
@@ -1460,7 +1475,12 @@ static Value set_m_is_disjoint(int argc, Value *args) {
     Value other = set_other(argc, args, "is_disjoint");
     return is_set(other) ? value_bool(glow_set_size(glow_set_op(args[0], other, '&')) == 0) : other;
 }
-static Value set_m_copy(int argc, Value *args) { (void)argc; return glow_set_op(args[0], args[0], '|'); }
+static Value set_m_copy(int argc, Value *args) {
+    (void)argc;
+    Value out = glow_set_new();
+    set_join(AS_SET(out), AS_SET(args[0]));
+    return out;
+}
 static Value set_m_clear(int argc, Value *args) {
     (void)argc;
     GlowSet *s = AS_SET(args[0]);
