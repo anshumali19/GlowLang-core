@@ -2221,6 +2221,11 @@ static int compile_walked(Node *expr, int pair, unsigned char *counts) {
     return compile_expr(call, -1);
 }
 
+static int calls_str(const Node *n) {
+    const char *name = n->type == NODE_CALL ? n->name : n->type == NODE_CALL_EXPR && n->left->type == NODE_VAR ? n->left->name : NULL;
+    return name && strcmp(name, "str") == 0 && n->call_arg_count == 1;
+}
+
 /* reg = the count pieces joined as one text. Each piece is made text before
    the next is worked out, as its to_string method may change what follows. */
 static void compile_join_text(Node **piece, int count, int reg) {
@@ -2233,6 +2238,8 @@ static void compile_join_text(Node **piece, int count, int reg) {
             n = 1;
         }
         compile_expr(piece[i], base + n);
+        Instruction *last = &compiling_bc->code[compiling_bc->count - 1];
+        if (calls_str(piece[i]) && last->op == OP_CALL_VALUE) last->type = CALL_FOR_JOIN;
         if (piece[i]->type != NODE_STRING_LIT && piece[i]->type != NODE_FSTRING) bc_emit_reg(compiling_bc, OP_TO_TEXT, base + n, base + n, 0);
         n++;
     }
@@ -2243,14 +2250,14 @@ static void compile_join_text(Node **piece, int count, int reg) {
 
 /* a + "text" + b + ... and "text" + a + b + ...: from the first text on every
    + joins texts. Returns 0, having done nothing, for any other sum and for
-   two pieces. */
+   two pieces, unless one is str(x). */
 static int compile_text_chain(Node *n, int reg) {
     int count = 1, joined = 0;
     for (Node *a = n; a->type == NODE_ADD; a = a->left) {
         count++;
         if (a->right->type == NODE_STRING_LIT || a->left->type == NODE_STRING_LIT || a->left->type == NODE_FSTRING) joined = count;
     }
-    if (joined < 3) return 0;
+    if (joined < 3 && !(count == 2 && joined == 2 && (calls_str(n->left) || calls_str(n->right)))) return 0;
     Node **piece = arena_alloc(sizeof(Node*) * (size_t)joined);
     for (int i = joined - 1; i > 0; i--, n = n->left) piece[i] = n->right;
     piece[0] = n;

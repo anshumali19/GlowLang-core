@@ -4274,7 +4274,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
                 if (pc->is_method) {
                     args++;
                 }
-                R(pc->r0) = glow_call_native(AS_NATIVE_FUNC(callee), argc, args);
+                R(pc->r0) = glow_call_native_at(pc, AS_NATIVE_FUNC(callee), argc, args);
             } else {
                 pending_exception = value_string_copy("Object is not callable");
                 has_exception = 1;
