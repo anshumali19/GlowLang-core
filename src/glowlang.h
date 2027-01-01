@@ -246,8 +246,9 @@ typedef struct PackedArray {
 } PackedArray;
 
 /* size is in bytes (UTF-8). nchars1 caches the number of characters (code
-   points) plus one; 0 means not counted yet. A string whose character count
-   equals its size is pure ASCII, so character and byte positions agree. */
+   points) plus one; 0 means not counted yet. It is negative when some bytes
+   are not valid UTF-8 and stand alone as characters. So a string is pure ASCII
+   when nchars1 is size + 1, and character and byte positions agree. */
 typedef struct {
     GCObject obj;
     int size;
@@ -270,7 +271,7 @@ typedef struct BigInt {
 typedef struct RopeNode {
     GCObject obj;
     size_t length;
-    int64_t nchars1;   /* characters + 1, when known at concatenation; else 0 */
+    int64_t nchars1;   /* as in GCString, when known at concatenation; else 0 */
     bool is_leaf;
     union {
         struct {
@@ -1714,11 +1715,11 @@ Value value_string_copy_of(Value s);
 size_t glow_utf8_step(const char *s, size_t i, size_t n);
 const char *glow_find_bytes(const char *p, const char *end, const char *needle, size_t m);
 int64_t glow_text_find(Value s, Value sub, size_t from);
-size_t glow_utf8_count(const char *s, size_t n);
+size_t glow_utf8_count(const char *s, size_t n, int *stray);
 int64_t glow_str_len(Value v);
 size_t glow_str_byte_offset(Value v, int64_t char_index);
 int64_t glow_str_char_index(Value v, size_t byte_offset);
-int glow_str_is_ascii(Value v);
+int glow_str_has_stray(Value v);
 Value glow_str_flat_ascii(Value v);
 Value glow_str_counted_ascii(Value v);
 void glow_str_mark_ascii(Value v);

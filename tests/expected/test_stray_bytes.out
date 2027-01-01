@@ -1,0 +1,10 @@
+wrong bytes []
+900030000 60000 30000
+1 true
+6001 true true 6001
+3001 true 6002 3003 3002
+600 true 600
+6003 6001 2 3001 true
+5 2 3 true true 4
+29996 1 10 6 29995 true
+true 5 false true

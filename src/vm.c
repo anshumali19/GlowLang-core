@@ -2791,7 +2791,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     if (GET_TYPE(obj) == VAL_STRING) {
         size_t a = glow_str_byte_offset(obj, s), b = glow_str_byte_offset(obj, e);
         Value part = value_string_copy_len(AS_STRING(obj) + a, b - a);
-        ((GCString*)(uintptr_t)(part & MASK_PAYLOAD))->nchars1 = e - s + 1;   /* cut between characters, so counted already */
+        /* Cut between characters, so counted already. With stray bytes only a
+           count can tell whether this part has some. */
+        if (!glow_str_has_stray(obj)) ((GCString*)(uintptr_t)(part & MASK_PAYLOAD))->nchars1 = e - s + 1;
         return part;
     }
     if (GET_TYPE(obj) == VAL_LIST) {

@@ -949,7 +949,9 @@ static size_t utf8_step_back(const char *s, size_t i, size_t n) {
     return i - 1;
 }
 
-size_t glow_utf8_count(const char *s, size_t n) {
+/* The number of characters in s. *stray is set to 1 when a byte that is not
+   ASCII stands alone, and is otherwise left as it is. */
+size_t glow_utf8_count(const char *s, size_t n, int *stray) {
     size_t count = 0, i = 0;
     while (i < n) {
         /* Runs of ASCII are the common case: eight bytes at a time. */
@@ -959,10 +961,17 @@ size_t glow_utf8_count(const char *s, size_t n) {
             if (!(w & 0x8080808080808080ULL)) { i += 8; count += 8; continue; }
         }
         if ((unsigned char)s[i] < 0x80) { i++; count++; continue; }
-        i = glow_utf8_step(s, i, n);
+        size_t next = glow_utf8_step(s, i, n);
+        if (next == i + 1) *stray = 1;
+        i = next;
         count++;
     }
     return count;
+}
+
+static void str_count(GCString *g) {
+    int stray = 0, n = (int)glow_utf8_count(g->chars, (size_t)g->size, &stray) + 1;
+    g->nchars1 = stray ? -n : n;
 }
 
 /* The flat GCString holding v's bytes (ropes are flattened once). */
@@ -992,11 +1001,11 @@ int64_t glow_text_find(Value s, Value sub, size_t from) {
 int64_t glow_str_len(Value v) {
     if (GET_TYPE(v) != VAL_STRING || !(v & MASK_PAYLOAD)) return 0;
     GCObject *o = (GCObject*)(uintptr_t)(v & MASK_PAYLOAD);
-    if (o->type == OBJ_ROPE && ((RopeNode*)o)->nchars1) return ((RopeNode*)o)->nchars1 - 1;
+    if (o->type == OBJ_ROPE && ((RopeNode*)o)->nchars1) return llabs(((RopeNode*)o)->nchars1) - 1;
     GCString *g = str_flat_object(v);
-    if (!g->nchars1) g->nchars1 = (int)glow_utf8_count(g->chars, (size_t)g->size) + 1;
+    if (!g->nchars1) str_count(g);
     if (o->type == OBJ_ROPE) ((RopeNode*)o)->nchars1 = g->nchars1;   /* so what is joined to it is counted too */
-    return g->nchars1 - 1;
+    return abs(g->nchars1) - 1;
 }
 
 /* The dict-key hash of string s, kept in the string, so a string used as a
@@ -1009,13 +1018,11 @@ uint32_t glow_string_key_hash(Value s) {
     return (s & MASK_PAYLOAD) ? flat_key_hash(str_flat_object(s)) : glow_key_hash("", 0);
 }
 
-/* Is v known to be pure ASCII (counted, and as many characters as bytes)? */
-int glow_str_is_ascii(Value v) {
-    if (GET_TYPE(v) != VAL_STRING || !(v & MASK_PAYLOAD)) return 0;
+/* Has the text v, which is counted, bytes that are not valid UTF-8? */
+int glow_str_has_stray(Value v) {
+    if (!(v & MASK_PAYLOAD)) return 0;
     GCObject *o = (GCObject*)(uintptr_t)(v & MASK_PAYLOAD);
-    if (o->type != OBJ_STRING) return 0;
-    GCString *g = (GCString*)o;
-    return g->nchars1 == g->size + 1;
+    return (o->type == OBJ_ROPE ? ((RopeNode*)o)->nchars1 : ((GCString*)o)->nchars1) < 0;
 }
 
 /* The text v in one piece and with its characters counted, or 0 when it is not
@@ -1023,7 +1030,7 @@ int glow_str_is_ascii(Value v) {
 Value glow_str_flat_ascii(Value v) {
     if (!(v & MASK_PAYLOAD)) return 0;
     GCString *g = str_flat_object(v);
-    if (!g->nchars1) g->nchars1 = (int)glow_utf8_count(g->chars, (size_t)g->size) + 1;
+    if (!g->nchars1) str_count(g);
     return g->nchars1 == g->size + 1 ? make_value(VAL_STRING, (uint64_t)(uintptr_t)g) : 0;
 }
 
@@ -1078,7 +1085,8 @@ int64_t glow_str_char_index(Value v, size_t byte_offset) {
     size_t i = 0;
     const struct StrCursor *last = &glow_heap->str_cursor[n > 256];
     if (last->g == g && last->byte <= byte_offset) { k = last->ch; i = last->byte; }
-    return k + (int64_t)glow_utf8_count(g->chars + i, byte_offset - i);
+    int stray;
+    return k + (int64_t)glow_utf8_count(g->chars + i, byte_offset - i, &stray);
 }
 
 /* Character char_index of v (0 <= char_index < length) as a string. */
@@ -1091,14 +1099,20 @@ Value glow_str_char_at(Value v, int64_t char_index) {
     return value_char(g->chars + a, glow_utf8_step(g->chars, a, n) - a);
 }
 
-/* v's character count, if it is known or cheap to get (a short string). */
+/* v's nchars1, or 0 when it is neither known nor cheap to get (a short string). */
 static int64_t str_chars_if_cheap(Value v) {
-    if (!(v & MASK_PAYLOAD)) return 0;
+    if (!(v & MASK_PAYLOAD)) return 1;
     GCObject *o = (GCObject*)(uintptr_t)(v & MASK_PAYLOAD);
-    if (o->type == OBJ_ROPE) return ((RopeNode*)o)->nchars1 - 1;
+    if (o->type == OBJ_ROPE) return ((RopeNode*)o)->nchars1;
     GCString *g = (GCString*)o;
-    if (!g->nchars1 && g->size <= 256) g->nchars1 = (int)glow_utf8_count(g->chars, (size_t)g->size) + 1;
-    return g->nchars1 - 1;
+    if (!g->nchars1 && g->size <= 256) str_count(g);
+    return g->nchars1;
+}
+
+/* Can the first byte of v belong to a character that starts before v? */
+static int str_may_continue(Value v) {
+    GCObject *o = (GCObject*)(uintptr_t)(v & MASK_PAYLOAD);
+    return o->type != OBJ_STRING || ((unsigned char)((GCString*)o)->chars[0] & 0xC0) == 0x80;
 }
 
 Value rope_new(Value left, Value right) {
@@ -1111,8 +1125,10 @@ Value rope_new(Value left, Value right) {
     }
     int64_t cl = str_chars_if_cheap(left), cr = str_chars_if_cheap(right);
     RopeNode *rn = gc_alloc(sizeof(RopeNode), OBJ_ROPE);
-    /* Counted now so len() of a long concatenation needs no flattening. */
-    if (cl >= 0 && cr >= 0) rn->nchars1 = cl + cr + 1;
+    /* Counted now so len() of a long concatenation needs no flattening. Stray
+       bytes on both sides can be the two halves of one character. */
+    if (cl > 0 && cr > 0) rn->nchars1 = cl + cr - 1;
+    else if (cl && cr && (cl > 0 || cr > 0 || !str_may_continue(right))) rn->nchars1 = 1 - llabs(cl) - llabs(cr);
     rn->length = length;
     rn->is_leaf = false;
     rn->internal.left = (RopeNode*)(uintptr_t)(left & MASK_PAYLOAD);
@@ -3314,7 +3330,8 @@ Value glow_format_value(Value v, const char *spec) {
         if (!align) align = '>';
     }
     const char *signs = neg ? "-" : (is_num && type != 's' && sign == '+') ? "+" : (is_num && type != 's' && sign == ' ') ? " " : "";
-    size_t len = glow_utf8_count(body, strlen(body)) + strlen(signs);
+    int stray;
+    size_t len = glow_utf8_count(body, strlen(body), &stray) + strlen(signs);
     size_t pad = (size_t)width > len ? (size_t)width - len : 0;
     char *out = glow_must(malloc(strlen(body) + strlen(signs) + pad + 1));
     size_t o = 0;
@@ -4446,7 +4463,7 @@ Value native_str_split(int argc, Value *args) {
     }
 
     /* Pieces of an ASCII string are ASCII: count them now, for free. */
-    int ascii = glow_str_len(args[0]) == (int64_t)len;   /* counted once, then cached */
+    int ascii = glow_str_flat_ascii(args[0]) != 0;   /* counted once, then cached */
     const char *current = s, *end = s + len;
     int plain = strlen(delim) == delim_len;
     for (;;) {
