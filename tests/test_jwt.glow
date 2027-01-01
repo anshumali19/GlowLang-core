@@ -142,6 +142,10 @@ fails_with("unknown algorithm", lambda(): crypto.sign("PS256", rsa["private"], "
 same("ES256 wrong-size signature is just invalid", crypto.verify("ES256", ec256["public"], "x", "AAAA"), false)
 same("garbage signature is just invalid", crypto.verify("RS256", rsa["public"], "x", "!!!"), false)
 
+show "== crit"
+let critical = crypto.base64("{\"alg\":\"HS256\",\"crit\":[\"b64\"],\"b64\":false}", true) + "." + crypto.base64("{}", true)
+fails_with("crit header", lambda(): jwt.decode(critical + "." + crypto.sign("HS256", "k" * 32, critical), "k" * 32), "crit")
+
 show "== JWK"
 let jwk = crypto.pem_to_jwk(rsa["public"])
 same("RSA JWK kty", jwk["kty"], "RSA")
