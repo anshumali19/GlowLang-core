@@ -1,0 +1,23 @@
+# s.add_all(items, ...), and update() as its second name.
+let s = {1, 2}
+s.add_all([2, 3], {4, 1}, "ab", {"k": 5})
+show s, len(s)
+s.update({9})
+s.add_all([])
+s.add_all()
+show s.to_list()
+let empty = set()
+empty.add_all(s)
+empty.add("own")
+show len(empty), len(s), "own" in s
+s.add_all(s)
+show s == set(s.to_list()), len(s)
+for each bad in [5, none, [1, [2]]]:
+    try:
+        s.add_all(bad)
+        show "no error"
+    catch e:
+        show str(e)
+    end
+end
+show len(s)

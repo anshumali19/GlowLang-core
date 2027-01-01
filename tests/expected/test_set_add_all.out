@@ -1,0 +1,8 @@
+{1, 2, 3, 4, "a", "b", "k"} 7
+[1, 2, 3, 4, "a", "b", "k", 9]
+9 8 false
+true 8
+set() needs a list, string, set or dict, not a int
+set() needs a list, string, set or dict, not a none
+A set cannot hold a list (a value that can change); use numbers, text, true/false, none or objects
+8

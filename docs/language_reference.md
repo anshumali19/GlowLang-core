@@ -504,7 +504,7 @@ end
 | `a & b`, `a.intersection(b)` | Items in both |
 | `a - b`, `a.difference(b)` | Items in `a` but not `b` |
 | `a ^ b`, `a.symmetric_difference(b)` | Items in exactly one |
-| `add(x, ...)`, `remove(x)` (error if missing), `discard(x)`, `clear()` | Change the set |
+| `add(x, ...)`, `add_all(items, ...)` / `update(items, ...)`, `remove(x)` (error if missing), `discard(x)`, `clear()` | Change the set. `add_all` takes what `set()` takes: a list, a string (its characters), a set or a dict (its keys) |
 | `has(x)` / `contains(x)`, `is_subset(b)`, `is_superset(b)`, `is_disjoint(b)` | `true` / `false` |
 | `copy()`, `to_list()`, `is_empty()`, `len(s)` | |
 
