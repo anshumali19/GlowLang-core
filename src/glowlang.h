@@ -743,7 +743,7 @@ struct Instruction {
     unsigned char cache_next;
     long exec_count;
     unsigned short r0, r1, r2;
-    unsigned char type; // 0=Unknown, 1=Int, 2=Float, 3=String, 4=Bool; OP_ITER_NEXT: 1 = range, 2 = numbered range
+    unsigned char type; // 0=Unknown, 1=Int, 2=Float, 3=String, 4=Bool; OP_ITER_NEXT: 1 = range, 2 = numbered range; OP_CALL_VALUE: CALL_FOR_JOIN
     unsigned char is_stack_alloc;
     unsigned char is_method;
     int line;
@@ -1666,6 +1666,14 @@ int glow_energy_report(void);
 void glow_prof_enter(struct FuncEntry *fe, int depth);
 void glow_prof_leave(struct FuncEntry *fe, int depth);
 Value native_len(int argc, Value *args);
+Value native_str(int argc, Value *args);
+/* type of a call str(x) whose result goes to OP_JOIN_TEXT: that writes a small
+   int itself, so the built-in str need not make a text of it first. */
+enum { CALL_FOR_JOIN = 1 };
+static inline Value glow_call_native_at(const Instruction *pc, NativeFunc *nf, int argc, Value *args) {
+    if (pc && pc->type == CALL_FOR_JOIN && argc == 1 && IS_INT(args[0]) && nf->func == native_str) return args[0];
+    return glow_call_native(nf, argc, args);
+}
 FuncEntry *glow_class_method(Class *k, const char *name);
 Value native_int(int argc, Value *args);
 Value math_sqrt(int argc, Value *args);

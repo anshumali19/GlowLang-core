@@ -1,0 +1,51 @@
+# str(x) as a piece of a text sum gives what it gives alone.
+blueprint Point:
+    action init(x):
+        self.x = x
+    end
+    action to_string():
+        return "Point " + str(self.x)
+    end
+end
+blueprint Broken:
+    action to_string():
+        throw "no text"
+    end
+end
+func sums(x):
+    let t = "-"
+    return ["a" + str(x), str(x) + "b", "a" + str(x) + "b", t + str(x), str(x) + str(x) + "c", "a" + (str(x) + "b"), f"{str(x)}|" + str(x)]
+end
+for each x in [0, 7, -7, 140737488355327, -140737488355328, 2 ** 100, 2.0, 0.1, true, none, "text", [1, "a"], {"k": 1}, Point(3)]:
+    show sums(x)
+end
+func many(n):
+    let size = 0
+    for each i in range(n):
+        size = size + len("item " + str(i)) + len(str(0 - i) + ".")
+    end
+    return size
+end
+show many(30000)
+try:
+    show "a" + str(Broken())
+catch e:
+    show "caught:", e
+end
+show "none: [" + str() + "]"
+
+# The program's own str, for a while.
+let saved = str
+func louder(x):
+    return saved(x) + "!"
+end
+str = louder
+show sums(5), many(20000)
+str = len
+show "length " + str("four"), str("four") + " long"
+str = saved
+show sums(5), many(3)
+func local(str, x):
+    return "local " + str(x)
+end
+show local(louder, 4), local(saved, 4), local(abs, -4)

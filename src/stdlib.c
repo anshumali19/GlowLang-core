@@ -563,7 +563,7 @@ GLOW_PLAIN_LOOPS Value jit_call_helper_val(Value callee, int argc, Value *args, 
             if (pc && pc->is_method) {
                 args++;
             }
-            return glow_call_native(nf, argc, args);
+            return glow_call_native_at(pc, nf, argc, args);
         }
     }
     return VAL_DEOPT_SENTINEL;
@@ -2856,7 +2856,7 @@ static Value native_input(int argc, Value *args) {
     return v;
 }
 
-static Value native_str(int argc, Value *args) {
+Value native_str(int argc, Value *args) {
     if (argc < 1) return value_string_copy("");
     return value_to_string_value(args[0]);
 }
