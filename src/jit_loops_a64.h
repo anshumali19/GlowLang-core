@@ -517,6 +517,20 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             a64_emit(b, a64_ldr(1, 0, offsetof(Iterator, index)));
             a64_emit(b, a64_ldr(2, 0, offsetof(Iterator, iterable)));
             a64_emit(b, a64_ubfx(2, 2, 0, 48));
+            if (l->kind[v[0]] == LV_TEXT_ITER) {
+                a64_emit(b, a64_ldr_w(9, 2, offsetof(GCString, size)));
+                a64_emit(b, a64_cmp(1, 9));
+                lc_go(c, A64_HS, p->arg);
+                a64_emit(b, a64_add_imm(2, 2, offsetof(GCString, chars)));
+                a64_emit(b, a64_add_imm(9, 1, 1));
+                a64_emit(b, a64_ldrb_reg(1, 2, 1));
+                a64_emit(b, a64_cmp_imm(1, 128)); lc_fail(c, A64_HS);
+                lc_mov(b, 2, 0);
+                a64_char(c);
+                a64_emit(b, a64_str(9, 2, offsetof(Iterator, index)));
+                lc_set(c, live, w);
+                return;
+            }
             a64_emit(b, a64_ldr_w(9, 2, offsetof(List, size)));
             a64_emit(b, a64_cmp(1, 9));
             lc_go(c, A64_HS, p->arg);
@@ -582,6 +596,14 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         }
     }
     for (int v = 0; v < l->n; v++) {        /* first, as it calls a function */
+        if ((l->live[l->head] & loop_bit(v)) && l->kind[v] == LV_TEXT_ITER) {
+            lc_load(b, 0, l->reg[v]);
+            a64_call(b, (const void *)jit_ascii_iterator);
+            a64_emit(b, a64_cmp_imm(0, 0));
+            lc_jump(c, A64_EQ, NO_COPY, 0);
+            c->checked |= loop_bit(v);
+            continue;
+        }
         if (!(l->live[l->head] & l->walked & ~l->written & loop_bit(v))) continue;
         lc_load(b, 0, l->reg[v]);
         lc_is(b, 0, LV_TEXT);

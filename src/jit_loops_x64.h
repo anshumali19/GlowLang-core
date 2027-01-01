@@ -626,6 +626,18 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
             X(b, "\x48\x8b"); x_at(b, RCX, RAX, offsetof(Iterator, index));      /* mov rcx, [rax + index] */
             X(b, "\x48\x8b"); x_at(b, RDX, RAX, offsetof(Iterator, iterable));   /* mov rdx, [rax + iterable] */
             x_shift(b, X_SHL, RDX, 16); x_shift(b, X_SHR, RDX, 16);
+            if (l->kind[v[0]] == LV_TEXT_ITER) {
+                X(b, "\x3b"); x_at(b, RCX, RDX, offsetof(GCString, size));
+                lc_go(c, CC_AE, p->arg);
+                X(b, "\x0f\xb6\x4c\x0a"); jit_emit_byte(b, offsetof(GCString, chars));   /* movzx ecx, [rdx + rcx + chars] */
+                x_ri(b, X_CMP, RCX, 128); lc_fail(c, CC_AE);   /* malformed single bytes */
+                lc_mov(b, RDX, RAX);
+                x_char(c);
+                /* Leave the index alone until the character is available. */
+                X(b, "\x48\xff"); x_at(b, 0, RDX, offsetof(Iterator, index));
+                lc_set(c, live, w);
+                return;
+            }
             X(b, "\x3b\x4a\x24");                       /* cmp ecx, [rdx + 36] (size) */
             lc_go(c, CC_AE, p->arg);
             X(b, "\x48\x8b\x52\x30\x48\x8b\x14\xca");   /* mov rdx, [rdx + 48] (items); mov rdx, [rdx + rcx*8] */
@@ -703,6 +715,15 @@ static int lc_enter(LoopCode *c, const unsigned int *misses) {
         }
     }
     for (int v = 0; v < l->n; v++) {        /* first, as it calls a function */
+        if ((l->live[l->head] & loop_bit(v)) && l->kind[v] == LV_TEXT_ITER) {
+            lc_load(b, ARG1, l->reg[v]);
+            emit_mov_rax_imm64(b, (uintptr_t)jit_ascii_iterator);
+            emit_call_rax(b);
+            x_rr(b, X_TEST, RAX, RAX);
+            lc_jump(c, CC_E, NO_COPY, 0);
+            c->checked |= loop_bit(v);
+            continue;
+        }
         if (!(l->live[l->head] & l->walked & ~l->written & loop_bit(v))) continue;
         lc_load(b, RAX, l->reg[v]);
         lc_mov(b, ARG1, RAX);

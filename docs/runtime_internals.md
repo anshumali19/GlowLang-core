@@ -126,6 +126,13 @@ text, an overflow, an error), the ordinary code goes on from the same instructio
 makes the whole call again, after the fields the call wrote got their old values back. The next round starts in
 the copy again. A loop that has to leave the copy in its first round 64 times in a row stays in the ordinary code.
 
+If the loop that reaches the compilation threshold walks flat ASCII text, it can read
+one character per round directly from the iterator. It keeps a separate fast path for
+lists. Other loops in the same function still walk text with the ordinary iterator.
+It keeps walking the original text if the program assigns a new value to the variable.
+For a zero byte it returns to ordinary code before advancing the iterator. Other texts
+use the ordinary iterator.
+
 ### Call Frames
 A call pushes a frame with the bytecode and instruction to return to, the closure, the first register
 of the frame and the register that gets the result. Frames of GlowLang calls live in their own array, not
