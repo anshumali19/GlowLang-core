@@ -642,8 +642,8 @@ GLOW_PLAIN_LOOPS Value jit_call_method_helper(Value obj, const char *n, int argc
             }
             if (!fe) {
                 /* A callable stored on the object, invoked as obj.handler(...). */
-                Value field = dict_get(inst->properties, n);
-                if (GET_TYPE(field) != VAL_NONE) fallback_callee = field;
+                int e = instance_field(inst, n);
+                if (e >= 0 && GET_TYPE(inst->properties->values[e]) != VAL_NONE) fallback_callee = inst->properties->values[e];
             }
         }
     }
@@ -1782,6 +1782,65 @@ static Value property_name(const char *n, Instruction *pc) {
 /* The same for a dict: d.n = v. */
 void dict_set_named(Dict *d, const char *n, Value v, Instruction *pc) { dict_set_shared(d, property_name(n, pc), v); }
 
+/* Gives an object that used its class's layout keys and an index of its own; 0
+   and an error without memory for them. */
+static int instance_own_keys(Instance *inst) {
+    Dict *d = inst->properties;
+    Value *keys = d->keys, *values = d->values;
+    int n = d->used, cap = 2 * DICT_INLINE_CAP;
+    while (cap <= n) cap *= 2;
+    void *block = malloc(DICT_BLOCK_SIZE(cap));
+    if (!block && gc_make_room()) block = malloc(DICT_BLOCK_SIZE(cap));
+    if (!block) { glow_no_memory(); return 0; }
+    dict_set_block(d, block, cap);
+    inst->slots = 0;
+    for (int e = 0; e < n; e++) {
+        d->keys[e] = keys[e]; d->values[e] = values[e];
+        dict_index_insert(d, e, DICT_KEY_HASH(d, e));
+    }
+    return 1;
+}
+
+/* inst.k = v for a shared string k with its hash in it. The entry number the
+   field has, or -1 with an error raised. */
+static int instance_put(Instance *inst, Value k, Value v) {
+    Dict *d = inst->properties;
+    Class *c = inst->klass;
+    GCString *g = (GCString*)(uintptr_t)(k & MASK_PAYLOAD);
+    int s = d->capacity ? dict_find_text(d, g->chars, (size_t)g->size, g->key_hash) : -1;
+    int e = s >= 0 ? d->index[s] : d->used;
+    if (e >= d->used) {   /* a new field of this object */
+        e = d->used;
+        FieldLayout *l = c->layout;
+        if (e < inst->slots && e == l->used && e < LAYOUT_FIELDS) {   /* and of its class */
+            l->keys[e] = k;
+            dict_index_insert(d, e, g->key_hash);
+            l->used++;
+        }
+        if (e < inst->slots && e < LAYOUT_FIELDS && l->keys[e] == k) {
+            d->used = d->size = d->capacity = e + 1;
+        } else {
+            /* Out of room is for the first objects only (field_hint), but another
+               order or too many fields will come again. */
+            if (inst->slots && (e < inst->slots || e >= LAYOUT_FIELDS)) c->own_keys = 1;
+            if (inst->slots && !instance_own_keys(inst)) return -1;
+            dict_append(d, k, v);
+            if (has_exception) return -1;
+            e = d->used - 1;
+        }
+        if (d->used > c->field_hint) c->field_hint = d->used;
+    }
+    d->values[e] = v;
+    gc_write_barrier((GCObject*)inst, v);
+    return e;
+}
+
+/* The entry number of inst's field of that name, or -1. */
+int instance_field(Instance *inst, const char *name) {
+    int e = dict_get_idx(inst->properties, name);
+    return e < inst->properties->used ? e : -1;   /* the layout may know more fields than inst has */
+}
+
 /* inst.n = v for OP_SET_PROPERTY, shared by the interpreter and compiled
    code. pc->cache[0] remembers the entry number the field had last time
    (fields of one class usually sit at the same entry in every instance)
@@ -1790,49 +1849,37 @@ static GLOW_NOINLINE void instance_set_cached_miss(Instance *inst, const char *n
 void instance_set_cached(Instance *inst, const char *n, Value v, Instruction *pc) {
     Dict *d = inst->properties;
     intptr_t idx = pc ? pc->cache[0].val - 1 : -1;
-    if (idx >= 0 && idx < d->capacity && GET_TYPE(d->keys[idx]) == VAL_STRING &&
-        pc->cache[0].key == (void*)(uintptr_t)(d->keys[idx] & MASK_PAYLOAD)) {
+    /* It has the field, or that is the next one of its class's layout. */
+    if (idx >= 0 && (idx < d->capacity || (idx == d->used && idx < inst->slots)) &&
+        d->keys[idx] == make_value(VAL_STRING, (uintptr_t)pc->cache[0].key)) {
         d->values[idx] = v;
+        if (idx == d->used) d->used = d->size = d->capacity = (int)idx + 1;
         gc_write_barrier((GCObject*)inst, v);
         return;
     }
     instance_set_cached_miss(inst, n, v, pc);
 }
 static GLOW_NOINLINE void instance_set_cached_miss(Instance *inst, const char *n, Value v, Instruction *pc) {
-    Dict *d = inst->properties;
     if (!pc || !n) { instance_set(inst, n, v); return; }
+    Dict *d = inst->properties;
     Value k = property_name(n, pc);
     GCString *g = (GCString*)pc->cache[1].key;
-    /* A new object usually lacks the field, and its place in the index is free:
-       that one look shows both. */
-    int32_t *slot = d->used < d->capacity ? &d->index[g->key_hash & (uint32_t)(d->index_cap - 1)] : NULL;
+    int e;
+    /* A new object with its own keys usually lacks the field, and its place in
+       the index is free: that one look shows both. */
+    int32_t *slot = !inst->slots && d->used < d->capacity ? &d->index[g->key_hash & (uint32_t)(d->index_cap - 1)] : NULL;
     if (slot && *slot == DICT_EMPTY) {
-        int at = d->used++;
-        *slot = at;
-        d->keys[at] = k;
-        d->values[at] = v;
+        e = d->used++;
+        *slot = e;
+        d->keys[e] = k;
+        d->values[e] = v;
         d->size++;
         if (d->size > inst->klass->field_hint) inst->klass->field_hint = d->size;
-        pc->cache[0].val = at + 1;
-        pc->cache[0].key = g;
         gc_write_barrier((GCObject*)d, k);
         gc_write_barrier((GCObject*)inst, v);
-        return;
-    }
-    int s = d->capacity ? dict_find_text(d, g->chars, (size_t)g->size, g->key_hash) : -1;
-    int e;
-    if (s >= 0) {
-        e = d->index[s];
-        d->values[e] = v;
-    } else {
-        dict_append(d, k, v);
-        if (has_exception) return;
-        e = d->used - 1;
-        if (d->size > inst->klass->field_hint) inst->klass->field_hint = d->size;
-    }
+    } else if ((e = instance_put(inst, k, v)) < 0) return;
     pc->cache[0].val = e + 1;
-    pc->cache[0].key = (void*)(uintptr_t)(d->keys[e] & MASK_PAYLOAD);
-    gc_write_barrier((GCObject*)inst, v);
+    pc->cache[0].key = g;
 }
 
 /* coll["name"] and coll["name"] = v from compiled code, where the key is a
@@ -2174,28 +2221,6 @@ void packed_array_set(PackedArray *pa, int idx, Value v) {
     else ((double*)pa->data)[idx] = val_to_double(v);
 }
 
-static Shape* shape_new(Shape *p, const char *n, int o) {
-    Shape *s = gc_alloc(sizeof(Shape), OBJ_SHAPE);
-    s->parent = p;
-    s->name = n;
-    s->offset = o;
-    s->transitions = NULL;
-    vm_stack[vm_stack_top++] = value_obj(s);
-    s->transitions = dict_new(4);
-    gc_write_barrier(&s->obj, value_dict(s->transitions));   /* s may be old by now */
-    vm_stack_top--;
-    return s;
-}
-#if 0
-static Shape* shape_get_next(Shape* curr, const char *name) {
-    for (int i=0; i<curr->transitions->size; i++)
-        if (strcmp(AS_STRING(curr->transitions->keys[i]), name) == 0)
-            return (Shape*)(uintptr_t)(curr->transitions->values[i] & MASK_PAYLOAD);
-    Shape *next = shape_new(curr, name, curr->offset + 1);
-    dict_set(curr->transitions, name, value_obj(next));
-    return next;
-}
-#endif
 /* Worker threads make classes at the same time, so the count is atomic. */
 static uint64_t class_count;
 
@@ -2209,33 +2234,44 @@ Class* class_new(const char *name, Class *parent) {
     c->name = strdup(name);
     c->parent = parent;
     c->methods = NULL;
-    c->root_shape = NULL;
-    c->stable_shape = NULL;
-    c->instances_created = 0;
 
     vm_stack[vm_stack_top++] = value_class(c);
     c->methods = dict_new(8);
     gc_write_barrier(&c->obj, value_dict(c->methods));   /* c may be old by now */
-    vm_stack[vm_stack_top++] = value_dict(c->methods);
-    c->root_shape = shape_new(NULL, "__root__", -1);
-    gc_write_barrier(&c->obj, value_obj(c->root_shape));
-    vm_stack_top -= 2;
+    vm_stack_top--;
     return c;
 }
 Instance* instance_new(Class *k) {
     int cap = DICT_INLINE_CAP;
-    while (cap < k->field_hint) cap *= 2;
-    Instance *i = gc_alloc(sizeof(Instance) + DICT_BLOCK_SIZE(cap), OBJ_INSTANCE);
+    if (!k->own_keys) {
+        FieldLayout *l = k->layout;
+        if (!l) {
+            k->layout = l = glow_must(malloc(sizeof *l));
+            l->used = 0;
+            for (int i = 0; i < LAYOUT_FIELDS; i++) l->keys[i] = value_none();
+            memset(l->index, 0xff, sizeof l->index);   /* DICT_EMPTY */
+        }
+        if (cap < k->field_hint) cap = k->field_hint;
+    } else while (cap < k->field_hint) cap *= 2;
+    Instance *i = gc_alloc(sizeof(Instance) + (k->own_keys ? DICT_BLOCK_SIZE(cap) : (size_t)cap * sizeof(Value)), OBJ_INSTANCE);
+    Dict *d = &i->fields;
     i->klass = k;
-    i->properties = &i->fields;
-    i->fields.obj.type = OBJ_DICT;
-    i->fields.obj.embedded = 1;
-    i->fields.obj.block_ptr = i;
-    i->fields.size = 0; i->fields.used = 0;
-    /* A call of its own for the usual size, which the compiler clears without a loop. */
-    if (cap == DICT_INLINE_CAP) dict_set_block(&i->fields, &i->fields + 1, DICT_INLINE_CAP);
-    else dict_set_block(&i->fields, &i->fields + 1, cap);
-    k->instances_created++;
+    i->properties = d;
+    d->obj.type = OBJ_DICT;
+    d->obj.embedded = 1;
+    d->obj.block_ptr = i;
+    d->size = 0; d->used = 0;
+    if (k->own_keys) {
+        i->slots = 0;
+        dict_set_block(d, d + 1, cap);
+        return i;
+    }
+    i->slots = cap;
+    d->keys = k->layout->keys;
+    d->values = (Value*)(d + 1);   /* read only up to `used` */
+    d->index = k->layout->index;
+    d->index_cap = 2 * LAYOUT_FIELDS;
+    d->capacity = 0;
     return i;
 }
 
@@ -2262,8 +2298,8 @@ Value class_init_method(Class *k) {
 
 Value instance_get(Instance *inst, const char *name) {
     if (trace_mode) printf("DEBUG: instance_get(%s) on Inst %p, Props %p\n", name, (void*)inst, (void*)inst->properties);
-    Value v = dict_get(inst->properties, name);
-    if (GET_TYPE(v) != VAL_NONE) return v;
+    int e = instance_field(inst, name);
+    if (e >= 0 && GET_TYPE(inst->properties->values[e]) != VAL_NONE) return inst->properties->values[e];
     return class_get_method(inst->klass, name);
 }
 
@@ -2272,9 +2308,9 @@ void instance_set(Instance *inst, const char *name, Value val) {
     /* Fields are keyed by the name's shared string, which lives for good,
        so the field caches (compared by key pointer) never match a freed
        key's reused address. */
-    dict_set_v(inst->properties, jit_const_string(intern_string(name)), val);
-    if (inst->properties->size > inst->klass->field_hint) inst->klass->field_hint = inst->properties->size;
-    gc_write_barrier((GCObject*)inst, val);
+    Value k = jit_const_string(intern_string(name));
+    glow_string_key_hash(k);
+    instance_put(inst, k, val);
 }
 
 Trait* trait_new(const char *name) {

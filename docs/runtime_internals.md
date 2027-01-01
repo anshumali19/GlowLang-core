@@ -261,9 +261,11 @@ Memory for AST nodes and compiler temporaries. An allocation moves a pointer. No
 one.
 
 ### Object Model
-Each instance stores its fields in its own dictionary. `OP_GET_PROPERTY` / `OP_SET_PROPERTY` cache
-the slot index of the last field they found, so repeated access to the same field skips the hash
-lookup. (Classes create `Shape` objects, but instances do not use them for layout.)
+Objects of a class usually set the same fields in the same order. The class keeps those names and a
+hash index over them once (`FieldLayout`), and each object holds only its values. An object that sets
+them in another order, or more than 32, gets names and an index of its own, and so do the later
+objects of that class. `OP_GET_PROPERTY` / `OP_SET_PROPERTY` cache the slot index of the last field
+they found, so repeated access to the same field skips the hash lookup.
 
 `d.name` on a dict, a module such as `math` included, is cached the same way. The first read gives
 the entry the shared string of the name as its key, so later reads only compare addresses. A name

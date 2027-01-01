@@ -752,14 +752,6 @@ static void gc_trace_object(GCObject *obj) {
             Class *c = (Class*)obj;
             mark_obj((GCObject*)c->parent);
             mark_obj((GCObject*)c->methods);
-            mark_obj((GCObject*)c->root_shape);
-            mark_obj((GCObject*)c->stable_shape);
-            break;
-        }
-        case OBJ_SHAPE: {
-            Shape *s = (Shape*)obj;
-            mark_obj((GCObject*)s->parent);
-            mark_obj((GCObject*)s->transitions);
             break;
         }
         case OBJ_TRAIT: {
@@ -770,9 +762,8 @@ static void gc_trace_object(GCObject *obj) {
         case OBJ_INSTANCE: {
             Instance *ins = (Instance*)obj;
             mark_obj((GCObject*)ins->klass);
-            Dict *d = &ins->fields;
-            for (int i = 0; i < d->used; i++) if (GET_TYPE(d->keys[i]) != VAL_NONE) mark_value(d->values[i]);
-            gc_mark_dict_keys(d);
+            Dict *d = &ins->fields;   /* no field is ever removed, and the names live for good */
+            for (int i = 0; i < d->used; i++) mark_value(d->values[i]);
             break;
         }
         case OBJ_BOUND_METHOD: { BoundMethod *bm = (BoundMethod*)obj; mark_value(bm->instance); break; }
@@ -831,8 +822,8 @@ static void gc_free_object_payload(GCObject *unmarked) {
     else if (unmarked->type == OBJ_SQLITE_ITER) { if (((SQLiteIter*)unmarked)->stmt) sqlite3_finalize(((SQLiteIter*)unmarked)->stmt); }
     /* close_v2: the handle and its query iterators may be swept in any order. */
     else if (unmarked->type == OBJ_SQLITE_HANDLE) { if (((SQLiteHandle*)unmarked)->db) sqlite3_close_v2(((SQLiteHandle*)unmarked)->db); }
-    else if (unmarked->type == OBJ_INSTANCE) dict_free_storage(&((Instance*)unmarked)->fields);
-    else if (unmarked->type == OBJ_CLASS) free((char*)((Class*)unmarked)->name);
+    else if (unmarked->type == OBJ_INSTANCE) { if (!((Instance*)unmarked)->slots) dict_free_storage(&((Instance*)unmarked)->fields); }
+    else if (unmarked->type == OBJ_CLASS) { free((char*)((Class*)unmarked)->name); free(((Class*)unmarked)->layout); }
     else if (unmarked->type == OBJ_TRAIT) free((char*)((Trait*)unmarked)->name);
     else if (unmarked->type == OBJ_PACKED_ARRAY) { if (!((PackedArray*)unmarked)->is_view) tensor_free(((PackedArray*)unmarked)->data, ((PackedArray*)unmarked)->capacity * (((PackedArray*)unmarked)->type == PACKED_FLOAT64 ? sizeof(double) : sizeof(int64_t)), ((PackedArray*)unmarked)->device); }
     else if (unmarked->type == OBJ_STRING_BUILDER) free(((StringBuilder*)unmarked)->buffer);
@@ -874,7 +865,7 @@ static void gc_check_skipped(GCObject *o) {
     switch (o->type) {
         case OBJ_LIST: { List *l = (List*)o; owns = l->items && (void*)l->items != (void*)(l + 1); break; }
         case OBJ_DICT: { Dict *d = (Dict*)o; owns = d->keys && (void*)d->keys != (void*)(d + 1); break; }
-        case OBJ_INSTANCE: { Dict *d = &((Instance*)o)->fields; owns = d->keys && (void*)d->keys != (void*)(d + 1); break; }
+        case OBJ_INSTANCE: { Dict *d = &((Instance*)o)->fields; owns = !((Instance*)o)->slots && d->keys && (void*)d->keys != (void*)(d + 1); break; }
         case OBJ_SET: owns = ((GlowSet*)o)->entries != NULL; break;
         case OBJ_BUFFER: owns = ((GlowBuffer*)o)->memory != 0; break;
         default: owns = gc_type_always_final((ObjType)o->type); break;
@@ -1028,7 +1019,7 @@ static void gc_set_next_threshold(void) {
    without gc_write_barrier. Slow; for finding missing barriers. */
 static const char *gc_obj_type_name(int t) {
     static const char *names[] = { "string", "rope", "list", "dict", "closure", "class", "instance",
-        "bound method", "shape", "trait", "native function", "packed array", "iterator",
+        "bound method", "trait", "native function", "packed array", "iterator",
         "string builder", "big int", "sqlite iterator", "sqlite handle", "set" };
     return t >= 0 && t < (int)(sizeof names / sizeof names[0]) ? names[t] : "object";
 }
