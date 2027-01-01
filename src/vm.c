@@ -2757,6 +2757,7 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     }
     if (s < 0) s = 0;
     if (e > slen) e = slen;
+    if (e < 0) e = 0;
     if (s > e) s = e;
     if (GET_TYPE(obj) == VAL_STRING) {
         size_t a = glow_str_byte_offset(obj, s), b = glow_str_byte_offset(obj, e);
@@ -2766,7 +2767,9 @@ Value glow_slice(Value obj, Value startV, Value endV) {
     }
     if (GET_TYPE(obj) == VAL_LIST) {
         List *rl = list_new(e - s);
-        for (int i = s; i < e; i++) list_push(rl, AS_LIST(obj)->items[i]);
+        if (!rl->items) return value_list(rl);   /* no memory: the error is raised */
+        memcpy(rl->items, AS_LIST(obj)->items + s, sizeof(Value) * (size_t)(e - s));   /* new, so young: no write barrier */
+        rl->size = e - s;
         return value_list(rl);
     }
     return VAL_DEOPT_SENTINEL;
