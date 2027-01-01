@@ -1,0 +1,100 @@
+# Text from a file can hold bytes that are not valid UTF-8. Each one stands
+# alone as a character, and such a text is not ASCII, in compiled loops too.
+
+func walk(t, n, want):
+    let i = 0
+    let same = 0
+    let last = ""
+    while i < n:
+        let c = t[i]
+        when c == want:
+            same = same + 1
+        end
+        last = c
+        i = i + 1
+    end
+    return [same, last]
+end
+
+func each_char(t, want):
+    let same = 0
+    let last = ""
+    for each c in t:
+        when c == want:
+            same = same + 1
+        end
+        last = c
+    end
+    return [same, last]
+end
+
+func lengths(t, rounds):
+    let sum = 0
+    let i = 0
+    while i < rounds:
+        sum = sum + len(t)
+        i = i + 1
+    end
+    return sum
+end
+
+# All the bytes from 0x80 to 0xff, each as a text of its own.
+let bytes = buffer.zeros(256, "uint8")
+for each i in range(128):
+    bytes[2 * i] = 128 + i
+    bytes[2 * i + 1] = 10
+end
+let path = "test_stray_bytes.tmp"
+let read = ""
+try:
+    fs.write(path, bytes)
+    read = fs.read(path)
+finally:
+    fs.remove(path)
+end
+let lines = read.split("\n")
+func byte(b):
+    return lines[b - 128]
+end
+
+let front = "a" * 30000
+let wrong = []
+let b = 128
+while b < 256:
+    let one = byte(b)
+    let t = front + one + "b" + one
+    let w = walk(t, len(t), one)
+    let e = each_char(t, one)
+    when len(one) != 1 or one.byte_len() != 1 or len(t) != 30003 or w[0] != 2 or w[1] != one or e[0] != 2 or e[1] != one or walk(t, len(t), "xy")[0] != 0:
+        wrong.push(b)
+    end
+    b = b + 1
+end
+show "wrong bytes", wrong
+show lengths(front + byte(130), 30000), lengths(byte(130) + byte(131), 30000), lengths("é", 30000)
+
+# The two halves of "é" are one character as soon as they are joined.
+let left = byte(195)
+let right = byte(169)
+let long = "-" * 3000
+show len(left + right), left + right == "é"
+let joined = (long + left) + (right + long)
+show len(joined), joined[3000] == "é", len(joined) == len(joined + ""), len(joined)
+let late = long + left
+late += right
+show len(late), late[-1] == "é", len([late, late].join("")), len(late + "é" + left), len(left + late)
+let grown = ""
+for each i in range(600):
+    grown += left
+    grown += right
+end
+show len(grown), grown == "é" * 600, len(grown)
+let apart = long + left + "x" + right + long
+show len(apart), len(apart.replace("x", "")), len(apart.split("x")), len(apart.split("x")[0]), apart.split("x")[1][0] == right
+
+# Slices and steps.
+let mixed = right + left + "abc"
+show len(mixed), len(mixed[0:2]), len(mixed[2:]), mixed[2:] == "abc", mixed[::-1] == "cba" + "é", len(mixed[::-1])
+let part = (front + right)[5:]
+show len(part), walk(part, len(part), right)[0], len(part[:10]), len(part[29990:]), part.find(right), part[29995] == right
+show mixed.upper() == right + left + "ABC", len(mixed.upper()), mixed.contains("é"), (left + right).contains("é")

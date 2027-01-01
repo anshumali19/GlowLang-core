@@ -1781,7 +1781,7 @@ static int emit_len_fast(JITBuffer *buf, Instruction *pc, int i, const unsigned 
     emit_jcc_to(buf, 0x85, &call); // jne: joined pieces
     jit_emit_byte(buf, 0x8b); jit_emit_byte(buf, 0x40); jit_emit_byte(buf, (uint8_t)offsetof(GCString, nchars1)); // mov eax, [rax + nchars1]
     jit_emit_byte(buf, 0x83); jit_emit_byte(buf, 0xe8); jit_emit_byte(buf, 0x01); // sub eax, 1
-    emit_jcc_to(buf, 0x82, &call); // jb: not counted yet
+    emit_jcc_to(buf, 0x88, &call); // js: not counted yet, or with stray bytes
     jit_emit_byte(buf, 0xe9); jit_emit_u32(buf, box - (buf->size + 4)); // jmp box
     jump_list_patch(buf, &not_text, buf->size);
     jit_emit_byte(buf, 0x66); jit_emit_byte(buf, 0x81); jit_emit_byte(buf, 0xfa); jit_emit_byte(buf, 0xfd); jit_emit_byte(buf, 0x7f); // cmp dx, 0x7ffd (VAL_DICT)
@@ -4596,9 +4596,9 @@ static int a64_len_fast(A64 *a, Instruction *pc, int i, const unsigned char *tar
     a64_emit(a, a64_cmp_imm(10, OBJ_STRING));
     a64_jumps_add(&call, a64_bcond_fwd(a, A64_NE));   /* joined pieces */
     a64_emit(a, a64_ldr_w(10, 9, offsetof(GCString, nchars1)));
-    a64_jumps_add(&call, a64_here(a));
-    a64_emit(a, a64_cbz(10, 0));           /* not counted yet */
     a64_emit(a, a64_sub_imm(0, 10, 1));
+    a64_jumps_add(&call, a64_here(a));
+    a64_emit(a, a64_tbnz(0, 31, 0));       /* not counted yet, or with stray bytes */
     uint32_t have_chars = a64_b_fwd(a);
     a64_link_here(a, not_text);
     a64_emit(a, a64_cmp_imm(10, VAL_DICT ^ VAL_LIST));
