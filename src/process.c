@@ -2006,9 +2006,10 @@ static Value fs_append(int argc, Value *args) {
     if (!data) return proc_error("fs.append: the data must be text or a buffer");
     FILE *f = fopen_utf8(path, "ab");
     if (!f) return proc_error("fs.append: cannot open %s", path);
-    size_t w = fwrite(data, 1, n, f);
-    fclose(f);
-    if (w != n) return proc_error("fs.append: could not write all of %s", path);
+    /* A full disk may show only when the file is closed. */
+    int ok = fwrite(data, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    if (!ok) return proc_error("fs.append: could not write all of %s", path);
     return value_bool(1);
 }
 
