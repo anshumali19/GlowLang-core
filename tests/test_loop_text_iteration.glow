@@ -1,0 +1,79 @@
+func total(text):
+    let s = 0
+    every c in text:
+        s = s + ord(c)
+    end
+    return s
+end
+let long_text = "abc" * 10000
+show total(long_text), total(""), total("z")
+show total("AéB"), total(json.parse("\"A\\u0000B\""))
+let rope = ""
+repeat 300 times:
+    rope = rope + "ab"
+end
+show total(rope), total(["a", "b"]), total("ab")
+func count_to(text):
+    let n = 0
+    every c in text:
+        when c == "!":
+            stop
+        end
+        when c == "b":
+            skip
+        end
+        n = n + 1
+    end
+    return n
+end
+show count_to(long_text + "!a"), count_to("bb!a")
+func rebind(text):
+    let n = 0
+    every c in text:
+        text = "z"
+        n = n + ord(c)
+    end
+    return [n, text]
+end
+show rebind(long_text)
+func until_error(text):
+    let n = 0
+    try:
+        every c in text:
+            when c == "!":
+                throw "stop here"
+            end
+            n = n + 1
+        end
+    catch e:
+        show e, n
+    end
+end
+until_error(long_text + "!a")
+func nested(text):
+    let n = 0
+    every a in text:
+        every b in text:
+            when a == b:
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+show nested("ab" * 100)
+func count_b(xs):
+    let n = 0
+    every x in xs:
+        when x == "b":
+            n = n + 1
+        end
+    end
+    return n
+end
+let chars = []
+every c in long_text:
+    chars.append(c)
+end
+chars.append("b")
+show count_b(long_text), count_b(chars), count_b("ba")

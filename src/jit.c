@@ -197,8 +197,16 @@ static unsigned char *jit_jump_targets(const Bytecode *bc) {
    count needs no other check; every other access goes the ordinary way.
    Only for loops without a loop inside, where nearly all the time is spent. */
 #define JIT_LOOP_SLOTS 4
+#define LOOP_COPY_ROOM(n) ((n) * 400 + 16384)
+#define LOOP_COPY_JUMPS(n) ((n) * 3 + 1)
+
+static int jit_text_loop(const Instruction *p) {
+    return p->op == OP_ITER_NEXT && !p->type && p->cache[0].val == VAL_STRING;
+}
+
 typedef struct { int head, reg, slot, put; BufferDtype type; } JitLoopBuffer;   /* put: the loop writes to it */
 typedef struct {
+    size_t copy_room, extra_jumps;
     int nslots, nfills;       /* slots the frame needs; fills used */
     JitLoopBuffer *fills;     /* what to put in the slots before the loop at head */
     unsigned char *slot;      /* per instruction: 1 + the slot it can use, or 0 */
@@ -237,7 +245,15 @@ static JitLoops jit_find_loops(const Bytecode *bc) {
             int to = glow_jump_target(&bc->code[k]);
             if ((k < head || k > end) && to > head && to <= end) ok = 0;
         }
-        if (ok) l.end[head] = end;
+        if (ok) {
+            size_t count = (size_t)(end - head + 1);
+            l.end[head] = end;
+            l.copy_room += LOOP_COPY_ROOM(count);
+            if (jit_text_loop(&bc->code[head])) {
+                l.copy_room += LOOP_COPY_ROOM(count);
+                l.extra_jumps += LOOP_COPY_JUMPS(count);
+            }
+        }
         for (int i = head; ok && i <= end; i++) {
             const Instruction *p = &bc->code[i];
             if ((p->op != OP_INDEX && p->op != OP_STORE_INDEX) || !p->type) continue;
@@ -574,7 +590,6 @@ static int jit_simple_case(const Instruction *pc, const FuncEntry *fe, JitSimple
 /* A jump to an instruction, patched once the code is laid out. */
 typedef struct { int instr_idx; uint32_t patch_pos; } JitJump;
 #define JIT_PAST_LOOP(i) (-2 - (i))   /* as the target of a jump: instruction i itself, not what comes before a loop there; its own inverse */
-#define LOOP_COPY_ROOM(n) ((n) * 400 + 16384)   /* for the fast copy of a loop of n instructions */
 
 #include "jit_loops.h"
 
@@ -585,9 +600,17 @@ typedef struct { int instr_idx; uint32_t patch_pos; } JitJump;
 #define LOOP_HOT_ROUNDS 10000
 #endif
 
+/* Check the iterator's original text, even if its variable has since changed. */
+static uint64_t jit_ascii_iterator(Value v) {
+    if (GET_TYPE(v) != VAL_OBJECT || !(v & MASK_PAYLOAD) || GET_OBJ_TYPE(v) != OBJ_ITERATOR) return 0;
+    Value text = ((Iterator *)(uintptr_t)(v & MASK_PAYLOAD))->iterable;
+    return GET_TYPE(text) == VAL_STRING && (text & MASK_PAYLOAD) && GET_OBJ_TYPE(text) == OBJ_STRING &&
+           glow_str_flat_ascii(text) != 0;
+}
+
 /* Compiled code calls this when the rounds are used up, and then goes on in
    the interpreter, which enters the new code at the end of the round. */
-static void jit_loops_hot(Bytecode *bc, const Value *regs) {
+static void jit_loops_hot(Bytecode *bc, const Value *regs, Instruction *head) {
     bc->loop_rounds = LOOP_HOT_ROUNDS;
     if (bc->loops_hot) {   /* the old code was called again, by code that goes straight to it */
         if (!bc->jit_code && !bc->baseline_jit_code) jit_compile_baseline(bc);
@@ -606,6 +629,8 @@ static void jit_loops_hot(Bytecode *bc, const Value *regs) {
     bc->baseline_jit_offsets = NULL; bc->osr_entries = NULL;
     bc->jit_tier = JIT_TIER_INTERP;
     bc->loops_hot = 1;
+    if (head->op == OP_ITER_NEXT && !head->type && jit_ascii_iterator(regs[head->r1]))
+        head->cache[0].val = VAL_STRING;
     bc->loop_floats = malloc((size_t)bc->local_count + 1);
     for (int r = 0; bc->loop_floats && r < bc->local_count; r++) bc->loop_floats[r] = IS_FLOAT_BITS(regs[r]) ? 1 : GET_TYPE(regs[r]) == VAL_STRING ? 2 : 0;
     bc->loop_iterations = GLOW_OSR_THRESHOLD;
@@ -968,7 +993,7 @@ static size_t jit_buffer_size(const Bytecode *bc, const JitLoops *l) {
     /* An index operation has a path for lists, one for buffers and one for a
        buffer of the loop, which is looked at before it. */
     for (int k = 0; k < bc->count; k++) if (bc->code[k].op == OP_INDEX || bc->code[k].op == OP_STORE_INDEX) sz += 640; else if (bc->code[k].op == OP_GET_PROPERTY) sz += 192;   /* one for objects and one for dicts */
-    for (int k = 0; l->end && k < bc->count; k++) if (l->end[k]) sz += LOOP_COPY_ROOM((size_t)(l->end[k] - k + 1));
+    sz += l->copy_room;
     return (sz + 65535) & ~(size_t)65535;
 }
 
@@ -2842,6 +2867,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
     uint32_t pos = buf->size; jit_emit_byte(buf, 0);
     emit_mov_arg1_imm64(buf, (uintptr_t)bc);
     lc_mov(buf, ARG2, 12);                                // R
+    emit_mov_arg3_imm64(buf, (uintptr_t)&bc->code[bc->code[i].arg]);
     emit_mov_rax_imm64(buf, (uintptr_t)jit_loops_hot);
     emit_call_rax(buf);
     emit_side_exit(buf, i);
@@ -2911,7 +2937,7 @@ static void emit_round_end(JITBuffer *buf, Bytecode *bc, const JitLoops *loops, 
     emit_zero_registers(&buf, vars, temps);
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
-    JitJump *jumps = calloc((size_t)bc->count * 7 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five, its fast copy three */
+    JitJump *jumps = calloc((size_t)bc->count * 7 + 4 + loops.extra_jumps, sizeof(*jumps)); /* a fused compare-and-branch adds up to five, its fast copy three */
     int jump_count = 0;
 
     for (int i = 0; i < bc->count; i++) {
@@ -3446,7 +3472,7 @@ static void jit_compile_baseline_impl(Bytecode *bc, FuncEntry *fe, int osr_mode)
     if (!osr_mode) emit_zero_registers(&buf, vars, temps);
 
     uint32_t *offsets = calloc(bc->count + 1, sizeof(uint32_t));
-    JitJump *jumps = calloc((size_t)bc->count * 7 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to five, its fast copy three */
+    JitJump *jumps = calloc((size_t)bc->count * 7 + 4 + loops.extra_jumps, sizeof(*jumps)); /* a fused compare-and-branch adds up to five, its fast copy three */
     int jump_count = 0;
 
     for (int i = 0; i < bc->count; i++) {
@@ -5361,6 +5387,7 @@ static void a64_round_end(A64 *a, Bytecode *bc, const JitLoops *loops, int i) {
     a64_emit(a, a64_cbnz(10, 0));
     a64_mov_imm(a, 0, (uintptr_t)bc);
     a64_emit(a, a64_mov_reg(1, 19));   /* R */
+    a64_mov_imm(a, 2, (uintptr_t)&bc->code[bc->code[i].arg]);
     a64_call(a, (const void*)jit_loops_hot);
     a64_side_exit(a, i);
     a64_link_here(a, skip);
@@ -5392,7 +5419,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
 
     JitLoops loops = jit_find_loops(bc);
     size_t size = (size_t)bc->count * 640 + 16384;
-    for (int k = 0; loops.end && k < bc->count; k++) if (loops.end[k]) size += LOOP_COPY_ROOM((size_t)(loops.end[k] - k + 1));
+    size += loops.copy_room;
     size = (size + 65535) & ~(size_t)65535;
     uint8_t *code = a64_code_alloc(size);
     if (!code) { if (osr) bc->osr_failed = 1; else bc->jit_failed = 1; jit_loops_free(&loops); return; }
@@ -5421,7 +5448,7 @@ static void a64_compile(Bytecode *bc, FuncEntry *fe, int mode) {
     if (!osr) a64_zero_registers(A, vars, temps);
 
     uint32_t *offsets = calloc((size_t)bc->count + 1, sizeof(uint32_t));
-    JitJump *jumps = calloc((size_t)bc->count * 7 + 4, sizeof(*jumps)); /* a fused compare-and-branch adds up to four, its fast copy three */
+    JitJump *jumps = calloc((size_t)bc->count * 7 + 4 + loops.extra_jumps, sizeof(*jumps)); /* a fused compare-and-branch adds up to four, its fast copy three */
     int njumps = 0;
 
     for (int i = 0; i < bc->count; i++) {

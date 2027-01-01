@@ -63,7 +63,7 @@
 
 /* What the copy knows about a variable. A whole number may be in a CPU
    register, and a number that may have a fraction is; all others stay in R. */
-enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_COUNTER, LV_NONE, LV_ANY };   /* LV_ITER: a `for each` over a list, LV_COUNTER: over a range, whose next number is in the CPU register, LV_NONE: the global none, see loop_none_before */
+enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_TEXT_ITER, LV_COUNTER, LV_NONE, LV_ANY };   /* LV_ITER and LV_TEXT_ITER: a list and a flat ASCII text, LV_COUNTER: over a range, whose next number is in the CPU register, LV_NONE: the global none, see loop_none_before */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
 /* What is written in for a call or a module field. The copy is right
@@ -99,6 +99,7 @@ typedef struct {
     LoopWrite writes[LOOP_WRITES];
     int head, end;
     int globals;                        /* how many the program has */
+    int text;                           /* try the ASCII iterator at the loop head */
     int floats;                         /* numbers may have a fraction; else such instructions are left to the ordinary code */
     int more;                           /* write in methods, functions that write fields and longer ones too */
     int calls;                          /* only looking: calls that can be written in count as possible */
@@ -440,6 +441,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             if (p->arg >= l->head && p->arg <= l->end) return 0;   /* its end is the loop's */
             o->w = p->r0; o->n = 1; o->r[0] = p->r1; o->rkind[0] = LV_ITER;
             if (p->type) { o->rkind[0] = LV_COUNTER; o->wkind = LV_INT; }
+            else if (l->text && i == l->head) { o->rkind[0] = LV_TEXT_ITER; o->wkind = LV_TEXT; }
             return 1;
         case OP_WHOLE:
             o->w = p->r0; o->wkind = LV_INT; o->n = 1; o->r[0] = p->r1; o->numbers = 1;
@@ -745,7 +747,7 @@ again:
                     }
                 } else if (ok && o->w >= 0 && !o->wkind && !o->moves) {   /* read from a list or an object */
                     reads |= loop_bit(o->w);
-                    ok = l->kind[o->w] != LV_ITER && l->kind[o->w] != LV_COUNTER;   /* the check for it is only at the start */
+                    ok = l->kind[o->w] != LV_ITER && l->kind[o->w] != LV_TEXT_ITER && l->kind[o->w] != LV_COUNTER;   /* the check for it is only at the start */
                     if (l->kind[o->w] == LV_INT && (loop_saw_float(l, o->w) || (rounds & ~needs & loop_bit(o->w)))) { l->kind[o->w] = LV_NUM; changed = 1; }
                 }
                 if (ok && o->moves && (loop_is_number(l->kind[a]) || loop_is_number(l->kind[o->w])))
@@ -997,10 +999,11 @@ static int loop_only_length(LoopPlan *l, int i) {
 
 /* Plans the copy of the loop from head to end, with the small functions it
    calls written in (widen: 2 with l->more, 1 without) or not; 0 when it gets none. */
-static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end, int widen, int floats) {
+static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targets, int head, int end, int widen, int floats, int text) {
     memset(l, 0, sizeof(*l));
     l->bc = bc; l->targets = targets; l->head = head; l->end = end; l->globals = glow_vm->globals.count;
     l->own_regs = bc->local_count;
+    l->text = text;
     l->floats = floats;
     l->more = widen == 2;
     if (widen) {
@@ -1057,7 +1060,7 @@ static int loop_plan(LoopPlan *l, const Bytecode *bc, const unsigned char *targe
             for (int k = 0; k < o.n && !loop_only_length(l, i); k++) l->read |= loop_bit(loop_var(l, o.r[k], 0));
             if (text && (p->op == OP_INDEX || p->op == OP_LEN || (o.moves && (walked & loop_bit(w))))) l->walked |= loop_bit(from);
             if (w < 0 || l->kind[w] != LV_TEXT) continue;
-            if (o.moves ? !(chars & loop_bit(from)) : p->op == OP_CONST_STRING ? !loop_char(p) : !(p->op == OP_CHR || (p->op == OP_INDEX && text))) l->chars &= ~loop_bit(w);
+            if (o.moves ? !(chars & loop_bit(from)) : p->op == OP_CONST_STRING ? !loop_char(p) : !(p->op == OP_CHR || (p->op == OP_INDEX && text) || (p->op == OP_ITER_NEXT && o.wkind == LV_TEXT))) l->chars &= ~loop_bit(w);
         }
     } while (chars != l->chars || walked != l->walked);
     return 1;
@@ -1583,11 +1586,11 @@ static void lc_leave(LoopCode *c, const LoopExit *e, uint32_t entry, const unsig
 }
 
 /* The copy, with calls written in and numbers that have a fraction or not; 0 when there is none like that. */
-static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int at_head, JitJump *jumps, int *njumps, int widen, int floats) {
+static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int at_head, JitJump *jumps, int *njumps, int widen, int floats, int text, uint32_t retry) {
     LoopPlan l;
     int ok = 0;
     size_t room = LOOP_COPY_ROOM((size_t)(loops->end[at_head] - at_head + 1));
-    if (!loop_plan(&l, bc, targets, at_head, loops->end[at_head], widen, floats)) return 0;
+    if (!loop_plan(&l, bc, targets, at_head, loops->end[at_head], widen, floats, text)) return 0;
     int head = l.head;
     size_t n = (size_t)(l.end - head + 1);
     bc = l.bc; targets = l.targets;
@@ -1623,11 +1626,13 @@ static int loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops
     }
     int made = c.nexits, reached = 1;
     for (int k = 0; k < c.nasides; k++) reached &= c.aside[k].a < 0 ? lc_from_end(&c, &c.aside[k]) : lc_large(&c, &c.aside[k]);
-    uint32_t *at = malloc(sizeof(uint32_t) * (size_t)(made + 1));
+    /* Inlining can add exits beyond the room reserved for the extra copy. */
+    int fits = !text || (size_t)made <= LOOP_COPY_JUMPS((size_t)(loops->end[at_head] - at_head + 1));
+    uint32_t *at = fits ? malloc(sizeof(uint32_t) * (size_t)(made + 1)) : NULL;
     for (int k = 0; at && k < made; k++) { at[k] = b->size; lc_leave(&c, &c.exits[k], entry, misses, jumps, njumps); }
     uint32_t back = b->size;
     lc_not_left(b);
-    reached &= lc_patch(b, lc_hop(b, CC_ALWAYS), entry);
+    reached &= lc_patch(b, lc_hop(b, CC_ALWAYS), retry);
     uint32_t again = b->size;
     reached &= lc_patch(b, lc_hop(b, lc_left(b, misses)), back);
     for (int k = 0; at && k < c.npatches; k++) {
@@ -1648,5 +1653,10 @@ done:
    gets a copy: the copy. */
 static void emit_loop_copy(JITBuffer *b, const Bytecode *bc, Bytecode *owner, JitLoops *loops, const unsigned char *targets, int at_head, JitJump *jumps, int *njumps) {
     if (!loops->end || !loops->end[at_head]) return;
-    for (int how = 5; how >= 0; how--) if (loop_copy(b, bc, owner, loops, targets, at_head, jumps, njumps, how % 3, how / 3)) return;
+    /* A later call may pass a list. Let the text guard fall through to the
+       usual list copy so neither input makes the other lose its fast path. */
+    uint32_t retry = b->size;   /* after an ordinary round, try the first copy again */
+    for (int text = jit_text_loop(&bc->code[at_head]); text >= 0; text--)
+        for (int how = 5; how >= 0; how--)
+            if (loop_copy(b, bc, owner, loops, targets, at_head, jumps, njumps, how % 3, how / 3, text, retry)) break;
 }
