@@ -1,0 +1,100 @@
+# Keep the field value only while its module still holds it.
+let config = {"label": "abcd", "items": [1, 2, 3, 4]}
+math.samples = config.items
+math.title = config.label
+func sample(n):
+    let s = 0
+    let i = 0
+    while i < n:
+        s = s + config.items[i % 4] + len(config.label)
+        i = i + 1
+    end
+    return s
+end
+func read_title():
+    return len(math.title)
+end
+func titles(n):
+    let s = 0
+    for each i in range(n):
+        s = s + read_title() + len(math.samples)
+    end
+    return s
+end
+func letters(n):
+    let s = 0
+    let i = 0
+    while i < n:
+        s = s + ord(config.label[i % 4])
+        i = i + 1
+    end
+    return s
+end
+show sample(30000), titles(30000), letters(30000)
+let alias = math.samples
+alias[0] = 9
+repeat 100 times:
+    alias.append(2)
+end
+show sample(4), titles(1)
+math.title = ""
+config.label = json.parse("\"a\\u0000bc\"")
+show sample(4), titles(1), letters(4)
+config.label = "éabc"
+show sample(4), letters(4)
+config.label = [4, 5]
+show sample(4)
+config.items = [4, 4, 4, 4]
+every i from 1 to 200:
+    config[str(i)] = i
+end
+show sample(4)
+config.remove("label")
+try:
+    show sample(4)
+catch e:
+    show "missing"
+end
+config.label = "x"
+repeat 300 times:
+    config.label = config.label + "text"
+end
+show sample(4)
+func change(n, a):
+    let s = 0
+    let i = 0
+    while i < n:
+        a[0] = i
+        s = s + config.items[0]
+        when i == 20000:
+            a.append(11)
+            config.items = [7]
+        end
+        i = i + 1
+    end
+    return s
+end
+show change(30000, config.items)
+
+# The value can change while a reader yields. Every replacement is valid.
+let shared = {"text": "abc", "values": [1]}
+func reading(n):
+    let s = 0
+    let i = 0
+    while i < n:
+        s = s + len(shared.text) + shared.values[0]
+        i = i + 1
+    end
+    return s
+end
+func replace_fields():
+    every i from 1 to 1000:
+        shared.values = [1 + i % 2]
+        shared.text = str(100 + i % 10)
+    end
+end
+show reading(30000)
+spawn replace_fields()
+let result = reading(100000)
+threads.join_all()
+show result >= 400000 and result <= 500000, reading(10)

@@ -44,7 +44,7 @@
    in it cannot be done, the ordinary code makes the call from its start. The
    built-in min, max, abs, len, int, floor, ceil and round are such functions too (loop_builtins),
    and math.sqrt, float, ord and chr; those in a module are called as math.floor(x) as well. A
-   number in a module, such as math.pi, is a constant in the copy.
+   module field can supply a guarded value. List contents are still read at each use.
 
    This part finds out what the copy needs to know; jit_loops_x64.h and
    jit_loops_a64.h emit it. */
@@ -66,15 +66,15 @@
 enum { LV_UNKNOWN, LV_INT, LV_NUM, LV_BOOL, LV_TEXT, LV_LIST, LV_OBJECT, LV_ITER, LV_COUNTER, LV_NONE, LV_ANY };   /* LV_ITER: a `for each` over a list, LV_COUNTER: over a range, whose next number is in the CPU register, LV_NONE: the global none, see loop_none_before */
 enum { LR_NOT_REACHED, LR_FAST, LR_LEAVE };   /* per instruction */
 
-/* What is written in for a call or for a number in a module. The copy is right
+/* What is written in for a call or a module field. The copy is right
    while fe still has that body or, without fe, global still holds value or the
    dict that has it. The program may drop that dict, so another may be at its
    address: all that is read of it is checked, and first how much room it has. */
 typedef struct {
     const FuncEntry *fe;
-    const Bytecode *body;               /* NULL for a number */
+    const Bytecode *body;               /* NULL for a field value */
     int load, global;                   /* the instruction that loads the global, and its slot */
-    Value value;                        /* the built-in or the number */
+    Value value;                        /* the built-in or the field value */
     Dict *dict;                         /* the module, or NULL */
     const Value *keys;                  /* its own, with the values behind them, */
     int room, entry;                    /* for how many, and where name and value are */
@@ -206,19 +206,37 @@ static int loop_stores(const LoopPlan *l, int global) {
     return 0;
 }
 
-/* Do instruction i of bc, a function or one written in, and the next read a number or bool of a module: math.pi? */
+static const Bytecode *loop_small(const LoopPlan *l, int i, unsigned char *runs, LoopCallee *c);
+
+/* Do instruction i of bc, a function or one written in, and the next read a field such as math.pi? */
 static int loop_constant(const LoopPlan *l, const Bytecode *bc, int i, LoopCallee *c) {
     const Instruction *p = &bc->code[i];
     *c = (LoopCallee){ .load = i };
     if (p->op != OP_LOAD_VAR || i + 1 >= bc->count || p[1].op != OP_GET_PROPERTY || p[1].r1 != p->r0) return 0;
     if (!loop_entry(l, p, (const char *)p[1].ptr, c) || loop_stores(l, c->global)) return 0;
-    if (!IS_INT(c->value) && GET_TYPE(c->value) != VAL_FLOAT && GET_TYPE(c->value) != VAL_BOOL) return 0;
+    if (GET_TYPE(c->value) == VAL_STRING || GET_TYPE(c->value) == VAL_LIST) {
+        /* A write through another name can replace the field every few rounds. */
+        for (int j = l->head; j <= l->end; j++) {
+            const Instruction *q = &l->bc->code[j];
+            if (q->op == OP_STORE_INDEX || q->op == OP_CALL_SELF_FAST) return 0;
+            if (q->op == OP_SET_PROPERTY && !strcmp((const char *)q->ptr, (const char *)p[1].ptr)) return 0;
+            if (q->op == OP_CALL || q->op == OP_CALL_VALUE || q->op == OP_CALL_METHOD) {
+                LoopCallee callee;
+                unsigned char runs[LOOP_CALLEE + 1];
+                const Bytecode *body = loop_small(l, j, runs, &callee);
+                if (!body) return 0;
+                for (int k = 0; k < body->count; k++)
+                    if (body->code[k].op == OP_SET_PROPERTY) return 0;
+            }
+        }
+    } else if (!IS_INT(c->value) && GET_TYPE(c->value) != VAL_FLOAT && GET_TYPE(c->value) != VAL_BOOL) return 0;
     if (bc == l->bc) return !l->targets[i + 1];
     for (int j = 0; j < i; j++) if (glow_jump_target(&bc->code[j]) == i + 1) return 0;   /* one written in jumps only forward */
     return 1;
 }
 
-/* The instruction that puts the number c into register r. */
+/* The copy uses the boxed constant form for fields that do not fit in arg.
+   The dict roots the value under the GIL. After a poll lc_callee checks it again. */
 static Instruction loop_put_constant(LoopPlan *l, const LoopCallee *c, int r) {
     int k = 0;
     while (k < l->ncalls && !(l->callee[k].dict == c->dict && l->callee[k].name == c->name && l->callee[k].global == c->global)) k++;
@@ -261,7 +279,7 @@ static const Bytecode *loop_builtin(const LoopPlan *l, int i, LoopCallee *c) {
     return NULL;
 }
 
-/* Does instruction i load the function or the module of a call that can be written in, or of a number? */
+/* Does instruction i load the function or the module of a call that can be written in, or of a field? */
 static int loop_loads_builtin(const LoopPlan *l, int i) {
     int r = l->bc->code[i].r0;
     LoopCallee c;
@@ -343,9 +361,12 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_JUMP: case OP_SKIP: case OP_STOP: return loop_jumps(p);
         case OP_CONST_INT: o->w = p->r0; o->wkind = LV_INT; return 1;
         case OP_CONST_FLOAT: {   /* also a whole number that does not fit in 32 bits; a very large one is an object */
-            Value number = *(const Value *)p->ptr;
-            o->w = p->r0; o->wkind = LV_NUM;
-            return l->floats && (IS_INT(number) || GET_TYPE(number) == VAL_FLOAT);
+            Value value = *(const Value *)p->ptr;
+            o->w = p->r0;
+            if (GET_TYPE(value) == VAL_STRING) { o->wkind = LV_TEXT; return 1; }
+            if (GET_TYPE(value) == VAL_LIST) { o->wkind = LV_LIST; return 1; }
+            o->wkind = LV_NUM;
+            return l->floats && (IS_INT(value) || GET_TYPE(value) == VAL_FLOAT);
         }
         case OP_CONST_BOOL: o->w = p->r0; o->wkind = LV_BOOL; return 1;
         case OP_CONST_STRING: o->w = p->r0; o->wkind = LV_TEXT; return 1;
@@ -1289,7 +1310,7 @@ static void lc_int(LoopCode *c, int m, int v) {
     lc_unbox(c->buf, m);
 }
 static int lc_given(const LoopCode *c, int v) { return (c->l->given & loop_bit(v)) != 0; }
-/* The text of an OP_CONST_STRING, or the number of an OP_CONST_FLOAT: a float, or a whole number that does not fit in 32 bits. */
+/* The interned literal or the boxed value of a constant in the loop copy. */
 static Value lc_literal(const LoopCode *c, int i) {
     const Instruction *p = &c->l->bc->code[i];
     return p->op == OP_CONST_STRING ? jit_const_string((const char *)p->ptr) : *(const Value *)p->ptr;
@@ -1378,7 +1399,7 @@ static uint64_t lc_live_inside(const LoopCode *c, int i) {
     return live;
 }
 
-/* What was written in for call or number k is right when LC_RESULT and LC_SPARE
+/* What was written in for call or field k is right when LC_RESULT and LC_SPARE
    are the same after each step; 0 when there are no more. */
 static int lc_callee(LoopCode *c, int k, int step) {
     const LoopCallee *f = &c->l->callee[k];
@@ -1465,6 +1486,13 @@ static int lc_instruction(LoopCode *c, int i) {
             c->late[w] = (LoopLate){ LATE_CONST, p->arg };
             return 1;
         case OP_CONST_FLOAT: case OP_CONST_STRING:
+            /* Only literal text is known to be flat. A module can hold a rope.
+               List operations also expect the value in its frame slot. */
+            if (p->op == OP_CONST_FLOAT && (o.wkind == LV_LIST || o.wkind == LV_TEXT)) {
+                lc_imm(c->buf, LC_RESULT, (int64_t)lc_literal(c, i));
+                lc_set(c, live, w);
+                return 1;
+            }
             lc_settle(c, live, w);
             c->late[w] = (LoopLate){ LATE_VALUE, i };
             return 1;
