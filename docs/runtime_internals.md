@@ -127,6 +127,10 @@ text, an overflow, an error), the ordinary code goes on from the same instructio
 makes the whole call again, after the fields the call wrote got their old values back. The next round starts in
 the copy again. A loop that has to leave the copy in its first round 64 times in a row stays in the ordinary code.
 
+The copy also reads and writes dicts and looks for keys with `in`. It reads a text key written in the
+program itself when the key is at the first place looked at. All else is done by C functions, which make no
+object and raise no error. Storing under a new key and the methods of a dict are left to the ordinary code.
+
 If the loop that reaches the compilation threshold walks flat ASCII text, it can read
 one character per round directly from the iterator. It keeps a separate fast path for
 lists. Other loops in the same function still walk text with the ordinary iterator.

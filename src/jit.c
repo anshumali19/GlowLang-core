@@ -633,7 +633,7 @@ static void jit_loops_hot(Bytecode *bc, const Value *regs, Instruction *head) {
     if (head->op == OP_ITER_NEXT && !head->type && jit_ascii_iterator(regs[head->r1]))
         head->cache[0].val = VAL_STRING;
     bc->loop_floats = malloc((size_t)bc->local_count + 1);
-    for (int r = 0; bc->loop_floats && r < bc->local_count; r++) bc->loop_floats[r] = IS_FLOAT_BITS(regs[r]) ? 1 : GET_TYPE(regs[r]) == VAL_STRING ? 2 : 0;
+    for (int r = 0; bc->loop_floats && r < bc->local_count; r++) bc->loop_floats[r] = IS_FLOAT_BITS(regs[r]) ? 1 : GET_TYPE(regs[r]) == VAL_STRING ? 2 : GET_TYPE(regs[r]) == VAL_DICT ? 3 : 0;
     bc->loop_iterations = GLOW_OSR_THRESHOLD;
 }
 

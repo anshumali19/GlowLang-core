@@ -115,6 +115,7 @@ class Gen:
             (6, lambda: f"{r.choice(['min', 'max', 'math.min', 'math.max'])}({e()}, {e()})"),
             (3, lambda: f"{r.choice(['abs', 'math.abs'])}({e()})"),
             (5, lambda: f'(d[{self.expr("text", d)}] ?? {r.choice(INTS)})'),
+            (8, lambda: f'(d[{e()} % {r.choice(["3", "6"])}] ?? {r.choice(INTS)})'),
             (5, lambda: f'(d.{r.choice("abc")} ?? {r.choice(INTS)})'),
             (4, lambda: f"b[{self.index()}]"),
             (3, lambda: f"int({self.expr('float', 2)} % 1000)"),
@@ -174,7 +175,8 @@ class Gen:
             (6, lambda: f"same({any_kind()}, {any_kind()})"),
             (8, lambda: f"(not {self.condition(d)})"),
             (12, lambda: f"({c()} {r.choice(['and', 'or'])} {c()})"),
-            (4, lambda: f"({self.expr('text', d)} in {r.choice(['ts', 's', 'd'])})"))
+            (4, lambda: f"({self.expr('text', d)} in {r.choice(['ts', 's', 'd'])})"),
+            (4, lambda: f"({self.expr('int', d)} % {r.choice(['4', '1030'])} in d)"))
 
     def condition(self, d=0):
         """A bool, or any other value used as one."""
@@ -203,6 +205,7 @@ class Gen:
             f"{self.obj()}.{self.field[kind]} = {e}",
             f"{dict(zip(KINDS, ['xs', 'ys', 'ts', 'gs']))[kind]}[{self.index()}] = {e}",
             f"d[{self.expr('text', 2)}] = {self.whole(2)}",
+            f"d[{self.expr('int', 2)} % {r.choice(['3', '6'])}] = {self.whole(2)}",
             f'd.remove("{r.choice("abc")}")',
             r.choice([f"math.sqrt = {'SQRT' if r.random() < 0.9 else r.choice(['math.floor', 'bump'])}", f"math.sin = {'SIN' if r.random() < 0.9 else r.choice(['math.cos', 'bump'])}"]),
             r.choice(["D.f = 0.5", "D.f = 1.5", "D.n = 4", f"D.n = {self.whole(2)}", 'D.remove("g")', f"D[{self.expr('text', 2)}] = 3", 'D = {"n": 3, "f": 1.5}', 'D = {"f": 1.5, "n": 3, "g": 1.5}']),
