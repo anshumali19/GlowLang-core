@@ -59,3 +59,30 @@ for each f in [func(): 5 // zero, func(): 2 ** 90 // zero, func(): 2 ** 90 % zer
         show e
     end
 end
+
+# Long ones, divided in halves: a quotient and remainder known before, all four signs,
+# and numbers whose top is the divisor's, so that the quotient's digits are at their limit.
+let wrong = 0
+for each n in [2560, 2592, 5120, 5152, 7000, 12801]:
+    for each m in [2560, 2591, 2592, 5120, 9999, 26000]:
+        for each b in [(1 << n) - 1, 1 << n, (1 << n) + 1, (1 << n) - (1 << (n // 2)), (1 << n) // 3 + 5]:
+            for each q in [(1 << m) - 1, 1 << m, (1 << m) // 7, (1 << m) - (1 << (m // 2)) + 1]:
+                for each r in [0, 1, b // 2, b - 1]:
+                    let a = b * q + r
+                    when a // b != q or a % b != r:
+                        wrong = wrong + 1
+                    end
+                end
+                let a = b * q - 1
+                when -a // b != -q or -a % b != 1 or a // -b != -q or a % -b != -1 or -a // -b != q - 1 or -a % -b != 1 - b:
+                    wrong = wrong + 1
+                end
+            end
+            let c = (b << m) - 1
+            when c // b != (1 << m) - 1 or c % b != b - 1:
+                wrong = wrong + 1
+            end
+        end
+    end
+end
+show "long", wrong
