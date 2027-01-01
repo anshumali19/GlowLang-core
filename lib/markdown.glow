@@ -28,7 +28,8 @@ func _md_escape(text):
 end
 
 func _md_url(url, image):
-    let u = url.trim().lower()
+    # Browsers ignore control characters and spaces in front of a scheme.
+    let u = re.replace("[[:cntrl:] ]+", url, "").lower()
     when u.starts_with("javascript:") or u.starts_with("vbscript:") or (u.starts_with("data:") and not (image and u.starts_with("data:image/"))):
         return "#"
     end

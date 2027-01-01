@@ -47,6 +47,10 @@ md("a | b\n--|--")
 show "--- edge cases"
 md("")
 md("\n\n\n")
+for each code in [1, 8, 9, 12, 27, 31, 32]:
+    let html = markdown.to_html("[bad](" + chr(code) + "javascript:x) ![bad](<" + chr(code) + "data:text/html,x>) <java" + chr(code) + "script:x>")
+    show code, html.contains("href=\"#\""), html.contains("src=\"#\""), html.count("=\"#\"")
+end
 md("plain")
 md("Windows\r\nlines\r\n\r\n- x\r\n")
 md("tab\there")
