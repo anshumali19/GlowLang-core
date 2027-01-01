@@ -7,6 +7,7 @@
 #include <string.h>
 #ifdef _WIN32
 #include <io.h>
+#include <sys/stat.h>
 #define access _access
 #else
 #ifndef _WIN32
@@ -1351,8 +1352,22 @@ void dump_all_bc() {
 }
 #endif
 
+/* At the end of every program: output that did not reach its file (the disk
+   is full) is an error. A pipe whose reader left early (`| head`) is not, and
+   neither is a program started without an output. */
+static void report_lost_output(void) {
+    struct stat st;
+    if (fflush(stdout) == 0 && !ferror(stdout)) return;
+    if (fstat(fileno(stdout), &st) != 0) return;
+    int kind = st.st_mode & S_IFMT;
+    if (kind != S_IFREG && kind != S_IFCHR) return;
+    fprintf(stderr, "Error: some output could not be written. Is the disk full?\n");
+    _exit(1);
+}
+
 int glow_main(int argc, char **argv) {
     int packaged_rc = 0;
+    atexit(report_lost_output);   /* first, so it runs after the others */
     /* The main thread owns the GIL for its whole life except while parked in a
        blocking native or yielding to a spawned thread. */
     glow_gil_acquire();
