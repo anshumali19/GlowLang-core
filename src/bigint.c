@@ -16,11 +16,28 @@ static int __builtin_clz(uint32_t x) {
 }
 #endif
 
-static BigInt* bigint_alloc(int nlimbs, int neg) {
-    if (nlimbs < 1) nlimbs = 1;
+/* Numbers are added and multiplied in the widest words whose product the
+   compiler has a type for. Two limbs are one 64-bit word on a little-endian machine. */
+#if defined(__SIZEOF_INT128__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+typedef uint64_t Word;
+typedef unsigned __int128 Product;
+#else
+typedef uint32_t Word;
+typedef uint64_t Product;
+#endif
+#define WORD_LIMBS ((int)(sizeof(Word) / sizeof(uint32_t)))
+
+/* A number whose limbs are still to be written. */
+static BigInt* bigint_new(int nlimbs, int neg) {
     BigInt *b = (BigInt*)gc_alloc(sizeof(BigInt) + (size_t)nlimbs * sizeof(uint32_t), OBJ_BIGINT);
     b->neg = neg ? 1 : 0;
     b->nlimbs = nlimbs;
+    return b;
+}
+
+static BigInt* bigint_alloc(int nlimbs, int neg) {
+    if (nlimbs < 1) nlimbs = 1;
+    BigInt *b = bigint_new(nlimbs, neg);
     for (int i = 0; i < nlimbs; i++) b->limbs[i] = 0;
     return b;
 }
@@ -85,29 +102,48 @@ int bigint_cmp(BigInt *a, BigInt *b) {
 }
 
 static BigInt* bi_uadd(const BigInt *a, const BigInt *b, int neg) {
-    int n = (a->nlimbs > b->nlimbs ? a->nlimbs : b->nlimbs) + 1;
-    BigInt *r = bigint_alloc(n, neg);
-    uint64_t carry = 0;
-    for (int i = 0; i < n; i++) {
-        uint64_t av = i < a->nlimbs ? a->limbs[i] : 0;
-        uint64_t bv = i < b->nlimbs ? b->limbs[i] : 0;
-        uint64_t s = av + bv + carry;
-        r->limbs[i] = (uint32_t)(s & 0xFFFFFFFFu);
-        carry = s >> 32;
+    if (a->nlimbs < b->nlimbs) { const BigInt *t = a; a = b; b = t; }
+    int na = a->nlimbs, nb = b->nlimbs, i = 0;
+    BigInt *r = bigint_new(na + 1, neg);
+    Word carry = 0;
+    for (; i + WORD_LIMBS <= nb; i += WORD_LIMBS) {
+        Word x, y;
+        memcpy(&x, a->limbs + i, sizeof x);
+        memcpy(&y, b->limbs + i, sizeof y);
+        Word s = x + y, all = s + carry;
+        carry = (Word)((s < x) | (all < s));
+        memcpy(r->limbs + i, &all, sizeof all);
     }
+    for (; i < na && (i < nb || carry); i++) {
+        uint64_t s = (uint64_t)a->limbs[i] + (i < nb ? b->limbs[i] : 0) + carry;
+        r->limbs[i] = (uint32_t)s;
+        carry = (Word)(s >> 32);
+    }
+    memcpy(r->limbs + i, a->limbs + i, (size_t)(na - i) * sizeof(uint32_t));
+    r->limbs[na] = (uint32_t)carry;
     bigint_normalize(r);
     return r;
 }
 
+/* |a| - |b|, where |a| is not the smaller one. */
 static BigInt* bi_usub(const BigInt *a, const BigInt *b, int neg) {
-    int n = a->nlimbs;
-    BigInt *r = bigint_alloc(n, neg);
-    int64_t borrow = 0;
-    for (int i = 0; i < n; i++) {
-        int64_t d = (int64_t)a->limbs[i] - (int64_t)(i < b->nlimbs ? b->limbs[i] : 0) - borrow;
-        if (d < 0) { d += 0x100000000LL; borrow = 1; } else borrow = 0;
-        r->limbs[i] = (uint32_t)d;
+    int na = a->nlimbs, nb = b->nlimbs, i = 0;
+    BigInt *r = bigint_new(na, neg);
+    Word borrow = 0;
+    for (; i + WORD_LIMBS <= nb; i += WORD_LIMBS) {
+        Word x, y;
+        memcpy(&x, a->limbs + i, sizeof x);
+        memcpy(&y, b->limbs + i, sizeof y);
+        Word d = x - y, all = d - borrow;
+        borrow = (Word)((x < y) | (d < borrow));
+        memcpy(r->limbs + i, &all, sizeof all);
     }
+    for (; i < na && (i < nb || borrow); i++) {
+        uint64_t d = (uint64_t)a->limbs[i] - (i < nb ? b->limbs[i] : 0) - borrow;
+        r->limbs[i] = (uint32_t)d;
+        borrow = (Word)(d >> 63);
+    }
+    memcpy(r->limbs + i, a->limbs + i, (size_t)(na - i) * sizeof(uint32_t));
     bigint_normalize(r);
     return r;
 }
@@ -222,17 +258,6 @@ BigInt* bigint_negate(BigInt *a) {
     return r;
 }
 
-/* Numbers are multiplied in the widest words whose product the compiler has a
-   type for. Two limbs are one 64-bit word on a little-endian machine. */
-#if defined(__SIZEOF_INT128__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-typedef uint64_t Word;
-typedef unsigned __int128 Product;
-#else
-typedef uint32_t Word;
-typedef uint64_t Product;
-#endif
-#define WORD_LIMBS ((int)(sizeof(Word) / sizeof(uint32_t)))
-
 /* Word k of x; above the last limb its bits are 0. */
 static inline Word bi_word(const BigInt *x, int k) {
     Word w = 0;
@@ -241,10 +266,103 @@ static inline Word bi_word(const BigInt *x, int k) {
     return w;
 }
 
+/* r += x for n words of x; returns the carry. */
+static Word words_add(Word *r, const Word *x, int n) {
+    Word carry = 0;
+    for (int i = 0; i < n; i++) {
+        Word s = r[i] + x[i], all = s + carry;
+        carry = (Word)((s < x[i]) | (all < s));
+        r[i] = all;
+    }
+    return carry;
+}
+
+/* r = |x - y| for nx words of x and ny of y (nx - ny is 0 or 1); returns 1 when y is larger. */
+static int words_distance(Word *r, const Word *x, int nx, const Word *y, int ny) {
+    int i = nx - 1, less = 0;
+    while (i >= 0 && x[i] == (i < ny ? y[i] : 0)) i--;
+    if (i >= 0 && i < ny && x[i] < y[i]) less = 1;
+    Word borrow = 0;
+    for (i = 0; i < nx; i++) {
+        Word p = x[i], q = i < ny ? y[i] : 0;
+        if (less) { Word t = p; p = q; q = t; }
+        Word d = p - q;
+        r[i] = d - borrow;
+        borrow = (Word)((p < q) | (d < borrow));
+    }
+    return less;
+}
+
+enum { KARATSUBA_WORDS = 40 };   /* from this many words on three half-size products are faster than four */
+
+/* r = x * y, r of nx + ny words. */
+static void words_mul_short(Word *r, const Word *x, int nx, const Word *y, int ny) {
+    memset(r, 0, (size_t)nx * sizeof(Word));
+    for (int i = 0; i < ny; i++) {
+        Word carry = 0;
+        for (int j = 0; j < nx; j++) {
+            Product cur = (Product)x[j] * y[i] + r[i + j] + carry;
+            r[i + j] = (Word)cur;
+            carry = (Word)(cur >> (8 * sizeof(Word)));
+        }
+        r[i + nx] = carry;
+    }
+}
+
+/* r = x * y for n words each, by Karatsuba's method: with x = x1 B + x0 and
+   y = y1 B + y0, the middle part x1 y0 + x0 y1 is
+   x0 y0 + x1 y1 - (x0 - x1)(y0 - y1). t is room for 2 n + 128 words. */
+static void words_mul(Word *r, const Word *x, const Word *y, int n, Word *t) {
+    if (n < KARATSUBA_WORDS) { words_mul_short(r, x, n, y, n); return; }
+    int lo = (n + 1) / 2, hi = n - lo;
+    Word *more = t + 2 * lo + 1;
+    int minus = words_distance(r, x, lo, x + lo, hi) == words_distance(r + lo, y, lo, y + lo, hi);
+    words_mul(t, r, r + lo, lo, more);
+    t[2 * lo] = 0;
+    words_mul(r, x, y, lo, more);
+    words_mul(r + 2 * lo, x + lo, y + lo, hi, more);
+    if (minus) {   /* t = -t, the word above it included: the sum below is not negative */
+        Word carry = 1;
+        for (int i = 0; i <= 2 * lo; i++) { t[i] = ~t[i] + carry; carry = carry && !t[i]; }
+    }
+    t[2 * lo] += words_add(t, r, 2 * lo);
+    Word carry = words_add(t, r + 2 * lo, 2 * hi);
+    for (int i = 2 * hi; carry && i <= 2 * lo; i++) carry = ++t[i] == 0;
+    carry = words_add(r + lo, t, 2 * lo + 1);
+    for (int i = 3 * lo + 1; carry && i < 2 * n; i++) carry = ++r[i] == 0;
+}
+
+/* The limbs of a * b into r, for na words of a, the longer one, and nb of b.
+   Returns 0 when there is no memory for it. */
+static int bi_mul_long(BigInt *r, const BigInt *a, int na, const BigInt *b, int nb) {
+    size_t all = (size_t)na + nb;
+    Word *x = calloc(2 * all + (size_t)5 * nb + 128, sizeof(Word));
+    if (!x) return 0;
+    Word *y = x + na, *to = y + nb, *part = to + all, *t = part + 2 * nb;
+    memcpy(x, a->limbs, (size_t)a->nlimbs * sizeof(uint32_t));
+    memcpy(y, b->limbs, (size_t)b->nlimbs * sizeof(uint32_t));
+    for (int at = 0; at < na; at += nb) {   /* the longer one in pieces of the other's length */
+        int n = na - at < nb ? na - at : nb;
+        if (n == nb) words_mul(part, x + at, y, nb, t);
+        else {
+            memcpy(t, x + at, (size_t)n * sizeof(Word));
+            memset(t + n, 0, (size_t)(nb - n) * sizeof(Word));
+            if (n < KARATSUBA_WORDS) words_mul_short(part, y, nb, t, n);
+            else words_mul(part, t, y, nb, t + nb);
+        }
+        Word carry = words_add(to + at, part, n + nb);
+        for (int i = at + n + nb; carry; i++) carry = ++to[i] == 0;
+    }
+    memcpy(r->limbs, to, all * sizeof(Word));
+    free(x);
+    return 1;
+}
+
 BigInt* bigint_mul(BigInt *a, BigInt *b) {
     if (a->nlimbs < b->nlimbs) { BigInt *t = a; a = b; b = t; }   /* the longer one in the inner loop */
     int na = (a->nlimbs + WORD_LIMBS - 1) / WORD_LIMBS, nb = (b->nlimbs + WORD_LIMBS - 1) / WORD_LIMBS;
     BigInt *r = bigint_alloc((na + nb) * WORD_LIMBS, a->neg ^ b->neg);
+    if (nb >= KARATSUBA_WORDS && bi_mul_long(r, a, na, b, nb)) { bigint_normalize(r); return r; }
     Word top = bi_word(a, na - 1);
     for (int i = 0; i < nb; i++) {
         Word bi = bi_word(b, i), carry = 0, at, w;
