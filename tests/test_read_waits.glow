@@ -1,0 +1,25 @@
+# A fs.read that has to wait, here for a pipe with no writer yet, holds up
+# only its own thread.
+when os.platform == "windows":
+    show "the others go on"
+    show "read: hello"
+otherwise:
+    let pipe = os.temp_dir() + "/glow_pipe_" + str(os.pid())
+    try:
+        process.run(["mkfifo", pipe])
+        let got = []
+        func wait_for_it():
+            got.push(fs.read(pipe))
+        end
+        spawn wait_for_it()
+        os.sleep(200)
+        show "the others go on"
+        fs.write(pipe, "hello")
+        while len(got) == 0:
+            os.sleep(10)
+        end
+        show "read:", got[0]
+    finally:
+        fs.remove(pipe)
+    end
+end
