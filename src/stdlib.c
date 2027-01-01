@@ -1051,23 +1051,61 @@ void glow_str_mark_ascii(Value v) {
     if (o->type == OBJ_STRING) ((GCString*)o)->nchars1 = ((GCString*)o)->size + 1;
 }
 
+#define STR_MARK 64
+
+/* The position remembered for g, or a new one at its start. */
+static struct StrCursor *str_cursor_of(GCString *g, size_t n) {
+    struct StrCursor *c = glow_heap->str_cursor;
+    if (n > 256) {
+        if (c[1 + glow_heap->str_recent].g != g) glow_heap->str_recent ^= 1;
+        c += 1 + glow_heap->str_recent;
+    }
+    if (c->g != g) { c->g = g; c->ch = 0; c->byte = c->walked = 0; c->marked = 0; }
+    return c;
+}
+
+/* Without the memory for it, lookups go on walking. */
+static void str_mark(struct StrCursor *c, size_t n, int64_t chars) {
+    size_t need = (size_t)chars / STR_MARK + 1;
+    c->walked = 0;
+    if (need > c->marks_cap) {
+        uint32_t *m = realloc(c->marks, need * sizeof *m);
+        if (!m) return;
+        c->marks = m;
+        c->marks_cap = need;
+    }
+    size_t i = 0;
+    for (int64_t k = 0; k < chars; k++) {
+        if (k % STR_MARK == 0) c->marks[k / STR_MARK] = (uint32_t)i;
+        i = glow_utf8_step(c->g->chars, i, n);
+    }
+    c->marked = 1;
+}
+
 /* The byte offset where character char_index starts (the byte length for
    an index at or past the end). */
 size_t glow_str_byte_offset(Value v, int64_t char_index) {
     if (GET_TYPE(v) != VAL_STRING || !(v & MASK_PAYLOAD) || char_index <= 0) return 0;
     GCString *g = str_flat_object(v);
     size_t n = (size_t)g->size;
-    if (glow_str_len(v) == (int64_t)n) return (size_t)char_index < n ? (size_t)char_index : n;
+    int64_t chars = glow_str_len(v);
+    if (char_index >= chars) return n;
+    if (chars == (int64_t)n) return (size_t)char_index;
     /* Continue from the last position looked up in this string when that is
        nearer than the start, forward or back, so walking a string with s[i]
        is not quadratic. */
     int64_t k = 0;
     size_t i = 0;
-    struct StrCursor *last = &glow_heap->str_cursor[n > 256];
-    if (last->g == g && last->ch / 2 <= char_index) { k = last->ch; i = last->byte; }
+    struct StrCursor *last = str_cursor_of(g, n);
+    if (last->ch / 2 <= char_index) { k = last->ch; i = last->byte; }
+    if (llabs(char_index - k) > STR_MARK) {
+        if (!last->marked && last->walked > n) str_mark(last, n, chars);
+        if (last->marked) { k = char_index / STR_MARK * STR_MARK; i = last->marks[k / STR_MARK]; }
+        else last->walked += (size_t)llabs(char_index - k);
+    }
     for (; k > char_index; k--) i = utf8_step_back(g->chars, i, n);
     for (; k < char_index && i < n; k++) i = glow_utf8_step(g->chars, i, n);
-    last->g = g; last->ch = k; last->byte = i;
+    last->ch = k; last->byte = i;
     return i;
 }
 
@@ -1083,8 +1121,10 @@ int64_t glow_str_char_index(Value v, size_t byte_offset) {
        is: a slice up to here often follows. */
     int64_t k = 0;
     size_t i = 0;
-    const struct StrCursor *last = &glow_heap->str_cursor[n > 256];
-    if (last->g == g && last->byte <= byte_offset) { k = last->ch; i = last->byte; }
+    for (int c = 0; c < 3; c++) {
+        const struct StrCursor *last = &glow_heap->str_cursor[c];
+        if (last->g == g && last->byte <= byte_offset) { k = last->ch; i = last->byte; }
+    }
     int stray;
     return k + (int64_t)glow_utf8_count(g->chars + i, byte_offset - i, &stray);
 }
