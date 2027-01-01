@@ -1,0 +1,70 @@
+# A dict keeps a number under its text. Small whole numbers share one text
+# each (glow_number_key), so the keys at its limits are looked at here.
+import "parallel"
+let part = "tests/modules/shared_number_keys_part.glow"
+
+let edges = [0, 1, 9, 10, 99, 100, 1022, 1023, 1024, 1025, 99999, -1, -1023, 281474976710656, 2.0, 2.5, true, false]
+let d = {}
+for each k in edges:
+    d[k] = k
+end
+show d
+show len(d), d.keys()
+for each k in edges:
+    when d[k] != k or d[str(k)] != k or not (k in d) or not (str(k) in d) or d.get(k) != k:
+        show "wrong", k
+    end
+end
+
+# A number, its text and a literal are one key, whichever was there first.
+let mixed = {"7": "text", 8: "number", "1024": "long text"}
+mixed[7] = "now by number"
+mixed["8"] = "now by text"
+mixed[1024] = "long by number"
+mixed["1" + "2"] = "joined"
+mixed[12] = "joined, by number"
+show mixed
+show mixed["12"], mixed[7], mixed["7"], mixed.get(8), 13 in mixed, "13" in mixed, mixed.get(13, "none")
+
+# Removing and adding again, in functions that run long enough to be compiled.
+func churn(n):
+    let c = {}
+    every i from 1 to n:
+        c[i % 1500] = i
+        when i % 3 == 0:
+            c.remove(i % 1500)
+        end
+    end
+    return c
+end
+let c = churn(20000)
+let sum = 0
+for each k, v in c:
+    sum = sum + int(k) * 3 + v
+end
+show len(c), sum, c.get(1499), 0 in c, 1024 in c
+
+# The shared text does not change with what a program does to a key.
+let first = d.keys()[3]
+first += "!"
+show first, d[10], "10" in d
+for each k in {5: 1}:
+    k += "0"
+    show k, {5: 2}[5]
+end
+show {1: "a", 2: "b"} == {"1": "a", "2": "b"}, json.stringify({3: {1023: 1, 1024: 2}})
+show {n % 5: n for each n in range(2000)}
+
+# Dicts from other threads and workers have the same keys.
+let all = {}
+for each t in parallel_map(part, "tally", [0, 100, 200, 300]):
+    for each k, v in t:
+        all[int(k)] = all.get(int(k), 0) + v
+    end
+end
+show all, all["3"], all[3]
+try:
+    show d[[1]]
+catch e:
+    show e
+end

@@ -1949,11 +1949,17 @@ int dict_get_idx_h(Dict *d, const char *key, size_t len, uint32_t h) {
 /* For any value: -1 also when it cannot be a key, with the error raised. A
    string keeps its hash. */
 int dict_get_idx_v(Dict *d, Value key) {
+    if (GET_TYPE(key) != VAL_STRING) key = glow_number_key(key);
     if (GET_TYPE(key) == VAL_STRING && (key & MASK_PAYLOAD)) {
         if (d->capacity == 0) return -1;
         GCString *g = str_flat_object(key);
         int s = dict_find_text(d, g->chars, (size_t)g->size, flat_key_hash(g));
         return s >= 0 ? d->index[s] : -1;
+    }
+    if (GET_TYPE(key) == VAL_INT) {
+        char text[GLOW_INT_TEXT];
+        size_t len = (size_t)glow_int_to_text(AS_INT(key), text);
+        return dict_get_idx_h(d, text, len, glow_key_hash(text, len));
     }
     DictKey k;
     if (!glow_dict_key(key, &k)) return -1;
@@ -9818,6 +9824,7 @@ void glow_vm_free_tables(void) {
     vm->const_vals = NULL;
     vm->const_cap = vm->const_len = 0;
     memset(vm->ascii_chars, 0, sizeof(vm->ascii_chars));
+    memset(vm->number_keys, 0, sizeof(vm->number_keys));
     free(vm->compiled.assigned);
     free(vm->compiled.defs);
     free(vm->compiled.methods);

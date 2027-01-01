@@ -1837,6 +1837,7 @@ typedef struct {
    caches that hold its heap's values, its GIL and its threads. Threads made
    by spawn share their parent's; each reaches it through the thread-local
    glow_vm. */
+#define GLOW_NUMBER_KEYS 1024
 typedef struct GlowVM {
     GlobalTable globals;
     unsigned char *declared;     /* declared[slot]: the global was assigned or defined */
@@ -1904,8 +1905,18 @@ typedef struct GlowVM {
         ThreadData *queue[MAX_PENDING_SPAWNS];
         int queue_len, idle;
     } pool;
+    Value number_keys[GLOW_NUMBER_KEYS];   /* glow_number_key's shared texts, 0 until first used */
 } GlowVM;
 extern THREAD_LOCAL GlowVM *glow_vm;
+/* A dict keeps a number under its text. For a small whole number that is one
+   shared text, the same object as its literal and with its hash in it, so
+   d[7] writes no digits and hashes nothing. Any other value comes back as it is. */
+Value glow_number_key_new(int64_t n);
+static inline Value glow_number_key(Value k) {
+    if (GET_TYPE(k) != VAL_INT || (uint64_t)AS_INT(k) >= GLOW_NUMBER_KEYS) return k;
+    Value shared = glow_vm->number_keys[AS_INT(k)];
+    return shared ? shared : glow_number_key_new(AS_INT(k));
+}
 /* A new interpreter's GlowVM, for a worker (worker.c). */
 GlowVM *glow_vm_new(void);
 /* Frees what glow_vm owns outside its heap: its globals, functions,
