@@ -1,0 +1,67 @@
+# No fixed limits for loops, try blocks and the stop, skip and return inside them.
+# A stop or skip in a function does not belong to a loop around the function.
+let script = fs.join(os.temp_dir(), "glow_jumps_" + str(os.pid()) + ".glow")
+func run(name, lines):
+    fs.write(script, lines.join("\n"))
+    let r = process.run([process.executable, script])
+    let problem = ""
+    when r["stderr"] != "":
+        problem = r["stderr"].contains("nested too deeply") and r["stderr"].contains(".glow:")
+    end
+    show name, r["code"], r["stdout"].trim().replace("\r", "").replace("\n", " "), problem
+end
+func nested(head, n, body, tail):
+    let lines = [("    " * i + head.replace("#", str(i))) for each i in range(0, n)]
+    lines.push("    " * n + body)
+    for each i in range(0, n):
+        lines.extend(tail)
+    end
+    return lines
+end
+func many(head, test, n, tail):
+    let lines = head
+    for each i in range(0, n):
+        lines.extend(["when x == " + str(i) + ":", test.replace("#", str(i)), "end"])
+    end
+    return lines + tail
+end
+try:
+    for each n in [64, 65, 300]:
+        run("loops " + str(n), nested("for each v# in [1]:", n, "show \"in\"", ["end"]))
+        run("try " + str(n), ["try:"] + nested("try:", n, "throw \"x\"", ["catch e:", "throw e + \".\"", "end"]) + ["catch e:", "show len(e)", "end"])
+    end
+    for each n in [256, 257, 3000]:
+        let last = n - 1
+        run("stop " + str(n), many(["for each x in range(" + str(last) + ", " + str(n + 5) + "):", "show x"], "stop", n, ["end", "show \"end\""]))
+        run("skip " + str(n), many(["for each x in range(" + str(last) + ", " + str(n + 1) + "):"], "skip", n, ["show x", "end"]))
+        run("return " + str(n), many(["func f(x):", "try:"], "return #", n, ["finally:", "show \"finally\"", "end", "end", "show f(0), f(" + str(last) + "), f(-1)"]))
+    end
+    run("blocks", nested("when true:", 20000, "show 1", ["end"]))
+finally:
+    fs.remove(script)
+end
+
+# The skip of f is not one of the loop around it.
+for each i in [1, 2]:
+    func f(a):
+        let total = 0
+        for each x in a:
+            when x == 2:
+                skip
+            end
+            total = total + x
+        end
+        return total
+    end
+    let g = lambda(a):
+        while true:
+            stop
+        end
+        return a
+    end
+    when i == 1:
+        show f([1, 2, 3]), g(4)
+        skip
+    end
+    show "last"
+end

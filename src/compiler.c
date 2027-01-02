@@ -15,17 +15,28 @@
 #define munmap(addr, size) VirtualFree(addr, 0, MEM_RELEASE)
 #endif
 
-#define MAX_LOOP_DEPTH 64
-typedef struct {
-    int start_pc;
-    int end_patches[256];
-    int end_patch_count;
-    int skip_patches[256];
-    int skip_patch_count;
+/* The loop being compiled, innermost first. Its `stop` and `skip` jumps form
+   two lists through their own arg, -1 at the end, until the targets are known. */
+typedef struct LoopScope {
+    struct LoopScope *outer;
+    int stops, skips;
 } LoopScope;
+static THREAD_LOCAL LoopScope *innermost_loop = NULL;
 
-static THREAD_LOCAL LoopScope loop_stack[MAX_LOOP_DEPTH];
-static THREAD_LOCAL int loop_stack_ptr = 0;
+static void loop_enter(LoopScope *loop) {
+    loop->outer = innermost_loop;
+    loop->stops = loop->skips = -1;
+    innermost_loop = loop;
+}
+/* Sends every jump of the list to target and empties the list. */
+static void patch_jumps(int *list, int target) {
+    for (int i = *list; i >= 0; ) {
+        int next = (int)compiling_bc->code[i].arg;
+        compiling_bc->code[i].arg = target;
+        i = next;
+    }
+    *list = -1;
+}
 
 int global_lambda_count = 0;
 static int compiling_line = 0;
@@ -315,7 +326,7 @@ static void bc_add_handler(Bytecode *bc, int start, int end, int handler, int ex
    machine stack is nearly used up it stops there and remembers the line;
    glow_compile_failed then reports it, and the program does not run. */
 static int too_deep_line = 0;
-static const char *const too_deep_text = "this expression or eif chain is too long or nested too deeply; split it into smaller steps";
+static const char *const too_deep_text = "this expression, eif chain or block is too long or nested too deeply; split it into smaller steps";
 static int too_deep(const Node *n) {
     if (glow_stack_pointer() >= (char*)glow_thread_ctx.compile_limit) return 0;
     if (!too_deep_line) too_deep_line = n->line > 0 ? n->line : 1;
@@ -349,40 +360,45 @@ int glow_compile_failed(void) {
    Errors from a native call are noticed when the next instruction starts,
    so each boundary between protected and unprotected code gets a NOP: the
    error of the instruction before it is noticed at the NOP. */
-#define MAX_TRY_DEPTH 64
-#define MAX_TRY_EXCL 256
 typedef struct {
     Node *fin;          /* finally body, or NULL */
-    int loop_depth;     /* loop_stack_ptr when the try began */
+    LoopScope *loop;    /* the innermost loop when the try began */
     int nexcl;
-    int excl_start[MAX_TRY_EXCL], excl_end[MAX_TRY_EXCL];
+    int (*excl)[2];     /* start and end of each; freed by try_add_ranges */
+    int mark;           /* for try_unwind */
 } TryCtx;
-static TryCtx try_stack[MAX_TRY_DEPTH];
+static TryCtx *try_stack = NULL;   /* grows, so no pointer into it outlives a compile_stmt */
+static int try_capacity = 0;
 static int try_depth = 0;
 
 static void compile_stmt(Node *n);
 
 static void try_push(Node *fin) {
-    if (try_depth >= MAX_TRY_DEPTH) { fprintf(stderr, "try blocks nested too deeply\n"); exit(1); }
+    if (try_depth == try_capacity) {
+        try_capacity = try_capacity ? try_capacity * 2 : 16;
+        try_stack = glow_must(realloc(try_stack, sizeof(TryCtx) * (size_t)try_capacity));
+    }
     TryCtx *c = &try_stack[try_depth++];
-    c->fin = fin; c->loop_depth = loop_stack_ptr; c->nexcl = 0;
+    c->fin = fin; c->loop = innermost_loop; c->nexcl = 0; c->excl = NULL;
 }
 
 static void try_exclude(TryCtx *c, int from, int to) {
-    if (c->nexcl >= MAX_TRY_EXCL) { fprintf(stderr, "too many early exits from one try block\n"); exit(1); }
-    c->excl_start[c->nexcl] = from; c->excl_end[c->nexcl] = to; c->nexcl++;
+    if ((c->nexcl & (c->nexcl - 1)) == 0)   /* full at every power of two */
+        c->excl = glow_must(realloc(c->excl, sizeof(*c->excl) * (size_t)(c->nexcl ? c->nexcl * 2 : 1)));
+    c->excl[c->nexcl][0] = from; c->excl[c->nexcl][1] = to; c->nexcl++;
 }
 
 /* Protects [start, end) minus c's exclusions with the handler. */
 static void try_add_ranges(TryCtx *c, int start, int end, int handler, int exc_reg) {
     int from = start;
     for (int i = 0; i < c->nexcl; i++) {
-        int a = c->excl_start[i], b = c->excl_end[i];
+        int a = c->excl[i][0], b = c->excl[i][1];
         if (b <= from || a >= end) continue;
         if (a > from) bc_add_handler(compiling_bc, from, a, handler, exc_reg);
         if (b > from) from = b;
     }
     if (from < end) bc_add_handler(compiling_bc, from, end, handler, exc_reg);
+    free(c->excl);
 }
 
 /* Runs the finally blocks of contexts try_depth-1 down to `to` (inline),
@@ -390,9 +406,8 @@ static void try_add_ranges(TryCtx *c, int start, int end, int handler, int exc_r
 static void try_unwind(int to) {
     if (to >= try_depth) return;
     int saved_depth = try_depth;
-    int marks[MAX_TRY_DEPTH];
     for (int k = saved_depth - 1; k >= to; k--) {
-        marks[k] = bc_emit(compiling_bc, OP_NOP, 0, 0);
+        try_stack[k].mark = bc_emit(compiling_bc, OP_NOP, 0, 0);
         if (try_stack[k].fin) {
             /* The block runs outside contexts k and inner ones. A try inside
                it reuses slot k, so keep context k's record. */
@@ -404,13 +419,13 @@ static void try_unwind(int to) {
     }
     try_depth = saved_depth;
     int after = bc_emit(compiling_bc, OP_NOP, 0, 0);
-    for (int k = saved_depth - 1; k >= to; k--) try_exclude(&try_stack[k], marks[k] + 1, after + 1);
+    for (int k = saved_depth - 1; k >= to; k--) try_exclude(&try_stack[k], try_stack[k].mark + 1, after + 1);
 }
 
 /* The lowest context a stop/skip of the innermost loop leaves. */
 static int try_loop_floor(void) {
     int k = try_depth;
-    while (k > 0 && try_stack[k - 1].loop_depth == loop_stack_ptr && loop_stack_ptr > 0) k--;
+    while (k > 0 && try_stack[k - 1].loop == innermost_loop && innermost_loop) k--;
     return k;
 }
 
@@ -1407,11 +1422,8 @@ static void compile_stmt(Node *n) {
         case NODE_WHILE: {
             int start = compiling_bc->count;
 
-            if (loop_stack_ptr >= MAX_LOOP_DEPTH) { fprintf(stderr, "Loop nesting too deep\n"); exit(1); }
-            LoopScope *loop = &loop_stack[loop_stack_ptr++];
-            loop->start_pc = start;
-            loop->end_patch_count = 0;
-            loop->skip_patch_count = 0;
+            LoopScope loop;
+            loop_enter(&loop);
 
             int cond = compile_expr(n->left, -1);
             int jf = bc_emit(compiling_bc, OP_JUMP_IF_FALSE, 0, 0);
@@ -1421,24 +1433,17 @@ static void compile_stmt(Node *n) {
             compiling_bc->code[jf].arg = compiling_bc->count;
 
             // Backpatch breaks
-            for (int i = 0; i < loop->end_patch_count; i++) {
-                compiling_bc->code[loop->end_patches[i]].arg = compiling_bc->count;
-            }
+            patch_jumps(&loop.stops, compiling_bc->count);
             // Backpatch skips to start of loop condition check
-            for (int i = 0; i < loop->skip_patch_count; i++) {
-                compiling_bc->code[loop->skip_patches[i]].arg = start;
-            }
-            loop_stack_ptr--;
+            patch_jumps(&loop.skips, start);
+            innermost_loop = loop.outer;
             break;
         }
         case NODE_UNTIL: {
             int start = compiling_bc->count;
 
-            if (loop_stack_ptr >= MAX_LOOP_DEPTH) { fprintf(stderr, "Loop nesting too deep\n"); exit(1); }
-            LoopScope *loop = &loop_stack[loop_stack_ptr++];
-            loop->start_pc = start;
-            loop->end_patch_count = 0;
-            loop->skip_patch_count = 0;
+            LoopScope loop;
+            loop_enter(&loop);
 
             int cond = compile_expr(n->left, -1);
             int jt = bc_emit(compiling_bc, OP_JUMP_IF_TRUE, 0, 0);
@@ -1448,14 +1453,10 @@ static void compile_stmt(Node *n) {
             compiling_bc->code[jt].arg = compiling_bc->count;
 
             // Backpatch breaks
-            for (int i = 0; i < loop->end_patch_count; i++) {
-                compiling_bc->code[loop->end_patches[i]].arg = compiling_bc->count;
-            }
+            patch_jumps(&loop.stops, compiling_bc->count);
             // Backpatch skips to start of loop condition check
-            for (int i = 0; i < loop->skip_patch_count; i++) {
-                compiling_bc->code[loop->skip_patches[i]].arg = start;
-            }
-            loop_stack_ptr--;
+            patch_jumps(&loop.skips, start);
+            innermost_loop = loop.outer;
             break;
         }
         case NODE_REPEAT: {
@@ -1469,11 +1470,8 @@ static void compile_stmt(Node *n) {
             }
 
             if (do_unroll) {
-                if (loop_stack_ptr >= MAX_LOOP_DEPTH) { fprintf(stderr, "Loop nesting too deep\n"); exit(1); }
-                LoopScope *loop = &loop_stack[loop_stack_ptr++];
-                loop->start_pc = -1; // skip jumps handled per-iteration
-                loop->end_patch_count = 0;
-                loop->skip_patch_count = 0;
+                LoopScope loop;
+                loop_enter(&loop);
 
                 /* Each copy reuses the same temporary registers, as an
                    iteration of a real loop does; fresh ones per copy kept
@@ -1483,17 +1481,12 @@ static void compile_stmt(Node *n) {
                     next_free_reg = reg_restore(base);
                     compile_stmt(n->right);
                     // Next iteration starts here; patch all skips in this iteration
-                    for (int s=0; s<loop->skip_patch_count; s++) {
-                        compiling_bc->code[loop->skip_patches[s]].arg = compiling_bc->count;
-                    }
-                    loop->skip_patch_count = 0; // reset for next iteration
+                    patch_jumps(&loop.skips, compiling_bc->count);
                 }
 
                 // End of loop; patch all breaks
-                for (int i = 0; i < loop->end_patch_count; i++) {
-                    compiling_bc->code[loop->end_patches[i]].arg = compiling_bc->count;
-                }
-                loop_stack_ptr--;
+                patch_jumps(&loop.stops, compiling_bc->count);
+                innermost_loop = loop.outer;
             } else {
                 int limit_reg = compile_expr(n->left, -1);
                 int counter_reg = next_free_reg++;
@@ -1502,11 +1495,8 @@ static void compile_stmt(Node *n) {
 
                 int loop_start = compiling_bc->count;
 
-                if (loop_stack_ptr >= MAX_LOOP_DEPTH) { fprintf(stderr, "Loop nesting too deep\n"); exit(1); }
-                LoopScope *loop = &loop_stack[loop_stack_ptr++];
-                loop->start_pc = -1; // skip jumps to loop increment
-                loop->end_patch_count = 0;
-                loop->skip_patch_count = 0;
+                LoopScope loop;
+                loop_enter(&loop);
 
                 int cond_reg = next_free_reg++;
                 bc_emit_reg(compiling_bc, OP_LT, cond_reg, counter_reg, limit_reg);
@@ -1517,9 +1507,7 @@ static void compile_stmt(Node *n) {
 
                 // Increment phase PC
                 int incr_start = compiling_bc->count;
-                for (int i = 0; i < loop->skip_patch_count; i++) {
-                    compiling_bc->code[loop->skip_patches[i]].arg = incr_start;
-                }
+                patch_jumps(&loop.skips, incr_start);
 
                 int one_reg = next_free_reg++;
                 idx = bc_emit(compiling_bc, OP_CONST_INT, 1, 0);
@@ -1530,10 +1518,8 @@ static void compile_stmt(Node *n) {
                 compiling_bc->code[jf].arg = compiling_bc->count;
 
                 // Backpatch breaks
-                for (int i = 0; i < loop->end_patch_count; i++) {
-                    compiling_bc->code[loop->end_patches[i]].arg = compiling_bc->count;
-                }
-                loop_stack_ptr--;
+                patch_jumps(&loop.stops, compiling_bc->count);
+                innermost_loop = loop.outer;
             }
             break;
         }
@@ -1554,11 +1540,8 @@ static void compile_stmt(Node *n) {
             }
 
             if (do_unroll) {
-                if (loop_stack_ptr >= MAX_LOOP_DEPTH) { fprintf(stderr, "Loop nesting too deep\n"); exit(1); }
-                LoopScope *loop = &loop_stack[loop_stack_ptr++];
-                loop->start_pc = -1;
-                loop->end_patch_count = 0;
-                loop->skip_patch_count = 0;
+                LoopScope loop;
+                loop_enter(&loop);
 
                 int base = next_free_reg;   /* reused by every copy: see NODE_REPEAT */
                 for (int i = start_lit; i <= end_lit; i++) {
@@ -1571,16 +1554,11 @@ static void compile_stmt(Node *n) {
 
                     compile_stmt(n->third);
 
-                    for (int s = 0; s < loop->skip_patch_count; s++) {
-                        compiling_bc->code[loop->skip_patches[s]].arg = compiling_bc->count;
-                    }
-                    loop->skip_patch_count = 0;
+                    patch_jumps(&loop.skips, compiling_bc->count);
                 }
 
-                for (int i = 0; i < loop->end_patch_count; i++) {
-                    compiling_bc->code[loop->end_patches[i]].arg = compiling_bc->count;
-                }
-                loop_stack_ptr--;
+                patch_jumps(&loop.stops, compiling_bc->count);
+                innermost_loop = loop.outer;
             } else {
                 int start_val = compile_expr(n->left, -1);
                 int end_val = compile_expr(n->right, -1);
@@ -1588,11 +1566,8 @@ static void compile_stmt(Node *n) {
                 emit_store_name(n->name, start_val, OP_STORE_VAR);
                 int loop_start = compiling_bc->count;
 
-                if (loop_stack_ptr >= MAX_LOOP_DEPTH) { fprintf(stderr, "Loop nesting too deep\n"); exit(1); }
-                LoopScope *loop = &loop_stack[loop_stack_ptr++];
-                loop->start_pc = -1; // skip jumps to loop increment
-                loop->end_patch_count = 0;
-                loop->skip_patch_count = 0;
+                LoopScope loop;
+                loop_enter(&loop);
 
                 int i_reg = var_reg != -1 ? var_reg : next_free_reg++;
                 if (var_reg == -1) {
@@ -1608,9 +1583,7 @@ static void compile_stmt(Node *n) {
 
                 // Increment phase PC
                 int incr_start = compiling_bc->count;
-                for (int i = 0; i < loop->skip_patch_count; i++) {
-                    compiling_bc->code[loop->skip_patches[i]].arg = incr_start;
-                }
+                patch_jumps(&loop.skips, incr_start);
 
                 if (var_reg == -1) {
                     int slot = global_get_slot(n->name);
@@ -1630,10 +1603,8 @@ static void compile_stmt(Node *n) {
                 compiling_bc->code[jf].arg = compiling_bc->count;
 
                 // Backpatch breaks
-                for (int i = 0; i < loop->end_patch_count; i++) {
-                    compiling_bc->code[loop->end_patches[i]].arg = compiling_bc->count;
-                }
-                loop_stack_ptr--;
+                patch_jumps(&loop.stops, compiling_bc->count);
+                innermost_loop = loop.outer;
             }
             break;
         }
@@ -1663,11 +1634,8 @@ static void compile_stmt(Node *n) {
             bc_emit_reg(compiling_bc, OP_ITER_START, iter_reg, coll_reg, 0);
             int loop_start = compiling_bc->count;
 
-            if (loop_stack_ptr >= MAX_LOOP_DEPTH) { fprintf(stderr, "Loop nesting too deep\n"); exit(1); }
-            LoopScope *loop = &loop_stack[loop_stack_ptr++];
-            loop->start_pc = loop_start;
-            loop->end_patch_count = 0;
-            loop->skip_patch_count = 0;
+            LoopScope loop;
+            loop_enter(&loop);
 
             // 3. Directly load the next value into the loop variable's register
             /* A global or typed variable gets each item through a register
@@ -1691,14 +1659,10 @@ static void compile_stmt(Node *n) {
             compiling_bc->code[jf_idx].arg = compiling_bc->count;
 
             // Backpatch breaks
-            for (int i = 0; i < loop->end_patch_count; i++) {
-                compiling_bc->code[loop->end_patches[i]].arg = compiling_bc->count;
-            }
+            patch_jumps(&loop.stops, compiling_bc->count);
             // Backpatch skips to loop iteration head
-            for (int i = 0; i < loop->skip_patch_count; i++) {
-                compiling_bc->code[loop->skip_patches[i]].arg = loop_start;
-            }
-            loop_stack_ptr--;
+            patch_jumps(&loop.skips, loop_start);
+            innermost_loop = loop.outer;
             break;
         }
         case NODE_DECORATED: {
@@ -1796,6 +1760,8 @@ static void compile_stmt(Node *n) {
             const char *saved_method_parent = method_parent_name;
             int saved_in_method = in_method_body;
             int saved_try_depth = try_depth;
+            LoopScope *saved_loop = innermost_loop;
+            innermost_loop = NULL;   /* nor does a stop in it leave a loop around it */
             try_depth = 0;   /* a return here does not run the caller's finally */
             /* Only a class method's own body may use super; a function nested
                in it is an ordinary function without self. */
@@ -1808,6 +1774,7 @@ static void compile_stmt(Node *n) {
             method_parent_name = saved_method_parent;
             in_method_body = saved_in_method;
             try_depth = saved_try_depth;
+            innermost_loop = saved_loop;
             compiling_class_name = saved_class_name; compiling_trait_name = saved_trait_name;
             last_compiling_class = saved_class; last_compiling_trait = saved_trait;
             emit_implicit_return();
@@ -1861,29 +1828,13 @@ static void compile_stmt(Node *n) {
         case NODE_STOP: {
             try_unwind(try_loop_floor());
             int idx = bc_emit(compiling_bc, OP_STOP, -1, 0);
-            if (loop_stack_ptr > 0) {
-                LoopScope *loop = &loop_stack[loop_stack_ptr - 1];
-                if (loop->end_patch_count < 256) {
-                    loop->end_patches[loop->end_patch_count++] = idx;
-                } else {
-                    fprintf(stderr, "Too many breaks in loop\n");
-                    exit(1);
-                }
-            }
+            if (innermost_loop) { compiling_bc->code[idx].arg = innermost_loop->stops; innermost_loop->stops = idx; }
             break;
         }
         case NODE_SKIP: {
             try_unwind(try_loop_floor());
             int idx = bc_emit(compiling_bc, OP_SKIP, -1, 0);   /* -1 until patched: 0 is a real target */
-            if (loop_stack_ptr > 0) {
-                LoopScope *loop = &loop_stack[loop_stack_ptr - 1];
-                if (loop->skip_patch_count < 256) {
-                    loop->skip_patches[loop->skip_patch_count++] = idx;
-                } else {
-                    fprintf(stderr, "Too many continues in loop\n");
-                    exit(1);
-                }
-            }
+            if (innermost_loop) { compiling_bc->code[idx].arg = innermost_loop->skips; innermost_loop->skips = idx; }
             break;
         }
         case NODE_CLASS: {
@@ -2924,11 +2875,14 @@ static int compile_expr(Node *n, int target_reg) {
             next_free_reg = fe->local_count;
             int saved_peak = reg_peak; reg_peak = next_free_reg;
             int saved_try_depth_l = try_depth;
+            LoopScope *saved_loop_l = innermost_loop;
+            innermost_loop = NULL;
             try_depth = 0;   /* a return in a lambda does not run the caller's finally */
             GlowType saved_return_type; const char *saved_return_what;
             enter_return_type(n, "lambda", &saved_return_type, &saved_return_what);
             compile_stmt(n->left);
             try_depth = saved_try_depth_l;
+            innermost_loop = saved_loop_l;
             emit_implicit_return();
             compiling_return_type = saved_return_type; compiling_return_what = saved_return_what;
             note_reg_peak();
@@ -3225,6 +3179,7 @@ extern int yychar;
 void yyerror(const char *s) {
     error_at_eof = (yychar == 0);
     if (quiet_parse) { bad_token[0] = 0; return; }
+    if (strcmp(s, "memory exhausted") == 0) s = too_deep_text;   /* what bison calls more than YYMAXDEPTH levels */
     char tokhint[200];
     if (bad_token[0]) {
         snprintf(tokhint, sizeof tokhint, "%s", bad_token);
