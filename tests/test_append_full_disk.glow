@@ -7,12 +7,14 @@ func add(path, data):
         return e
     end
 end
-when os.platform == "linux":
-    show add("/dev/full", "hello")
-    show add("/dev/full", "x" * 1000000)
-otherwise:
-    show "fs.append: could not write all of /dev/full"
-    show "fs.append: could not write all of /dev/full"
+# Some Linux containers omit the device. Append would create a regular file.
+when os.platform == "linux" and fs.exists("/dev/full"):
+    every data in ["hello", "x" * 1000000]:
+        let result = add("/dev/full", data)
+        when result != "fs.append: could not write all of /dev/full":
+            show "unexpected append result", data.byte_len(), result
+        end
+    end
 end
 let path = os.temp_dir() + "/glow_append_" + str(os.pid()) + ".txt"
 try:
