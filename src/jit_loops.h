@@ -154,12 +154,15 @@ static int loop_callee(const LoopPlan *l, const FuncEntry *fe, unsigned char *ru
                 runs[p->arg] = 1;
                 if (p->op == OP_JUMP) continue;
                 break;
-            case OP_NOP: case OP_MOVE: case OP_CONST_INT: case OP_CONST_FLOAT: case OP_CONST_BOOL: case OP_LOAD_VAR: case OP_DIV:
+            case OP_NOP: case OP_MOVE: case OP_CONST_INT: case OP_CONST_FLOAT: case OP_CONST_BOOL: case OP_DIV:
             case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
             case OP_MOD: case OP_FLOORDIV: case OP_BITAND: case OP_BITOR: case OP_BITXOR: case OP_SHL: case OP_SHR:
             case OP_LT: case OP_GT: case OP_LTE: case OP_GTE: case OP_EQ: case OP_NEQ:
             case OP_LT_INT: case OP_GT_INT: case OP_LTE_INT: case OP_GTE_INT: case OP_EQ_INT:
             case OP_NEG: case OP_BITNOT: case OP_NOT: case OP_INDEX: case OP_GET_PROPERTY:
+                break;
+            case OP_LOAD_VAR:
+                if (body->captures) return 0;   /* may be a variable of the function around it */
                 break;
             case OP_SET_PROPERTY:
                 if (!l->more) return 0;
@@ -317,7 +320,18 @@ static const Bytecode *loop_small(const LoopPlan *l, int i, unsigned char *runs,
         *c = (LoopCallee){ .fe = fe };
         return l->more && fe->body->preserved_locals == p->arg + 1 && loop_callee(l, fe, runs) ? c->body = fe->body : NULL;   /* self and the arguments */
     }
-    if (p->op == OP_CALL_VALUE || p->op == OP_CALL_METHOD) { memset(runs, 1, LOOP_CALLEE); return loop_builtin(l, i, c); }
+    if (p->op == OP_CALL_VALUE || p->op == OP_CALL_METHOD) {
+        memset(runs, 1, LOOP_CALLEE);
+        const Bytecode *body = loop_builtin(l, i, c);
+        if (body || p->op != OP_CALL_VALUE || p->is_method || !l->bc->loops_hot) return body;
+        fe = (FuncEntry *)p->cache[0].val;   /* what the variable held: see jit_note_callees */
+        *c = (LoopCallee){ .fe = fe };
+        const Instruction *from = fe ? jit_callee_load(l->bc, i) : NULL;
+        if (!from || (from->op == OP_LOAD_VAR && loop_stores(l, from->arg))) return NULL;
+        for (int j = l->head; from->op == OP_MOVE && j <= l->end; j++)
+            if (op_may_write(&l->bc->code[j], from->r1)) return NULL;   /* another one in some rounds: entering and leaving the copy costs more */
+        return fe->body && !fe->rest_param && p->arg == fe->param_count && loop_callee(l, fe, runs) ? c->body = fe->body : NULL;
+    }
     if (p->op != OP_CALL || !p->ptr) return NULL;
     fe = func_get((const char *)p->ptr);
     *c = (LoopCallee){ .fe = fe };
@@ -388,6 +402,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_CONST_STRING: o->w = p->r0; o->wkind = LV_TEXT; return 1;
         case OP_MOVE: o->w = p->r0; o->r[0] = p->r1; o->n = 1; o->moves = 1; return 1;
         case OP_SELF: o->w = p->r0; o->r[0] = p->r1; o->n = 1; o->moves = 1; o->wkind = o->rkind[0] = LV_OBJECT; return 1;
+        case OP_SAME_FUNCTION: o->r[0] = p->r1; o->n = 1; o->rkind[0] = LV_OBJECT; return 1;
         case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET:
             if (l->calls && loop_loads_builtin(l, i)) return 1;
             if (l->bc->captures || p->arg < 0 || p->arg >= l->globals || !(global_slot_declared(p->arg) || loop_holds_builtin(l, p->arg))) return 0;
@@ -481,6 +496,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
             return 1;
         case OP_CALL: case OP_CALL_VALUE: case OP_CALL_METHOD: {
             unsigned char runs[LOOP_CALLEE + 1];
+            if (l->calls && p->op == OP_CALL_VALUE && !p->is_method && !l->bc->loops_hot) return 1;   /* not known yet what it calls */
             return l->calls && loop_small(l, i, runs, &callee);
         }
         default: return 0;
@@ -975,8 +991,14 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
         const Bytecode *body = NULL;
         int call = i;
         if (i >= head && i <= end && l->ncalls < LOOP_CALLS) {
-            if (p->op == OP_LOAD_VAR && i < end && p[1].op == OP_CALL_VALUE) { if ((body = loop_small(l, i + 1, runs, &callee))) call++; }
-            else if (p->op == OP_CALL || p->op == OP_CALL_METHOD) body = loop_small(l, i, runs, &callee);
+            if (p->op == OP_LOAD_VAR && i < end && p[1].op == OP_CALL_VALUE) {
+                body = loop_small(l, i + 1, runs, &callee);
+                if (callee.fe) body = NULL;   /* a global that holds a function is loaded like any other */
+                if (body) call++;
+            } else if (p->op == OP_CALL || p->op == OP_CALL_VALUE || p->op == OP_CALL_METHOD) {
+                body = loop_small(l, i, runs, &callee);
+                if (p->op == OP_CALL_VALUE && !callee.fe) body = NULL;   /* a built-in goes with its load */
+            }
         }
         if (!body && i >= head && i < end && l->ncalls < LOOP_CALLS && loop_constant(l, bc, i, &callee)) {
             pos[i] = pos[i + 1] = k;
@@ -1002,6 +1024,7 @@ static int loop_widen(LoopPlan *l, const Bytecode *bc, int head, int end) {
             p = &bc->code[call];
         }
         int self = callee.fe && p->op == OP_CALL_METHOD;
+        if (callee.fe && p->op == OP_CALL_VALUE) PUT(i, first, (Instruction){ .op = OP_SAME_FUNCTION, .r1 = p->r1, .r2 = p->cache_next, .ptr = p->cache_next ? (intptr_t)callee.fe : (intptr_t)body });
         if (self) PUT(i, first, (Instruction){ .op = OP_SELF, .r0 = (unsigned short)base, .r1 = p->r1, .ptr = (intptr_t)p->cache[0].key });
         for (int a = 0; a < p->arg; a++) PUT(i, first, (Instruction){ .op = OP_MOVE, .r0 = (unsigned short)(base + self + a), .r1 = (unsigned short)(p->r2 + p->is_method + a) });
         if (k == first) PUT(i, first, (Instruction){ .op = OP_NOP });
@@ -1189,7 +1212,7 @@ typedef struct {
     LoopLate late[LOOP_VARS];
     uint64_t checked;        /* lists, objects and walked texts checked before the loop */
     struct { int v; CacheEntry at; } fields[LOOP_FIELDS]; int nfields;   /* and fields: of the object v, the key and the place */
-    struct { int v; intptr_t number; } classes[LOOP_CALLS]; int nclasses;   /* and the classes of objects */
+    struct { int v; intptr_t number; } classes[LOOP_CALLS]; int nclasses;   /* and the classes of objects, or which functions variables hold */
     LoopExit *exits; int nexits;
     LoopPatch *patches; int npatches;
     LoopAside *aside; int nasides;
@@ -1237,6 +1260,7 @@ static void lc_bool(JITBuffer *b, int cc);
 static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint64_t live);
 static void lc_count(JITBuffer *b, int store, int m, int r);   /* the next number of the Counter in R[r]: into register m, or from there */
 static void lc_class(LoopCode *c, int object, intptr_t number);   /* fails unless object is of this class */
+static void lc_function(LoopCode *c, int v, const Instruction *p);   /* fails unless v holds the function of this OP_SAME_FUNCTION */
 static void lc_field(LoopCode *c, int object, const Instruction *p);   /* the values of object's fields into LC_SPARE, once it is known to have p's */
 static void lc_math(LoopCode *c, double (*fn)(double), int from);   /* 0 = fn(from) */
 static void lc_join(LoopCode *c, int a, int d);   /* LC_RESULT = a + d, two texts */
@@ -1376,12 +1400,12 @@ static void lc_enter_fields(LoopCode *c) {
     LoopPlan *l = c->l;
     for (int i = l->head; i <= l->end; i++) {
         const Instruction *p = &l->bc->code[i];
-        if (l->run[i - l->head] != LR_FAST || (p->op != OP_GET_PROPERTY && p->op != OP_SET_PROPERTY && p->op != OP_SELF)) continue;
+        if (l->run[i - l->head] != LR_FAST || (p->op != OP_GET_PROPERTY && p->op != OP_SET_PROPERTY && p->op != OP_SELF && p->op != OP_SAME_FUNCTION)) continue;
         int v = loop_same_object(l, i);
-        if (p->op == OP_SELF) {
+        if (p->op == OP_SELF || p->op == OP_SAME_FUNCTION) {
             if (v < 0 || lc_class_checked(c, v, p->ptr)) continue;
-            lc_class(c, v, p->ptr);
-            c->checked |= loop_bit(v);
+            if (p->op == OP_SELF) { lc_class(c, v, p->ptr); c->checked |= loop_bit(v); }
+            else lc_function(c, v, p);
             c->classes[c->nclasses].v = v;
             c->classes[c->nclasses++].number = p->ptr;
             continue;
@@ -1621,6 +1645,12 @@ static int lc_instruction(LoopCode *c, int i) {
             lc_settle(c, live, w);
             c->late[w] = (LoopLate){ LATE_VALUE, i };
             return 1;
+        case OP_SAME_FUNCTION: {
+            int f = loop_same_object(l, i);
+            if (f < 0 || !lc_class_checked(c, f, p->ptr)) lc_function(c, v[0], p);
+            lc_settle(c, live, -1);
+            return 1;
+        }
         case OP_SELF:
             if (!lc_class_checked(c, lc_source(c, v[0]), p->ptr)) lc_class(c, v[0], p->ptr);   /* fall through */
         case OP_MOVE: case OP_LOAD_VAR: case OP_STORE_VAR: case OP_STORE_LET: {

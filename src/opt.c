@@ -68,7 +68,7 @@ void op_touch(const Instruction *p, OpTouch *t) {
         case OP_ITER_NEXT: case OP_ITER_NEXT2:   /* writes nothing when it jumps, as the loop is over: see loop_live */
             t->w = p->r0; t->n = 1; t->r[0] = p->r1;
             return;
-        case OP_CHECK_TYPE: t->n = 1; t->r[0] = p->r1; return;
+        case OP_CHECK_TYPE: case OP_SAME_FUNCTION: t->n = 1; t->r[0] = p->r1; return;
         case OP_STORE_INDEX: case OP_APPEND: case OP_SET_PROPERTY: case OP_CHECK_UNPACK:
             t->n = 3; t->r[0] = p->r0; t->r[1] = p->r1; t->r[2] = p->r2;
             return;

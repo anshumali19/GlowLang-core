@@ -205,32 +205,45 @@ static void lc_count(JITBuffer *b, int store, int m, int r) {
 }
 
 /* The object in x0; returns the variable that has it. */
-static int a64_object(LoopCode *c, int object) {
+static int a64_object(LoopCode *c, int object, int type) {
     JITBuffer *b = c->buf;
-    int s = lc_source(c, object);
+    int s = lc_source(c, object), known = type == OBJ_INSTANCE && (c->checked & loop_bit(s));
     lc_load(b, 0, c->l->reg[s]);
-    if (!(c->checked & loop_bit(s))) { lc_is(b, 0, LV_OBJECT); lc_fail(c, A64_NE); }
+    if (!known) { lc_is(b, 0, LV_OBJECT); lc_fail(c, A64_NE); }
     a64_emit(b, a64_ubfx(0, 0, 0, 48));
-    if (!(c->checked & loop_bit(s))) {
+    if (!known) {
         a64_emit(b, a64_cmp_imm(0, 0));
         lc_fail(c, A64_EQ);
         a64_emit(b, a64_ldrb(9, 0, offsetof(GCObject, type)));
-        a64_emit(b, a64_cmp_imm(9, OBJ_INSTANCE));
+        a64_emit(b, a64_cmp_imm(9, type));
         lc_fail(c, A64_NE);
     }
     return s;
 }
 static void lc_class(LoopCode *c, int object, intptr_t number) {
-    a64_object(c, object);
+    a64_object(c, object, OBJ_INSTANCE);
     a64_emit(c->buf, a64_ldr(9, 0, offsetof(Instance, klass)));
     a64_emit(c->buf, a64_ldr(9, 9, offsetof(Class, id)));
     lc_imm(c->buf, 1, number);
     a64_emit(c->buf, a64_cmp(9, 1));
     lc_fail(c, A64_NE);
 }
+static void lc_function(LoopCode *c, int v, const Instruction *p) {
+    JITBuffer *b = c->buf;
+    a64_object(c, v, p->r2 ? OBJ_BOUND_METHOD : OBJ_CLOSURE);
+    a64_emit(b, a64_ldr(9, 0, p->r2 ? offsetof(BoundMethod, method) : offsetof(Closure, body)));
+    lc_imm(b, 1, p->ptr);
+    a64_emit(b, a64_cmp(9, 1));
+    lc_fail(c, A64_NE);
+    if (!p->r2) return;
+    a64_emit(b, a64_ldr(9, 0, offsetof(BoundMethod, instance)));   /* not a method of an object */
+    lc_imm(b, 1, (int64_t)value_none());
+    a64_emit(b, a64_cmp(9, 1));
+    lc_fail(c, A64_NE);
+}
 static void lc_field(LoopCode *c, int object, const Instruction *p) {
     JITBuffer *b = c->buf;
-    int s = a64_object(c, object), at = (int)(p->cache[0].val - 1);
+    int s = a64_object(c, object, OBJ_INSTANCE), at = (int)(p->cache[0].val - 1);
     a64_emit(b, a64_ldr(2, 0, offsetof(Instance, properties)));
     if (!lc_field_checked(c, s, p)) {
         a64_emit(b, a64_ldr_w(9, 2, offsetof(Dict, capacity)));
