@@ -2216,7 +2216,7 @@ show re.split("[,;] *", "a, b;c")                    # [a, b, c]
 | `re.match(pattern, text)` / `re.search(pattern, text)` | Whether it occurs / the first matching text |
 | `re.compile(pattern)` | An object with the methods above |
 
-A match has `.text`, `.start`, `.stop` (`end` is a keyword), `.span`,
+A match has `.text`, `.start`, `.stop` (where it ends), `.span`,
 `.groups`, `.named` and `.group(n)`. Patterns support groups `( )`, named
 groups `(?<name> )`, `(?: )`, `|`, greedy and lazy `* + ? {m,n}`, sets with
 ranges and `[:classes:]`, `\d \w \s \b` and their negations, `^ $`,
@@ -2864,7 +2864,9 @@ Python, results are not cut to 28 digits, and there is no infinity or NaN.
 ## 19. Keywords Reference
 
 The first column is GlowLang's own word. The second is a spelling known from
-other languages that means exactly the same, for people who are used to it.
+other languages that means exactly the same, for people who are used to it. After a
+dot, and as the name of a function or method, every word is a name:
+`mail.from`, `xs.each(f)`, `action print():`.
 
 | Keyword | Also | Meaning |
 |---------|------|---------|

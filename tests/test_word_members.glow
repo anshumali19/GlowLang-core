@@ -1,0 +1,45 @@
+# After a dot, and in the name of a function, every word is a name.
+let words = ["print", "show", "write", "when", "if", "eif", "otherwise", "else", "while", "until", "repeat", "times", "for", "every", "each",
+    "in", "is", "from", "to", "func", "action", "can", "lambda", "let", "return", "true", "false", "and", "or", "not", "stop", "break", "skip",
+    "continue", "try", "catch", "finally", "throw", "import", "class", "blueprint", "trait", "extends", "use", "spawn", "whenever", "end",
+    "with", "as", "gives", "yield", "match", "choose", "case", "option", "enum", "loop", "using", "attempt", "always", "give", "hand", "self", "plain"]
+let all = {}
+for each w in words:
+    all[w] = w
+end
+let script = fs.join(os.temp_dir(), "glow_words_" + str(os.pid()) + ".glow")
+let lines = ["let d = json.parse(fs.read(\"" + script.replace("\\", "/") + ".json\"))", "let wrong = []"]
+for each w in words:
+    lines.extend(["when d." + w + " != \"" + w + "\" or d?." + w + " != \"" + w + "\":", "wrong.push(\"read " + w + "\")", "end",
+        "d." + w + " = 1", "when d[\"" + w + "\"] != 1 or d." + w + " + d . " + w + " != 2:", "wrong.push(\"write " + w + "\")", "end"])
+    when w != "self":
+        lines.extend(["blueprint B_" + w + ":", "action " + w + "(x):", "give back x + 1", "end", "end",
+            "when B_" + w + "()." + w + "(2) != 3:", "wrong.push(\"call " + w + "\")", "end"])
+    end
+end
+lines.push("show len(d), wrong")
+try:
+    fs.write(script, lines.join("\n"))
+    fs.write(script + ".json", json.stringify(all))
+    let r = process.run([process.executable, script])
+    show len(words), r["stdout"].trim(), r["stderr"]
+finally:
+    fs.remove(script)
+    fs.remove(script + ".json")
+end
+
+# These are the same statement, not the same name.
+let d = {"stop": 1, "break": 2, "skip": 3, "continue": 4, "show": 5, "print": 6}
+show d.stop, d.break, d.skip, d.continue, d.show, d.print
+let out = []
+[1, 2].each(lambda(x):
+    out.push(x * 2)
+end)
+show out, (d.   # a comment
+    print)
+for each i in [1, 2, 3]:
+    when i == 2:
+        break
+    end
+    show f"{d.break} {i}"
+end

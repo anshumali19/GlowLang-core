@@ -140,7 +140,7 @@ static long id_tok = -1, rparen_tok = -1, let_tok = -1;
    takes the place of the `)` there (see lambda_header_tok). */
 static int lambda_gives = 0;
 void lexer_block_reset(void) { block_count = 0; lambda_wait = -1; lambda_header_tok = -1; lexer_with_header = 0; lexer_use_with = 0;
-                               func_header_depth = -1; lambda_gives = 0; }
+                               func_header_depth = -1; lambda_gives = 0; BEGIN(0); }
 static int lex_as(void) {
     if (lexer_with_header && lexer_bracket_depth == 0) return 1;
     if (id_tok != lexer_tok - 1) return 0;
@@ -187,7 +187,9 @@ static int lex_identifier(void) {
 %}
 
 %option noinput nounput nounistd noyywrap
-%x COMMENT
+ /* After a `.`, `?.`, func or action: the next word is a name, also when it
+    is a keyword elsewhere (`mail.from`, `xs.each(f)`, `action print():`). */
+%x COMMENT NAME
 
 %%
 
@@ -229,9 +231,9 @@ static int lex_identifier(void) {
 "is not"               { return IS_NOT; }
 "from"                 { return FROM; }
 "to"                   { return TO; }
-"func"                 { func_header_depth = lexer_bracket_depth; return FUNC; }
-"action"               { func_header_depth = lexer_bracket_depth; return FUNC; }
-"can"                  { func_header_depth = lexer_bracket_depth; return FUNC; }
+"func"                 { func_header_depth = lexer_bracket_depth; BEGIN(NAME); return FUNC; }
+"action"               { func_header_depth = lexer_bracket_depth; BEGIN(NAME); return FUNC; }
+"can"                  { func_header_depth = lexer_bracket_depth; BEGIN(NAME); return FUNC; }
 "lambda"               { lambda_wait = lexer_bracket_depth; return LAMBDA; }
  /* yield is a keyword only where a statement starts, so a variable or
     field named yield keeps working. */
@@ -314,8 +316,8 @@ static int lex_identifier(void) {
 "??="                  { return NULLISH_ASSIGN; }
 "??"                   { return NULLISH; }
 "?."/"["               { return QDOT_INDEX; }   /* a?.[i] and a?.[i:j]: the [ is read next */
-"?."                   { return QDOT; }
-"."                    { return '.'; }
+"?."                   { BEGIN(NAME); return QDOT; }
+"."                    { BEGIN(NAME); return '.'; }
 "<"                    { return LT; }
 ">"                    { return GT; }
 "+"                    { return PLUS; }
@@ -434,22 +436,23 @@ f\"([^"\\]|\\.)*\" {
     return STRING;
 }
 
-[a-zA-Z_][a-zA-Z0-9_]* { return lex_identifier(); }
+<INITIAL,NAME>[a-zA-Z_][a-zA-Z0-9_]* { BEGIN(INITIAL); return lex_identifier(); }
 
-\n                     { line_num++; if (lexer_bracket_depth == 0) { lexer_at_stmt_start = 1; lexer_with_header = 0; func_header_depth = -1; return NEWLINE; } }
-[ \t\r]+               { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; }
+<INITIAL,NAME>\n        { line_num++; if (lexer_bracket_depth == 0) { lexer_at_stmt_start = 1; lexer_with_header = 0; func_header_depth = -1; return NEWLINE; } }
+<INITIAL,NAME>[ \t\r]+  { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; }
  /* The UTF-8 byte order mark that Notepad and PowerShell 5 put at the start
     of files: skip it like whitespace (outside strings) wherever it appears,
     so files from every entry point (run, import, eval) read the same. */
 "\xEF\xBB\xBF"         { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; }
 
-"#"[^\n]*              { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; }
+<INITIAL,NAME>"#"[^\n]* { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; }
 
 "/*"                   { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; BEGIN(COMMENT); }
 <COMMENT>"*/"          { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; BEGIN(INITIAL); }
 <COMMENT>\n            { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; line_num++; }
 <COMMENT>.             { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; }
 
+<NAME>.                { lexer_at_stmt_start = lexer_prev_start; lexer_tok--; yyless(0); BEGIN(INITIAL); }   /* not a name after all */
 .                      { glow_bad_char((unsigned char)*yytext); return BAD_TOKEN; }
 
 %%
