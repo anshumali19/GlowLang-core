@@ -9112,7 +9112,7 @@ static Value class_error(const char *msg) {
 
 /* The GlowLang function a callable value runs (for a class, its init), or
    NULL for a native function or anything else. */
-static FuncEntry *callee_function(Value f) {
+GLOW_INLINE FuncEntry *callee_function(Value f) {
     if (GET_TYPE(f) != VAL_OBJECT || !(f & MASK_PAYLOAD)) return NULL;
     ObjType ot = GET_OBJ_TYPE(f);
     if (ot == OBJ_CLOSURE) return AS_CLOSURE(f)->body ? AS_CLOSURE(f)->body->owner : NULL;
@@ -9138,18 +9138,24 @@ static GLOW_COLD const char *callee_label(FuncEntry *fe, Value f) {
     return "function";
 }
 
-/* Call any callable value from native code: a function with a ...rest
-   parameter gets its extra arguments packed first (compiled code never
-   reaches it with them unpacked: it hands such calls to the interpreter). */
-Value glow_call_value(Value fn, int argc, Value *args) {
-    FuncEntry *fe = callee_function(fn);
+/* Keep the argument buffer off the stack of ordinary callbacks. */
+static GLOW_NOINLINE Value call_packed(Value fn, FuncEntry *fe, int argc, Value *args) {
     Value packed[256];
-    if (fe && fe->rest_param) {
-        int n = argc > 256 ? 256 : argc;
-        for (int i = 0; i < n; i++) packed[i] = args[i];
-        argc = glow_pack_rest(fe, packed, n);
-        args = packed;
-    }
+    int n = argc > 256 ? 256 : argc;
+    for (int i = 0; i < n; i++) packed[i] = args[i];
+    n = glow_pack_rest(fe, packed, n);
+    return jit_call_helper_val(fn, n, packed, NULL);
+}
+
+/* Native callers such as list.map have no call instruction. Dispatch once
+   for the common cases and leave methods with self and classes to the VM. */
+Value glow_call_value(Value fn, int argc, Value *args) {
+    if (is_obj_type(fn, OBJ_NATIVE_FUNC)) return glow_call_native(AS_NATIVE_FUNC(fn), argc, args);
+    FuncEntry *fe = callee_function(fn);
+    if (fe && fe->rest_param) return call_packed(fn, fe, argc, args);
+    if (is_obj_type(fn, OBJ_CLOSURE)) return jit_call_closure(AS_CLOSURE(fn), argc, args, NULL);
+    if (fe && is_obj_type(fn, OBJ_BOUND_METHOD) && GET_TYPE(AS_BOUND_METHOD(fn)->instance) == VAL_NONE && !glow_calldbg)
+        return jit_call_helper(fe, argc, args, NULL);
     return jit_call_helper_val(fn, argc, args, NULL);
 }
 

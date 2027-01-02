@@ -147,6 +147,10 @@ A call pushes a frame with the bytecode and instruction to return to, the closur
 of the frame and the register that gets the result. Frames of GlowLang calls live in their own array, not
 on the C stack.
 
+Native code such as `list.map` calls GlowLang functions through `glow_call_value`.
+It reserves space to pack extra arguments only when the callback takes `...rest`.
+Native callbacks use the same permission checks as ordinary calls.
+
 ### Tail Call Optimization (TCO)
 A call whose result is returned at once reuses the current frame, so such a recursion can go on
 without end:
