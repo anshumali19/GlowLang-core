@@ -1,0 +1,37 @@
+# Characters of long texts that are not ASCII, read in any order. Each jump used
+# to walk through the text: the palindrome check alone took more than 30 s.
+let letters = ["a", "é", "→", "😀", "ß", "z", "語"]
+let want = [letters[(i * i + i // 7) % 7] for each i in range(0, 50000)]
+let text = want.join("")
+let other = [letters[(i * 5) % 7] for each i in range(0, 50000)].join("")
+let wrong = 0
+let at = 1
+for each round in range(0, 100000):
+    at = (at * 48271 + 11) % 50000
+    when text[at] != want[at]:
+        wrong += 1
+    end
+    when other[at] != letters[(at * 5) % 7]:      # two long texts in turn
+        wrong += 1
+    end
+    when round % 50 == 0:
+        let end_at = min(at + round % 200, 50000)
+        when text[at:end_at] != want[at:end_at].join(""):
+            wrong += 1
+        end
+        let found = text.find(want[at], at)
+        when found != at:
+            wrong += 1
+        end
+    end
+end
+show "wrong:", wrong, len(text), text[0] == want[0], text[49999] == want[49999], text[-1] == want[49999], text[49990:60000] == want[49990:50000].join("")
+
+let same = "é" * 160000
+let left = 0
+let right = len(same) - 1
+while left < right and same[left] == same[right]:
+    left += 1
+    right -= 1
+end
+show "palindrome:", left >= right

@@ -1302,9 +1302,12 @@ typedef struct GlowHeap {
     GCObject *gcv_parent;
     GCStats stats;                      /* GLOW_GC_STATS=1 */
     /* The last non-ASCII string position looked up (glow_str_byte_offset).
-       The collector resets it, as the string may be freed. [1] is for texts over
-       256 bytes: looking at a short text in between does not lose their place. */
-    struct StrCursor { GCString *g; int64_t ch; size_t byte; } str_cursor[2];
+       The collector resets it, as the string may be freed. [0] is for short
+       texts, the others for the last two texts over 256 bytes. Once long
+       jumps in one have walked over more characters than it has bytes, marks
+       gets the byte offset of every STR_MARK-th character. */
+    struct StrCursor { GCString *g; int64_t ch; size_t byte, walked; uint32_t *marks; size_t marks_cap; int marked; } str_cursor[3];
+    int str_recent;                     /* the long text used last: 0 or 1 */
 } GlowHeap;
 extern THREAD_LOCAL GlowHeap *glow_heap;
 /* A list or dict got (or, below 0, gave back) this many bytes outside the
