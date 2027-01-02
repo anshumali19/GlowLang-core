@@ -1,0 +1,27 @@
+import "toml"
+import "yaml"
+
+func cycle_codes():
+    let total = 0
+    every i from 1 to 30000:
+        let c = chr(i % 3)
+        total = total + ord(c)
+    end
+    return total
+end
+
+let zero = chr(0)
+let text = "a" + zero + "b"
+show len(zero), zero.byte_len(), zero == "", zero == json.parse("\"\\u0000\"")
+let keys = {"": 1}
+keys[zero] = 2
+show len(keys), keys[""], keys[zero], len({"", zero, chr(0)})
+show len(text), text.byte_len(), text == "ab", text[1] == zero
+let expected = json.parse("\"a\\u0000b\"")
+show toml.parse("x=\"a\\u0000b\"").x == expected, yaml.parse("x: \"a\\0b\"").x == expected
+show ord(zero), ord(text[1])
+every code in [1, 127, 128, 2047, 2048, 65535, 65536, 1114111]:
+    let ch = chr(code)
+    show ord(ch), ch.byte_len()
+end
+show cycle_codes()

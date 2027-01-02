@@ -611,13 +611,9 @@ Value core_chr(int argc, Value *args) {
     if (argc < 1 || GET_TYPE(args[0]) != VAL_INT) return raise("chr() needs a whole number");
     int64_t c = AS_INT(args[0]);
     if (c < 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) return raise("chr(): not a Unicode code point");
-    char b[5] = { 0 };
-    if (c < 0x80) b[0] = (char)c;
-    else if (c < 0x800) { b[0] = (char)(0xC0 | (c >> 6)); b[1] = (char)(0x80 | (c & 0x3F)); }
-    else if (c < 0x10000) { b[0] = (char)(0xE0 | (c >> 12)); b[1] = (char)(0x80 | ((c >> 6) & 0x3F)); b[2] = (char)(0x80 | (c & 0x3F)); }
-    else { b[0] = (char)(0xF0 | (c >> 18)); b[1] = (char)(0x80 | ((c >> 12) & 0x3F)); b[2] = (char)(0x80 | ((c >> 6) & 0x3F)); b[3] = (char)(0x80 | (c & 0x3F)); }
-    if (c == 0) return value_string_copy("");   /* text cannot hold a NUL */
-    return value_char(b, strlen(b));
+    char b[4];
+    size_t len = glow_utf8_put(b, (int32_t)c);
+    return value_char(b, len);
 }
 
 /* ord(text): the code point of the first character of text (UTF-8). */
