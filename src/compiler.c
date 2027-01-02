@@ -310,6 +310,33 @@ static void bc_add_handler(Bytecode *bc, int start, int end, int handler, int ex
     bc->exception_count++;
 }
 
+/* ---- code nested too deeply ----
+   The compiler goes into expressions and eif chains by recursion. When the
+   machine stack is nearly used up it stops there and remembers the line;
+   glow_compile_failed then reports it, and the program does not run. */
+static int too_deep_line = 0;
+static const char *const too_deep_text = "this expression or eif chain is too long or nested too deeply; split it into smaller steps";
+static int too_deep(const Node *n) {
+    if (glow_stack_pointer() >= (char*)glow_thread_ctx.compile_limit) return 0;
+    if (!too_deep_line) too_deep_line = n->line > 0 ? n->line : 1;
+    return 1;
+}
+/* A function of the REPL stays defined: a call of it raises the error too. */
+static void emit_too_deep(void) {
+    int r = next_free_reg++;
+    compiling_bc->code[bc_emit(compiling_bc, OP_CONST_STRING, 0, (intptr_t)intern_string(too_deep_text))].r0 = r;
+    compiling_bc->code[bc_emit(compiling_bc, OP_THROW, 0, 0)].r0 = r;
+}
+int glow_compile_failed(void) {
+    if (!too_deep_line) return 0;
+    int saved = line_num;
+    line_num = too_deep_line;
+    too_deep_line = 0;
+    yyerror(too_deep_text);
+    line_num = saved;
+    return 1;
+}
+
 /* ---- try / catch / finally ----
    Every try (with or without finally) is a context on this stack while
    its body (and, with finally, its catch body) compiles. A `return`, `stop`
@@ -1093,7 +1120,7 @@ static void def_seen(const char *name, Node *def) {
 /* Every definition that makes a function by its plain name: not methods
    (written directly in a class or trait), but nested functions too. */
 static void collect_defs(Node *n, int in_class) {
-    while (n) {
+    while (n && !too_deep(n)) {
         if (n->type == NODE_SEQ) {
             collect_defs(n->right, in_class);
             n = n->left;
@@ -1269,6 +1296,7 @@ static Node *resolve_named_call(Node *n, const char **flag) {
 static void compile_stmt(Node *n) {
     if (!n) return;
     compiling_line = n->line;
+    if (too_deep(n)) { emit_too_deep(); return; }
     int binds_name = n->name && (n->type == NODE_LET || n->type == NODE_ASSIGN ||
         n->type == NODE_COMPOUND_ADD || n->type == NODE_COMPOUND_SUB || n->type == NODE_COMPOUND_MUL ||
         n->type == NODE_COMPOUND_DIV || n->type == NODE_COMPOUND_MOD ||
@@ -2287,6 +2315,7 @@ static int compile_expr(Node *n, int target_reg) {
         return -1;
     }
     compiling_line = n->line;
+    if (too_deep(n)) { emit_too_deep(); return target_reg == -1 ? next_free_reg - 1 : target_reg; }
     if (n->type == NODE_REG) {
         /* Already in a register: use it there, or copy it to the target. */
         if (target_reg == -1 || target_reg == n->reg) return n->reg;
@@ -2959,7 +2988,7 @@ static void assigned_add(const char *name) {
 }
 
 static void collect_assigned(Node *n) {
-    while (n) {
+    while (n && !too_deep(n)) {
         if (n->type == NODE_SEQ) {
             /* Statement chains lean left (see hoist_locals): walk the left
                spine without recursion. */

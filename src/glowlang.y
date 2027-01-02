@@ -1322,6 +1322,7 @@ static int glow_run_package(int argc, char **argv, int *rc) {
     if (root) {
         Bytecode *main_bc = bc_new(&glow_vm->main_fe); compiling_bc = main_bc;
         glow_vm->main_fe.body = main_bc; compile(root);
+        if (glow_compile_failed()) { glow_compile_end(); std_cleanup(); *rc = 1; return 1; }
         main_bc->local_count = compiler_reg_peak();
         bc_emit(main_bc, OP_RETURN, 0, 0);
         optimize_bytecode(main_bc);
@@ -1561,6 +1562,7 @@ int glow_main(int argc, char **argv) {
                     Bytecode *main_bc = bc_new(&glow_vm->main_fe); compiling_bc = main_bc; next_free_reg = 0;
                     glow_vm->main_fe.body = main_bc;
                     compile(root);
+                    if (glow_compile_failed()) { glow_compile_end(); std_cleanup(); return 1; }
                     main_bc->local_count = compiler_reg_peak();
                     bc_emit(main_bc, OP_RETURN, 0, 0);
                     optimize_bytecode(main_bc);
@@ -1629,6 +1631,7 @@ int glow_main(int argc, char **argv) {
                 Bytecode *main_bc = bc_new(&glow_vm->main_fe); compiling_bc = main_bc; next_free_reg = 0;
                 glow_vm->main_fe.body = main_bc;
                 compile(root);
+                if (glow_compile_failed()) { glow_compile_end(); std_cleanup(); return 1; }
                 main_bc->local_count = compiler_reg_peak();
                 bc_emit(main_bc, OP_RETURN, 0, 0);
                 optimize_bytecode(main_bc);
@@ -1721,6 +1724,7 @@ l_REPL:;
             if (root->type == NODE_EXPR_STMT && root->left) value_reg = compile_repl_value(root->left);
             else compile(root);
             int reg_peak = compiler_reg_peak();
+            if (glow_compile_failed()) main_bc->count = old_count;
             glow_compile_end();
             if (main_bc->count > old_count) {
                 main_bc->local_count = reg_peak;

@@ -41,6 +41,22 @@ static void embed_capture_vm_err(void) {
     exception_stack_trace = NULL;
 }
 
+/* The code did not compile: keeps the first message for the caller and ends
+   the compilation. */
+static int embed_syntax_error(const char *file_tag, int prev_quiet) {
+    if (glow_error_count > 0 && glow_errors[0].message) {
+        char msg[512];
+        snprintf(msg, sizeof(msg), "%s:%d: %s", file_tag, glow_errors[0].line, glow_errors[0].message);
+        embed_set_err(msg);
+    } else {
+        embed_set_err("syntax error");
+    }
+    glow_clear_errors();
+    glow_compile_end();
+    glow_quiet_errors = prev_quiet;
+    return 1;
+}
+
 static int compile_embed_chunk(Node *n) {
     if (!n) return -1;
     if (n->type == NODE_EXPR_STMT && n->left) return compile_repl_value(n->left);
@@ -123,19 +139,7 @@ int glow_embed_eval(const char *source, const char *filename, GlowValue *out) {
     lexer_block_reset();
     free(buf);
 
-    if (pr != 0 || glow_error_count > 0) {
-        if (glow_error_count > 0 && glow_errors[0].message) {
-            char msg[512];
-            snprintf(msg, sizeof(msg), "%s:%d: %s", file_tag, glow_errors[0].line, glow_errors[0].message);
-            embed_set_err(msg);
-        } else {
-            embed_set_err("syntax error");
-        }
-        glow_clear_errors();
-        glow_compile_end();
-        glow_quiet_errors = prev_quiet;
-        return 1;
-    }
+    if (pr != 0 || glow_error_count > 0) return embed_syntax_error(file_tag, prev_quiet);
     if (!root) {
         glow_compile_end();
         glow_quiet_errors = prev_quiet;
@@ -152,6 +156,10 @@ int glow_embed_eval(const char *source, const char *filename, GlowValue *out) {
     compiling_bc = main_bc;
     int old_count = main_bc->count;
     int value_reg = compile_embed_chunk(root);
+    if (glow_compile_failed()) {
+        main_bc->count = old_count;
+        return embed_syntax_error(file_tag, prev_quiet);
+    }
     if (main_bc->count > old_count) {
         main_bc->local_count = compiler_reg_peak();
         int ret_idx = bc_emit(main_bc, OP_RETURN, 0, 0);

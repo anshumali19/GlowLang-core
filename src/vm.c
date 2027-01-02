@@ -258,6 +258,7 @@ void glow_thread_ctx_init(void) {
     size_t margin = (size_t)((char*)hi - lo) / 4;
     if (margin > 1024 * 1024) margin = 1024 * 1024;
     glow_thread_ctx.stack_limit = lo + margin;
+    glow_thread_ctx.compile_limit = lo + margin / 2;
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -2107,6 +2108,7 @@ static Bytecode *compile_module(const char *text, const char *file, const GlowPe
         int old_peak = compiler_reg_peak(); compiler_set_reg_peak(0);
         glow_compiling_module++;
         if (root) compile(root);
+        failed = glow_compile_failed();
         bc_emit(use_bc, OP_RETURN, 0, 0);
         glow_compiling_module--;
         use_bc->local_count = compiler_reg_peak();
@@ -2117,7 +2119,7 @@ static Bytecode *compile_module(const char *text, const char *file, const GlowPe
     next_free_reg = old_reg; compiling_func = old_func;
     last_compiling_class = old_class; last_compiling_trait = old_trait;
     glow_compile_end();
-    return use_bc;
+    return failed ? NULL : use_bc;
 }
 
 /* ---- glowlang check: names that nothing defines ----

@@ -1,0 +1,44 @@
+# An expression or an eif chain too deep for the compiler is a syntax error
+# that names its line, and nothing of the program runs. One of a usual size runs.
+# macOS and Windows give a program a larger stack, where these run.
+func fits(r, out):
+    return os.platform != "linux" and r["code"] == 0 and r["stderr"] == "" and r["stdout"].trim().replace("\r", "") == out
+end
+let script = fs.join(os.temp_dir(), "glow_deep_" + str(os.pid()) + ".glow")
+let module = script.replace(".glow", "_m.glow")
+func run(program):
+    fs.write(script, program)
+    let r = process.run([process.executable, script])
+    when fits(r, "runs"):
+        show "1  true true"
+        return none
+    end
+    let message = r["stderr"].trim().split("\n")[0]
+    show r["code"], r["stdout"].trim(), message.contains("SyntaxError") and message.contains("nested too deeply"), r["stderr"].contains(".glow:2")
+end
+func chain(n):
+    return "let x = " + str(n) + "\nwhen x == 0:\n    show 0\n" + [("eif x == " + str(i) + ":\n    show " + str(i) + "\n") for each i in range(1, n + 1)].join("") + "end"
+end
+let n = 20000
+try:
+    run("show \"runs\"\nlet x = 0" + " + 1" * n)
+    run("show \"runs\"\nlet x = true" + " and true" * n)
+    run("show \"runs\"\nlet x = " + "not " * 5000 + "true" + " or true" * n)
+    run("show \"runs\"\nlet x = \"a\"" + ".upper()" * n)
+    run("func f(a):\n    return a" + "[0]" * n + "\nend\nshow \"runs\"")
+    run("let a = 1\nshow a" + " + a" * 100)
+    run(chain(300))
+    fs.write(module, "let y = 0\nlet x = 0" + " + 1" * n)
+    fs.write(script, "show \"before\"\nuse \"" + module.replace("\\", "/") + "\"\nshow \"after\"")
+    let r = process.run([process.executable, script])
+    when fits(r, "before\nafter"):
+        show "1 before true"
+    otherwise:
+        show r["code"], r["stdout"].trim(), r["stderr"].contains("nested too deeply")
+    end
+    let repl = process.run([process.executable, "repl"], {"input": "let x = 0" + " + 1" * n + "\nshow 6 * 7\n"})
+    show repl["stdout"].contains("42"), repl["stderr"].contains("nested too deeply") or os.platform != "linux" and repl["stderr"] == ""
+finally:
+    fs.remove(script)
+    fs.remove(module)
+end
