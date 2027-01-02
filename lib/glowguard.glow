@@ -67,10 +67,11 @@ blueprint NumberGuard:
         when type(value) != "int" and type(value) != "float":
             return {"valid": false, "data": value, "errors": [path + " must be a number."]}
         end
-        when self._min is not none and value < self._min:
+        # Written with "not" so that nan, which is not in any range, fails.
+        when self._min is not none and not (value >= self._min):
             return {"valid": false, "data": value, "errors": [path + " must be at least " + self._min + "."]}
         end
-        when self._max is not none and value > self._max:
+        when self._max is not none and not (value <= self._max):
             return {"valid": false, "data": value, "errors": [path + " must be at most " + self._max + "."]}
         end
         return {"valid": true, "data": value, "errors": []}
@@ -97,6 +98,13 @@ blueprint ObjectGuard:
     end
 
     action validate(value, path):
+        when type(value) != "dict":
+            let name = path
+            when name == "":
+                name = "the value"
+            end
+            return {"valid": false, "data": {}, "errors": [name + " must be an object."]}
+        end
         let errors = []
         let validated_data = {}
         let is_valid = true

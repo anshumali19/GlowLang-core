@@ -1,0 +1,15 @@
+# Values of any kind, as a visitor may send them, are refused with errors
+# and never throw.
+import "glowguard"
+let g = GlowGuard()
+let user = g.object({"name": g.str().min(2).max(5), "age": g.num().min(0).max(150)})
+for each v in [{"name": "Asha", "age": 3}, {"name": "Asha", "age": 1, "admin": true}, {}, [], ["name"], "text", 5, none, true, {"name": {"a": 1}, "age": "5"}, {"name": "A", "age": -1}, {"name": "Ashaaa", "age": 151}, {"name": "Asha", "age": true}]:
+    show json.stringify(v), json.stringify(user.validate(v, "user"))
+end
+show user.validate({"name": "Asha", "age": float("nan")}, "user")["errors"]
+show g.num().max(1).validate(float("nan"), "n")["errors"], g.num().validate(1.5, "n")["valid"]
+
+let nested = g.object({"a": g.object({"b": g.str()})})
+for each v in [{"a": 1}, {"a": [1]}, {"a": {"b": "x"}}, [1]]:
+    show json.stringify(v), json.stringify(nested.validate(v, ""))
+end
