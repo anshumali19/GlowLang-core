@@ -47,11 +47,12 @@ func textwrap_wrap(text, width = 70):
         when line != "":
             lines.push(line)
         end
-        while len(word) > width:
-            lines.push(word.slice(0, width))
-            word = word.slice(width)
+        let at = 0
+        while len(word) - at > width:
+            lines.push(word.slice(at, at + width))
+            at = at + width
         end
-        line = word
+        line = word.slice(at)
     end
     when line != "":
         lines.push(line)

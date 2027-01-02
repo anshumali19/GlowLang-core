@@ -34,3 +34,7 @@ try:
 catch e:
     show e
 end
+
+# One word of 2 million characters: the time grows with its length only.
+let long = textwrap.wrap("é" + "0123456789" * 200000, 7)
+show len(long), long[0], long[142857], long.join("") == "é" + "0123456789" * 200000
