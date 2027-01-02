@@ -318,23 +318,21 @@ median of 41 runs):
 | `cmd /c exit` | 9 ms |
 
 Almost all of it passes before GlowLang runs: see below the next table. The benchmarks above run
-for well under a second, so on Windows that start-up time decides most of each row. The same benchmarks with the Store build of 1.17.7, Python 3.13.15 and
-Node.js 24.21, median of 21 runs (starting a Store program took anywhere from 67 to 156 ms that day,
-so differences of tens of milliseconds between rows, or from the numbers of an earlier version, mean
+for well under a second, so on Windows that start-up time decides most of each row. The same benchmarks with the Store build of 1.17.8, Python 3.13.15 and
+Node.js 24.21, median of 21 runs (41 runs of Loop took 65 ms at the fastest and a median of
+95 ms that day, and Dijkstra's median was 106 ms in one set of runs and 96 ms in another, so
+differences of tens of milliseconds between rows, or from the numbers of an earlier version, mean
 little; [benchmarks/RESULTS-energy-windows.md](benchmarks/RESULTS-energy-windows.md)):
 
-| Benchmark | GlowLang 1.17.7 (Store) | CPython 3.13 | Node.js 24 |
+| Benchmark | GlowLang 1.17.8 (Store) | CPython 3.13 | Node.js 24 |
 |---|---:|---:|---:|
-| Fibonacci (sum fib 0..29) | 106 ms | 127 ms | 50 ms |
-| Loop (1M additions) | 88 ms | 84 ms | 46 ms |
-| Ackermann(3, 8) ¹ | 112 ms | 177 ms | 57 ms |
-| N-Queens (N=10, objects) | 106 ms | 96 ms | 46 ms |
-| Dijkstra (1000 nodes) | 96 ms | 178 ms | 57 ms |
-| Lists + dict (1M push, 200k keys) | 126 ms | 238 ms | 111 ms |
-| Strings (200k concat + split) | 110 ms | 72 ms | 65 ms |
-
-¹ From a repeat made right after: in the first run GlowLang's median was 163 ms, and its energy reading
-of this program was unsteady too.
+| Fibonacci (sum fib 0..29) | 108 ms | 128 ms | 50 ms |
+| Loop (1M additions) | 91 ms | 89 ms | 44 ms |
+| Ackermann(3, 8) | 115 ms | 178 ms | 57 ms |
+| N-Queens (N=10, objects) | 91 ms | 98 ms | 48 ms |
+| Dijkstra (1000 nodes) | 106 ms | 184 ms | 58 ms |
+| Lists + dict (1M push, 200k keys) | 123 ms | 240 ms | 110 ms |
+| Strings (200k concat + split) | 112 ms | 74 ms | 64 ms |
 
 The time is not GlowLang's own start-up. Of the 104 ms `glowlang --version` took (median of 13), 87 ms were
 spent inside Windows' call that creates the process, before GlowLang's first instruction. `winget`,
@@ -349,27 +347,27 @@ One pass of Fibonacci took 0.41 and 0.52 times as long with the newer code, Acke
 
 ### Energy
 
-CPU energy for one pass of each program's work, GlowLang 1.17.7 (Store), Python 3.13.15 and
+CPU energy for one pass of each program's work, GlowLang 1.17.8 (Store), Python 3.13.15 and
 Node.js 24.21 on the same Windows PC, from [`benchmarks/run-benchmarks.ps1`](benchmarks/run-benchmarks.ps1). It
 reads the CPU package's RAPL energy counter and takes off the idle draw read around each batch.
 Each program repeats its work until a run lasts 2 seconds, so the Store's start-up is spread over
 many passes.
 
-| Benchmark | GlowLang 1.17.7 | CPython 3.13 | Python uses | Node.js 24 | Node.js uses |
+| Benchmark | GlowLang 1.17.8 | CPython 3.13 | Python uses | Node.js 24 | Node.js uses |
 |---|---:|---:|---:|---:|---:|
-| Fibonacci (sum fib 0..29) | 0.32 J | 2.81 J | 8.77× | 0.23 J | 0.70× |
-| Loop (1M additions) | 0.012 J | 1.99 J | about 170× | 0.008 J | 0.70× |
-| Ackermann(3, 8) ¹ | 0.58 J | 4.19 J | 7.22× | 0.30 J | 0.52× |
-| N-Queens (N=10, objects) | 0.21 J | 2.07 J | 10.12× | 0.08 J | 0.40× |
-| Dijkstra (1000 nodes) ¹ | 0.26 J | 4.40 J | 16.99× | 0.10 J | 0.37× |
-| Lists + dict (1M push, 200k keys) | 0.90 J | 6.00 J | 6.69× | 1.12 J | 1.25× |
-| Strings (200k concat + split) | 0.39 J | 1.34 J | 3.46× | 0.17 J | 0.44× |
+| Fibonacci (sum fib 0..29) | 0.31 J | 3.02 J | 9.90× | 0.23 J | 0.74× |
+| Loop (1M additions) ¹ | 0.012 J | 1.85 J | about 160× | 0.008 J | about 0.7× |
+| Ackermann(3, 8) | 0.59 J | 3.97 J | 6.68× | 0.29 J | 0.49× |
+| N-Queens (N=10, objects) | 0.21 J | 2.06 J | 9.77× | 0.08 J | 0.39× |
+| Dijkstra (1000 nodes) ¹ | 0.24 J | 4.47 J | 18.69× | 0.10 J | 0.43× |
+| Lists + dict (1M push, 200k keys) | 0.85 J | 5.89 J | 6.96× | 1.11 J | 1.31× |
+| Strings (200k concat + split) | 0.39 J | 1.34 J | 3.39× | 0.17 J | 0.43× |
 
-¹ Measured twice, as one of the three readings was unsteady each time. Node.js on Ackermann, and
-GlowLang and Node.js on Dijkstra, are from the first run, the rest from the second.
+¹ Measured again right after, as a reading was unsteady. Dijkstra is from the second run. For Loop,
+GlowLang and Python are from the third run and Node.js from the second.
 
 Python used more energy than GlowLang on all seven programs. Node.js's JIT used less than GlowLang
-on six and more on Lists + dict. GlowLang 1.17.7 is level with 1.17.5: no program moved by more than 6%.
+on six and more on Lists + dict. GlowLang 1.17.8 is level with 1.17.7: no program moved by more than 8%.
 
 "Unsteady" means two readings of the same program differed by more than 15%, or the PC's idle draw
 changed too much around them, so that number is not used. The report
