@@ -1,0 +1,27 @@
+name: arm-check
+on:
+  push:
+    branches: [ tmp-arm ]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [ modes, fuzz1, fuzz2 ]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env: { W: "${{ matrix.what }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 4 }
+      - run: sudo apt-get -o Acquire::Retries=2 update && sudo apt-get -o Acquire::Retries=2 install -y flex bison libfl-dev libsqlite3-dev libssl-dev zlib1g-dev gcc
+      - run: make -j4 && for t in regress_jit_direct_calls regress_jit_recursive_calls regress_recursion test_method_recursion test_simple_case_calls test_simple_case_methods; do echo $t; bin/glowlang run tests/$t.glow > out.txt; [ ! -f tests/expected/$t.out ] || diff out.txt tests/expected/$t.out; done; bin/glowlang run tests/test_method_direct.glow 2>/dev/null > out.txt || [ $? = 1 ]; diff out.txt tests/expected/test_method_direct.out
+      - if: matrix.what == 'modes'
+        run: scripts/test-all-modes.sh 2>&1 | grep -vE "^PASS" | tail -80; exit ${PIPESTATUS[0]}
+        shell: bash
+      - if: startsWith(matrix.what, 'fuzz')
+        run: make bin/glowlang_ubsan && python3 tools/fuzz/jit.py --seed ${W#fuzz}000000000 --seconds 900
+      - if: failure()
+        run: head -c 6000 fuzz-jit-*.glow
