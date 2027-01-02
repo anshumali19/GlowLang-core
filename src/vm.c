@@ -953,11 +953,11 @@ static void compare_type_error(const char *op, Value a, Value b) {
    not a sequence and an integer. */
 static int seq_repeat(Value a, Value b, Value *out) {
     int64_t n;
-    Value seq;
-    if ((GET_TYPE(a) == VAL_STRING || GET_TYPE(a) == VAL_LIST) && GET_TYPE(b) == VAL_INT) { seq = a; n = AS_INT(b); }
-    else if ((GET_TYPE(b) == VAL_STRING || GET_TYPE(b) == VAL_LIST) && GET_TYPE(a) == VAL_INT) { seq = b; n = AS_INT(a); }
-    else return 0;
-    if (n < 0) n = 0;
+    Value seq = a, times = b;
+    if (GET_TYPE(b) == VAL_STRING || GET_TYPE(b) == VAL_LIST) { seq = b; times = a; }
+    if ((GET_TYPE(seq) != VAL_STRING && GET_TYPE(seq) != VAL_LIST) || (GET_TYPE(times) != VAL_INT && !is_bigint(times))) return 0;
+    if (!value_exact_int64(times, &n)) n = value_cmp(times, value_int(0)) < 0 ? 0 : INT64_MAX;
+    if (n < 0 || (GET_TYPE(seq) == VAL_STRING ? rope_length(seq) : (size_t)AS_LIST(seq)->size) == 0) n = 0;
     if (GET_TYPE(seq) == VAL_STRING) {
         size_t len = rope_length(seq);
         if (len && (uint64_t)n > (size_t)0x7fffffff / len) { pending_exception = value_string_copy("Repeated string is too long"); has_exception = 1; *out = value_none(); return 1; }
