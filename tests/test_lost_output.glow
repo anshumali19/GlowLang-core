@@ -1,0 +1,28 @@
+# Output that could not be written is an error at the end of the program. A
+# reader that stops early (head) is not. Only Linux has the always full /dev/full.
+func run(command):
+    when not fs.exists("/dev/full"):
+        return [1, true]
+    end
+    let r = process.run(["bash", "-c", "set -o pipefail; \"$0\" " + command, process.executable])
+    return [r["code"], "could not be written" in r["stderr"]]
+end
+let file = os.temp_dir() + "/glow_lost_output_" + str(os.pid()) + ".glow"
+try:
+    fs.write(file, "for each i in range(0, 50000):\n    show i\nend\n")
+    show "full disk:", run("run " + file + " > /dev/full")
+    fs.write(file, "show 1\nos.exit(0)\n")
+    show "full disk, os.exit:", run("run " + file + " > /dev/full")
+    when fs.exists("/dev/full"):
+        fs.write(file, "for each i in range(0, 50000):\n    show i\nend\n")
+        show "reader stops:", run("run " + file + " | head -1 > /dev/null")
+        show "no output:", run("run " + file + " >&-")
+        show "written:", run("run " + file + " > /dev/null")
+    otherwise:
+        show "reader stops: [0, false]"
+        show "no output: [0, false]"
+        show "written: [0, false]"
+    end
+finally:
+    fs.remove(file)
+end

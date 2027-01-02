@@ -1,0 +1,5 @@
+full disk: [1, true]
+full disk, os.exit: [1, true]
+reader stops: [0, false]
+no output: [0, false]
+written: [0, false]
