@@ -460,6 +460,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
     int k;
     switch (p->op) {
         case OP_ADD: case OP_SUB: case OP_ADD_INT: case OP_SUB_INT:
+            if (l->kind[v[0]] == LV_TEXT) { lc_join(c, v[0], v[1]); lc_set(c, live, w); return; }
             lc_int(c, RAX, v[0]);
             lc_with(c, p->op == OP_ADD || p->op == OP_ADD_INT ? X_ADD : X_SUB, RAX, v[1]);
             lc_fail(c, CC_O);
@@ -752,6 +753,15 @@ static uint32_t x_literal_entry(JITBuffer *b, int r, Value key) {
     return found;
 }
 
+/* rax = what fn gives for the arguments in their registers, after x_around_call; fails for the sentinel. */
+static void x_call(LoopCode *c, const void *fn) {
+    emit_mov_rax_imm64(c->buf, (uintptr_t)fn); emit_call_rax(c->buf);
+    x_around_call(c, 1);
+    lc_imm(c->buf, RDX, (int64_t)VAL_DEOPT_SENTINEL);
+    x_rr(c->buf, X_CMP, RAX, RDX);
+    lc_fail(c, CC_E);
+}
+
 /* rax = what fn, one of the three in stdlib.c, gives for dict, key and, when it is not -1, value. */
 static void lc_dict(LoopCode *c, const void *fn, int dict, int key, int value) {
     JITBuffer *b = c->buf;
@@ -774,12 +784,16 @@ static void lc_dict(LoopCode *c, const void *fn, int dict, int key, int value) {
     lc_boxed(c, RAX, key); lc_mov(b, ARG2, RAX);
     if (writes) x_mem(b, 0x8b, ARG3, 4, X_SHADOW - 8);
     lc_load(b, ARG1, r);
-    emit_mov_rax_imm64(b, (uintptr_t)fn); emit_call_rax(b);
-    x_around_call(c, 1);
-    lc_imm(b, RDX, (int64_t)VAL_DEOPT_SENTINEL);
-    x_rr(b, X_CMP, RAX, RDX);
-    lc_fail(c, CC_E);
+    x_call(c, fn);
     if (literal) lc_patch(b, found, b->size);
+}
+
+/* rax = the texts a and d joined. */
+static void lc_join(LoopCode *c, int a, int d) {
+    lc_root(c);
+    x_around_call(c, 0);
+    lc_boxed(c, ARG1, a); lc_boxed(c, ARG2, d);
+    x_call(c, (const void *)glow_join_in_loop);
 }
 
 /* How many floating-point registers have to be as before when the copy is left; saves (op 0x11) or loads (0x10) them. */
@@ -801,9 +815,10 @@ static int loop_makes_calls(LoopPlan *l) {
     for (int i = l->head; i <= l->end; i++) {
         int op = l->bc->code[i].op;
         LoopOp o;
-        if (l->run[i - l->head] != LR_FAST || (op != OP_INDEX && op != OP_STORE_INDEX && op != OP_IN && op != OP_MATH_CALL)) continue;
+        if (l->run[i - l->head] != LR_FAST || (op != OP_INDEX && op != OP_STORE_INDEX && op != OP_IN && op != OP_ADD && op != OP_MATH_CALL)) continue;
         loop_op(l, i, &o);
-        if (op == OP_MATH_CALL || l->kind[loop_var(l, o.r[0], 0)] == LV_DICT) return 1;
+        int kind = l->kind[loop_var(l, o.r[0], 0)];
+        if (op == OP_MATH_CALL || kind == LV_DICT || (op == OP_ADD && kind == LV_TEXT)) return 1;
     }
     return 0;
 }

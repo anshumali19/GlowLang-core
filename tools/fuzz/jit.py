@@ -249,7 +249,9 @@ class Gen:
             *[self.turn()] * 6,
             [f"m = sum([v % 9 for each v in xs when {self.expr('bool', 2)}])"],
             [f"n = (lambda(v): v + m)({self.whole(2)}) % 100003"],
-            [f"GN = {self.expr('int')} % 1000", f"GT = {self.expr('text', 2)}"]])
+            [f"GN = {self.expr('int')} % 1000", f"GT = {self.expr('text', 2)}"],
+            [f"c = c + {self.literal('text')}", "when len(c) > 300:", '    c = ""', "end"],
+            [f"c = {self.atom('text')}", f"c = c + {self.element('text')}", f"c = {self.literal('text')} + c"]])
         self.put(ind, *lines)
 
     def crowd(self, ind):

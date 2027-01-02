@@ -515,6 +515,7 @@ extern Value glow_index_jit(Value coll, Value v_idx);
 extern Value glow_dict_read_in_loop(Value dict, Value key);
 extern Value glow_dict_has_in_loop(Value dict, Value key);
 extern Value glow_dict_write_in_loop(Value dict, Value key, Value v);
+extern Value glow_join_in_loop(Value a, Value b);
 extern Value glow_store_index_jit(Value coll, Value v_idx, Value v_val);
 extern Value glow_index_key_jit(Value coll, Value v_idx);
 extern Value glow_store_index_key_jit(Value coll, Value v_idx, Value v_val);
