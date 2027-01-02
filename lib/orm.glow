@@ -34,7 +34,9 @@ func _orm_is_ident(name):
     return true
 end
 
-# A table or column name ("users", or "users.id"), quoted for SQL.
+# A table or column name ("users", or "users.id"), quoted for SQL. In
+# brackets, because SQLite takes an unknown name in double quotes for a text:
+# where_eq("nope", "nope") would match every row.
 func _orm_ident(name):
     when type(name) != "string":
         throw "orm: invalid table or column name: " + str(name)
@@ -44,7 +46,7 @@ func _orm_ident(name):
         when not _orm_is_ident(p):
             throw "orm: invalid table or column name: " + name
         end
-        parts.append("\"" + p + "\"")
+        parts.append("[" + p + "]")
     end
     return parts.join(".")
 end
