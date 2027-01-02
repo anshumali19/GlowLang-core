@@ -1,0 +1,173 @@
+# Texts joined in number loops, which compiled code runs from a second copy
+# (src/jit_loops.h) after 10,000 rounds (LOOP_HOT_ROUNDS). Each part runs long
+# enough for that and then meets what the copy leaves to the ordinary code.
+
+# A text that grows, and two sums next to it.
+func grow(n):
+    let s = ""
+    let t = 0
+    let x = 0.5
+    every i from 1 to n:
+        s = s + "x"
+        t = (t * 31 + i) % 10007
+        x = x + 0.25
+    end
+    return [len(s), s.count("x"), t, x]
+end
+show grow(30000)
+
+# Short words, joined from both sides, kept in a list and compared.
+func words(n):
+    let word = ""
+    let kept = ["", "", "", ""]
+    let same = 0
+    every i from 1 to n:
+        word = "<" + word + ">"
+        when i % 8 == 0:
+            kept[i % 32 // 8] = word
+            word = ""
+        end
+        when word == "<>":
+            same = same + 1
+        end
+    end
+    return [word, kept, same]
+end
+show words(30003)
+
+# Items of a list, which are texts until one is not.
+func items(l, n):
+    let out = ""
+    every i from 1 to n:
+        out = out + l[i % 4] + ","
+        when i % 1000 == 0:
+            out = out[-9:]
+        end
+    end
+    return out
+end
+let l = ["a", "é", "", "long enough to be copied in one piece"]
+show items(l, 30007)
+l[2] = 7
+show items(l, 20007)
+l[2] = none
+show items(l, 20007)
+l[2] = "b"
+show items(l, 20007)
+
+# The length and the characters of a text that was just joined.
+func read(n):
+    let s = ""
+    let t = 0
+    every i from 1 to n:
+        s = s + "ab"
+        t = t + len(s)
+        when s[-1] == "b" and s[0] == "a":
+            t = t + 1
+        end
+        when len(s) > 600:
+            s = ""
+        end
+    end
+    return [t, len(s)]
+end
+show read(30000)
+
+# The same plus for numbers after it was compiled for texts, and the other way.
+func plus(a, b, n):
+    let r = a
+    every i from 1 to n:
+        r = a
+        r = r + b
+        r = r + b
+    end
+    return r
+end
+show plus("a", "b", 20000), plus(1, 2, 20000), plus(0.5, 2, 20000), plus("a", 5, 20000), plus("a", "c", 20000)
+func sums(a, b, n):
+    let r = a
+    every i from 1 to n:
+        r = a + b
+    end
+    return r
+end
+show sums(1, 2, 20000), sums("a", "b", 20000), sums(1.5, 2, 20000)
+
+# A number and a text from each side.
+func mixed(n):
+    let s = ""
+    every i from 1 to n:
+        s = "n" + i
+        s = i + s
+    end
+    return s
+end
+show mixed(20000)
+
+# Functions written into the loop. What they return is the only name for a
+# text that the loop replaces in the list while others are made.
+func at(l, i):
+    return l[i]
+end
+func both(u, v):
+    return u + v
+end
+func written(n):
+    let l = ["", "", "", ""]
+    let s = ""
+    let wrong = 0
+    every i from 0 to n - 1:
+        let k = i % 4
+        let old = at(l, k)
+        l[k] = "item " + s
+        s = s + "."
+        s = both(s, "-")
+        let again = old + "!"
+        when i >= 8 and again != "item " + ".-" * ((i - 4) % 50) + "!":
+            wrong = wrong + 1
+        end
+        when i % 50 == 49:
+            s = ""
+        end
+    end
+    return [wrong, l, s]
+end
+show written(30010)
+
+# Fields and globals.
+blueprint Note:
+    action init():
+        self.text = ""
+        self.count = 0
+    end
+    action add(more):
+        self.text = self.text + more
+        self.count = self.count + 1
+    end
+end
+let note = Note()
+for each i in range(30000):
+    note.add("y")
+end
+show note.count, note.text.byte_len(), note.text == "y" * 30000
+
+let line = ""
+let total = 0
+let numbers = [1, 2, 3, 4]
+for each i in range(30000):
+    line = line + "z"
+    total = total + numbers[i % 4]
+    total = total + len(numbers)
+end
+show len(line), total
+
+# Every character of a text put together again.
+func copied(text):
+    let out = ""
+    for each c in text:
+        out = out + c
+    end
+    return out
+end
+let long = "The quick brown fox. " * 1500
+show copied(long) == long, copied("é" * 3000) == "é" * 3000, copied(["a", "b"]), copied([])
