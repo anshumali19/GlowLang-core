@@ -463,7 +463,7 @@ static int ws_utf8_step(WsConn *c, unsigned char b) {
     return 1;
 }
 
-static int ws_utf8_whole(const unsigned char *p, size_t n) {
+int glow_utf8_ok(const unsigned char *p, size_t n) {
     WsConn tmp; memset(&tmp, 0, sizeof(tmp));
     for (size_t i = 0; i < n; i++) if (!ws_utf8_step(&tmp, p[i])) return 0;
     return tmp.utf8_need == 0;
@@ -581,7 +581,7 @@ static void ws_next(WsConn *c, double deadline, WsMsg *out) {
                         if (len >= 2) {
                             code = (payload[0] << 8) | payload[1];
                             if (!ws_close_code_ok(code)) { ws_fail_conn(c, 1002, "invalid close code", out); return; }
-                            if (!ws_utf8_whole(payload + 2, (size_t)len - 2)) { ws_fail_conn(c, 1007, "invalid UTF-8 in the close reason", out); return; }
+                            if (!glow_utf8_ok(payload + 2, (size_t)len - 2)) { ws_fail_conn(c, 1007, "invalid UTF-8 in the close reason", out); return; }
                             size_t rl = (size_t)len - 2 < sizeof(reason) - 1 ? (size_t)len - 2 : sizeof(reason) - 1;
                             memcpy(reason, payload + 2, rl); reason[rl] = '\0';
                         }
@@ -1054,7 +1054,7 @@ static Value ws_send_native(int argc, Value *args) {
     int binary = argc > 2 && GET_TYPE(args[2]) == VAL_BOOL && AS_BOOL(args[2]);
     size_t n = rope_length(args[1]);
     const unsigned char *data = (const unsigned char*)AS_STRING(args[1]);
-    if (!binary && !ws_utf8_whole(data, n)) { ws_release(c); return ws_fail("websocket.send: the text is not valid UTF-8 (send bytes with binary = true)%s", ""); }
+    if (!binary && !glow_utf8_ok(data, n)) { ws_release(c); return ws_fail("websocket.send: the text is not valid UTF-8 (send bytes with binary = true)%s", ""); }
     if (ws_is_closed(c) || c->close_sent) { ws_release(c); return ws_fail("websocket.send: the connection is closed%s", ""); }
     if (c->write_broken) { ws_release(c); return ws_fail("websocket.send: the connection was lost%s", ""); }
     unsigned char *copy = malloc(n ? n : 1);

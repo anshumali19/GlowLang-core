@@ -787,6 +787,13 @@ blueprint _TomlParser:
 end
 
 func toml_parse(text):
+    when type(text) == "string" and not text.is_utf8():
+        for each i, line in text.split("\n"):
+            when not line.is_utf8():
+                throw "toml: line " + str(i + 1) + ": bytes that are not UTF-8"
+            end
+        end
+    end
     try:
         return _TomlParser(text).parse_tokens()
     catch e:

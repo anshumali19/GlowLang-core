@@ -494,6 +494,13 @@ func xml_parse(text):
         let before = text.split(bad.text)[0]
         reader.fail(len(before), "a character that XML does not allow (number " + str(bad.text.code()) + ")")
     end
+    when not text.is_utf8():
+        for each i, line in text.split("\n"):
+            when not line.is_utf8():
+                throw "xml: line " + str(i + 1) + ": bytes that are not UTF-8"
+            end
+        end
+    end
     return reader.read()
 end
 
