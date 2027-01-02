@@ -1720,6 +1720,7 @@ Value value_string_copy_of(Value s);
 /* Strings are UTF-8; lengths, indexes and positions seen by programs count
    characters (code points). A byte that is not part of a valid UTF-8
    sequence counts as one character, so no input is lost. */
+size_t glow_utf8_put(char *out, int32_t c);   /* writes c (1 to 4 bytes); returns how many */
 size_t glow_utf8_step(const char *s, size_t i, size_t n);
 const char *glow_find_bytes(const char *p, const char *end, const char *needle, size_t m);
 int64_t glow_text_find(Value s, Value sub, size_t from);

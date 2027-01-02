@@ -167,12 +167,40 @@ static int set_add_posix(RxSet *s, const char *name, size_t len) {
 #undef IS
 }
 
-static int rx_escape_char(char c) {
+/* The character that an escape stands for; rc->p is just past the backslash.
+   -1 with rc->err set for a letter or digit that means nothing. */
+static int rx_escape_char(RxCompiler *rc) {
+    char c = *rc->p++;
     switch (c) {
         case 'n': return '\n'; case 't': return '\t'; case 'r': return '\r';
         case 'f': return '\f'; case 'v': return '\v'; case '0': return 0;
-        default: return (unsigned char)c;
+        case 'b': return '\b';   /* in a set; elsewhere it is a word boundary */
+        case 'x': case 'u': {
+            int cp = 0;
+            for (int i = 0; i < (c == 'x' ? 2 : 4); i++) {
+                char h = *rc->p;
+                int v = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+                if (v < 0) { rc->err = c == 'x' ? "\\x needs two hex digits" : "\\u needs four hex digits"; return -1; }
+                cp = cp * 16 + v;
+                rc->p++;
+            }
+            if (cp >= 0xD800 && cp <= 0xDFFF) { rc->err = "\\u does not name a character"; return -1; }
+            return cp;
+        }
     }
+    if (is_word_char((unsigned char)c) && c != '_') { rc->err = "unknown escape"; return -1; }
+    return (unsigned char)c;
+}
+
+/* The next character of a set. */
+static int rx_set_char(RxCompiler *rc) {
+    int cp;
+    if (*rc->p == '\\' && rc->p[1]) {
+        rc->p++;
+        if (!(*rc->p & 0x80)) return rx_escape_char(rc);
+    }
+    rc->p += rx_decode(rc->p, 0, (int)strlen(rc->p), &cp);
+    return cp;
 }
 
 static RxNode *rx_parse_alt(RxCompiler *rc);
@@ -197,24 +225,21 @@ static RxNode *rx_parse_set(RxCompiler *rc) {
         }
         if (*rc->p == '\\' && rc->p[1]) {
             char e = rc->p[1];
-            rc->p += 2;
             s = &rc->sets[si];
-            if (e == 'd' || e == 'w' || e == 's') { set_add_class(s, e); continue; }
+            if (e == 'd' || e == 'w' || e == 's') { rc->p += 2; set_add_class(s, e); continue; }
             if (e == 'D' || e == 'W' || e == 'S') {
+                rc->p += 2;
                 RxSet tmp; memset(&tmp, 0, sizeof(tmp)); set_add_class(&tmp, (char)(e + 32)); set_invert(&tmp);
                 for (int i = 0; i < 8; i++) s->bits[i] |= tmp.bits[i];
                 set_add_cp_range(s, 0x80, 0x10FFFF);   /* the classes are ASCII */
                 continue;
             }
-            lo = rx_escape_char(e);
-        } else {
-            rc->p = rc->p + (rx_decode(rc->p, 0, (int)strlen(rc->p), &lo));
         }
+        if ((lo = rx_set_char(rc)) < 0) return NULL;
         if (rc->p[0] == '-' && rc->p[1] && rc->p[1] != ']') {
             int hi;
             rc->p++;
-            if (*rc->p == '\\' && rc->p[1]) { hi = rx_escape_char(rc->p[1]); rc->p += 2; }
-            else rc->p = rc->p + (rx_decode(rc->p, 0, (int)strlen(rc->p), &hi));
+            if ((hi = rx_set_char(rc)) < 0) return NULL;
             if (hi < lo) { rc->err = "invalid range in []"; return NULL; }
             set_add_cp_range(&rc->sets[si], lo, hi);
         } else {
@@ -243,6 +268,20 @@ static RxNode *rx_char_node(RxCompiler *rc, int c) {
     RxNode *n = rx_node(rc, N_CHAR);
     n->c = c;
     return n;
+}
+
+/* The n bytes at s, one after the other. */
+static RxNode *rx_bytes_node(RxCompiler *rc, const char *s, int n) {
+    RxNode *seq = NULL;
+    for (int k = n - 1; k >= 0; k--) {
+        RxNode *ch = rx_node(rc, N_CHAR);
+        ch->c = (unsigned char)s[k];
+        if (!seq) { seq = ch; continue; }
+        RxNode *cat = rx_node(rc, N_CAT);
+        cat->a = ch; cat->b = seq;
+        seq = cat;
+    }
+    return seq;
 }
 
 static RxNode *rx_parse_atom(RxCompiler *rc) {
@@ -293,10 +332,10 @@ static RxNode *rx_parse_atom(RxCompiler *rc) {
     if (c == '.') { rc->p++; return rx_node(rc, N_ANY); }
     if (c == '^') { rc->p++; return rx_node(rc, N_BOL); }
     if (c == '$') { rc->p++; return rx_node(rc, N_EOL); }
-    if (c == '\\') {
-        char e = rc->p[1];
+    if (c == '\\' && !(rc->p[1] & 0x80)) {
+        char e = *++rc->p;
         if (!e) { rc->err = "trailing backslash"; return NULL; }
-        rc->p += 2;
+        if (strchr("bBdDsSwW", e)) rc->p++;
         if (e == 'b') return rx_node(rc, N_WORDB);
         if (e == 'B') return rx_node(rc, N_NWORDB);
         if (e == 'd' || e == 'w' || e == 's' || e == 'D' || e == 'W' || e == 'S') {
@@ -307,23 +346,19 @@ static RxNode *rx_parse_atom(RxCompiler *rc) {
             n->set = si;
             return n;
         }
-        return rx_char_node(rc, rx_escape_char(e));
+        int cp = rx_escape_char(rc);
+        if (cp < 0) return NULL;
+        if (cp < 0x80) return rx_char_node(rc, cp);
+        char buf[4];
+        return rx_bytes_node(rc, buf, (int)glow_utf8_put(buf, cp));
     }
+    if (c == '\\') c = *++rc->p;      /* before such a character it changes nothing */
     if (c == '*' || c == '+' || c == '?' || c == '{') { rc->err = "quantifier with nothing to repeat"; return NULL; }
     {
         int cp, n = rx_decode(rc->p, 0, (int)strlen(rc->p), &cp);
         if (n > 1) {
-            RxNode *seq = NULL;
-            for (int k = n - 1; k >= 0; k--) {
-                RxNode *ch = rx_node(rc, N_CHAR);
-                ch->c = (unsigned char)rc->p[k];
-                if (!seq) { seq = ch; continue; }
-                RxNode *cat = rx_node(rc, N_CAT);
-                cat->a = ch; cat->b = seq;
-                seq = cat;
-            }
             rc->p += n;
-            return seq;
+            return rx_bytes_node(rc, rc->p - n, n);
         }
     }
     rc->p++;

@@ -1,0 +1,17 @@
+["a b", "AAA"]
+["é中"] ["éé"] AB
+["12é", "3"] ["a", "b"]
+["é"] ["é"] ["éè"]
+true ["b"]
+["-]\\"] ["._-"]
+invalid regular expression: unknown escape
+invalid regular expression: unknown escape
+invalid regular expression: unknown escape
+invalid regular expression: unknown escape
+invalid regular expression: unknown escape
+invalid regular expression: \x needs two hex digits
+invalid regular expression: \x needs two hex digits
+invalid regular expression: \u needs four hex digits
+invalid regular expression: \u does not name a character
+invalid regular expression: \x needs two hex digits
+invalid regular expression: trailing backslash
