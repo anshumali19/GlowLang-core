@@ -2384,7 +2384,7 @@ fs.unwatch(w)
 ```
 
 `chr(code)` and `ord(text)` convert between characters and Unicode code
-points.
+points. `chr(0)` returns one character containing a zero byte.
 
 ### Versions (`import "semver"`)
 ```glow
