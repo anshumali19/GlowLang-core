@@ -680,7 +680,6 @@ static void list_push_node(Node ***nodes, int *count, Node *n) {
 %type <dict_list> dict_elements
 %type <str_list> param_list param
 %type <type_val> type_name param_type return_type
-%type <str_val> member_name
 
 %right WHEN OTHERWISE
 %right NULLISH
@@ -724,8 +723,8 @@ stmt: postfix ASSIGN expr { $$ = assign_node($1, $3); if (!$$) YYERROR; }
     | FOR ID FROM expr TO expr COLON NEWLINE lines END { $$ = node_new(NODE_FOR_RANGE); $$->name = $2; $$->left = $4; $$->right = $6; $$->third = $9; }
     | FOR ID IN_KW FROM expr TO expr COLON NEWLINE lines END { $$ = node_new(NODE_FOR_RANGE); $$->name = $2; $$->left = $5; $$->right = $7; $$->third = $10; }
     | FOR EACH ID IN_KW FROM expr TO expr COLON NEWLINE lines END { $$ = node_new(NODE_FOR_RANGE); $$->name = $3; $$->left = $6; $$->right = $8; $$->third = $11; }
-    | FUNC member_name '(' param_list ')' return_type COLON NEWLINE lines END { $$ = newFuncNode($2, $4.count, $4.names, PARAM_BODY($2, $4, $9)); $$->has_rest = $4.rest; $$->param_types = $4.types; $$->decl_type = $6; }
-    | FUNC member_name '(' ')' return_type COLON NEWLINE lines END { $$ = newFuncNode($2, 0, NULL, $8); $$->decl_type = $5; }
+    | FUNC ID '(' param_list ')' return_type COLON NEWLINE lines END { $$ = newFuncNode($2, $4.count, $4.names, PARAM_BODY($2, $4, $9)); $$->has_rest = $4.rest; $$->param_types = $4.types; $$->decl_type = $6; }
+    | FUNC ID '(' ')' return_type COLON NEWLINE lines END { $$ = newFuncNode($2, 0, NULL, $8); $$->decl_type = $5; }
     | CLASS ID COLON NEWLINE lines END { $$ = node_new(NODE_CLASS); $$->name = $2; $$->left = $5; }
     | CLASS ID EXTENDS ID COLON NEWLINE lines END { $$ = node_new(NODE_CLASS); $$->name = $2; $$->parent_name = $4; $$->left = $7; }
     | TRAIT ID COLON NEWLINE lines END { $$ = node_new(NODE_TRAIT); $$->name = $2; $$->left = $5; }
@@ -866,11 +865,11 @@ term: unary | term MUL unary { $$ = newBinOp(NODE_MUL, $1, $3); } | term DIV una
 unary: power | MINUS unary { $$ = newBinOp(NODE_NEG, $2, NULL); } | BITNOT unary { $$ = newBinOp(NODE_BITNOT, $2, NULL); };
 power: postfix | postfix POW unary { $$ = newBinOp(NODE_POW, $1, $3); };
 postfix: primary
-       | postfix '.' member_name { $$ = node_new(NODE_INDEX); $$->left = chain_base($1); $$->name = $3; $$ = chain_put($1, $$); }
+       | postfix '.' ID { $$ = node_new(NODE_INDEX); $$->left = chain_base($1); $$->name = $3; $$ = chain_put($1, $$); }
        | postfix '(' arg_list ')' { $$ = call_node(chain_base($1), $3.nodes, $3.count); if (!$$) YYERROR; $$ = chain_put($1, $$); }
        | postfix '(' ')' { $$ = newCallExprNode(chain_base($1), NULL, 0); $$ = chain_put($1, $$); }
        | postfix '[' expr ']' { $$ = node_new(NODE_INDEX); $$->left = chain_base($1); $$->right = $3; $$ = chain_put($1, $$); }
-       | postfix QDOT member_name { Node *a = node_new(NODE_INDEX); a->left = node_new(NODE_REG); a->name = $3; $$ = opt_start($1, a); }
+       | postfix QDOT ID { Node *a = node_new(NODE_INDEX); a->left = node_new(NODE_REG); a->name = $3; $$ = opt_start($1, a); }
        /* a?.[...]: a chain whose access so far is a itself; the [i] or slice
           that follows extends it like any other. */
        | postfix QDOT_INDEX { Node *ph = node_new(NODE_REG); $$ = node_new(NODE_OPTCHAIN); $$->left = $1; $$->right = ph; $$->third = ph; $$->line = $1->line; }
@@ -886,12 +885,6 @@ postfix: primary
        | postfix '[' expr COLON COLON ']' { $$ = node_new(NODE_SLICE); $$->left = chain_base($1); $$->right = $3; $$->third = NULL; $$ = chain_put($1, $$); }
        | postfix '[' COLON expr COLON ']' { $$ = node_new(NODE_SLICE); $$->left = chain_base($1); $$->right = NULL; $$->third = $4; $$ = chain_put($1, $$); }
        | postfix '[' COLON COLON ']' { $$ = node_new(NODE_SLICE); $$->left = chain_base($1); $$->right = NULL; $$->third = NULL; $$ = chain_put($1, $$); };
-member_name: ID { $$ = $1; }
-           | WRITE { $$ = intern_string("write"); }
-           | SHOW { $$ = intern_string("show"); }
-           | STOP { $$ = intern_string("stop"); }
-           | SKIP { $$ = intern_string("skip"); }
-           ;
 primary: ID { $$ = newVarNode($1); } | INT_LIT { $$ = newIntNodeStr($1); } | STRING { $$ = newStringNode($1); } | FSTRING { $$ = node_new(NODE_FSTRING); $$->name = $1; } | FLOAT_LIT { $$ = newFloatNode($1); } | TRUE_KW { $$ = newBoolNode(1); } | FALSE_KW { $$ = newBoolNode(0); } | '(' expr ')' { $$ = $2; if ($$->type == NODE_OPTCHAIN) $$->closed = 1; } | '[' expr FOR EACH ID IN_KW expr ']' {
     $$ = node_new(NODE_LIST_COMP);
     $$->comp_expr = $2;
