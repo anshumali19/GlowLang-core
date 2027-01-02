@@ -55,24 +55,30 @@ md("plain")
 md("Windows\r\nlines\r\n\r\n- x\r\n")
 md("tab\there")
 
-show "--- unmatched emphasis stays fast"
-let many = ""
-every i from 1 to 3000:
-    many = many + "*a "
+# Four times the text may take about four times as long, not sixteen. The time
+# itself depends on the machine, and is much longer when the collector is checked.
+func took(text):
+    let best = 1e9
+    for each i in range(3):
+        let start = time()
+        markdown.to_html(text)
+        best = math.min(best, time() - start)
+    end
+    return best
 end
-let start = os.time()
-let html = markdown.to_html(many)
-show len(html) > 9000, os.time() - start < 5
+func stays_fast(piece, count):
+    return took(piece * (4 * count)) < 9 * took(piece * count)
+end
+show "--- unmatched emphasis stays fast"
+show len(markdown.to_html("*a " * 3000)) > 9000, stays_fast("*a ", 750)
 
 show "--- unmatched brackets stay fast"
-start = os.time()
 show len(markdown.to_html("[" * 60000)), len(markdown.to_html("[a](" * 30000))
-show os.time() - start < 5
+show stays_fast("[", 15000) and stays_fast("[a](", 7500)
 md("[[a](b) [c [d](e\\)f) ![g](h(i)) [j](k\n) [l]\\(m) [n](o")
 md("[" * 60 + " [a](b(c)) [d]( [e](f\\)g) ![h](i)")
 
 show "--- open angle brackets stay fast"
-start = os.time()
 show len(markdown.to_html("<a " * 130000 + ">"))
-show os.time() - start < 5
+show stays_fast("<a ", 10000)
 md("<a <http://x.y/?a=1&b> <b@c.de> <> < http://x> <http://é.x> <http://x")
