@@ -75,6 +75,23 @@ for each bad in ["a = 1\na = 2", "[t]\n[t]", "a = 1\n[a]", "a = 1\na.b = 2", "a 
     end
 end
 
+show "--- strict rules"
+for each bad in ["a = .1", "a = 1.", "a = 1._5", "a = 1_.5", "a = 1e", "a = 0x_1", "a = 0b12", "a = +0x1", "a = 25:00:00", "a = 07:60:00", "a = 2023-02-29", "a = 1900-02-29", "a = 2023-04-31", "a = 2023-13-01", "a = 2024-01-01T10:00:00+25:00", "a.b = 1\n[a]", "[a]\nb.c = 1\n[a.b]", "[a.b]\n[a]\nb.c = 1", "a = {}\na.b = 1", "a = {b = 1}\n[a.c]", "a = {b = {}, b.c = 1}", "a = [{b = 1}]\n[a.c]", "a = []\n[[a]]"]:
+    try:
+        toml.parse(bad)
+        show "allowed", json.stringify(bad)
+    catch e:
+        show e
+    end
+end
+for each good in ["a = 1.5_0\nb = 1_0e+1_0\nc = -0", "a = 2024-02-29\nb = 2000-02-29\nc = 23:59:60", "a.b = 1\na.c = 2", "[a.b]\n[a]\nc = 1", "a.b = 1\n[a.c]\nd = 2", "[a]\nb.c = 1\nb.d = 2\n[a.b.e]", "a = {b.c = 1, b.d = 2}", "a = [{b = 1}, {b = 1}]", "[[a]]\nb.c = 1\n[[a]]\nb.c = 2\n[a.d]"]:
+    try:
+        show json.stringify(toml.parse(good))
+    catch e:
+        show "refused", json.stringify(good), e
+    end
+end
+
 show "--- writing"
 let data = {"title": "Example", "n": 3, "pi": 3.0, "ok": true, "tags": ["a", "b"], "odd key": "x\ty\"", "café": chr(127), "empty": [], "mixed": [1, {"a": 2, "b": {}}], "server": {"host": "h", "port": 80, "tls": {"on": false}}, "deep": {"a": {"b": {"c": 1}}}, "users": [{"name": "ana", "roles": {"admin": true}}, {}], "blank": {}}
 let text = toml.stringify(data)
