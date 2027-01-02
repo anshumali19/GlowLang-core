@@ -1276,12 +1276,34 @@ static int concat_piece(Value v, char *buf, const char **p, size_t *len) {
     return 0;
 }
 
+/* Copies n bytes, most often a few: the compiler makes two loads and two
+   stores of each of these, where a call of memcpy costs more than the copy. */
+static inline void copy_short(char *to, const char *from, size_t n) {
+    if (n == 1) { *to = *from; return; }
+    if (n >= 8 && n <= 16) { uint64_t x, y; memcpy(&x, from, 8); memcpy(&y, from + n - 8, 8); memcpy(to, &x, 8); memcpy(to + n - 8, &y, 8); return; }
+    if (n >= 4 && n < 8) { uint32_t x, y; memcpy(&x, from, 4); memcpy(&y, from + n - 4, 4); memcpy(to, &x, 4); memcpy(to + n - 4, &y, 4); return; }
+    memcpy(to, from, n);
+}
+
 /* `a + b` where either side is a string. Short results are built as one flat
    string: one allocation and nothing to flatten later. Longer results become
    a rope node, so a string grown by repeated appends is copied once, not on
    every append. */
 #define CONCAT_FLAT_MAX 256
 Value glow_string_concat(Value a, Value b) {
+    if (GET_TYPE(a) == VAL_STRING && GET_TYPE(b) == VAL_STRING && (a & MASK_PAYLOAD) && (b & MASK_PAYLOAD)) {
+        GCString *x = (GCString*)(uintptr_t)(a & MASK_PAYLOAD), *y = (GCString*)(uintptr_t)(b & MASK_PAYLOAD);
+        if (x->obj.type == OBJ_ROPE && !((RopeNode*)x)->is_leaf) return rope_new(a, b);   /* a text that grows in a loop */
+        if (x->obj.type == OBJ_STRING && y->obj.type == OBJ_STRING) {
+            size_t la = (size_t)x->size, lb = (size_t)y->size;
+            if (la + lb > CONCAT_FLAT_MAX) return rope_new(a, b);
+            GCString *gs = gc_alloc(sizeof(GCString) + la + lb + 1, OBJ_STRING);
+            gs->size = (int)(la + lb);
+            copy_short(gs->chars, x->chars, la);
+            copy_short(gs->chars + la, y->chars, lb);   /* gc_alloc has cleared the byte after them */
+            return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
+        }
+    }
     char abuf[24], bbuf[24];
     const char *pa, *pb;
     size_t la, lb;
@@ -1300,8 +1322,8 @@ Value glow_string_concat(Value a, Value b) {
     if (la + lb <= CONCAT_FLAT_MAX) {
         GCString *gs = gc_alloc(sizeof(GCString) + la + lb + 1, OBJ_STRING);
         gs->size = (int)(la + lb);
-        memcpy(gs->chars, pa, la);
-        memcpy(gs->chars + la, pb, lb);
+        copy_short(gs->chars, pa, la);
+        copy_short(gs->chars + la, pb, lb);
         gs->chars[la + lb] = '\0';
         return make_value(VAL_STRING, (uint64_t)(uintptr_t)gs);
     }

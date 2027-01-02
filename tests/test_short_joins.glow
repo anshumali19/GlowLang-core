@@ -1,0 +1,41 @@
+# a + b for every pair of short lengths, and around the 256 bytes up to which
+# the result is one flat text. join makes the expected text in another way.
+let letters = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+let wrong = 0
+for each m in range(41):
+    for each n in range(41):
+        let a = letters[0:m]
+        let b = letters[n:n + n % 40]
+        let c = a + b
+        when c != "".join([a, b]) or len(c) != len(a) + len(b) or c.byte_len() != len(c):
+            wrong = wrong + 1
+        end
+    end
+end
+show wrong
+
+for each m in [1, 7, 16, 17, 128, 255, 256, 257]:
+    let a = "é" + "x" * m
+    for each n in [1, 2, 126, 127, 128, 254, 255, 256]:
+        let b = "y" * n + "ü"
+        let c = a + b
+        when len(c) != m + n + 2 or c.byte_len() != m + n + 4 or c[0] != "é" or c[m] != "x" or c[m + 1] != "y" or c[-1] != "ü":
+            show "wrong", m, n
+        end
+    end
+end
+
+# A text that grows, read and joined again on the way.
+func grow(rounds):
+    let s = ""
+    for each i in range(rounds):
+        s = s + letters[i % 62]
+        when i % 1000 == 999:
+            s = s[10:] + s[0:10] + "-" + s[-1]
+        end
+    end
+    return s
+end
+let s = grow(30000)
+show len(s), s[0:20], s[-20:], s.count("-"), s == "".join([c for each c in s])
+show "" + "", "a" + "", "" + "b", "n" + str(5) + "," + str(none), "\0".byte_len()
