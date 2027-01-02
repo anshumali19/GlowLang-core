@@ -74,6 +74,39 @@ toml: line 2: [[x]] names something that is not an array of tables
 toml: line 2: [[a]] names something that is not an array of tables
 toml: line 1: bad value truth
 toml: line 1: bad value 1.2.3
+--- strict rules
+toml: line 1: bad value .1
+toml: line 1: bad value 1.
+toml: line 1: bad number 1._5
+toml: line 1: bad number 1_.5
+toml: line 1: bad value 1e
+toml: line 1: bad number 0x_1
+toml: line 1: bad value 0b12
+toml: line 1: bad value +0x1
+toml: line 1: bad date or time 25:00:00
+toml: line 1: bad date or time 07:60:00
+toml: line 1: bad date or time 2023-02-29
+toml: line 1: bad date or time 1900-02-29
+toml: line 1: bad date or time 2023-04-31
+toml: line 1: bad date or time 2023-13-01
+toml: line 1: bad date or time 2024-01-01T10:00:00+25:00
+toml: line 2: table [a] is defined twice
+toml: line 3: table [a.b] is defined twice
+toml: line 3: table b is already defined
+toml: line 2: key a already holds a value
+toml: line 2: key a already holds a value
+toml: line 1: key b already holds a value
+toml: line 2: key a already holds a value
+toml: line 2: [[a]] names something that is not an array of tables
+{"a": 1.5, "b": 100000000000, "c": 0}
+{"a": "2024-02-29", "b": "2000-02-29", "c": "23:59:60"}
+{"a": {"b": 1, "c": 2}}
+{"a": {"b": {}, "c": 1}}
+{"a": {"b": 1, "c": {"d": 2}}}
+{"a": {"b": {"c": 1, "d": 2, "e": {}}}}
+{"a": {"b": {"c": 1, "d": 2}}}
+{"a": [{"b": 1}, {"b": 1}]}
+{"a": [{"b": {"c": 1}}, {"b": {"c": 2}, "d": {}}]}
 --- writing
 title = "Example"
 n = 3
