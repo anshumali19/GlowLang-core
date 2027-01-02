@@ -1294,7 +1294,7 @@ typedef struct GlowHeap {
     /* Generators paused inside a try, and the unreachable ones of them
        waiting for their finally to run (a root until then). */
     Generator **gen_reg; int gen_reg_len, gen_reg_cap;
-    Generator **gen_pending; int gen_pending_cap, gen_pending_count;
+    Generator **gen_pending; int gen_pending_cap, gen_pending_first, gen_pending_count;   /* waiting: from first up to count */
     Value *const_roots; int const_roots_cap, const_roots_len;
     /* GLOW_GC_VERIFY: the objects visited, and the walk's stack. */
     GCObject **gcv_seen; size_t gcv_cap, gcv_count;

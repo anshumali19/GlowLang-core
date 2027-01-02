@@ -327,19 +327,18 @@ void gc_gen_register(Generator *g) {
     }
     glow_heap->gen_reg[glow_heap->gen_reg_len++] = g;
 }
+/* One that is queued twice is closed once: the second time it is done. */
 void gc_gen_pending_add(Generator *g) {
-    for (int i = 0; i < glow_heap->gen_pending_count; i++) if (glow_heap->gen_pending[i] == g) return;
     if (glow_heap->gen_pending_count == glow_heap->gen_pending_cap) {
         glow_heap->gen_pending_cap = glow_heap->gen_pending_cap ? glow_heap->gen_pending_cap * 2 : 16;
         glow_heap->gen_pending = glow_must(realloc(glow_heap->gen_pending, sizeof(Generator*) * (size_t)glow_heap->gen_pending_cap));
     }
     glow_heap->gen_pending[glow_heap->gen_pending_count++] = g;
 }
-Generator *gc_gen_pending_peek(void) { return glow_heap->gen_pending_count ? glow_heap->gen_pending[0] : NULL; }
+Generator *gc_gen_pending_peek(void) { return glow_heap->gen_pending_count ? glow_heap->gen_pending[glow_heap->gen_pending_first] : NULL; }
 void gc_gen_pending_pop(void) {
     if (!glow_heap->gen_pending_count) return;
-    memmove(glow_heap->gen_pending, glow_heap->gen_pending + 1, sizeof(Generator*) * (size_t)(glow_heap->gen_pending_count - 1));
-    glow_heap->gen_pending_count--;
+    if (++glow_heap->gen_pending_first == glow_heap->gen_pending_count) glow_heap->gen_pending_first = glow_heap->gen_pending_count = 0;
 }
 void gc_gen_for_each_registered(void (*fn)(Generator *)) {
     for (int i = 0; i < glow_heap->gen_reg_len; i++) fn(glow_heap->gen_reg[i]);
@@ -976,7 +975,7 @@ static void gc_mark_precise_roots(void (*mark_root)(Value)) {
     if (glow_vm->last_class) mark_root(value_class(glow_vm->last_class));
     if (glow_vm->last_trait) mark_root(value_trait(glow_vm->last_trait));
     for (int i = 0; i < glow_heap->const_roots_len; i++) mark_root(glow_heap->const_roots[i]);
-    for (int i = 0; i < glow_heap->gen_pending_count; i++) mark_root(make_value(VAL_OBJECT, (uintptr_t)glow_heap->gen_pending[i]));
+    for (int i = glow_heap->gen_pending_first; i < glow_heap->gen_pending_count; i++) mark_root(make_value(VAL_OBJECT, (uintptr_t)glow_heap->gen_pending[i]));
     gc_mark_pending_spawn_roots(mark_root);
     for (ThreadStack *s = glow_vm->threads.stacks; s; s = s->next) {
         Value *stk = *s->vm_stack_ptr;

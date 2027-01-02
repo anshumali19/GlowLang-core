@@ -1,0 +1,41 @@
+# Many generators left inside a try: each finally runs once. Those still held
+# at the end of the program are closed in the order they were made. Closing
+# them took the square of their number.
+let closed = []
+func numbers(i):
+    try:
+        yield i
+    finally:
+        closed.append(i)
+    end
+end
+func leave(n):
+    for each i in range(0, n):
+        let g = numbers(i)
+        next(g)
+    end
+end
+leave(60000)
+# With GLOWLANG_GC_STRESS=1 collections have closed most of them by now.
+show len(set(closed)) == len(closed)
+
+let count = 0
+let ordered = true
+func waiting(i):
+    try:
+        yield i
+    finally:
+        ordered = ordered and i == count
+        count += 1
+        when count == 60000:
+            show "end:", count, ordered
+        end
+    end
+end
+let kept = []
+for each i in range(0, 60000):
+    let g = waiting(i)
+    next(g)
+    kept.append(g)
+end
+show len(kept)
