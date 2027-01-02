@@ -131,6 +131,10 @@ The copy also reads and writes dicts and looks for keys with `in`. It reads a te
 program itself when the key is at the first place looked at. All else is done by C functions, which make no
 object and raise no error. Storing under a new key and the methods of a dict are left to the ordinary code.
 
+Two texts are joined with `+` by a C function too. The copy does so when it knows that one side is a text and the
+other one is too, or is an item that was a text before. Adding a number to a text, a join in a function that was
+written in, and the length and the characters of a text that was just joined are left to the ordinary code.
+
 If the loop that reaches the compilation threshold walks flat ASCII text, it can read
 one character per round directly from the iterator. It keeps a separate fast path for
 lists. Other loops in the same function still walk text with the ordinary iterator.

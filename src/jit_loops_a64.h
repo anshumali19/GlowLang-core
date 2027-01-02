@@ -365,6 +365,7 @@ static void lc_calculate(LoopCode *c, const Instruction *p, int *v, int w, uint6
     int k, a, d;
     switch (p->op) {
         case OP_ADD: case OP_SUB: case OP_ADD_INT: case OP_SUB_INT:
+            if (l->kind[v[0]] == LV_TEXT) { lc_join(c, v[0], v[1]); lc_set(c, live, w); return; }
             lc_sum(c, 0, p->op == OP_SUB || p->op == OP_SUB_INT, v[0], v[1]);
             lc_fail(c, A64_VS);
             lc_set_int(c, live, w);
@@ -645,6 +646,15 @@ static uint32_t a64_literal_entry(JITBuffer *b, int r, Value key) {
     return found;
 }
 
+/* x0 = what fn gives for the arguments in their registers, after a64_around_call; fails for the sentinel. */
+static void a64_call_in_loop(LoopCode *c, const void *fn) {
+    a64_call(c->buf, fn);
+    a64_around_call(c, 1);
+    lc_imm(c->buf, 2, (int64_t)VAL_DEOPT_SENTINEL);
+    a64_emit(c->buf, a64_cmp(0, 2));
+    lc_fail(c, A64_EQ);
+}
+
 /* x0 = what fn, one of the three in stdlib.c, gives for dict, key and, when it is not -1, value. */
 static void lc_dict(LoopCode *c, const void *fn, int dict, int key, int value) {
     JITBuffer *b = c->buf;
@@ -663,12 +673,16 @@ static void lc_dict(LoopCode *c, const void *fn, int dict, int key, int value) {
     lc_boxed(c, 0, key); lc_mov(b, 1, 0);
     if (writes) a64_emit(b, a64_ldr(2, 31, 0));
     lc_load(b, 0, r);
-    a64_call(b, fn);
-    a64_around_call(c, 1);
-    lc_imm(b, 2, (int64_t)VAL_DEOPT_SENTINEL);
-    a64_emit(b, a64_cmp(0, 2));
-    lc_fail(c, A64_EQ);
+    a64_call_in_loop(c, fn);
     if (literal) lc_patch(b, found, b->size);
+}
+
+/* x0 = the texts a and d joined. */
+static void lc_join(LoopCode *c, int a, int d) {
+    lc_root(c);
+    a64_around_call(c, 0);
+    lc_boxed(c, 0, a); lc_boxed(c, 1, d);
+    a64_call_in_loop(c, (const void *)glow_join_in_loop);
 }
 
 /* The way in: goes to the ordinary code unless every variable is what the copy
