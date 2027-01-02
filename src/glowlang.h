@@ -1839,6 +1839,7 @@ struct NamedDef;
 typedef struct {
     const char **assigned; int assigned_cap, assigned_count;
     struct NamedDef *defs; int def_count, def_cap, unit_start;
+    int *def_index;   /* 2 * def_cap slots by name: the place of its newest in defs plus 1, or 0 */
     const char **methods; int method_count, method_cap;
 } GlowCompiled;
 typedef struct { const char *str; uint32_t hash; } InternSlot;
