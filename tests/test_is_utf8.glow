@@ -1,0 +1,35 @@
+# is_utf8, and the readers that take only UTF-8.
+import "toml"
+import "xml"
+
+let path = "test_is_utf8.tmp"
+func from_bytes(numbers):
+    let raw = buffer.zeros(len(numbers), "uint8")
+    for each i, n in numbers:
+        raw[i] = n
+    end
+    fs.write(path, raw)
+    return fs.read(path)
+end
+try:
+    show "".is_utf8(), "plain".is_utf8(), "Zoë 日本 😀".is_utf8(), chr(1114111).is_utf8(), ("é" + "ü" * 1000).is_utf8()
+    # Cut short, an end without a start, too long a form, half of a pair, past the last character.
+    for each numbers in [[97, 255], [195], [226, 130], [169], [192, 128], [224, 128, 128], [237, 160, 128], [244, 144, 128, 128], [240, 159, 152, 97]]:
+        show from_bytes(numbers).is_utf8()
+    end
+    show from_bytes([195, 169]).is_utf8(), from_bytes([244, 143, 191, 191]).is_utf8()
+
+    let broken = from_bytes([233])
+    for each f in [toml.parse, xml.parse]:
+        for each text in ["a = 1\nb = \"" + broken + "\"", "<a>\n\n" + broken + "</a>"]:
+            try:
+                show f(text)
+            catch e:
+                show e
+            end
+        end
+    end
+    show toml.parse("a = \"é\"")["a"], xml.parse("<a>é</a>").text()
+finally:
+    fs.remove(path)
+end

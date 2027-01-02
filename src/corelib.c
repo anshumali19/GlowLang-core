@@ -1663,6 +1663,8 @@ static Value s_is_alpha(int argc, Value *args) { (void)argc; return char_kinds(a
 static Value s_is_alnum(int argc, Value *args) { (void)argc; return char_kinds(args[0], CH_ALPHA | CH_DIGIT); }
 static Value s_is_space(int argc, Value *args) { (void)argc; return char_kinds(args[0], CH_SPACE); }
 
+static Value s_is_utf8(int argc, Value *args) { (void)argc; return value_bool(glow_utf8_ok((const unsigned char*)AS_STRING(args[0]), rope_length(args[0]))); }
+
 /* ---- locks: threads.lock() ----
    The held flag and owner live behind a mutex that is held only for a few
    instructions or while waiting on a condition, so waits can time out on
@@ -1826,7 +1828,7 @@ static const MethodEntry string_methods[] = {
     {"split", native_str_split}, {"len", native_len}, {"byte_len", s_byte_len}, {"bytes", s_bytes},
     {"pad_start", s_pad_start}, {"pad_end", s_pad_end}, {"remove_prefix", s_remove_prefix}, {"remove_suffix", s_remove_suffix},
     {"capitalize", s_capitalize}, {"title", s_title}, {"is_digit", s_is_digit}, {"is_alpha", s_is_alpha},
-    {"is_alnum", s_is_alnum}, {"is_space", s_is_space},
+    {"is_alnum", s_is_alnum}, {"is_space", s_is_space}, {"is_utf8", s_is_utf8},
     /* Python's names, where they mean exactly the same */
     {"startswith", s_starts_with}, {"endswith", s_ends_with}, {"lstrip", s_trim_start}, {"rstrip", s_trim_end},
     {"rjust", s_pad_start}, {"ljust", s_pad_end}, {"removeprefix", s_remove_prefix}, {"removesuffix", s_remove_suffix},

@@ -332,6 +332,7 @@ static const CompletionEntry builtins[] = {
     {"is_alpha",   "function", "Whether the string is not empty and all letters",                 3},
     {"is_alnum",   "function", "Whether the string is not empty and all letters or digits",       3},
     {"is_space",   "function", "Whether the string is not empty and all spaces, tabs, newlines",  3},
+    {"is_utf8",    "function", "Whether every byte of the string is valid UTF-8",                3},
     {NULL, NULL, NULL, 0}
 };
 
