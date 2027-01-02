@@ -11,7 +11,7 @@ fs.write("web_static_tmp/.env", "API_KEY=secret")
 for each p in ["/index.html", "/sub/app.js", "/./index.html", "//sub//app.js", "/.well-known/acme-challenge/t"]:
     show p, "->", static_file_path("web_static_tmp", p)
 end
-for each p in ["/../web_static_secret.txt", "/sub/../../web_static_secret.txt", "/..", "/%2e%2e/web_static_secret.txt", "/..%2fweb_static_secret.txt", "/C:/Windows/win.ini", "/sub\..\..\x", "", "/", "relative.txt", "/.env", "/.git/config", "/sub/.hidden", "/..env"]:
+for each p in ["/../web_static_secret.txt", "/sub/../../web_static_secret.txt", "/..", "/%2e%2e/web_static_secret.txt", "/..%2fweb_static_secret.txt", "/C:/Windows/win.ini", "/sub\..\..\x", "", "/", "relative.txt", "/.env", "/.git/config", "/sub/.hidden", "/..env", "/a%5cb", "/C%3A/x", "/index.html%3A%3A$DATA", "/%2eenv", "/a%00"]:
     show p, "->", static_file_path("web_static_tmp", p)
 end
 
@@ -27,6 +27,21 @@ show fetch("/../web_static_secret.txt")
 show fetch("/sub")
 show fetch("/missing.html")
 show fetch("/.env")
+# Names with spaces and other letters, asked for the way browsers do.
+fs.write("web_static_tmp/my é file.txt", "named")
+show static_file_path("web_static_tmp", "/my%20%C3%A9%20file.txt"), fetch("/my%20%C3%A9%20file.txt")
+fs.remove("web_static_tmp/my é file.txt")
+# Windows also knows .env as ENV~1; a file that has such a name is served.
+fs.write("web_static_tmp/note~1.txt", "tilde")
+show fetch("/ENV~1"), fetch("/env%7E1"), fetch("/note~1.txt")
+fs.remove("web_static_tmp/note~1.txt")
+# A file the server may not read is not there for the visitor.
+let read_file = fs.read
+fs.read = lambda(path):
+    return none
+end
+show fetch("/index.html")
+fs.read = read_file
 
 fs.remove("web_static_tmp/sub/app.js")
 fs.remove("web_static_tmp/sub")

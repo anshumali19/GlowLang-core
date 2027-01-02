@@ -17,9 +17,17 @@ relative.txt -> none
 /.git/config -> none
 /sub/.hidden -> none
 /..env -> none
+/a%5cb -> none
+/C%3A/x -> none
+/index.html%3A%3A$DATA -> none
+/%2eenv -> none
+/a%00 -> none
 200 <h1>hi</h1>
 200 let x = 1
 404 File not found
 404 File not found
 404 File not found
+404 File not found
+web_static_tmp/my é file.txt 200 named
+404 File not found 404 File not found 200 tilde
 404 File not found
