@@ -1,0 +1,18 @@
+loops 64 0 in 
+try 64 0 65 
+loops 65 0 in 
+try 65 0 66 
+loops 300 0 in 
+try 300 0 301 
+stop 256 0 255 end 
+skip 256 0 256 
+return 256 0 finally finally finally 0 255 none 
+stop 257 0 256 end 
+skip 257 0 257 
+return 257 0 finally finally finally 0 256 none 
+stop 3000 0 2999 end 
+skip 3000 0 3000 
+return 3000 0 finally finally finally 0 2999 none 
+blocks 1  true
+4 4
+last
