@@ -134,6 +134,10 @@ func add_note(req, res):
 end
 ```
 
+A body that is not JSON is answered with 400 when the handler does not catch
+the error of `req.json_body()`. Any other error in a handler or a middleware
+is answered with 500 and printed.
+
 ### Starting a project
 `glowlang new myapi` makes the folder `myapi` with a working API: sign-up,
 login with JWT tokens, passwords stored as salted hashes, notes in SQLite,
