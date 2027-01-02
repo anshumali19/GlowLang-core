@@ -11,8 +11,8 @@ func run(name, lines):
     show name, r["code"], r["stdout"].trim().replace("\r", "").replace("\n", " "), problem
 end
 func nested(head, n, body, tail):
-    let lines = [("    " * i + head.replace("#", str(i))) for each i in range(0, n)]
-    lines.push("    " * n + body)
+    let lines = [head.replace("#", str(i)) for each i in range(0, n)]
+    lines.push(body)
     for each i in range(0, n):
         lines.extend(tail)
     end
