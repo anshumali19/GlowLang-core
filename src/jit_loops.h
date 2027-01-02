@@ -35,6 +35,11 @@
    for a literal key by the copy itself. Storing under a new key and a method
    such as d.keys are left to the ordinary code.
 
+   Two texts are joined by a call too (lc_join), the only one that makes an
+   object, so a collection may run in it. It does not see the registers of a
+   function written in. There the ordinary code joins, and lc_root puts what
+   came from such a register where it is seen.
+
    A field of an object is read and written at the place where the ordinary
    code found it last (Instruction.cache). That it is there is checked before
    the loop for an object that stays the same (lc_enter_fields), else each
@@ -398,7 +403,7 @@ static int loop_op_raw(const LoopPlan *l, int i, LoopOp *o) {
         case OP_DIV:
             if (!l->floats) return 0;   /* fall through */
         case OP_ADD: case OP_SUB: case OP_MUL: case OP_ADD_INT: case OP_SUB_INT: case OP_MUL_INT:
-            if (loop_text_before(l, i, p->r1) || loop_text_before(l, i, p->r2)) return 0;
+            if (p->op != OP_ADD && (loop_text_before(l, i, p->r1) || loop_text_before(l, i, p->r2))) return 0;   /* for + see loop_texts */
             o->w = p->r0; o->result = p->op == OP_DIV ? LV_NUM : LV_INT;
             o->n = 2; o->r[0] = p->r1; o->r[1] = p->r2; o->numbers = 1;
             return 1;
@@ -680,20 +685,53 @@ static int loop_split_at(LoopPlan *l, int i) {
     return did;
 }
 
+/* Where v's value at instruction i comes from, as far as this straight run
+   tells: a register holds many things in turn. Returns the variable, with the
+   instruction that made the value in *i, or -1 when it came from before. */
+static int loop_origin(const LoopPlan *l, const LoopOp *ops, int *i, int v) {
+    for (int k = *i; k > l->head && !l->targets[k] && l->run[k - 1 - l->head] == LR_FAST;) {
+        const LoopOp *o = &ops[--k - l->head];
+        if (o->w != v) continue;
+        if (!o->moves) { *i = k; return v; }
+        v = o->r[0];
+    }
+    *i = -1;
+    return v;
+}
+/* What instruction i adds from v: a text (2), an item that was a text before (1), or something else. */
+static int loop_adds_text(const LoopPlan *l, const LoopOp *ops, int i, int v, uint64_t texts, uint64_t items) {
+    v = loop_origin(l, ops, &i, v);
+    if (i < 0) return texts & loop_bit(v) ? 2 : (items & loop_bit(v)) != 0;
+    const LoopOp *o = &ops[i - l->head];
+    return o->wkind == LV_TEXT ? 2 : !o->wkind && !o->result && loop_saw_text(l, v);
+}
+/* Is what instruction i reads from v a text that the copy joined? */
+static int loop_joined(const LoopPlan *l, const LoopOp *ops, int i, int v, uint64_t joined) {
+    v = loop_origin(l, ops, &i, v);
+    return i < 0 ? (joined & loop_bit(v)) != 0 : l->bc->code[i].op == OP_ADD && ops[i - l->head].wkind == LV_TEXT;
+}
+
 /* Which of the instructions that take lists or numbers get texts here: those
    whose variable held one and does not change in the loop, or gets a literal
    or a character of a text. The same for lists and dicts, without the last.
-   Returns 0 when it left an `in` to the ordinary code, as it is not in a dict. */
-static int loop_texts(const LoopPlan *l, LoopOp *ops, unsigned char *leave) {
+   A + joins two texts, or a text and an item that was one before; *joins gets
+   the variables with the results. Returns 0 when it left something to the
+   ordinary code: an `in` that is not in a dict, or a literal text added to
+   what may be no text. */
+static int loop_texts(const LoopPlan *l, LoopOp *ops, unsigned char *leave, uint64_t *joins) {
     int n = l->end - l->head + 1;
-    uint64_t texts = 0, dicts = 0, writes = 0, before;
-    for (int i = 0; i < n; i++) if (l->run[i] == LR_FAST && ops[i].w >= 0) writes |= loop_bit(ops[i].w);
+    uint64_t texts = 0, dicts = 0, writes = 0, items = 0, made = 0, joined = 0, before, had;
+    for (int i = 0; i < n; i++) if (l->run[i] == LR_FAST && ops[i].w >= 0) {
+        writes |= loop_bit(ops[i].w);
+        if (ops[i].wkind || ops[i].moves || ops[i].result) made |= loop_bit(ops[i].w);
+    }
+    for (int v = 0; v < l->n; v++) if ((writes & ~made & loop_bit(v)) && loop_saw_text(l, v)) items |= loop_bit(v);
     for (int v = 0; v < l->n; v++) if (!(writes & loop_bit(v))) {
         if (loop_saw_text(l, v)) texts |= loop_bit(v);
         if (loop_saw_dict(l, v)) dicts |= loop_bit(v);
     }
     do {
-        before = texts | dicts;
+        before = texts | dicts; had = joined;
         for (int i = 0; i < n; i++) {
             LoopOp *o = &ops[i];
             if (l->run[i] != LR_FAST) continue;
@@ -701,6 +739,14 @@ static int loop_texts(const LoopPlan *l, LoopOp *ops, unsigned char *leave) {
             if (!o->n) continue;
             int op = l->bc->code[l->head + i].op;
             if (o->moves && (dicts & loop_bit(o->r[0]))) dicts |= loop_bit(o->w);
+            if (joined && o->moves && loop_joined(l, ops, l->head + i, o->r[0], joined)) joined |= loop_bit(o->w);
+            if (op == OP_ADD && o->numbers && texts && !(l->start && l->start[l->head + i] != l->head + i)) {
+                int a = loop_adds_text(l, ops, l->head + i, o->r[0], texts, items), d = loop_adds_text(l, ops, l->head + i, o->r[1], texts, items);
+                if (a && d && a + d > 2) {
+                    o->numbers = o->result = 0; o->wkind = o->rkind[0] = o->rkind[1] = LV_TEXT;
+                    texts |= loop_bit(o->w); joined |= loop_bit(o->w);
+                }
+            }
             if (o->moves && (texts & loop_bit(o->r[0]))) texts |= loop_bit(o->w);
             else if ((op == OP_INDEX || op == OP_STORE_INDEX) && (dicts & loop_bit(o->r[0]))) { o->rkind[0] = LV_DICT; o->rkind[1] = LV_UNKNOWN; }
             else if ((op == OP_INDEX || op == OP_LEN) && (texts & loop_bit(o->r[0]))) {
@@ -711,10 +757,15 @@ static int loop_texts(const LoopPlan *l, LoopOp *ops, unsigned char *leave) {
                 o->numbers = 0; o->rkind[0] = o->rkind[1] = LV_TEXT;
             }
         }
-    } while ((texts | dicts) != before);
+    } while ((texts | dicts) != before || joined != had);
     int ok = 1;
-    for (int i = 0; i < n; i++)
-        if (l->run[i] == LR_FAST && l->bc->code[l->head + i].op == OP_IN && !(dicts & loop_bit(ops[i].r[0]))) { leave[i] = 1; ok = 0; }
+    for (int i = 0; i < n; i++) {
+        const Instruction *p = &l->bc->code[l->head + i];
+        if (l->run[i] != LR_FAST) continue;
+        if ((p->op == OP_IN && !(dicts & loop_bit(ops[i].r[0]))) ||
+            (p->op == OP_ADD && ops[i].numbers && (loop_text_before(l, l->head + i, p->r1) || loop_text_before(l, l->head + i, p->r2)))) { leave[i] = 1; ok = 0; }
+    }
+    *joins = joined;
     return ok;
 }
 
@@ -730,7 +781,7 @@ static int loop_kinds(LoopPlan *l, unsigned char *leave) {
 again:
     if (!loop_reach(l, leave)) goto end;
     memset(l->kind, 0, sizeof(l->kind));
-    uint64_t needs = 0, reads = 0, rounds = 0;   /* variables that must be whole numbers; those that get items of a list; those made whole, which may have a fraction */
+    uint64_t joins, needs = 0, reads = 0, rounds = 0;   /* variables that must be whole numbers; those that get items of a list; those made whole, which may have a fraction */
     split = 0;
     for (i = l->head; i <= l->end; i++) {
         LoopOp *o = &ops[i - l->head];
@@ -739,10 +790,7 @@ again:
         if (o->w >= 0 && (o->w = loop_var(l, o->w, 1)) < 0) goto conflict;
         for (int k = 0; k < o->n; k++) if ((o->r[k] = loop_var(l, o->r[k], 1)) < 0) goto conflict;
     }
-    if (!loop_texts(l, ops, leave)) {
-        while (l->n) l->at[loop_place(l, l->name[--l->n])] = 0;
-        goto again;
-    }
+    if (!loop_texts(l, ops, leave, &joins)) goto anew;
     for (int pass = 0; pass < 3; pass++) {
         /* A number is a whole one until something shows it may have a fraction.
            0: what the instructions need. 1: what only decides a jump is a
@@ -797,8 +845,17 @@ again:
             }
         }
     }
+    for (i = l->head; joins && i <= l->end; i++) {   /* a joined text may be in pieces: the ordinary code knows its length and characters */
+        int op = l->bc->code[i].op, v = ops[i - l->head].r[0];
+        if (l->run[i - l->head] != LR_FAST || (op != OP_LEN && op != OP_INDEX) || l->kind[v] != LV_TEXT || !loop_joined(l, ops, i, v, joins)) continue;
+        leave[i - l->head] = 1;
+        goto anew;
+    }
     done = 1;
     goto end;
+anew:
+    while (l->n) l->at[loop_place(l, l->name[--l->n])] = 0;
+    goto again;
 conflict:
     full = l->n == LOOP_VARS;
     if (full && !l->nsplits) goto end;
@@ -1182,6 +1239,7 @@ static void lc_count(JITBuffer *b, int store, int m, int r);   /* the next numbe
 static void lc_class(LoopCode *c, int object, intptr_t number);   /* fails unless object is of this class */
 static void lc_field(LoopCode *c, int object, const Instruction *p);   /* the values of object's fields into LC_SPARE, once it is known to have p's */
 static void lc_math(LoopCode *c, double (*fn)(double), int from);   /* 0 = fn(from) */
+static void lc_join(LoopCode *c, int a, int d);   /* LC_RESULT = a + d, two texts */
 static void lc_dict(LoopCode *c, const void *fn, int dict, int key, int value);   /* LC_RESULT = fn(dict, key), or fn(dict, key, value) when that is not -1 */
 static int lc_enter(LoopCode *c, const unsigned int *misses);   /* 0: too few floating-point registers */
 static void lc_restore(LoopCode *c, const LoopExit *e, const unsigned int *misses);
@@ -1411,6 +1469,15 @@ static void lc_do(LoopCode *c, int v) {
         lc_float(c->buf, c->home[v], lc_number(c, c->home[v], v));
     }
     c->late[v].how = LATE_NO;
+}
+/* Before a call that may run a collection: late copies of what is in a
+   register of a function written in, above the frame, which it does not see. */
+static void lc_root(LoopCode *c) {
+    for (int v = 0; v < c->l->n; v++) {
+        if (c->late[v].how != LATE_COPY || !(c->l->live[c->i] & loop_bit(v)) || loop_is_number(c->l->kind[v])) continue;
+        int from = c->l->reg[c->late[v].arg];
+        if (from >= c->l->own_regs && from < LOOP_REGS) lc_do(c, v);
+    }
 }
 /* Is the value of s still there after this instruction? A CPU register gets
    another variable when s is not live any more; R keeps it until something is

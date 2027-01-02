@@ -2068,6 +2068,12 @@ Value glow_dict_write_in_loop(Value dict, Value key, Value v) {
     return value_bool(1);
 }
 
+/* a + b for two texts, in the copy of a loop too. One that would be too long is
+   left to the ordinary code, which raises the error. */
+Value glow_join_in_loop(Value a, Value b) {
+    return rope_length(a) + rope_length(b) > INT_MAX ? VAL_DEOPT_SENTINEL : glow_string_concat(a, b);
+}
+
 /* Remove key; returns 1 and its value in *out if it was there. */
 int dict_remove_h(Dict *d, const char *key, size_t len, uint32_t h, Value *out) {
     if (!d || d->capacity == 0) return 0;
