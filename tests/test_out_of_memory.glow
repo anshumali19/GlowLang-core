@@ -47,6 +47,7 @@ json: out of memory
 parse: out of memory
 fs.read: out of memory
 slice: out of memory
+sorted: out of memory
 30000000 9 10 29999999
 64000000 4000000 1000000
 exit code: 0"""

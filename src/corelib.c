@@ -48,7 +48,7 @@ static Value call_value(Value fn, int argc, Value *args) {
 static Value list_value_copy(List *src) {
     int n = src->size;
     List *l = list_new(n > 0 ? n : 1);
-    if (!l->items) return value_none();
+    if (!l->items) return value_list(l);   /* empty: no memory, and the error is raised */
     memcpy(l->items, src->items, sizeof(Value) * (size_t)n);   /* new, so young: no write barrier */
     l->size = n;
     return value_list(l);

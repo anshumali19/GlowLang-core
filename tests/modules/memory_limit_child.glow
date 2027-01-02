@@ -91,5 +91,18 @@ func widen():
     keep[10:20] = keep
 end
 attempt("slice:", widen)
+# sorted() with too little room for the copy it makes first.
+func sort_items():
+    let hold = []
+    try:
+        for each i in range(3):
+            hold.push(keep[:])
+        end
+    catch e:
+        hold.push(0)
+    end
+    return sorted(keep)
+end
+attempt("sorted:", sort_items)
 show len(keep), keep[9], keep[10], keep[-1]
 show len(block), len(many), (word * 1000000).count("f")
