@@ -1,0 +1,19 @@
+{"name": "Asha", "age": 3} {"valid": true, "data": {"name": "Asha", "age": 3}, "errors": []}
+{"name": "Asha", "age": 1, "admin": true} {"valid": true, "data": {"name": "Asha", "age": 1}, "errors": []}
+{} {"valid": false, "data": {}, "errors": ["user.name is required.", "user.age is required."]}
+[] {"valid": false, "data": {}, "errors": ["user must be an object."]}
+["name"] {"valid": false, "data": {}, "errors": ["user must be an object."]}
+"text" {"valid": false, "data": {}, "errors": ["user must be an object."]}
+5 {"valid": false, "data": {}, "errors": ["user must be an object."]}
+null {"valid": false, "data": {}, "errors": ["user must be an object."]}
+true {"valid": false, "data": {}, "errors": ["user must be an object."]}
+{"name": {"a": 1}, "age": "5"} {"valid": false, "data": {}, "errors": ["user.name must be text.", "user.age must be a number."]}
+{"name": "A", "age": -1} {"valid": false, "data": {}, "errors": ["user.name must be at least 2 characters.", "user.age must be at least 0."]}
+{"name": "Ashaaa", "age": 151} {"valid": false, "data": {}, "errors": ["user.name must be at most 5 characters.", "user.age must be at most 150."]}
+{"name": "Asha", "age": true} {"valid": false, "data": {"name": "Asha"}, "errors": ["user.age must be a number."]}
+["user.age must be at least 0."]
+["n must be at most 1."] true
+{"a": 1} {"valid": false, "data": {}, "errors": ["a must be an object."]}
+{"a": [1]} {"valid": false, "data": {}, "errors": ["a must be an object."]}
+{"a": {"b": "x"}} {"valid": true, "data": {"a": {"b": "x"}}, "errors": []}
+[1] {"valid": false, "data": {}, "errors": ["the value must be an object."]}
