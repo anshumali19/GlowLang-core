@@ -1,0 +1,26 @@
+--- the status
+"HTTP/1.1 201 Created\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\nx"
+"HTTP/1.1 404 Unknown\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\nx"
+[GlowWeb] Error: the status is not a number of three digits; sending 500 instead
+"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 34\r\n\r\n{\"error\": \"Internal Server Error\"}"
+[GlowWeb] Error: the status is not a number of three digits; sending 500 instead
+"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 34\r\n\r\n{\"error\": \"Internal Server Error\"}"
+[GlowWeb] Error: the status is not a number of three digits; sending 500 instead
+"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 34\r\n\r\n{\"error\": \"Internal Server Error\"}"
+[GlowWeb] Error: the status is not a number of three digits; sending 500 instead
+"HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 34\r\n\r\n{\"error\": \"Internal Server Error\"}"
+--- answers without a body
+"HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\n\r\n"
+"HTTP/1.1 304 Unknown\r\nETag: a\r\nContent-Type: text/plain\r\n\r\n"
+--- the length is counted
+"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 6\r\n\r\nhéllo"
+--- cookies
+"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: a=1; Path=/x; Domain=a.b; Secure; HttpOnly; SameSite=None\r\nContent-Length: 1\r\n\r\nx"
+error: set_cookie: path may not contain a semicolon
+error: set_cookie: domain may not contain a semicolon
+error: set_cookie: same_site may not contain a semicolon
+--- two requests on one connection
+[GlowWeb] Listening on a free port (this computer only)
+HTTP/1.1 204 No Content
+HTTP/1.1 200 OK
+[GlowWeb] Server stopped

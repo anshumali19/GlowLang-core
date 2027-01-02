@@ -213,6 +213,11 @@ blueprint Response:
         when not _web_cookie_chars(value, "!#$%&'()*+-./:<=>?@[]^_`{|}~"):
             throw "set_cookie: the value for \"" + name + "\" may only hold ASCII letters, digits and !#$%&'()*+-./:<=>?@[]^_`{|}~ (no spaces, quotes, commas or semicolons)"
         end
+        for each key in ["path", "domain", "same_site"]:
+            when str(o[key] ?? "").contains(";"):
+                throw "set_cookie: " + key + " may not contain a semicolon"
+            end
+        end
         let line = name + "=" + value + "; Path=" + (o["path"] ?? "/")
         when o.has("max_age"):
             line = line + "; Max-Age=" + str(int(o["max_age"]))
@@ -318,23 +323,41 @@ blueprint Response:
     action build():
         # A line break in a header would let text from the request (a URL
         # given to redirect, say) add its own headers or a second response.
+        let code = str(self.status_code)
+        let problem = ""
+        when len(code) != 3 or not code.is_digit() or code[0] == "0":
+            problem = "the status is not a number of three digits"
+        end
         for each key in self.headers:
             let line = key + str(self.headers[key])
             when line.contains("\r") or line.contains("\n"):
-                show "[GlowWeb] Error: a response header holds a line break; sending 500 instead"
-                self.status_code = 500
-                self.headers = {"Content-Type": "application/json", "Connection": "close"}
-                self.cookies = []
-                self.body = json.stringify({"error": "Internal Server Error"})
+                problem = "a response header holds a line break"
                 break
             end
         end
-        let result = "HTTP/1.1 " + self.status_code + " " + self._status_text() + "\r\n"
+        when problem != "":
+            show "[GlowWeb] Error: " + problem + "; sending 500 instead"
+            self.status_code = 500
+            code = "500"
+            self.headers = {"Content-Type": "application/json", "Connection": "close"}
+            self.cookies = []
+            self.body = json.stringify({"error": "Internal Server Error"})
+        end
+        let result = "HTTP/1.1 " + code + " " + self._status_text() + "\r\n"
         for each key in self.headers:
-            result = result + key + ": " + self.headers[key] + "\r\n"
+            # The length is counted below; a second one could make a proxy
+            # end the answer in the wrong place.
+            when str(key).lower() != "content-length":
+                result = result + key + ": " + self.headers[key] + "\r\n"
+            end
         end
         for each c in self.cookies:
             result = result + "Set-Cookie: " + c + "\r\n"
+        end
+        when code == "204" or code == "304":
+            # These never have a body: the browser would read one as the
+            # start of the next answer.
+            return result + "\r\n"
         end
         result = result + "Content-Length: " + str(self.body).byte_len() + "\r\n"
         result = result + "\r\n" + self.body
