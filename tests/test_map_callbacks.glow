@@ -1,0 +1,39 @@
+func inc(x):
+    return x + 1
+end
+let items = [1, 2, 3, 4, 5]
+show [].map(inc), [1].map(inc), items.map(inc)
+show items.map(lambda(x): x * 2)
+func shifted(xs, amount):
+    return xs.map(lambda(x): x + amount)
+end
+show shifted(items, 10)
+show items.map(lambda(x, ...extra): len(extra))
+show [-1, 2, -3, 4].map(abs)
+show items.map(str)
+class Scale:
+    func by(x):
+        return x * 3
+    end
+end
+let scale = Scale()
+show items.map(scale.by)
+func grow(x):
+    when x == 2:
+        items.append(6)
+    end
+    return x
+end
+show items.map(grow)
+func fail(x):
+    when x == 4:
+        throw "four"
+    end
+    return x
+end
+try:
+    show items.map(fail)
+catch e:
+    show e
+end
+show items.map(inc)
