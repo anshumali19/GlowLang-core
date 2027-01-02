@@ -1,0 +1,31 @@
+# Whole numbers over 2^53 are divided as they are and the result is rounded
+# once; 0 to a negative power is a division by zero.
+func quotient(a, b):
+    return a / b
+end
+func power(a, b):
+    return a ** b
+end
+func compare(round):
+    show quotient(5, 9007199254740993), quotient(-4611686018427387903, 9007199254740993)
+    show quotient(10 ** 400, 10 ** 399), quotient(10 ** 400, 3 * 10 ** 400), quotient(3, 10 ** 400)
+    show quotient(-(2 ** 64), 2 ** 62), quotient(2 ** 64 + 1, -(2 ** 64)), quotient(0, 2 ** 70)
+    show quotient(2 ** 1100, 2 ** 20), quotient(1, 2 ** 1074), quotient(1, 2 ** 1076)
+    show quotient(2 ** 70, 0.5), quotient(0.5, 2 ** 70), quotient(2 ** 70, 4)
+    for each pair in [[0, -1], [0.0, -0.5], [0, -(2 ** 70)], [2 ** 70, 0]]:
+        try:
+            show power(pair[0], pair[1]), quotient(pair[0], pair[1])
+        catch e:
+            show e
+        end
+    end
+    show power(0, 0), power(0, 2), power(2, -1), power(0.0, 0.5)
+end
+# The second time both are compiled.
+compare(1)
+let sum = 0
+for each i in range(1, 20000):
+    sum += quotient(i, 2) + power(i, 2)
+end
+show sum
+compare(2)

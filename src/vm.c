@@ -890,11 +890,17 @@ static inline Value num_mul(Value a, Value b) {
         return num_from_double(val_to_double(a) * val_to_double(b));
     return bigint_result(bigint_mul(value_to_bigint(a), value_to_bigint(b)));
 }
-static inline Value num_div(Value a, Value b) { return num_from_double(val_to_double(a) / val_to_double(b)); }
+static inline Value num_div(Value a, Value b) {
+    /* Whole numbers a double cannot hold are not rounded before the division. */
+    if ((is_bigint(a) || is_bigint(b)) && !is_inexact_double(a) && !is_inexact_double(b))
+        return num_from_double(bigint_divide(value_to_bigint(a), value_to_bigint(b)));
+    return num_from_double(val_to_double(a) / val_to_double(b));
+}
 /* `a ** b`: exact for integer bases and non-negative integer exponents
    (repeated squaring through the numeric tower, so 2 ** 100 is a big
    integer) while the result has at most 2 ** 24 bits, which
    takes about a second; otherwise floating point. */
+static int pow_divides_by_zero(Value a, Value b) { return val_to_double(a) == 0.0 && val_to_double(b) < 0.0; }
 static Value num_pow(Value a, Value b) {
     int64_t base, e;
     int small_a = value_exact_int64(a, &base);
@@ -2245,7 +2251,7 @@ Value jit_mod_helper(Value a, Value b) {
 }
 
 Value jit_pow_helper(Value a, Value b) {
-    if (!is_numeric(a) || !is_numeric(b)) return VAL_DEOPT_SENTINEL;
+    if (!is_numeric(a) || !is_numeric(b) || pow_divides_by_zero(a, b)) return VAL_DEOPT_SENTINEL;
     return num_pow(a, b);
 }
 
@@ -4755,6 +4761,7 @@ Value run_bytecode(Bytecode *bc, Instruction *start_pc, Closure *current_closure
     l_OP_POW: {
         Value a = R(pc->r1), b = R(pc->r2);
         if (!is_numeric(a) || !is_numeric(b)) { arith_type_error("**", a, b); goto l_OP_THROW; }
+        if (pow_divides_by_zero(a, b)) { pending_exception = value_string_copy("Division by zero: 0 to a negative power"); has_exception = 1; goto l_OP_THROW; }
         R(pc->r0) = num_pow(a, b); pc++; goto l_DISPATCH;
     }
     l_OP_NEG: { Value v = R(pc->r1);

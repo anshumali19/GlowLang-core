@@ -440,6 +440,7 @@ BigInt* bigint_sub(BigInt *a, BigInt *b);
 BigInt* bigint_negate(BigInt *a);
 BigInt* bigint_mul(BigInt *a, BigInt *b);
 double bigint_to_double(BigInt *b);
+double bigint_divide(BigInt *a, BigInt *b);           /* the nearest double to a / b */
 int bigint_fits_int64(BigInt *b, int64_t *out);
 BigInt* bigint_pow2(int64_t n);                       /* 2 ** n, n >= 0 */
 BigInt* bigint_bitop(BigInt *a, BigInt *b, char op);  /* '&', '|' or '^' */
