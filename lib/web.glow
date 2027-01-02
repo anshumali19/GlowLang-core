@@ -548,16 +548,27 @@ func static_file_path(base_dir, request_path):
         return none
     end
     let lowered = request_path.lower()
-    when request_path.contains("\\") or request_path.contains(":") or request_path.contains("\0"):
-        return none
-    end
     when lowered.contains("%2e") or lowered.contains("%2f") or lowered.contains("%5c") or lowered.contains("%00"):
         return none
     end
+    # %20 and the like stand for characters of the file's name, and are
+    # checked like the rest of it.
+    let path = http.url_decode(request_path)
+    when path.contains("\\") or path.contains(":") or path.contains("\0"):
+        return none
+    end
     let kept = []
-    for each seg in request_path.split("/"):
+    for each seg in path.split("/"):
         when seg.starts_with(".") and seg != "." and seg != ".well-known":
             return none
+        end
+        when os.platform == "windows" and seg.contains("~"):
+            # Windows knows .env as ENV~1 too, so only a name that the
+            # folder lists is taken.
+            let names = fs.list(([base_dir] + kept).join("/")) ?? []
+            when not [n.lower() for each n in names].contains(seg.lower()):
+                return none
+            end
         end
         when seg != "" and seg != ".":
             kept.append(seg)
@@ -575,8 +586,12 @@ func serve_static(base_dir, req, res):
     when file_path is not none:
         info = fs.stat(file_path)
     end
+    # none: there is no such file, or the server is not allowed to read it.
+    let content = none
     when info is not none and not info["is_dir"]:
-        let content = fs.read(file_path)
+        content = fs.read(file_path)
+    end
+    when content is not none:
         # Determine content type from extension
         let ctype = "application/octet-stream"
         when _ends_with(file_path, ".html"):

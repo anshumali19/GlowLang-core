@@ -57,7 +57,7 @@ Handlers may take **one parameter `(req)`** or **two parameters `(req, res)`**:
 - **`Router()`:** Group related routes under a prefix (`api.set_prefix("/api/v1")`) and mount them with `server.use_router(api)`. Exact path segments always win over `:param` dynamic segments.
 - **Middleware (`use_before` / `use_after`):** A `before` hook runs prior to route matching; if it sends a response on `res` (for example `res.status(401).send_json(...)`), route dispatch is skipped! Use `req.set_context("user", claims)` and `req.get_context("user")` to pass authenticated state downstream.
 - **Hardened Cookies (`res.set_cookie`):** Defaults to `HttpOnly; SameSite=Lax; Path=/` and validates cookie names and values against header/semicolon injection.
-- **Static file path checks (`server.set_static(dir)`):** `static_file_path` rejects `..`, backslashes, drive colons, NUL bytes, and percent-encoded traversal sequences (`%2e`, `%2f`, `%5c`, `%00`) before touching the filesystem.
+- **Static file path checks (`server.set_static(dir)`):** `static_file_path` rejects `..`, backslashes, drive colons, NUL bytes, and percent-encoded traversal sequences (`%2e`, `%2f`, `%5c`, `%00`) before touching the filesystem. Other encoded characters, such as `%20`, are decoded to find the file. On Windows a name with `~` must be one the folder lists.
 
 Here is a complete, live loopback test starting a `GlowWeb` server on a background thread, exercising middleware, `:id` route parameters, cookies, JSON responses, and `405` enforcement:
 
