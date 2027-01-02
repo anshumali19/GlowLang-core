@@ -2218,8 +2218,9 @@ show re.split("[,;] *", "a, b;c")                    # [a, b, c]
 A match has `.text`, `.start`, `.stop` (`end` is a keyword), `.span`,
 `.groups`, `.named` and `.group(n)`. Patterns support groups `( )`, named
 groups `(?<name> )`, `(?: )`, `|`, greedy and lazy `* + ? {m,n}`, sets with
-ranges and `[:classes:]`, `\d \w \s \b` and their negations, `^ $`, and a
-leading `(?i)` to ignore case. Matching takes time linear in the text, with
+ranges and `[:classes:]`, `\d \w \s \b` and their negations, `^ $`,
+characters by number (`\x20`, `\u00e9`), and a leading `(?i)` to ignore case.
+A `\` before any other letter, or before `1` to `9`, is an error. Matching takes time linear in the text, with
 no catastrophic backtracking. `.`, sets (`[é-ë]`, `[^a]`) and literals match
 whole characters, and positions count characters like string indexes; `\d \w
 \s`, `\b` and `(?i)` cover ASCII only (as Python's `re.ASCII`).

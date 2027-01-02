@@ -1,0 +1,15 @@
+# Characters by number in patterns, and an error for an escape that means nothing.
+import "re"
+show re.findall("a\x20b|\x41+", "a b, ax20b, AAA")
+show re.findall("\u00e9\u4e2d", "é中 e"), re.findall("\xe9+", "éé"), re.fullmatch("(?i)\x61b", "AB").text
+show re.findall("[\x30-\x39\u00e0-\u00ff]+", "12éa3"), re.findall("[^\x20]+", "a b")
+show re.findall("[\é]", "é Ã"), re.findall("\é", "aéb"), re.findall("[\à-\ë]+", "aéèz")
+show re.findall("[\b]", "b" + chr(8)) == [chr(8)], re.findall("\bb", "b ab")
+show re.findall("[\-\]\\\\]+", "a-]\\"), re.findall("\.\_\-", "._-")
+for each bad in ["(a)\1", "\q", "[\q]", "\A", "[a-\d]", "\x2", "\xzz", "\u12", "\ud800", "[\x2]", "a\\"]:
+    try:
+        show "allowed", re.findall(bad, "aa1")
+    catch e:
+        show e
+    end
+end

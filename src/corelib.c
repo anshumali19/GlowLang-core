@@ -661,7 +661,7 @@ static Value core_bool(int argc, Value *args) {
    from the Unicode database), including mappings to several characters
    such as German sharp s to "SS". Pure ASCII text, the common case,
    needs no decoding. */
-static size_t utf8_put(char *out, int32_t c) {
+size_t glow_utf8_put(char *out, int32_t c) {
     if (c < 0x80) { out[0] = (char)c; return 1; }
     if (c < 0x800) { out[0] = (char)(0xC0 | (c >> 6)); out[1] = (char)(0x80 | (c & 0x3F)); return 2; }
     if (c < 0x10000) { out[0] = (char)(0xE0 | (c >> 12)); out[1] = (char)(0x80 | ((c >> 6) & 0x3F)); out[2] = (char)(0x80 | (c & 0x3F)); return 3; }
@@ -711,7 +711,7 @@ static GLOW_NOINLINE Value unicode_case_text(const unsigned char *src, size_t n,
         const char *multi;
         int32_t m = unicode_case_map(upper, cp, &multi);
         if (multi) { size_t ml = strlen(multi); memcpy(buf + len, multi, ml); len += ml; }
-        else len += utf8_put(buf + len, m);
+        else len += glow_utf8_put(buf + len, m);
         i = next;
     }
     Value r = value_string_copy_len(buf, len);
