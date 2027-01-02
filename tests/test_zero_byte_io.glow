@@ -1,0 +1,12 @@
+# input() and show keep what follows a zero byte.
+let script = fs.join(os.temp_dir(), "glow_zero_" + str(os.pid()) + ".glow")
+try:
+    fs.write(script, buffer.from_list([97, 98, 0, 99, 100], "uint8"))
+    let text = fs.read(script)
+    fs.write(script, "let line = input()\nshow line.byte_len()\nshow line, [1]\nwrite(line)\n")
+    let r = process.run([process.executable, script], {"input": text + "\n"})
+    let out = r["stdout"].replace("\r\n", "\n")
+    show r["code"], out == "5\n" + text + " [1]\n" + text, out.byte_len()
+finally:
+    fs.remove(script)
+end
