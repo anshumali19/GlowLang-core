@@ -119,7 +119,9 @@ app.start()
 ```
 
 `ws.request` is the HTTP request that opened the connection (path, query,
-headers: check cookies or tokens there). A request to a WebSocket path that
+headers: check cookies or tokens there). The hooks of
+`app.use_before` and `app.use_after` do not run for these routes, so a login
+check there does not protect them. A request to a WebSocket path that
 is not an upgrade goes to the ordinary routes.
 
 For your own accept loop, `websocket.accept(client, request, options)`
