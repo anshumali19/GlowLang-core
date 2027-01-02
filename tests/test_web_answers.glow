@@ -1,0 +1,54 @@
+# What the server sends stays one well-formed answer, whatever a handler
+# puts into it.
+use "lib/web.glow"
+
+func build(make):
+    let res = Response()
+    try:
+        make(res)
+        show json.stringify(res.build())
+    catch err:
+        show "error:", err
+    end
+end
+
+show "--- the status"
+build(func(res): res.status(201).text("x"))
+build(func(res): res.status("404").text("x"))
+build(func(res): res.status("200 OK\r\nX-Evil: 1").text("x"))
+build(func(res): res.status(none).text("x"))
+build(func(res): res.status(20).text("x"))
+build(func(res): res.status("099").text("x"))
+
+show "--- answers without a body"
+build(func(res): res.status(204).text("body"))
+build(func(res): res.status(304).header("ETag", "a").text("body"))
+
+show "--- the length is counted"
+build(func(res): res.header("content-length", "1").text("héllo"))
+
+show "--- cookies"
+build(func(res): res.set_cookie("a", "1", {"path": "/x", "domain": "a.b", "same_site": "None", "secure": true}).text("x"))
+build(func(res): res.set_cookie("a", "1", {"path": "/; Domain=evil.com"}))
+build(func(res): res.set_cookie("a", "1", {"domain": "a.b; Max-Age=9"}))
+build(func(res): res.set_cookie("a", "1", {"same_site": "None; Secure"}))
+
+show "--- two requests on one connection"
+let app = Server(0)
+app.get("/gone", func(req, res): res.status(204).text("body"))
+app.get("/ok", func(req, res): res.text("ok"))
+let port = app.bind()
+spawn app.start()
+let c = tcp.connect("127.0.0.1", port, 5)
+func ask(path):
+    c.send("GET " + path + " HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n")
+    let got = ""
+    loop when not got.contains("\r\n\r\n"):
+        got = got + (c.recv(1000, 5) ?? "none\r\n\r\n")
+    end
+    return got.split("\r\n")[0]
+end
+show ask("/gone")
+show ask("/ok")
+c.close()
+app.shutdown()

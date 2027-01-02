@@ -83,7 +83,10 @@ spaces, quotes, commas, semicolons or characters outside ASCII is refused
 with an error, so a value cannot add headers of its own. A header set with
 `res.header` or `res.redirect` that holds a line break is not sent: the
 client gets `500` and the server prints an error, because text from a
-request could otherwise add its own headers to the response.
+request could otherwise add its own headers to the response. The same happens
+when the status is not a number of three digits. `Content-Length` is always
+counted by the server, and answers with status 204 or 304 are sent without a
+body.
 
 ```glow
 @app.get("/login")
