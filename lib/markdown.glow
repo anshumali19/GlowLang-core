@@ -245,17 +245,22 @@ func _md_inline(text):
                 i = target[2]
             end
         eif c == "<":
-            let close = text.slice(i).find(">")
+            # A link holds no other <, so the search stops there: looking on
+            # for a > from each of many < would take the square of the length.
+            let close = i + 1
+            while close < n and text[close] != "<" and text[close] != ">":
+                close = close + 1
+            end
             let inner = ""
-            when close > 0:
-                inner = text.slice(i + 1, i + close)
+            when close < n and text[close] == ">":
+                inner = text.slice(i + 1, close)
             end
             when re.fullmatch("[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*", inner) is not none:
                 out.push("<a href=\"" + _md_url(inner, false) + "\">" + _md_escape(inner) + "</a>")
-                i = i + close + 1
+                i = close + 1
             eif re.fullmatch("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]+", inner) is not none:
                 out.push("<a href=\"mailto:" + _md_escape(inner) + "\">" + _md_escape(inner) + "</a>")
-                i = i + close + 1
+                i = close + 1
             otherwise:
                 out.push("&lt;")
                 i = i + 1

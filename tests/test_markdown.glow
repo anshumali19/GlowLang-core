@@ -70,3 +70,9 @@ show len(markdown.to_html("[" * 60000)), len(markdown.to_html("[a](" * 30000))
 show os.time() - start < 5
 md("[[a](b) [c [d](e\\)f) ![g](h(i)) [j](k\n) [l]\\(m) [n](o")
 md("[" * 60 + " [a](b(c)) [d]( [e](f\\)g) ![h](i)")
+
+show "--- open angle brackets stay fast"
+start = os.time()
+show len(markdown.to_html("<a " * 130000 + ">"))
+show os.time() - start < 5
+md("<a <http://x.y/?a=1&b> <b@c.de> <> < http://x> <http://é.x> <http://x")

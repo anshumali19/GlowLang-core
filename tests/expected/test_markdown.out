@@ -198,3 +198,9 @@ true
 ## "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ [a](b(c)) [d]( [e](f\\)g) ![h](i)"
 <p>[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[ <a href="b(c)">a</a> [d]( <a href="f\)g">e</a> <img src="i" alt="h"></p>
 
+--- open angle brackets stay fast
+780012
+true
+## "<a <http://x.y/?a=1&b> <b@c.de> <> < http://x> <http://é.x> <http://x"
+<p>&lt;a <a href="http://x.y/?a=1&amp;b">http://x.y/?a=1&amp;b</a> <a href="mailto:b@c.de">b@c.de</a> &lt;&gt; &lt; http://x&gt; <a href="http://é.x">http://é.x</a> &lt;http://x</p>
+
