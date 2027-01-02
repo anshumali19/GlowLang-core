@@ -122,6 +122,7 @@ class Gen:
             (6, lambda: f"{r.choice(['int', 'floor', 'ceil', 'round', 'math.floor', 'math.ceil', 'math.round'])}({self.expr(r.choice(['float', 'float', 'int']), d)})"),
             (6, lambda: f"ord({self.expr('text', d)})"),
             (8, lambda: f"{r.choice(['h0', 'h1'])}({e()}, {e()})"),
+            (6, lambda: f"{r.choice(['w0', 'w1', 'GW'])}({e()}, {e()})"),
             (6, lambda: f"{self.obj()}.{r.choice(['get', 'add', 'move'])}({e()})"))
 
     def float(self, d):
@@ -213,6 +214,7 @@ class Gen:
             f"q = {r.choice(['p', 'os[' + self.index() + ']', 'q.o'])}",
             f"l = {r.choice(['ts', 's', 'ts', 'xs', self.expr('text', 2)])}",
             f"{self.obj()}.o = {r.choice(['p', 'q', 'p', 'q', 'none'])}",
+            r.choice([f"{r.choice(['w0', 'w1', 'GW'])} = {r.choice(['h0', 'h1', 'max', 'FV[n % 5]', 'lambda(u, v): u - v'])}", f"n = {self.whole(2)}", f"m = {self.whole(2)}"]),
             f"{self.obj()}.put({self.whole(2)})", f"{self.obj()}.move({self.whole(2)})"]))
 
     def when(self, ind, depth):
@@ -430,6 +432,8 @@ class Gen:
             self.names["text"].append("GT"), self.sets["text"].append("GT")
         self.put(0, f"func f{k}(n, x, s, g, xs, ys, ts, gs, zs, os):")
         self.put(1, "let m = 0", "let y = 0.5", 'let c = "a"', "let p = os[0]", "let q = os[1]", "let l = ts",
+                 # Functions in variables: after some calls others than the compiled code knows.
+                 "let w0 = FV[RUNS // 30 % 5]", f"let w1 = lambda(u, v): {r.choice(['u + v', 'u - 1', 'u * 0.5', 'u + n', 'u % 7 + GN'])}",
                  r.choice(['let d = {"a": 1, "b": 2}', 'let d = json.parse("{\\"b\\": 1, \\"a\\": 2}")']), 'let b = buffer.zeros(6, "int32")')
         if r.random() < 0.05:
             for _ in range(r.randint(80, 400)):
@@ -475,12 +479,13 @@ class Gen:
             self.put(0, "try:", f"    show first({u}, {v if v != '2 ** 47' else 9})", "catch e:", '    show "error", e', "end")
         for k in range(3):
             self.blueprint(k)
+        self.put(0, "let FV = [h0, lambda(u, v): u + v, h1, min, C0]", "let GW = h1", "let RUNS = 0")
         self.put(0, 'let OLD = [C0(1, 0.5, "a", true), C0(2, 1.5, "b", false)]', 'let OLD_TS = ["a", "b", "c", "d", "ab", "e"]')
         for k in range(2):
             self.methods(k)
         for k in range(2):
             self.function(k)
-        self.put(0, "func run(f, a, xs, ys, ts, gs, zs, os):", "    try:", "        show f(a[0], a[1], a[2], a[3], xs, ys, ts, gs, zs, os)",
+        self.put(0, "func run(f, a, xs, ys, ts, gs, zs, os):", "    RUNS = RUNS + 1", "    try:", "        show f(a[0], a[1], a[2], a[3], xs, ys, ts, gs, zs, os)",
                  "    catch e:", '        show "error", e', "    end", "    show xs, ys, ts, gs, GN, GT", "    for each o in os:", "        try:", "            show o.all()",
                  "        catch e:", '            show "no object"', "        end", "    end", "end")
         for k in range(2):

@@ -592,6 +592,13 @@ static int jit_simple_case(const Instruction *pc, const FuncEntry *fe, JitSimple
 typedef struct { int instr_idx; uint32_t patch_pos; } JitJump;
 #define JIT_PAST_LOOP(i) (-2 - (i))   /* as the target of a jump: instruction i itself, not what comes before a loop there; its own inverse */
 
+/* The instruction that loads the function which the OP_CALL_VALUE at i calls, or NULL. */
+static const Instruction *jit_callee_load(const Bytecode *bc, int i) {
+    int j = i - 1;
+    while (j >= 0 && !op_may_write(&bc->code[j], bc->code[i].r1)) j--;
+    return j >= 0 && (bc->code[j].op == OP_MOVE || bc->code[j].op == OP_LOAD_VAR) ? &bc->code[j] : NULL;
+}
+
 #include "jit_loops.h"
 
 /* Making the fast copies takes longer than a short loop runs. So the first
@@ -607,6 +614,32 @@ static uint64_t jit_ascii_iterator(Value v) {
     Value text = ((Iterator *)(uintptr_t)(v & MASK_PAYLOAD))->iterable;
     return GET_TYPE(text) == VAL_STRING && (text & MASK_PAYLOAD) && GET_OBJ_TYPE(text) == OBJ_STRING &&
            glow_str_flat_ascii(text) != 0;
+}
+
+/* Notes the function that each call of a variable in bc calls now, for the
+   fast copies. Only a guess: a copy checks it. */
+static void jit_note_callees(Bytecode *bc, const Value *regs) {
+    for (int i = 0; i < bc->count; i++) {
+        Instruction *p = &bc->code[i];
+        if (p->op != OP_CALL_VALUE || p->is_method) continue;
+        const Instruction *from = jit_callee_load(bc, i);
+        Value f = !from ? value_none() : from->op == OP_MOVE ? regs[from->r1] :
+                  from->arg >= 0 && from->arg < glow_vm->globals.count ? glow_vm->globals.values[from->arg] : value_none();
+        FuncEntry *fe = NULL;
+        int named = 0;
+        if (GET_TYPE(f) == VAL_OBJECT && (f & MASK_PAYLOAD)) {
+            if (GET_OBJ_TYPE(f) == OBJ_CLOSURE && AS_CLOSURE(f)->body) {
+                fe = AS_CLOSURE(f)->body->owner;
+                if (fe && fe->body != AS_CLOSURE(f)->body) fe = NULL;   /* an earlier definition */
+            } else if (GET_OBJ_TYPE(f) == OBJ_BOUND_METHOD) {
+                BoundMethod *b = AS_BOUND_METHOD(f);
+                named = b->instance == value_none() && !b->native_method;
+                if (named) fe = b->method;
+            }
+        }
+        p->cache[0].val = (intptr_t)fe;
+        p->cache_next = (unsigned char)named;
+    }
 }
 
 /* Compiled code calls this when the rounds are used up, and then goes on in
@@ -632,6 +665,7 @@ static void jit_loops_hot(Bytecode *bc, const Value *regs, Instruction *head) {
     bc->loops_hot = 1;
     if (head->op == OP_ITER_NEXT && !head->type && jit_ascii_iterator(regs[head->r1]))
         head->cache[0].val = VAL_STRING;
+    jit_note_callees(bc, regs);
     bc->loop_floats = malloc((size_t)bc->local_count + 1);
     for (int r = 0; bc->loop_floats && r < bc->local_count; r++) bc->loop_floats[r] = IS_FLOAT_BITS(regs[r]) ? 1 : GET_TYPE(regs[r]) == VAL_STRING ? 2 : GET_TYPE(regs[r]) == VAL_DICT ? 3 : 0;
     bc->loop_iterations = GLOW_OSR_THRESHOLD;

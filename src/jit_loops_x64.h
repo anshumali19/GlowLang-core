@@ -279,33 +279,44 @@ static void lc_count(JITBuffer *b, int store, int m, int r) {
 }
 
 /* The object in RAX; returns the variable that has it. */
-static int x_object(LoopCode *c, int object) {
+static int x_object(LoopCode *c, int object, int type) {
     JITBuffer *b = c->buf;
-    int s = lc_source(c, object);
+    int s = lc_source(c, object), known = type == OBJ_INSTANCE && (c->checked & loop_bit(s));
     lc_load(b, RAX, c->l->reg[s]);
-    if (!(c->checked & loop_bit(s))) {
+    if (!known) {
         lc_mov(b, RDX, RAX); x_shift(b, X_SHR, RDX, 48);
         X(b, "\x81\xfa"); jit_emit_u32(b, lc_tag(LV_OBJECT));   /* cmp edx, tag */
         lc_fail(c, CC_NE);
     }
     lc_imm(b, RDX, 0xffffffffffff);
     x_rr(b, X_AND, RDX, RAX);   /* one step, not two shifts: a walk along a list waits for it */
-    if (!(c->checked & loop_bit(s))) {
+    if (!known) {
         lc_fail(c, CC_E);
-        jit_emit_byte(b, 0x80); x_at(b, 7, RAX, offsetof(GCObject, type)); jit_emit_byte(b, OBJ_INSTANCE);   /* cmp byte [rax + type], OBJ_INSTANCE */
+        jit_emit_byte(b, 0x80); x_at(b, 7, RAX, offsetof(GCObject, type)); jit_emit_byte(b, (unsigned char)type);   /* cmp byte [rax + type], type */
         lc_fail(c, CC_NE);
     }
     return s;
 }
 static void lc_class(LoopCode *c, int object, intptr_t number) {
-    x_object(c, object);
+    x_object(c, object, OBJ_INSTANCE);
     X(c->buf, "\x48\x8b"); x_at(c->buf, RAX, RAX, offsetof(Instance, klass));   /* mov rax, [rax + klass] */
     X(c->buf, "\x48\x81"); x_at(c->buf, 7, RAX, offsetof(Class, id)); jit_emit_u32(c->buf, (uint32_t)number);   /* cmp qword [rax + id], number */
     lc_fail(c, CC_NE);
 }
+static void lc_function(LoopCode *c, int v, const Instruction *p) {
+    JITBuffer *b = c->buf;
+    x_object(c, v, p->r2 ? OBJ_BOUND_METHOD : OBJ_CLOSURE);
+    lc_imm(b, RDX, p->ptr);
+    X(b, "\x48\x39"); x_at(b, RDX, RAX, p->r2 ? offsetof(BoundMethod, method) : offsetof(Closure, body));   /* cmp [rax + ..], rdx */
+    lc_fail(c, CC_NE);
+    if (!p->r2) return;
+    lc_imm(b, RDX, (int64_t)value_none());
+    X(b, "\x48\x39"); x_at(b, RDX, RAX, offsetof(BoundMethod, instance));   /* not a method of an object */
+    lc_fail(c, CC_NE);
+}
 static void lc_field(LoopCode *c, int object, const Instruction *p) {
     JITBuffer *b = c->buf;
-    int s = x_object(c, object), at = (int)(p->cache[0].val - 1);
+    int s = x_object(c, object, OBJ_INSTANCE), at = (int)(p->cache[0].val - 1);
     X(b, "\x48\x8b"); x_at(b, RDX, RAX, offsetof(Instance, properties));      /* mov rdx, [rax + properties] */
     if (!lc_field_checked(c, s, p)) {
         jit_emit_byte(b, 0x81); x_at(b, 7, RDX, offsetof(Dict, capacity)); jit_emit_u32(b, (uint32_t)at);   /* cmp dword [rdx + capacity], at */

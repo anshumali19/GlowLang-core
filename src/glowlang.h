@@ -710,7 +710,8 @@ typedef enum {
     OP_TO_FLOAT,    /* r0 = the number r1 as a float */
     OP_ORD,         /* r0 = the code of the text r1, one ASCII character */
     OP_CHR,         /* r0 = the ASCII character with code r1 */
-    OP_SELF         /* r0 = the object r1, which is of the class with number ptr */
+    OP_SELF,        /* r0 = the object r1, which is of the class with number ptr */
+    OP_SAME_FUNCTION /* r1 holds the function whose body (a closure) or entry (r2: a function with a name) is ptr */
 } OpCode;
 
 /* The types a parameter or return value can be declared with (`n: int`,
