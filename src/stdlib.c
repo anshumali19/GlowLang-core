@@ -10058,6 +10058,7 @@ void glow_vm_free_tables(void) {
     memset(vm->number_keys, 0, sizeof(vm->number_keys));
     free(vm->compiled.assigned);
     free(vm->compiled.defs);
+    free(vm->compiled.def_index);
     free(vm->compiled.methods);
     vm->compiled = (GlowCompiled){0};
     for (int i = 0; i < GLOW_REGEX_CACHE; i++) {

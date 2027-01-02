@@ -1063,7 +1063,7 @@ static Node *lower_method_decorators(Node *n) {
      built-in module has it. Then whatever o.m finds is that method, and the
      call becomes the plain o.m(...). Its entry is named ".m"; compiling any
      method m sets the flags. */
-typedef struct NamedDef { const char *name; Node *def; const char *flag; } NamedDef;
+typedef struct NamedDef { const char *name; Node *def; const char *flag; int prev; } NamedDef;   /* prev: an earlier one of this name still in use, or -1 */
 typedef struct { const char *name; Node *def; int count; } DefSeen;
 static DefSeen *defs_seen = NULL;
 static int defs_seen_count = 0, defs_seen_cap = 0;
@@ -1164,6 +1164,15 @@ static void collect_defs(Node *n, int in_class) {
         n = n->left;
     }
 }
+/* The slot of def_index for name. */
+static int *named_slot(const char *name) {
+    GlowCompiled *c = &glow_vm->compiled;
+    unsigned mask = (unsigned)c->def_cap * 2 - 1, i = name_hash(name) & mask;
+    while (c->def_index[i] && strcmp(c->defs[c->def_index[i] - 1].name, name) != 0) i = (i + 1) & mask;
+    return &c->def_index[i];
+}
+/* The newest definition of name, or -1. */
+static int named_find(const char *name) { return glow_vm->compiled.def_cap ? *named_slot(name) - 1 : -1; }
 static void named_def_compiled(const char *name, Node *def);
 static void collect_named_defs(Node *program) {
     GlowCompiled *c = &glow_vm->compiled;
@@ -1189,19 +1198,25 @@ static void collect_named_defs(Node *program) {
         if (c->def_count == c->def_cap) {
             c->def_cap = c->def_cap ? c->def_cap * 2 : 64;
             c->defs = glow_must(realloc(c->defs, sizeof(NamedDef) * (size_t)c->def_cap));
+            free(c->def_index);
+            c->def_index = glow_must(calloc((size_t)c->def_cap * 2, sizeof(int)));
+            for (int k = 0; k < c->def_count; k++) *named_slot(c->defs[k].name) = k + 1;
         }
         char buf[300];
         snprintf(buf, sizeof buf, "__named:%.200s:%d", s->name, c->def_count);
+        int *at = named_slot(s->name);
         NamedDef *d = &c->defs[c->def_count++];
-        d->name = s->name; d->def = s->def; d->flag = intern_string(buf);
+        d->name = s->name; d->def = s->def; d->flag = intern_string(buf); d->prev = *at - 1;
+        *at = c->def_count;
         set_global_bool(d->flag, 1);
     }
 }
 /* A definition of `name` is being compiled: it replaces the function. */
 static void named_def_compiled(const char *name, Node *def) {
     GlowCompiled *c = &glow_vm->compiled;
-    for (int i = 0; i < c->def_count; i++)
-        if (strcmp(c->defs[i].name, name) == 0) set_global_bool(c->defs[i].flag, c->defs[i].def == def);
+    int newest = named_find(name);
+    for (int i = newest; i >= 0; i = c->defs[i].prev) set_global_bool(c->defs[i].flag, c->defs[i].def == def);
+    if (newest >= 0) c->defs[newest].prev = -1;   /* the earlier ones stay replaced */
 }
 static int holds_code(Node *n) {
     while (n) {
@@ -1256,13 +1271,9 @@ static Node *resolve_named_call(Node *n, const char **flag) {
     } else return NULL;
     NamedDef *d = NULL;
     GlowCompiled *c = &glow_vm->compiled;
-    for (int i = c->unit_start; i < c->def_count; i++)
-        if (strcmp(c->defs[i].name, key) == 0) { d = &c->defs[i]; break; }
-    if (!d && !is_method) {
-        const char *ck = keyed("class ", key);
-        for (int i = c->unit_start; i < c->def_count; i++)
-            if (strcmp(c->defs[i].name, ck) == 0) { d = &c->defs[i]; break; }
-    }
+    int at = named_find(key);
+    if (at < c->unit_start && !is_method) at = named_find(keyed("class ", key));
+    if (at >= c->unit_start) d = &c->defs[at];
     if (!d) return NULL;
     int pc = d->def->func_param_count;
     char **ps = d->def->func_params;
