@@ -7,6 +7,10 @@ like: 1
 limit/offset: ["Ana"]
 update: 1
 count_where: 1
+sqlite: query: no such column: nope
+sqlite: query: no such column: nope
+sqlite: query: no such column: users.nope
+with the table's name: 1
 orm: invalid table or column name: users; DROP TABLE users
 orm: invalid table or column name: age; DROP TABLE users
 orm: invalid table or column name: name) VALUES ('x'); --

@@ -23,6 +23,15 @@ show "like:", len(orm.exec_query(orm.find("users").where_like("name", "A%")))
 show "limit/offset:", [row["name"] for each row in orm.exec_query(orm.find("users").order_by("id").limit(1).offset(1))]
 show "update:", orm.update("users", {"age": 31}, "name = ?", [evil])
 show "count_where:", orm.count_where("users", ["age > ?"], [30])
+# A name that is no column is an error, not a text that matches every row.
+for each q in [orm.find("users").where_eq("nope", "nope"), orm.find("users").order_by("nope"), orm.find("users").where_in("users.nope", ["nope"])]:
+    try:
+        show len(orm.exec_query(q))
+    catch e:
+        show e
+    end
+end
+show "with the table's name:", len(orm.exec_query(orm.find("users").where_eq("users.name", "Ana").order_by("users.id")))
 try:
     orm.find("users; DROP TABLE users")
 catch e:
