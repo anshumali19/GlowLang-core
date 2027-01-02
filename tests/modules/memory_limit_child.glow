@@ -101,7 +101,11 @@ func sort_items():
     catch e:
         hold.push(0)
     end
-    return sorted(keep)
+    try:
+        return sorted(keep)
+    finally:
+        hold.clear()      # the collector can still see the values of a function that has ended
+    end
 end
 attempt("sorted:", sort_items)
 show len(keep), keep[9], keep[10], keep[-1]
