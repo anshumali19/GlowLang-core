@@ -1,0 +1,14 @@
+[1152921504606846976, 1152921504606846977, 1152921504606846978] [-1152921504606846976, -1152921504606846978] 32
+140737488355327
+140737488355328
+140737488355329
+true 499500
+error: range() needs numbers between -2 ** 61 and 2 ** 61
+error: range() needs numbers between -2 ** 61 and 2 ** 61
+error: range() would make more than 100 million numbers
+error: range() needs whole numbers
+error: Repeated string is too long
+error: Repeated string is too long
+error: Repeated list is too long
+error: Cannot apply '*' to string and float
+true [] true [] abab [1, 1]

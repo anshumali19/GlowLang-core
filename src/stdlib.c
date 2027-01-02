@@ -2988,9 +2988,12 @@ Value native_len(int argc, Value *args) {
    numbers from start up to (not including) stop. A negative step counts
    down; a step of 0 is an error. */
 static Value int_value_from_int64(int64_t i);
+#define RANGE_MOST ((int64_t)1 << 61)   /* so that range_count's sums fit in 64 bits */
+/* 1, 0 for something that is not a whole number, -1 for one that is too large. */
 static int range_arg(Value v, int64_t *out) {
     if (GET_TYPE(v) == VAL_INT) { *out = AS_INT(v); return 1; }
     if (GET_TYPE(v) == VAL_FLOAT && AS_FLOAT(v) == floor(AS_FLOAT(v)) && fabs(AS_FLOAT(v)) < 9e15) { *out = (int64_t)AS_FLOAT(v); return 1; }
+    if (is_bigint(v)) return bigint_fits_int64(AS_BIGINT(v), out) && *out > -RANGE_MOST && *out < RANGE_MOST ? 1 : -1;
     return 0;
 }
 static Value range_fail(const char *msg) { pending_exception = value_string_copy(msg); has_exception = 1; return value_none(); }
@@ -3163,7 +3166,8 @@ static int64_t range_count(int argc, Value *args, int64_t *first, int64_t *by) {
     if (argc < 1 || argc > 3) { range_fail("range() takes 1 to 3 whole numbers: range(stop), range(start, stop) or range(start, stop, step)"); return -1; }
     for (int i = 0; i < argc; i++) {
         int64_t x;
-        if (!range_arg(args[i], &x)) { range_fail("range() needs whole numbers"); return -1; }
+        int ok = range_arg(args[i], &x);
+        if (ok <= 0) { range_fail(ok ? "range() needs numbers between -2 ** 61 and 2 ** 61" : "range() needs whole numbers"); return -1; }
         if (argc == 1) stop = x;
         else if (i == 0) start = x; else if (i == 1) stop = x; else step = x;
     }
