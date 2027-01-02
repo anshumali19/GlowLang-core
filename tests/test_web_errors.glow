@@ -1,0 +1,56 @@
+# A handler or a middleware that throws: the visitor gets an answer and the
+# connection is free again.
+use "lib/web.glow"
+
+let app = Server(0)
+let seen = []
+app.use_before(func(req, res):
+    when req.path == "/before":
+        res.header("X-Half", "done")
+        throw "before"
+    end
+    when req.path == "/json-before":
+        req.json_body()
+    end
+end)
+app.use_after(func(req, res):
+    when req.path == "/after":
+        throw {"no": "text"}
+    end
+    res.header("X-After", "yes")
+end)
+app.route("/before", func(req): seen.push("before"))
+app.route("/after", func(req): "secret")
+app.route("/ok", func(req): "fine")
+app.post("/json", func(req): {"got": req.json_body()})
+app.post("/json-before", func(req): {"got": req.json_body()})
+app.post("/caught", lambda(req):
+    try:
+        req.json_body()
+    catch e:
+        show "caught"
+    end
+    throw "another error"
+end)
+
+let base = "http://127.0.0.1:" + str(app.bind())
+spawn app.start()
+func ask(method, path, body = ""):
+    let r = http.request(method, base + path, {"body": body})
+    show method, path, r["status"], r["body"]
+    return r["headers"]
+end
+ask("GET", "/before")
+ask("GET", "/after")
+ask("POST", "/json", "{\"a\": 1}")
+ask("POST", "/json", "{\"a\":")
+ask("POST", "/json-before", "[")
+ask("POST", "/caught", "[")
+show seen
+# More than the connections the server takes.
+app.max_connections = 4
+for each i in range(9):
+    http.request("GET", base + "/before", {"timeout": 5})
+end
+ask("GET", "/ok")
+app.shutdown()

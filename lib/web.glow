@@ -54,6 +54,7 @@ blueprint Request:
         self.body = ""
         self.params = {}
         self.context = {}
+        self.json_error = none
         self._parse()
     end
 
@@ -168,7 +169,12 @@ blueprint Request:
 
     action json_body():
         when len(self.body) > 0:
-            return json.parse(self.body)
+            try:
+                return json.parse(self.body)
+            catch e:
+                self.json_error = e
+                throw e
+            end
         end
         return none
     end
@@ -1056,7 +1062,50 @@ blueprint Server:
             end
         end
         let res = Response()
+        try:
+            self._answer(req, res)
+        catch err:
+            res = Response()
+            self._failed(req, res, err)
+        end
 
+        # Send response
+        let keep = _web_keep_alive(req, rest)
+        for each k in res.headers.keys():
+            when k.lower() == "connection":
+                keep = keep and res.headers[k].lower() != "close"
+                res.headers.remove(k)
+            end
+        end
+        when keep:
+            res.headers["Connection"] = "keep-alive"
+        otherwise:
+            res.headers["Connection"] = "close"
+        end
+        let text = res.build()
+        let sent = http.give(client, text, 0)
+        when sent >= 0 and sent < text.byte_len():
+            return [keep, text, sent]
+        end
+        when sent < 0 or not keep:
+            http.close(client)
+            return [false, "", 0]
+        end
+        return [true, "", 0]
+    end
+
+    # The answer when a handler or a middleware throws err.
+    action _failed(req, res, err):
+        when req.json_error is not none and err == req.json_error:
+            res.status(400).send_json({"error": "the body is not JSON"})
+        otherwise:
+            show "[GlowWeb] Error: " + err
+            res.status(500).send_json({"error": "Internal Server Error"})
+        end
+    end
+
+    # Fills in res: the middleware and the route, static file or error.
+    action _answer(req, res):
         # Run before middleware
         self.middleware.run_before(req, res)
 
@@ -1087,8 +1136,7 @@ blueprint Server:
                         end
                     end
                 catch err:
-                    show "[GlowWeb] Error: " + err
-                    res.status(500).send_json({"error": "Internal Server Error"})
+                    self._failed(req, res, err)
                 end
             otherwise:
                 # A known path asked with another method: 405 and the methods
@@ -1107,30 +1155,6 @@ blueprint Server:
 
         # Run after middleware
         self.middleware.run_after(req, res)
-
-        # Send response
-        let keep = _web_keep_alive(req, rest)
-        for each k in res.headers.keys():
-            when k.lower() == "connection":
-                keep = keep and res.headers[k].lower() != "close"
-                res.headers.remove(k)
-            end
-        end
-        when keep:
-            res.headers["Connection"] = "keep-alive"
-        otherwise:
-            res.headers["Connection"] = "close"
-        end
-        let text = res.build()
-        let sent = http.give(client, text, 0)
-        when sent >= 0 and sent < text.byte_len():
-            return [keep, text, sent]
-        end
-        when sent < 0 or not keep:
-            http.close(client)
-            return [false, "", 0]
-        end
-        return [true, "", 0]
     end
 
     action shutdown():

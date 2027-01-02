@@ -1,0 +1,23 @@
+[GlowWeb] Listening on a free port (this computer only)
+[GlowWeb] Error: before
+GET /before 500 {"error": "Internal Server Error"}
+[GlowWeb] Error: {"no": "text"}
+GET /after 500 {"error": "Internal Server Error"}
+POST /json 200 {"got": {"a": 1}}
+POST /json 400 {"error": "the body is not JSON"}
+POST /json-before 400 {"error": "the body is not JSON"}
+caught
+[GlowWeb] Error: another error
+POST /caught 500 {"error": "Internal Server Error"}
+[]
+[GlowWeb] Error: before
+[GlowWeb] Error: before
+[GlowWeb] Error: before
+[GlowWeb] Error: before
+[GlowWeb] Error: before
+[GlowWeb] Error: before
+[GlowWeb] Error: before
+[GlowWeb] Error: before
+[GlowWeb] Error: before
+GET /ok 200 fine
+[GlowWeb] Server stopped
